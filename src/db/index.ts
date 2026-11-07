@@ -120,6 +120,15 @@ export function connectionOptions(url: string): Record<string, unknown> {
     idle_timeout: 20,
     connect_timeout: 10,
     prepare: false,
+    // ONE QUERY ON THE WIRE AT A TIME. postgres.js pipelines by default: a
+    // `Promise.all` of three queries writes all three to the one connection
+    // before reading any answer. Supabase's transaction pooler (:6543) splits
+    // that burst across backends and one is left `active / ClientRead` for ever
+    // — measured 2026-11-07: hang on the first try with max 1, every function
+    // instance that hit it then hung each later request to the 300 s limit
+    // (/clubs, /dojos, health "timeout", the Vercel and Supabase bill spike).
+    // With max: 1 there is no concurrency to lose, so this costs nothing.
+    max_pipeline: 1,
   };
 
   // Rule 2 — before anything else, because it overrides the other two.

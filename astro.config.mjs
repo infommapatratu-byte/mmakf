@@ -7,6 +7,9 @@ export default defineConfig({
   output: 'server',
   adapter: vercel({
     webAnalytics: { enabled: true },
+    // A ceiling, not a target: nothing here legitimately runs a minute, and a
+    // request that hangs on the database should cost 60 s, not Vercel's 300.
+    maxDuration: 60,
   }),
 
   // ONE BUILD AT A TIME AGAINST THIS CHECKOUT.
@@ -90,5 +93,10 @@ export default defineConfig({
   },
 
   compressHTML: true,
-  prefetch: { prefetchAll: true, defaultStrategy: 'viewport' },
+  // NOT prefetchAll. Every page is rendered on the server and reads the
+  // database, and 'viewport' prefetched every link that scrolled into view —
+  // about 60 on the homepage and the admin screens — so one visitor cost some
+  // sixty function runs and sixty rounds of queries. That was the slowness and
+  // the Vercel/Supabase bill. A link opts in with data-astro-prefetch.
+  prefetch: { prefetchAll: false, defaultStrategy: 'hover' },
 });

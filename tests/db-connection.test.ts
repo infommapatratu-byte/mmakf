@@ -135,6 +135,8 @@ describe('TLS is requested in code, not left to a query parameter', () => {
     const opts: any = dbm.connectionOptions(REMOTE);
     expect(opts.max).toBe(1);
     expect(opts.prepare).toBe(false);
+    // Pipelining through the transaction pooler hangs a backend for ever.
+    expect(opts.max_pipeline).toBe(1);
     expect(opts.connect_timeout).toBe(10);
     expect(opts.idle_timeout).toBe(20);
   });
