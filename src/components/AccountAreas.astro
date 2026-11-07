@@ -1,0 +1,82 @@
+---
+// "Everything your account reaches" — the account's areas as cards.
+//
+// Drawn from accountAreas() (src/lib/account-areas.ts), the same list as the
+// masthead's account menu and the operations bar, so the three agree. Used on
+// /my, where a member who is ALSO an officer, a staff member, an institution's
+// contact or a seller previously had no way to find their other areas.
+import type { AreaGroup } from '@/lib/account-areas';
+import { linkTo, type Surface } from '@/lib/surface';
+
+export interface Props {
+  areas: AreaGroup[];
+  /** Paths not to repeat — the page this is shown on. */
+  exclude?: string[];
+  /** Show the "All my sections" link to the role-aware catalogue at /portal. */
+  showAll?: boolean;
+  heading?: string;
+}
+
+const { areas, exclude = [], showAll = true, heading = 'Everything your account reaches' } = Astro.props;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => linkTo(surface, p);
+const groups = areas
+  .map((g) => ({ ...g, links: g.links.filter((l) => !exclude.includes(l.href)) }))
+  .filter((g) => g.links.length > 0);
+---
+
+{groups.length > 0 && (
+  <section class="aa" aria-labelledby="aa-h">
+    <h2 id="aa-h" class="aa-h">{heading}</h2>
+    {groups.map((g) => (
+      <div class="aa-group">
+        <p class="aa-group-h">{g.title}</p>
+        <ul class="aa-grid">
+          {g.links.map((l) => (
+            <li>
+              <a class="aa-card" href={h(l.href)}>
+                <span class="aa-label">{l.label}</span>
+                <span class="aa-what">{l.what}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+    {showAll && (
+      <p class="aa-all">
+        <a href={h('/portal')}>All my sections, with what each one needs →</a>
+      </p>
+    )}
+  </section>
+)}
+
+<style>
+  .aa { margin-top: 36px; }
+  .aa-h {
+    font-family: var(--font-display); font-size: .82rem; font-weight: 500;
+    letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
+    margin: 0 0 14px;
+  }
+  .aa-group { margin-bottom: 18px; }
+  .aa-group-h {
+    font-size: .72rem; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--gold-2); margin: 0 0 8px;
+  }
+  .aa-grid {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+  .aa-card {
+    display: grid; gap: 4px; height: 100%;
+    padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--card, #fff); text-decoration: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .aa-card:hover, .aa-card:focus-visible { border-color: var(--gold-dim); box-shadow: var(--shadow-2); }
+  .aa-label { font-weight: 600; color: var(--white); }
+  .aa-what { font-size: .84rem; color: var(--muted); line-height: 1.5; }
+  .aa-all { margin: 4px 0 0; font-size: .88rem; }
+  .aa-all a { color: var(--gold-2); }
+</style>

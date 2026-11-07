@@ -834,7 +834,19 @@ export async function verifyCredential(
     ? eq(s.certificates.verifyToken, lookup.token)
     : eq(s.certificates.certificateNo, (lookup.certificateNo ?? '').trim().toUpperCase());
 
-  const cert = (await db.select().from(s.certificates).where(where).limit(1))[0];
+  let cert = (await db.select().from(s.certificates).where(where).limit(1))[0];
+
+  // HISTORICAL NUMBERS KEEP THEIR OWN SPELLING. Certificates imported from the
+  // federation's old registers (src/db/legacy-certificates.ts) carry their
+  // original numbers — "bb/2015/0007", "KY/2019/0412" — as printed, in whatever
+  // case the office typed them. The exact (indexed) match above is tried first;
+  // a number that misses it is compared ignoring case before "not found" is
+  // said about a certificate the federation actually holds.
+  if (!cert && !lookup.token && lookup.certificateNo?.trim()) {
+    const wanted = lookup.certificateNo.trim().replace(/\s+/g, ' ').toUpperCase();
+    cert = (await db.select().from(s.certificates)
+      .where(sql`upper(${s.certificates.certificateNo}) = ${wanted}`).limit(1))[0];
+  }
 
   await db.insert(s.verificationLog).values({
     lookupKind: 'certificate',

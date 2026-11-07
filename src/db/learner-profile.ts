@@ -14,10 +14,11 @@
 //                           and date of birth. Their history — grades, past
 //                           certificates — comes with it. One record, one
 //                           account: a record already linked elsewhere is refused.
-//   createLearnerProfile()  someone new creates their own record. Refused when a
-//                           record with the same email or mobile already exists,
-//                           and the person is sent to the claim door instead —
-//                           so an existing member cannot accidentally become two.
+//   createLearnerProfile()  someone new creates their own record. Refused only
+//                           when a record with the SAME NAME AND DATE OF BIRTH
+//                           exists — that is the same human being, and they are
+//                           sent to the claim door instead. A shared mobile or
+//                           email is NOT a refusal: families share them.
 //
 // CHILDREN ARE NOT CREATED HERE. A record for someone under 18 is created with a
 // parent or guardian through the federation office; self-service for a minor
@@ -32,6 +33,7 @@ import * as s from '@/db/schema';
 import { createPersonForSource, writeAudit, type AuditContext } from '@/db/federation';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { queue } from '@/lib/notifications';
+import { addContact, computeMatchKey, detectPersonDuplicates } from '@/db/identity';
 
 type DB = any;
 
@@ -158,19 +160,37 @@ export async function createLearnerProfile(
   if (age < 18) {
     throw new LearnerProfileError(
       'minor',
-      'A record for someone under 18 is created with a parent or guardian by the federation office. Write to admin@mmakf.in with the child’s name and date of birth.',
+      'A record for someone under 18 is made with a parent or guardian’s details. Register the child through the registration form at /registration (choose Athlete) — the office links it to the parent — or write to admin@mmakf.in.',
     );
   }
 
-  // Never a second record for an existing member.
+  // ── THE SAME PERSON, NOT THE SAME TELEPHONE ──────────────────────────────
+  //
+  // This used to refuse whenever ANY record held the same email or mobile. In
+  // India a family very often shares one mobile number and one email address —
+  // a parent's number on every child's record, siblings on one phone — so the
+  // second member of every family was told they "already" had a record, which
+  // was not true, and was stopped from registering at all.
+  //
+  // What makes two records one human being is the same NAME and the same DATE
+  // OF BIRTH. That alone refuses, and sends the person to the claim door. A
+  // shared contact is recorded (unverified) and handed to the duplicate
+  // detector, which raises a question for the office only when the evidence is
+  // strong — it never blocks a registration.
   const email = String(user.email).toLowerCase();
-  const dupe = (await db.select({ id: s.persons.id }).from(s.persons)
-    .where(sql`lower(${s.persons.email}) = ${email} or right(regexp_replace(coalesce(${s.persons.phone}, ''), '[^0-9]', '', 'g'), 10) = ${phone}`)
-    .limit(1))[0];
-  if (dupe) {
+  const key = computeMatchKey(fullName);
+  const sameBirthday = await db.select({
+    id: s.persons.id, fullName: s.persons.fullName, matchKey: s.persons.matchKey,
+  }).from(s.persons).where(sql`${s.persons.dob} = ${dob}`).limit(500);
+  const samePerson = key ? sameBirthday.find((p: any) => (p.matchKey ?? computeMatchKey(p.fullName)) === key) : null;
+  if (samePerson) {
+    const linked = (await db.select({ id: s.users.id }).from(s.users)
+      .where(eq(s.users.personId, samePerson.id)).limit(1))[0];
     throw new LearnerProfileError(
       'possible_duplicate',
-      'The federation already holds a member record with this email address or mobile number. Link it with your member ID and date of birth instead, or write to admin@mmakf.in.',
+      linked
+        ? 'A member record with this name and date of birth is already linked to another sign-in. If that is not you, write to admin@mmakf.in and the office will sort it out.'
+        : 'The federation already holds a member record with this name and date of birth — very likely yours. Link it with the member ID on your card or certificate (the form on the left), or write to admin@mmakf.in if you do not have it.',
     );
   }
 
@@ -188,5 +208,18 @@ export async function createLearnerProfile(
     entityType: 'user', entityId: user.id, action: 'update',
     newValue: { personId: person.id, federationId: person.federationId, method: 'self-registration' },
   });
+
+  // The register's own bookkeeping, as provisioning does it — and none of it
+  // may undo a registration that has already succeeded.
+  if (person.created) {
+    try {
+      await db.update(s.persons).set({ matchKey: key }).where(eq(s.persons.id, person.id));
+    } catch { /* the key is an index for matching, not part of the record */ }
+    const ctx = systemCtx(user.id, 'Learner contacts recorded');
+    for (const [kind, value] of [['email', email], ['phone', phone]] as Array<['email' | 'phone', string]>) {
+      try { await addContact(db, ctx, { personId: person.id, kind, value, primary: true }); } catch { /* recorded on the person row already */ }
+    }
+    try { await detectPersonDuplicates(db, person.id); } catch { /* raises questions; never gates */ }
+  }
   return { personId: person.id, federationId: person.federationId, created: person.created };
 }

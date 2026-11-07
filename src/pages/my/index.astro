@@ -20,7 +20,8 @@
 // says so — an empty table is never dressed up as a measurement.
 
 import Base from '@/layouts/Base.astro';
-import { identify } from '@/lib/session';
+import { viewerFor } from '@/lib/viewer';
+import AccountAreas from '@/components/AccountAreas.astro';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { and, desc, eq, inArray } from 'drizzle-orm';
@@ -56,7 +57,10 @@ const configured = isConfigured();
 // identify() is the only way this page learns who the caller is. A user cookie
 // that no longer resolves — disabled account, bumped epoch, revoked bindings —
 // returns null rather than falling back to a shared credential.
-const identity = configured ? await identify(Astro.request.headers.get('cookie')) : null;
+// Resolved once per request and shared with the masthead (src/lib/viewer.ts).
+const viewer = configured ? await viewerFor(Astro) : null;
+const identity = viewer?.identity ?? null;
+const areas = viewer?.areas ?? [];
 
 type Gate = 'no_database' | 'signed_out' | 'shared_credential' | 'no_person' | 'ok';
 
@@ -352,6 +356,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             Sign in with your own account to see your own record. The <a class="text-gold" href="/admin">administration
             area</a> is where a shared credential belongs.
           </p>
+          <AccountAreas areas={areas} showAll={false} heading="What this credential reaches" />
         </div>
       )}
 
@@ -394,10 +399,13 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           </div>
 
           <p class="body-txt" style="margin-top:18px">
-            Registering a child? A record for someone under 18 is created with a parent or guardian by the federation
-            office. Write to <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a> with the child's name
-            and date of birth. For any other problem, write to the same address with the email you signed in with.
+            Family members may share one mobile number and email address — each person still gets their own record.
+            Registering a child? A record for someone under 18 is made with a parent or guardian's details: use the
+            <a class="text-gold" href="/registration">registration form</a> (choose Athlete), or write to
+            <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a> with the child's name and date of
+            birth. For any other problem, write to the same address with the email you signed in with.
           </p>
+          <AccountAreas areas={areas} exclude={['/my']} />
         </div>
       )}
 
@@ -513,6 +521,10 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             )}
             <a class="btn btn-ghost" href="/live" style="margin-left:10px">Live classroom</a>
           </div>
+
+          {/* Everything else this account reaches — staff area, operations,
+              client portal, shop — from the same list as the masthead menu. */}
+          <AccountAreas areas={areas} exclude={['/my']} />
         </>
       )}
     </div>

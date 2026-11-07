@@ -55,6 +55,31 @@ const NOTE = {
     'This result comes from the federation’s legacy register, which is maintained by hand and is not backed by an examination record in this system.',
 } as const;
 
+/** The public answer for a certificate, whichever path found it. */
+function certificateAnswer(result: Awaited<ReturnType<typeof verifyCredential>>) {
+  return json({
+    found: true,
+    kind: 'certificate',
+    provenance: result.provenance,
+    note: result.provenance ? NOTE[result.provenance as keyof typeof NOTE] : undefined,
+    credential: {
+      certificateNo: result.certificateNo,
+      name: result.holderName,
+      federationId: result.federationId,
+      // WHAT THE DOCUMENT IS. A programme certificate carries no grade,
+      // so without this the card named a holder and a number and never
+      // said what had been certified.
+      title: result.title,
+      grade: result.grade,
+      awardedOn: result.awardedOn,
+      issuingAuthority: result.issuingAuthority,
+      syllabusVersion: result.syllabusVersion,
+      status: result.status,
+      revokedReason: result.revokedReason,
+    },
+  });
+}
+
 export const GET: APIRoute = async ({ url, request }) => {
   const rl = await rateLimit(request, 'verify', 30, 60);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
@@ -75,27 +100,7 @@ export const GET: APIRoute = async ({ url, request }) => {
       if (/^MMAKF-CERT-/i.test(q)) {
         const result = await verifyCredential(database, { certificateNo: q }, { ipHash });
         if (result.status === 'not_found') return json({ found: false });
-        return json({
-          found: true,
-          kind: 'certificate',
-          provenance: result.provenance,
-          note: result.provenance ? NOTE[result.provenance] : undefined,
-          credential: {
-            certificateNo: result.certificateNo,
-            name: result.holderName,
-            federationId: result.federationId,
-            // WHAT THE DOCUMENT IS. A programme certificate carries no grade,
-            // so without this the card named a holder and a number and never
-            // said what had been certified.
-            title: result.title,
-            grade: result.grade,
-            awardedOn: result.awardedOn,
-            issuingAuthority: result.issuingAuthority,
-            syllabusVersion: result.syllabusVersion,
-            status: result.status,
-            revokedReason: result.revokedReason,
-          },
-        });
+        return certificateAnswer(result);
       }
 
       // Otherwise a federation member id, resolved to its active grade.
@@ -157,6 +162,17 @@ export const GET: APIRoute = async ({ url, request }) => {
             status: row.personStatus,
           },
         });
+      }
+
+      // NOT A MEMBER ID — PERHAPS A HISTORICAL CERTIFICATE NUMBER. Numbers from
+      // the federation's old registers ("BB/2015/0007") do not start with
+      // MMAKF-CERT-, so they never reached the certificate lookup above and every
+      // imported historical certificate verified as "not found". They are tried
+      // here, after the member register, and the answer says plainly that the
+      // document is a legacy record (see verifyCredential()'s provenance).
+      if (!/^MMAKF-/i.test(q)) {
+        const legacy = await verifyCredential(database, { certificateNo: q }, { ipHash });
+        if (legacy.status !== 'not_found') return certificateAnswer(legacy);
       }
 
       // Configured and searched, but nothing matched. Do NOT silently fall back

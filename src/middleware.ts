@@ -26,6 +26,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { isSameOrigin, isJsonContentType } from '@/lib/origin';
 import { surfaceForHost, rewriteTarget, type Surface } from '@/lib/surface';
+import { hasSessionCookie } from '@/lib/session-cookie';
 
 declare global {
   namespace App {
@@ -128,7 +129,20 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Deferring it means the checks run first, unconditionally, on every host.
   // Re-entry is harmless either way because rewriteTarget() is idempotent — an
   // already-prefixed path returns null.
-  const proceed = () => (target ? context.rewrite(target + url.search) : next());
+  //
+  // A PAGE RENDERED FOR A SIGNED-IN PERSON IS NEVER SHARED. The masthead now
+  // carries the account's name and areas (src/layouts/Base.astro), so a CDN
+  // that cached such a page would hand one member's menu to the next visitor.
+  // No HTML page sets public caching today; this makes sure none can for a
+  // signed-in request, whatever a page sets in future.
+  const signedIn = hasSessionCookie(request.headers.get('cookie'));
+  const proceed = async () => {
+    const res = await (target ? context.rewrite(target + url.search) : next());
+    if (signedIn && (res.headers.get('content-type') || '').includes('text/html')) {
+      try { res.headers.set('Cache-Control', 'private, no-store'); } catch { /* immutable (a redirect) */ }
+    }
+    return res;
+  };
 
   if (!MUTATING.has(request.method)) return proceed();
 

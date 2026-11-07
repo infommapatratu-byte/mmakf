@@ -76,8 +76,10 @@ const prefill = (Astro.url.searchParams.get('id') || '').slice(0, 60);
             aria-describedby="verify-help"
           />
           <p id="verify-help" class="v-help">
-            Enter it exactly as printed. A certificate number begins
-            <code>MMAKF-CERT-</code>; a member ID is the identifier on the membership record.
+            Enter it as printed. A certificate number begins
+            <code>MMAKF-CERT-</code>; a member ID is the identifier on the membership record. Certificates issued
+            before this system keep their original numbers (for example <code>BB/2015/0007</code>) and can be checked
+            here too.
           </p>
         </div>
         <button type="submit" class="btn btn-primary v-go">Check</button>

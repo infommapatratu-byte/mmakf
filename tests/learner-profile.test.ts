@@ -7,6 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { and, eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
+import * as idn from '../src/db/identity.schema';
 import { createUser, resolvePrincipal } from '../src/db/users';
 import { claimMemberRecord, createLearnerProfile, ageOn, normalisePhone } from '../src/db/learner-profile';
 import { importFeeMaster } from '../src/db/fee-register';
@@ -90,13 +91,40 @@ describe('the self-service member record, against a real schema', () => {
       .rejects.toMatchObject({ code: 'already_linked' });
   });
 
-  it('never a second record for an existing member: same email or same mobile is sent to the claim door', async () => {
-    const u = await account('old-address@example.com');
-    await expect(createLearnerProfile(db, { userId: u.id, fullName: 'Existing Member', dob: '1990-05-15', phone: '9999999999' }, NOW))
-      .rejects.toMatchObject({ code: 'possible_duplicate' });
-    const v = await account('different@example.com');
-    await expect(createLearnerProfile(db, { userId: v.id, fullName: 'Someone', dob: '1990-05-15', phone: '+91 90000 00042' }, NOW))
-      .rejects.toMatchObject({ code: 'possible_duplicate' });
+  it('never a second record for an existing member: the same name and date of birth is sent to the claim door', async () => {
+    const u = await account('someone-else@example.com');
+    // Spacing, case and word order do not make a different person.
+    const err = await createLearnerProfile(db, { userId: u.id, fullName: 'member  EXISTING', dob: '1990-05-15', phone: '9999999999' }, NOW).catch((e) => e);
+    expect(err.code).toBe('possible_duplicate');
+    // That record is already linked (by the first test), and the message says so.
+    expect(err.message).toMatch(/already linked to another sign-in/);
+  });
+
+  it('families share a mobile and an email: a second person on the same contacts is NOT refused', async () => {
+    // Same mobile as the existing member, same email as that member's record, different person.
+    const v = await account('old-address@example.com');
+    const r = await createLearnerProfile(db, { userId: v.id, fullName: 'Sister Member', dob: '1993-09-09', phone: '+91 90000 00042' }, NOW);
+    expect(r.created).toBe(true);
+    const [p] = await db.select().from(s.persons).where(eq(s.persons.id, r.personId));
+    expect(p).toMatchObject({ fullName: 'Sister Member', phone: '9000000042' });
+    expect(p.matchKey).toBe('member sister');
+    // The shared contacts are filed against the new record, unverified...
+    const contacts = await db.select().from(idn.personContacts).where(eq(idn.personContacts.personId, r.personId));
+    expect(contacts.map((c: any) => c.kind).sort()).toEqual(['email', 'phone']);
+    expect(contacts.every((c: any) => c.verifiedAt == null)).toBe(true);
+    // ...and a shared phone alone is too weak to queue the family for review.
+    const raised = await db.select().from(idn.duplicateCandidates);
+    expect(raised).toHaveLength(0);
+  });
+
+  it('a same-name, same-birthday record that nobody has linked yet is pointed at the claim form', async () => {
+    await db.insert(s.persons).values({
+      federationId: 'MMAKF-MEM-2020-000777', fullName: 'Unclaimed Person', dob: '1985-02-02', status: 'active',
+    });
+    const w = await account('unclaimed@example.com');
+    const err = await createLearnerProfile(db, { userId: w.id, fullName: 'Unclaimed Person', dob: '1985-02-02', phone: '9811100000' }, NOW).catch((e) => e);
+    expect(err.code).toBe('possible_duplicate');
+    expect(err.message).toMatch(/member ID on your card or certificate/);
   });
 
   it('a child is not created through self-service', async () => {

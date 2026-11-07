@@ -128,12 +128,14 @@ describe('signing out works', () => {
   });
 
   it('no sign-out control is a bare link to the POST-only endpoint', () => {
-    for (const f of ['src/components/EmployeeShell.astro', 'src/components/OperationsBar.astro']) {
+    // One handler for the whole site, and every surface that shows a sign-out imports it.
+    expect(readFileSync('src/scripts/signout.ts', 'utf8')).toMatch(/closest\('\[data-signout\]'\)/);
+    for (const f of ['src/components/EmployeeShell.astro', 'src/components/OperationsBar.astro', 'src/layouts/Base.astro']) {
       const src = readFileSync(f, 'utf8');
       // Markup only; a code comment quoting the old link does not count.
       const markup = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
       for (const m of markup.matchAll(/<a\b[^>]*api\/auth\/logout[^>]*>/g)) expect(m[0]).toMatch(/data-signout/);
-      expect(src).toMatch(/closest\('\[data-signout\]'\)/);
+      expect(src).toContain("import '@/scripts/signout'");
     }
   });
 });

@@ -117,4 +117,29 @@ describe('importing against a real schema', () => {
     expect(v.provenance).toBe('unverified_legacy');
     expect(v).toMatchObject({ certificateNo: 'OLD/DAN/2015/001', holderName: 'Priya Singh' });
   });
+
+  it('an old number typed in another case, or with stray spaces, is still found', async () => {
+    // Stored as the office typed it — lower case here.
+    await db.update(s.certificates).set({ certificateNo: 'old/dan/2010/009' }).where(eq(s.certificates.certificateNo, 'OLD/DAN/2010/009'));
+    const v = await verifyCredential(db, { certificateNo: '  OLD/DAN/2010/009 ' }, { ipHash: null } as any);
+    expect(v.status).toBe('valid');
+    expect(v).toMatchObject({ certificateNo: 'old/dan/2010/009', holderName: 'Suresh Rao' });
+  });
+
+  it('the public /api/verify route answers for a historical number, not only for MMAKF-CERT- ones', async () => {
+    const { __setTestClient } = await import('../src/db');
+    process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://test-only/never-connected';
+    __setTestClient(db);
+    const { GET } = await import('../src/pages/api/verify');
+    const call = async (id: string) => {
+      const url = new URL(`https://www.mmakf.in/api/verify?id=${encodeURIComponent(id)}`);
+      const res = await (GET as any)({ url, request: new Request(url, { headers: { 'x-forwarded-for': '203.0.113.9' } }) });
+      return res.json();
+    };
+    const found = await call('old/dan/2015/001');
+    expect(found).toMatchObject({ found: true, kind: 'certificate', provenance: 'unverified_legacy' });
+    expect(found.credential).toMatchObject({ certificateNo: 'OLD/DAN/2015/001', name: 'Priya Singh' });
+    expect(found.note).toMatch(/predates the federation/i);
+    expect(await call('NOPE/0000')).toMatchObject({ found: false });
+  });
 });

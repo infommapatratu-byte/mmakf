@@ -91,6 +91,9 @@ const active = (p: string) => here === h(p) || here === p;
           {identity ? (
             <>
               <span class="emp-name">{identity.principal.label}</span>
+              {/* Back to everything else this account reaches (src/lib/account-areas.ts). */}
+              <a href={linkTo(surface, '/my')} class="emp-out">Member area</a>
+              <a href={linkTo(surface, '/portal')} class="emp-out">All my sections</a>
               {/*
                 The sign-out endpoint is shared across all four surfaces, like
                 every /api path — one session, one place to end it.
@@ -222,13 +225,6 @@ const active = (p: string) => here === h(p) || here === p;
 
 <script>
   // The logout endpoint is POST-only; a plain link GETs it and lands on a 404
-  // with the session still alive.
-  document.addEventListener('click', (e) => {
-    const t = (e.target as HTMLElement | null)?.closest('[data-signout]');
-    if (!t) return;
-    e.preventDefault();
-    fetch('/api/auth/logout', { method: 'POST', keepalive: true })
-      .catch(() => {})
-      .then(() => { window.location.assign('/'); });
-  });
+  // with the session still alive. One handler for every sign-out on the site.
+  import '@/scripts/signout';
 </script>

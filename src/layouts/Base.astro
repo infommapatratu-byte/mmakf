@@ -13,6 +13,8 @@ import {
 } from '@/lib/surface';
 import { isPrivatePath, breadcrumbGraph, type Crumb } from '@/lib/seo';
 import { federationChannels } from '@/lib/people';
+import { viewerFor, type Viewer } from '@/lib/viewer';
+import { initialsOf, shortNameOf } from '@/lib/account-areas';
 
 // Official channels, loaded here so every page footer links to them. The site
 // previously had no outbound links at all, which is why none of the
@@ -100,6 +102,31 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 // exist by tests/navigation.test.ts.
 const nav = surface === 'learn' ? LEARN_NAV : PUBLIC_NAV;
 const actions = surface === 'learn' ? LEARN_ACTIONS : PUBLIC_ACTIONS;
+
+// ── Who is signed in ───────────────────────────────────────────────────────
+//
+// THE MASTHEAD DID NOT KNOW. A member who had just signed in still saw "Sign
+// in" and "Register", and nothing said what the account could now open. The
+// viewer is resolved once per request (src/lib/viewer.ts, shared with
+// AdminShell), and a request with no session cookie costs nothing — so the
+// anonymous public, nearly all of the traffic, renders exactly as before.
+//
+// NEVER FATAL. The masthead is on every page; if the session cannot be read
+// the page renders signed out rather than not at all. The page's own content
+// makes its own authorisation decision regardless of what the masthead shows.
+let viewer: Viewer | null = null;
+if (showNav) {
+  try {
+    viewer = await viewerFor(Astro);
+  } catch {
+    viewer = null;
+  }
+}
+const primaryArea = viewer
+  ? (viewer.facts.attributable
+      ? { href: '/my', label: 'My MMAKF' }
+      : { href: viewer.facts.adminHome ?? '/admin', label: 'Operations' })
+  : null;
 
 // The internal path, which is what currentPath already is: the middleware
 // rewrites before the page renders, so on learn.mmakf.in/schools this is
@@ -280,13 +307,48 @@ const orgSchema = {
                 the footer comment above describes the same trap. h() sends
                 /my to the origin that serves it and leaves the other two
                 surfaces exactly as surfaceHref() would. */}
-            {surface !== 'admin' && (
+            {surface !== 'admin' && !viewer && (
               <a href={h(surface === 'learn' ? '/learn/portal' : '/my')} class="nav-signin">Sign in</a>
+            )}
+            {/* SIGNED IN: the account menu. Every link in it comes from
+                accountAreas() (src/lib/account-areas.ts) — the same list the
+                operations bar and /my show — so the three cannot disagree
+                about what this account reaches. Hiding a link is a courtesy;
+                each destination still checks on the server. */}
+            {viewer && (
+              <details class="nav-account" data-nav-account>
+                <summary class="nav-account-btn" aria-label={`Your account: ${viewer.name}`}>
+                  <span class="nav-avatar" aria-hidden="true">{initialsOf(viewer.name)}</span>
+                  <span class="nav-account-name">{shortNameOf(viewer.name)}</span>
+                  <span class="nav-caret" aria-hidden="true">▾</span>
+                </summary>
+                <div class="nav-account-pop" role="group" aria-label="Your account">
+                  <p class="nav-account-who">
+                    <strong>{viewer.name}</strong>
+                    {viewer.subtitle && <span>{viewer.subtitle}</span>}
+                  </p>
+                  {viewer.areas.map((g) => (
+                    <div class="nav-account-group">
+                      <p class="nav-account-h">{g.title}</p>
+                      {g.links.map((l) => (
+                        <a href={h(l.href)} class={isCurrent(l.href) ? 'active' : ''}>{l.label}</a>
+                      ))}
+                    </div>
+                  ))}
+                  <div class="nav-account-foot">
+                    {viewer.facts.attributable && <a href={h('/portal')}>All my sections</a>}
+                    <a href="/api/auth/logout" data-signout>Sign out</a>
+                  </div>
+                </div>
+              </details>
             )}
             {/* WAS "Enroll", pointing at /contact#enroll — a dojo's call to
                 action on a national federation's masthead. The federation's
-                primary action is to register with it. */}
-            {actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-enroll">{actions[0].label}</a>}
+                primary action is to register with it — unless you already
+                have, in which case it is your own area. */}
+            {primaryArea
+              ? <a href={h(primaryArea.href)} class="nav-enroll">{primaryArea.label}</a>
+              : actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-enroll">{actions[0].label}</a>}
           </div>
 
           <button class="nav-hamburger" id="navHamburger" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
@@ -296,7 +358,7 @@ const orgSchema = {
       </nav>
     )}
 
-    <main id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1" class={showNav ? undefined : 'no-nav'}>
       {crumbs.length >= 2 && (
         <nav class="crumbs container" aria-label="Breadcrumb">
           <ol>
@@ -635,6 +697,65 @@ const orgSchema = {
 
       main { padding-top: 88px; min-height: 60vh; }
       @media (min-width: 1081px) { main { padding-top: 76px; } }
+      /* No masthead, no gap for one: a page that brings its own header (the
+         operations bar, the staff bar) starts at the top. */
+      main.no-nav { padding-top: 0; }
+
+      /* ── The account menu (signed in) ──────────────────────────────────── */
+      .nav-account { position: relative; margin-left: 6px; }
+      .nav-account > summary { list-style: none; cursor: pointer; }
+      .nav-account > summary::-webkit-details-marker { display: none; }
+      .nav-account-btn {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 5px 10px 5px 5px;
+        border: 1px solid var(--border); border-radius: 999px;
+        font-family: var(--font-display); font-size: .68rem;
+        letter-spacing: .14em; text-transform: uppercase; color: var(--off-white);
+      }
+      .nav-account-btn:hover, .nav-account[open] > .nav-account-btn { border-color: var(--gold-dim); }
+      .nav-avatar {
+        width: 28px; height: 28px; border-radius: 50%;
+        display: inline-grid; place-items: center;
+        background: var(--red); color: #f5f0ea;
+        font-size: .7rem; letter-spacing: .04em; font-weight: 600;
+      }
+      .nav-caret { font-size: .7rem; opacity: .7; }
+      .nav-account-pop {
+        position: absolute; right: 0; top: calc(100% + 8px);
+        width: 280px; max-height: calc(100vh - 100px); overflow-y: auto;
+        background: rgba(255, 255, 255, 0.99);
+        border: 1px solid var(--border); border-radius: var(--radius);
+        box-shadow: var(--shadow-2);
+        padding: 12px; z-index: 60;
+        display: flex; flex-direction: column;
+      }
+      .nav-account-who { margin: 2px 6px 10px; display: grid; gap: 2px; line-height: 1.3; }
+      .nav-account-who strong { font-size: .95rem; color: var(--white); }
+      .nav-account-who span { font-size: .76rem; color: var(--muted); word-break: break-all; }
+      .nav-account-group { border-top: 1px solid var(--border); padding: 8px 0 4px; display: flex; flex-direction: column; }
+      .nav-account-h {
+        margin: 2px 6px 4px; font-family: var(--font-display);
+        font-size: .62rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
+      }
+      .nav-links .nav-account-pop a {
+        padding: 8px 8px; border-radius: 6px;
+        font-family: var(--font-body, inherit); font-size: .88rem;
+        letter-spacing: 0; text-transform: none; color: var(--off-white);
+      }
+      .nav-links .nav-account-pop a:hover, .nav-links .nav-account-pop a:focus-visible { background: var(--bg-2); color: var(--gold-2); }
+      .nav-links .nav-account-pop a.active { color: var(--gold-2); }
+      .nav-links .nav-account-pop a.active::after { display: none; }
+      .nav-account-foot { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; }
+      .nav-links .nav-account-foot a[data-signout] { color: var(--red-2); }
+      @media (max-width: 1080px) {
+        /* First in the drawer, not after fifty links: a signed-in person on a
+           phone should reach their own areas without scrolling the whole site. */
+        .nav-account { margin: 0 0 12px; order: -1; }
+        .nav-account-btn { width: 100%; justify-content: flex-start; padding: 8px 12px 8px 8px; border-radius: var(--radius); }
+        .nav-account-name { flex: 1; text-align: left; }
+        .nav-account-pop { position: static; width: auto; max-height: none; box-shadow: none; margin-top: 8px; }
+        .nav-links .nav-account-pop a { border-bottom: 0; padding: 10px 8px; font-size: .92rem; }
+      }
 
       /* Footer — dark institutional band with crest watermark */
       footer {
@@ -722,6 +843,27 @@ const orgSchema = {
     */}
     <script>
       import '@/scripts/form-upgrade';
+    </script>
+
+    <script>
+      // Sign-out controls (the account menu's among them) POST to the logout
+      // endpoint; one shared handler for the whole site.
+      import '@/scripts/signout';
+
+      // The account menu closes on Escape and on a click outside it, like the
+      // menus in the operations bar.
+      const account = document.querySelector<HTMLDetailsElement>('[data-nav-account]');
+      if (account) {
+        document.addEventListener('click', (e) => {
+          if (account.open && !account.contains(e.target as Node)) account.open = false;
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && account.open) {
+            account.open = false;
+            account.querySelector('summary')?.focus();
+          }
+        });
+      }
     </script>
 
     <script>
