@@ -22,6 +22,7 @@
 
 import Base from '@/layouts/Base.astro';
 import { feeInForce } from '@/db/course-payments';
+import { deliveryMap, attendModes, feeCodeFor, defaultAttend, DELIVERY_LABEL, type CourseDelivery, type AttendMode } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
 import { identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
@@ -69,6 +70,9 @@ let available: any[] = [];
 // The fee IN FORCE for each fee-coded course, read exactly as checkout reads it.
 // null = the office has not approved one, so the page offers no payment.
 let fees: Record<string, { amountPaise: number; label: string } | null> = {};
+// How each course is taught, and which way each enrolled learner attends.
+let deliveries = new Map<number, CourseDelivery>();
+let attending = new Map<number, AttendMode>();
 
 if (!configured) {
   gate = 'no_database';
@@ -173,8 +177,11 @@ if (!configured) {
           .orderBy(asc(s.courses.title))
           .limit(50);
         available = published.filter((c: any) => !enrolledIds.includes(c.id));
+        const allCourses = [...available, ...enrolled.map((e: any) => e.course)].filter(Boolean);
+        deliveries = await deliveryMap(db(), allCourses.map((c: any) => c.id));
+        attending = await attendModes(db(), enrolled.map((e: any) => e.enrolment.id));
         const feeCodes = [...new Set(
-          [...available, ...enrolled.map((e: any) => e.course)].map((c: any) => c?.feeCode).filter(Boolean)
+          allCourses.flatMap((c: any) => [c?.feeCode, deliveries.get(c.id)?.inPersonFeeCode]).filter(Boolean)
         )] as string[];
         for (const code of feeCodes) fees[code] = await feeInForce(db(), code);
       } catch (err: any) {
@@ -185,6 +192,22 @@ if (!configured) {
 }
 
 const titleCase = (v: string | null | undefined) => (v ? v.replace(/_/g, ' ') : '—');
+
+const deliveryOf = (c: any): CourseDelivery => deliveries.get(c.id) ?? {
+  courseId: c.id, mode: 'online', venue: null, schedule: null, startsOn: null, seatLimit: null, inPersonFeeCode: null, stored: false,
+};
+/** The ways a learner can take this course, each with the fee in force for it. */
+const waysFor = (c: any) => {
+  const d = deliveryOf(c);
+  const ways: AttendMode[] = d.mode === 'hybrid' ? ['online', 'in_person'] : [defaultAttend(d)];
+  return ways.map((attend) => {
+    const code = feeCodeFor(c, d, attend);
+    return { attend, code, fee: code ? fees[code] ?? null : null };
+  });
+};
+const whereWhen = (d: CourseDelivery) =>
+  [d.venue, d.schedule, d.startsOn ? `from ${new Date(d.startsOn).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : null]
+    .filter(Boolean).join(' · ');
 
 const fmt = (v: unknown): string => {
   if (v == null || v === '') return '—';
@@ -300,6 +323,13 @@ const learnable = (e: any): boolean => {
                 </div>
                 <h2 class="card-title" style="font-size:1.25rem">{c.course.title}</h2>
                 {c.course.summary && <p class="card-body" style="margin-bottom:12px">{c.course.summary}</p>}
+                {deliveryOf(c.course).mode !== 'online' && (
+                  <p class="card-body" style="margin-bottom:8px">
+                    {(attending.get(c.enrolment.id) ?? defaultAttend(deliveryOf(c.course))) === 'in_person'
+                      ? <>You attend <strong>in person</strong>: {whereWhen(deliveryOf(c.course))}</>
+                      : <>You attend <strong>online</strong>. This course is also taught in person: {whereWhen(deliveryOf(c.course))}</>}
+                  </p>
+                )}
                 <div>
                   <span class="pill">{titleCase(c.enrolment.status)}</span>
                   {c.course.status !== 'published' && (
@@ -314,13 +344,19 @@ const learnable = (e: any): boolean => {
                   {c.course.feeCode ? ` of the fee recorded as ${c.course.feeCode}` : ''}. It becomes active only when a
                   captured payment for this course is recorded against it — the federation does not activate an
                   enrolment on an assurance that money was sent.
-                  {c.course.feeCode && fees[c.course.feeCode] && (
-                    <div style="margin-top:12px">
-                      <button type="button" class="btn btn-primary course-pay" data-course={c.course.id}>
-                        Complete payment — {formatINR(fees[c.course.feeCode]!.amountPaise)}
-                      </button>
-                    </div>
-                  )}
+                  {(() => {
+                    const d = deliveryOf(c.course);
+                    const attend = attending.get(c.enrolment.id) ?? defaultAttend(d);
+                    const code = feeCodeFor(c.course, d, attend);
+                    const fee = code ? fees[code] : null;
+                    return fee ? (
+                      <div style="margin-top:12px">
+                        <button type="button" class="btn btn-primary course-pay" data-course={c.course.id} data-attend={attend}>
+                          Complete payment — {formatINR(fee.amountPaise)}{d.mode === 'hybrid' ? (attend === 'in_person' ? ' (in person)' : ' (online)') : ''}
+                        </button>
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
               )}
 
@@ -525,31 +561,42 @@ const learnable = (e: any): boolean => {
                   {c.hasFreePreview && <span class="pill" style="margin-right:8px">Free preview</span>}
                   {c.certificateOnCompletion && <span class="pill">Certificate on completion</span>}
                 </div>
-                {c.feeCode ? (
-                  fees[c.feeCode] ? (
+                <div class="card-body" style="margin-top:10px">
+                  <span class="pill">{DELIVERY_LABEL[deliveryOf(c).mode]}</span>
+                  {deliveryOf(c).mode !== 'online' && <div style="margin-top:8px">In person: {whereWhen(deliveryOf(c))}</div>}
+                </div>
+                {(() => {
+                  const ways = waysFor(c);
+                  const both = ways.length > 1;
+                  const label = (attend: AttendMode) => (both ? (attend === 'in_person' ? ' — in person' : ' — online') : '');
+                  const anyPaid = ways.some((w) => w.code);
+                  return (
                     <>
-                      <div class="note" style="margin-top:14px">
-                        Fee <strong>{formatINR(fees[c.feeCode]!.amountPaise)}</strong>, paid online through Razorpay.
-                        Your enrolment becomes active as soon as the payment is confirmed, and your receipt is
-                        emailed to you. The amount is the federation office's approved fee, not set by this page.
-                      </div>
-                      <div style="margin-top:16px">
-                        <button type="button" class="btn btn-primary course-pay" data-course={c.id}>
-                          Pay {formatINR(fees[c.feeCode]!.amountPaise)} and enrol
-                        </button>
+                      {anyPaid && (
+                        <div class="note" style="margin-top:14px">
+                          Paid online through Razorpay. Your enrolment becomes active as soon as the payment is confirmed,
+                          and your receipt is emailed to you. The amount is the federation office's approved fee, not set by this page.
+                        </div>
+                      )}
+                      <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px">
+                        {ways.map((w) => w.code ? (
+                          w.fee ? (
+                            <button type="button" class="btn btn-primary course-pay" data-course={c.id} data-attend={w.attend}>
+                              Pay {formatINR(w.fee.amountPaise)} and enrol{label(w.attend)}
+                            </button>
+                          ) : (
+                            <div class="note">
+                              The fee{label(w.attend)} has not been approved yet, so it cannot be paid online. Enrolment
+                              opens as soon as the federation office approves it.
+                            </div>
+                          )
+                        ) : (
+                          <button type="button" class="btn btn-primary course-enrol" data-course={c.id} data-attend={w.attend}>Enrol{label(w.attend)}</button>
+                        ))}
                       </div>
                     </>
-                  ) : (
-                    <div class="note" style="margin-top:14px">
-                      The fee for this course has not been approved yet, so it cannot be paid online. Enrolment
-                      opens as soon as the federation office approves it.
-                    </div>
-                  )
-                ) : (
-                  <div style="margin-top:16px">
-                    <button type="button" class="btn btn-primary course-enrol" data-course={c.id}>Enrol</button>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -734,11 +781,12 @@ const learnable = (e: any): boolean => {
 
   // ── Enrol ─────────────────────────────────────────────────────────────────
   document.querySelectorAll<HTMLButtonElement>('.course-enrol').forEach((button) => {
+    const original = button.textContent ?? 'Enrol';
     button.addEventListener('click', async () => {
       button.disabled = true;
       button.textContent = 'Enrolling…';
 
-      const result = await post('enrol', { courseId: Number(button.dataset.course) });
+      const result = await post('enrol', { courseId: Number(button.dataset.course), attend: button.dataset.attend });
       if (result.ok) {
         const status = String(result.data?.enrolment?.status ?? '').replace(/_/g, ' ');
         say(`Enrolled. The federation records this enrolment as ${status}. Refreshing…`);
@@ -747,7 +795,7 @@ const learnable = (e: any): boolean => {
       }
       say(result.data.error || 'You could not be enrolled on that course.', true);
       button.disabled = false;
-      button.textContent = 'Enrol';
+      button.textContent = original;
     });
   });
 
@@ -772,7 +820,7 @@ const learnable = (e: any): boolean => {
     button.addEventListener('click', async () => {
       button.disabled = true;
       button.textContent = 'Preparing payment…';
-      const result = await post('pay', { courseId: Number(button.dataset.course) });
+      const result = await post('pay', { courseId: Number(button.dataset.course), attend: button.dataset.attend });
       if (!result.ok || !result.data?.checkout) {
         say(result.data?.error || 'The payment could not be started. Nothing has been charged.', true);
         button.disabled = false;

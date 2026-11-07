@@ -117,6 +117,27 @@ describe('signing in after a password reset', () => {
   });
 });
 
+describe('signing out works', () => {
+  // Every Sign out posted with no body and no Content-Type, and the JSON check
+  // refused it with 403 — the session survived every attempt.
+  it('the middleware lets a body-less POST past the JSON content-type check', () => {
+    const src = readFileSync('src/middleware.ts', 'utf8');
+    expect(src).toMatch(/const bodiless = !contentType/);
+    expect(src).toMatch(/content-length'\) \?\? '0'\) === '0'/);
+    expect(src).toMatch(/!bodiless && !isJsonContentType/);
+  });
+
+  it('no sign-out control is a bare link to the POST-only endpoint', () => {
+    for (const f of ['src/components/EmployeeShell.astro', 'src/components/OperationsBar.astro']) {
+      const src = readFileSync(f, 'utf8');
+      // Markup only; a code comment quoting the old link does not count.
+      const markup = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+      for (const m of markup.matchAll(/<a\b[^>]*api\/auth\/logout[^>]*>/g)) expect(m[0]).toMatch(/data-signout/);
+      expect(src).toMatch(/closest\('\[data-signout\]'\)/);
+    }
+  });
+});
+
 describe('a deployment address sends people to the real site', () => {
   it('the middleware redirects page requests on *.vercel.app to www.mmakf.in, and leaves APIs alone', () => {
     const src = readFileSync('src/middleware.ts', 'utf8');

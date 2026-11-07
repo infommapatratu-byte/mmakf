@@ -598,7 +598,18 @@ export async function publishCourse(
     .where(eq(s.lessons.courseId, courseId))
     .orderBy(asc(s.lessons.displayOrder), asc(s.lessons.id));
   if (lessonRows.length === 0) {
-    throw new AcademyError('empty_course', 'A course with no lessons cannot be published.');
+    // An IN-PERSON course is taught in the dojo, not in lessons on this site;
+    // what it must have instead is somewhere and some time to turn up.
+    const { getDelivery } = await import('@/db/course-delivery');
+    const d = await getDelivery(db, courseId);
+    if (d.mode !== 'in_person') {
+      throw new AcademyError('empty_course', d.mode === 'hybrid'
+        ? 'A course delivered online and in person needs at least one online lesson before it can be published.'
+        : 'A course with no lessons cannot be published. Add a lesson, or set the course to in-person delivery with a venue and schedule.');
+    }
+    if (!d.venue || !d.schedule) {
+      throw new AcademyError('in_person_needs_venue', 'An in-person course needs a venue and a schedule before it can be published.');
+    }
   }
 
   const availability = await lessonAvailabilityMap(db, lessonRows);

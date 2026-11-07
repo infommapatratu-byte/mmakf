@@ -29,6 +29,7 @@ import type { AuditContext } from '@/db/federation';
 import { enrol, activateEnrolment } from '@/db/academy';
 import { createOrder, federationToday } from '@/db/orders';
 import { legacyAdminPrincipal } from '@/lib/rbac';
+import { getDelivery, offers, feeCodeFor, defaultAttend, recordAttendMode, inPersonSeatsTaken, attendModes, type AttendMode } from '@/db/course-delivery';
 import { log } from '@/lib/observability';
 
 type DB = any;
@@ -80,24 +81,40 @@ const OPEN = (o: any) => o && !o.paidAt && o.status !== 'cancelled' && o.status 
 export async function startCoursePayment(
   db: DB,
   ctx: AuditContext,
-  input: { courseId: number; personId: number; buyerName?: string | null; email?: string | null; phone?: string | null },
+  input: { courseId: number; personId: number; attend?: AttendMode | null; buyerName?: string | null; email?: string | null; phone?: string | null },
 ): Promise<StartedCoursePayment> {
   const course = (await db.select().from(s.courses).where(eq(s.courses.id, input.courseId)).limit(1))[0];
   if (!course || course.status !== 'published') {
     throw new CoursePaymentError('course_not_available', 'This course is not open for enrolment.');
   }
-  if (!course.feeCode) {
+  // Online, in person, or — for a course that runs both ways — the learner's
+  // choice. The choice decides which approved fee is charged.
+  const delivery = await getDelivery(db, course.id);
+  const attend: AttendMode = input.attend ?? defaultAttend(delivery);
+  if (!offers(delivery, attend)) {
+    throw new CoursePaymentError('mode_not_offered', attend === 'in_person'
+      ? 'This course is not taught in person.'
+      : 'This course is taught in person only.');
+  }
+  const feeCode = feeCodeFor(course, delivery, attend);
+  if (!feeCode) {
     throw new CoursePaymentError('free_course', 'This course carries no fee. Enrol directly.');
   }
   // Checked BEFORE enrolling, so a course whose fee is still proposed (or
   // archived, or never entered) leaves no orphan "awaiting payment" enrolment.
-  if (!(await feeInForce(db, course.feeCode))) {
+  if (!(await feeInForce(db, feeCode))) {
     throw new CoursePaymentError('fee_not_approved', 'The fee for this course has not been approved yet, so it cannot be paid online. Nothing has been charged.');
   }
 
   let enrolment = (await db.select().from(s.enrolments)
     .where(and(eq(s.enrolments.courseId, course.id), eq(s.enrolments.personId, input.personId)))
     .limit(1))[0];
+  if (attend === 'in_person' && delivery.seatLimit != null) {
+    const mine = enrolment ? (await attendModes(db, [enrolment.id])).get(enrolment.id) : undefined;
+    if (mine !== 'in_person' && (await inPersonSeatsTaken(db, course.id)) >= delivery.seatLimit) {
+      throw new CoursePaymentError('class_full', 'The in-person class is full. Nothing has been charged.');
+    }
+  }
   if (!enrolment) {
     // enrol() checks the caller may act for this person and derives the status
     // from the fee: a fee-bearing course always starts pending_payment.
@@ -117,7 +134,14 @@ export async function startCoursePayment(
       await activatePaidCourseEnrolments(db, { orderId: existing.id });
       throw new CoursePaymentError('already_paid', 'Your payment for this course is recorded. Your enrolment is being activated — refresh in a minute.');
     }
-    if (OPEN(existing)) {
+    // An open order is resumed only if it is for the SAME way of attending;
+    // switching between online and in person raises a fresh order at the
+    // other fee, and the abandoned one simply expires unpaid.
+    const existingLines = existing && OPEN(existing)
+      ? await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, existing.id))
+      : [];
+    if (OPEN(existing) && existingLines.some((l: any) => l.feeCode === feeCode)) {
+      await recordAttendMode(db, enrolment.id, attend);
       return {
         enrolmentId: enrolment.id, orderId: existing.id, orderNo: existing.orderNo,
         totalPaise: Number(existing.totalPaise), currency: existing.currency,
@@ -134,10 +158,11 @@ export async function startCoursePayment(
     buyerName: input.buyerName ?? undefined,
     email: input.email ?? undefined,
     phone: input.phone ?? undefined,
-    lines: [{ kind: 'course', description: course.title, feeCode: course.feeCode, refType: 'course', refId: course.id }],
+    lines: [{ kind: 'course', description: attend === 'in_person' && delivery.mode === 'hybrid' ? `${course.title} (in person)` : course.title, feeCode, refType: 'course', refId: course.id }],
   });
   await db.update(s.enrolments).set({ orderId: order.id })
     .where(and(eq(s.enrolments.id, enrolment.id), eq(s.enrolments.status, 'pending_payment')));
+  await recordAttendMode(db, enrolment.id, attend);
 
   return {
     enrolmentId: enrolment.id, orderId: order.id, orderNo: order.orderNo,

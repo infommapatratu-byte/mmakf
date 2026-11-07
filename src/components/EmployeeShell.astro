@@ -95,7 +95,7 @@ const active = (p: string) => here === h(p) || here === p;
                 The sign-out endpoint is shared across all four surfaces, like
                 every /api path — one session, one place to end it.
               */}
-              <a href="/api/auth/logout" class="emp-out">Sign out</a>
+              <a href="/api/auth/logout" class="emp-out" data-signout>Sign out</a>
             </>
           ) : (
             /*
@@ -219,3 +219,16 @@ const active = (p: string) => here === h(p) || here === p;
     .emp-who { width: 100%; margin-left: 0; }
   }
 </style>
+
+<script>
+  // The logout endpoint is POST-only; a plain link GETs it and lands on a 404
+  // with the session still alive.
+  document.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement | null)?.closest('[data-signout]');
+    if (!t) return;
+    e.preventDefault();
+    fetch('/api/auth/logout', { method: 'POST', keepalive: true })
+      .catch(() => {})
+      .then(() => { window.location.assign('/'); });
+  });
+</script>

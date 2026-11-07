@@ -21,6 +21,9 @@ import * as s from '@/db/schema';
 import { ForbiddenError, type Principal } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import { startCoursePayment, isCoursePaymentError } from '@/db/course-payments';
+import { getDelivery, offers, defaultAttend, recordAttendMode, inPersonSeatsTaken, type AttendMode } from '@/db/course-delivery';
+
+const attendOf = (v: unknown): AttendMode | null => (v === 'in_person' ? 'in_person' : v === 'online' ? 'online' : null);
 import { beginPayment, OrderError } from '@/db/orders';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import {
@@ -266,7 +269,18 @@ export const POST: APIRoute = async ({ params, request }) => {
         if (courseId == null) return json({ error: 'Provide a course' }, 400);
         // The person is the caller's own. enrol() derives the status from the
         // course's fee, so a learner cannot ask to be made active.
+        // A course taught in person (or both ways) records which way the
+        // learner attends, and an in-person class with a seat limit fills up.
+        const delivery = await getDelivery(db(), courseId);
+        const attend = attendOf(body.attend) ?? defaultAttend(delivery);
+        if (!offers(delivery, attend)) {
+          return json({ error: attend === 'in_person' ? 'This course is not taught in person.' : 'This course is taught in person only.' }, 409);
+        }
+        if (attend === 'in_person' && delivery.seatLimit != null && (await inPersonSeatsTaken(db(), courseId)) >= delivery.seatLimit) {
+          return json({ error: 'The in-person class is full.', code: 'class_full' }, 409);
+        }
         const enrolment = await enrol(db(), ctx, { courseId, personId });
+        await recordAttendMode(db(), enrolment.id, attend);
         return json({ ok: true, enrolment }, 200);
       }
 
@@ -291,6 +305,7 @@ export const POST: APIRoute = async ({ params, request }) => {
         const started = await startCoursePayment(db(), ctx, {
           courseId,
           personId,
+          attend: attendOf(body.attend),
           buyerName: person?.fullName ?? null,
           email: account?.email ?? person?.email ?? null,
           phone: person?.phone ?? null,

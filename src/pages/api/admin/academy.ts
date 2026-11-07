@@ -5,6 +5,8 @@
 //   POST { action: 'add-module', courseId, title, summary? }
 //   POST { action: 'add-lesson', moduleId, title, kind: 'video'|'reading',
 //          videoUrl?, classification?, body?, durationMinutes?, isPreview? }
+//   POST { action: 'set-delivery', courseId, mode: 'online'|'in_person'|'hybrid',
+//          venue?, schedule?, startsOn?, seatLimit?, inPersonFeeCode? }
 //   POST { action: 'publish', courseId }
 //   POST { action: 'withdraw', courseId, reason }
 //
@@ -20,6 +22,17 @@ import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import { createCourse, addModule, addLesson, publishCourse, withdrawCourse, AcademyError } from '@/db/academy';
 import { registerYouTubeVideo, isCourseAuthoringError, slugify, type TeachingClass } from '@/db/course-authoring';
+import { setDelivery, isCourseDeliveryError } from '@/db/course-delivery';
+
+const deliveryInput = (courseId: number, body: any) => ({
+  courseId,
+  mode: String(body.mode ?? 'online'),
+  venue: typeof body.venue === 'string' ? body.venue : null,
+  schedule: typeof body.schedule === 'string' ? body.schedule : null,
+  startsOn: typeof body.startsOn === 'string' ? body.startsOn : null,
+  seatLimit: body.seatLimit === '' || body.seatLimit == null ? null : Number(body.seatLimit),
+  inPersonFeeCode: typeof body.inPersonFeeCode === 'string' ? body.inPersonFeeCode : null,
+});
 
 export const prerender = false;
 
@@ -79,7 +92,20 @@ export const POST: APIRoute = async ({ request }) => {
           certificateOnCompletion: body.certificateOnCompletion === true,
           passMarkPercent: body.passMarkPercent == null || body.passMarkPercent === '' ? null : Number(body.passMarkPercent),
         });
-        return json({ ok: true, course }, 200);
+        // Delivery is saved straight after; if it is refused (say, in person
+        // with no venue) the course still exists as a draft and the message
+        // says what to fix on its page.
+        let deliveryError: string | null = null;
+        if (body.mode && body.mode !== 'online') {
+          try { await setDelivery(db(), ctx, deliveryInput(course.id, body)); }
+          catch (err: any) { deliveryError = isCourseDeliveryError(err) ? err.message : 'How the course is delivered could not be saved.'; }
+        }
+        return json({ ok: true, course, deliveryError }, 200);
+      }
+      case 'set-delivery': {
+        const courseId = int(body.courseId);
+        if (!courseId) return json({ error: 'Which course?' }, 400);
+        return json({ ok: true, delivery: await setDelivery(db(), ctx, deliveryInput(courseId, body)) }, 200);
       }
       case 'add-module': {
         const courseId = int(body.courseId);
@@ -128,11 +154,11 @@ export const POST: APIRoute = async ({ request }) => {
         return json({ ok: true, course: await withdrawCourse(db(), ctx, courseId, reason) }, 200);
       }
       default:
-        return json({ error: 'Unknown action', actions: ['create-course', 'add-module', 'add-lesson', 'publish', 'withdraw'] }, 404);
+        return json({ error: 'Unknown action', actions: ['create-course', 'set-delivery', 'add-module', 'add-lesson', 'publish', 'withdraw'] }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission to author courses.', code: 'forbidden' }, 403);
-    if (isCourseAuthoringError(err)) return json({ error: err.message, code: err.code }, 409);
+    if (isCourseAuthoringError(err) || isCourseDeliveryError(err)) return json({ error: err.message, code: err.code }, 409);
     if (err instanceof AcademyError) {
       // The authoring surface is where publishCourse()'s detail (the list of
       // lessons that block publication) belongs, so it is forwarded here.

@@ -13,6 +13,7 @@ import { canAnywhere } from '@/lib/rbac';
 import { courseList, courseAuthoringView, TEACHING_CLASSES } from '@/db/course-authoring';
 import { feeRegister, type FeeRegisterRow } from '@/db/fee-register';
 import { formatINR } from '@/db/fees';
+import { deliveryMap, inPersonSeatsTaken, DELIVERY_LABEL, type CourseDelivery } from '@/db/course-delivery';
 
 export const prerender = false;
 
@@ -26,11 +27,21 @@ let loadError: string | null = null;
 let courses: any[] = [];
 let view: Awaited<ReturnType<typeof courseAuthoringView>> = null;
 let fees: FeeRegisterRow[] = [];
+let deliveries = new Map<number, CourseDelivery>();
+let seatsTaken = 0;
 if (isConfigured() && mayAuthor) {
   try {
     fees = (await feeRegister(db())).filter((f) => (f.kind === 'course' || f.kind === 'training') && f.state !== 'archived' && f.state !== 'refused');
-    if (courseId) view = await courseAuthoringView(db(), courseId);
-    else courses = await courseList(db());
+    if (courseId) {
+      view = await courseAuthoringView(db(), courseId);
+      if (view) {
+        deliveries = await deliveryMap(db(), [view.course.id]);
+        seatsTaken = await inPersonSeatsTaken(db(), view.course.id);
+      }
+    } else {
+      courses = await courseList(db());
+      deliveries = await deliveryMap(db(), courses.map((c: any) => c.id));
+    }
   } catch (err: any) {
     loadError = String(err?.message ?? err).slice(0, 300);
   }
@@ -43,6 +54,12 @@ const feeText = (code: string | null | undefined) => {
   return `${formatINR(f.amountPaise)}${f.state === 'approved' ? '' : ` — ${f.state}, not chargeable yet`}`;
 };
 const editable = view && (view.course.status === 'draft' || view.course.status === 'review');
+const delivery = view ? deliveries.get(view.course.id) ?? null : null;
+const deliveryText = (d: CourseDelivery | null | undefined) => DELIVERY_LABEL[d?.mode ?? 'online'];
+const feeOptions = (selected: string | null | undefined) => fees.map((f) => ({
+  code: f.code, selected: selected === f.code,
+  text: `${f.label} — ${formatINR(f.amountPaise)}${f.state === 'approved' ? '' : ' (proposed — not chargeable until approved)'}`,
+}));
 const CLASS_LABEL: Record<string, string> = {
   master_teaching: 'Master teaching', shotokan_technical: 'Shotokan technical', federation_official: 'Federation official',
   seminar: 'Seminar', competition: 'Competition',
@@ -79,7 +96,7 @@ const CLASS_LABEL: Record<string, string> = {
             <label>Level<input name="level" maxlength="80" placeholder="White to Yellow belt" /></label>
             <label>Estimated hours<input name="estimatedHours" type="number" min="1" max="2000" /></label>
           </div>
-          <label>Fee
+          <label>Fee <span class="ac-sub">(for a course taught both ways, this is the online fee)</span>
             <select name="feeCode">
               <option value="">No fee (free course)</option>
               {fees.map((f) => (
@@ -87,6 +104,30 @@ const CLASS_LABEL: Record<string, string> = {
               ))}
             </select>
           </label>
+          <fieldset class="ac-delivery" data-delivery>
+            <legend>How is it taught?</legend>
+            <div class="ac-modes">
+              <label class="ac-check"><input type="radio" name="mode" value="online" checked /> Online (videos and readings)</label>
+              <label class="ac-check"><input type="radio" name="mode" value="in_person" /> In person (at a dojo or venue)</label>
+              <label class="ac-check"><input type="radio" name="mode" value="hybrid" /> Both — the learner chooses</label>
+            </div>
+            <div data-when="in-person" hidden>
+              <div class="ac-row">
+                <label>Venue<input name="venue" maxlength="300" placeholder="MMAKF Dojo — full address" /></label>
+                <label>Schedule<input name="schedule" maxlength="300" placeholder="Sat and Sun, 7:00–9:00 am" /></label>
+              </div>
+              <div class="ac-row">
+                <label>Starts on<input name="startsOn" type="date" /></label>
+                <label>Seats (in person)<input name="seatLimit" type="number" min="1" max="10000" placeholder="No limit" /></label>
+              </div>
+              <label data-when="hybrid" hidden>In-person fee (if different)
+                <select name="inPersonFeeCode">
+                  <option value="">Same fee as online</option>
+                  {feeOptions(null).map((o) => <option value={o.code}>{o.text}</option>)}
+                </select>
+              </label>
+            </div>
+          </fieldset>
           <label class="ac-check"><input type="checkbox" name="certificateOnCompletion" /> Certificate on completion</label>
           <label>Description<textarea name="description" rows="4" maxlength="8000"></textarea></label>
           <button type="submit" class="btn btn-primary">Create course</button>
@@ -100,12 +141,13 @@ const CLASS_LABEL: Record<string, string> = {
         ) : (
           <div class="ac-scroll">
             <table class="ac-table">
-              <thead><tr><th scope="col">Course</th><th scope="col">Status</th><th scope="col">Fee</th><th scope="col">Lessons</th><th scope="col">Enrolled</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+              <thead><tr><th scope="col">Course</th><th scope="col">Status</th><th scope="col">Taught</th><th scope="col">Fee</th><th scope="col">Lessons</th><th scope="col">Enrolled</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
               <tbody>
                 {courses.map((c) => (
                   <tr>
                     <td><strong>{c.title}</strong>{c.summary && <div class="ac-sub">{c.summary}</div>}</td>
                     <td><span class={`badge badge-${c.status}`}>{c.status}</span></td>
+                    <td>{deliveryText(deliveries.get(c.id))}</td>
                     <td>{feeText(c.feeCode)}</td>
                     <td>{c.lessonCount}</td>
                     <td>{c.enrolmentCount}</td>
@@ -129,7 +171,7 @@ const CLASS_LABEL: Record<string, string> = {
         <div>
           <span class={`badge badge-${view.course.status}`}>{view.course.status}</span>
           <h2>{view.course.title}</h2>
-          <p class="ac-sub">Fee: {feeText(view.course.feeCode)} · {view.enrolments} enrolled · {view.modules.reduce((n, m) => n + m.lessons.length, 0)} lessons</p>
+          <p class="ac-sub">{deliveryText(delivery)} · Fee: {feeText(view.course.feeCode)}{delivery?.mode === 'hybrid' && delivery.inPersonFeeCode ? ` online, ${feeText(delivery.inPersonFeeCode)} in person` : ''} · {view.enrolments} enrolled · {view.modules.reduce((n, m) => n + m.lessons.length, 0)} lessons</p>
         </div>
         <div class="ac-actions">
           {editable && <button type="button" class="btn btn-primary" data-act="publish" data-course={view.course.id}>Publish</button>}
@@ -143,6 +185,47 @@ const CLASS_LABEL: Record<string, string> = {
         </div>
       </section>
       <ul id="ac-blockers" class="ac-blockers" hidden></ul>
+
+      <section class="ac-card">
+        <h3>How it is taught: {deliveryText(delivery)}</h3>
+        {delivery && delivery.mode !== 'online' && (
+          <p class="ac-sub">
+            In person at <strong>{delivery.venue ?? 'venue not set'}</strong>, {delivery.schedule ?? 'schedule not set'}
+            {delivery.startsOn ? `, starting ${new Date(delivery.startsOn).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+            {delivery.seatLimit != null ? ` · ${seatsTaken} of ${delivery.seatLimit} seats taken` : ` · ${seatsTaken} attending in person`}
+          </p>
+        )}
+        {delivery?.mode === 'in_person' && <p class="ac-sub">An in-person course can be published without online lessons. Add readings or videos if learners should prepare at home.</p>}
+        <details class="ac-add">
+          <summary>Change how it is taught</summary>
+          <form class="ac-form" data-action="set-delivery" data-delivery>
+            <input type="hidden" name="courseId" value={view.course.id} />
+            <div class="ac-modes">
+              <label class="ac-check"><input type="radio" name="mode" value="online" checked={(delivery?.mode ?? 'online') === 'online'} disabled={!editable && (delivery?.mode ?? 'online') !== 'online'} /> Online</label>
+              <label class="ac-check"><input type="radio" name="mode" value="in_person" checked={delivery?.mode === 'in_person'} disabled={!editable && delivery?.mode !== 'in_person'} /> In person</label>
+              <label class="ac-check"><input type="radio" name="mode" value="hybrid" checked={delivery?.mode === 'hybrid'} disabled={!editable && delivery?.mode !== 'hybrid'} /> Both — the learner chooses</label>
+            </div>
+            {!editable && <p class="ac-sub">The course is published, so only the venue, schedule, date and seats can change.</p>}
+            <div data-when="in-person" hidden>
+              <div class="ac-row">
+                <label>Venue<input name="venue" maxlength="300" value={delivery?.venue ?? ''} /></label>
+                <label>Schedule<input name="schedule" maxlength="300" value={delivery?.schedule ?? ''} placeholder="Sat and Sun, 7:00–9:00 am" /></label>
+              </div>
+              <div class="ac-row">
+                <label>Starts on<input name="startsOn" type="date" value={delivery?.startsOn ?? ''} /></label>
+                <label>Seats (in person)<input name="seatLimit" type="number" min="1" max="10000" value={delivery?.seatLimit ?? ''} placeholder="No limit" /></label>
+              </div>
+              <label data-when="hybrid" hidden>In-person fee (if different)
+                <select name="inPersonFeeCode">
+                  <option value="">Same fee as online</option>
+                  {feeOptions(delivery?.inPersonFeeCode).map((o) => <option value={o.code} selected={o.selected}>{o.text}</option>)}
+                </select>
+              </label>
+            </div>
+            <button type="submit" class="btn btn-primary">Save</button>
+          </form>
+        </details>
+      </section>
 
       {!editable && (
         <p class="msg">This course is {view.course.status}. Its structure is locked so enrolled learners are not given new requirements silently; withdraw it to edit.</p>
@@ -249,6 +332,19 @@ const CLASS_LABEL: Record<string, string> = {
     return { ok: !!res && res.ok, body };
   }
 
+  // Delivery: the in-person fields for "in person" and "both", the separate
+  // in-person fee only for "both". Nothing hidden here is `required`, so a
+  // hidden field can never silently block the form; the server checks them.
+  document.querySelectorAll<HTMLElement>('[data-delivery]').forEach((box) => {
+    const sync = () => {
+      const mode = box.querySelector<HTMLInputElement>('input[name=mode]:checked')?.value ?? 'online';
+      box.querySelectorAll<HTMLElement>('[data-when="in-person"]').forEach((el) => { el.hidden = mode === 'online'; });
+      box.querySelectorAll<HTMLElement>('[data-when="hybrid"]').forEach((el) => { el.hidden = mode !== 'hybrid'; });
+    };
+    box.addEventListener('change', sync);
+    sync();
+  });
+
   // Lesson kind switch: show the YouTube field or the reading text.
   document.querySelectorAll<HTMLSelectElement>('select[data-kind-switch]').forEach((sel) => {
     const form = sel.closest('form')!;
@@ -265,11 +361,19 @@ const CLASS_LABEL: Record<string, string> = {
       const payload: Record<string, unknown> = { action: form.dataset.action };
       for (const [k, v] of data.entries()) payload[k] = typeof v === 'string' ? v : '';
       for (const box of form.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) payload[box.name] = box.checked;
+      // A disabled radio is left out of FormData; the checked one is the mode.
+      const mode = form.querySelector<HTMLInputElement>('input[name=mode]:checked');
+      if (mode) payload.mode = mode.value;
       if (btn) { btn.disabled = true; }
       const { ok, body } = await send(payload);
       if (btn) btn.disabled = false;
       if (ok) {
         if (form.dataset.action === 'create-course' && body?.course?.id) {
+          if (body.deliveryError) {
+            say(`Course created as a draft, but: ${body.deliveryError} Opening it so you can fix that…`, false);
+            setTimeout(() => { location.href = `/admin/academy?course=${body.course.id}`; }, 2500);
+            return;
+          }
           location.href = `/admin/academy?course=${body.course.id}`;
           return;
         }
@@ -307,6 +411,11 @@ const CLASS_LABEL: Record<string, string> = {
   .ac-form input:not([type=checkbox]), .ac-form select, .ac-form textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; }
   .ac-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; }
   .ac-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; }
+  .ac-delivery { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; display: grid; gap: 12px; }
+  .ac-delivery legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
+  .ac-modes { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+  [data-when] { display: grid; gap: 12px; }
+  [data-when][hidden] { display: none; }
   .ac-inline { display: flex; gap: 8px; }
   .ac-scroll { overflow-x: auto; }
   .ac-table { width: 100%; border-collapse: collapse; font-size: .9rem; }

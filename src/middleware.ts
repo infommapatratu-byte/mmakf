@@ -163,7 +163,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   if (path.startsWith('/api/')) {
     const contentType = request.headers.get('content-type') || '';
-    if (!isJsonContentType(contentType)) {
+    // A POST with NO BODY carries nothing to parse, so the text/plain-as-JSON
+    // forgery this check exists for cannot happen through it; the Origin check
+    // above still applies. Without this, every "Sign out" — a bare
+    // fetch('/api/auth/logout', { method: 'POST' }) — was refused with 403 and
+    // left the session cookie in place (production logs, 2026-11-06).
+    const bodiless = !contentType
+      && (request.headers.get('content-length') ?? '0') === '0'
+      && !request.headers.get('transfer-encoding');
+    if (!bodiless && !isJsonContentType(contentType)) {
       return deny(`non-JSON content type "${contentType}" on ${path}`);
     }
   }

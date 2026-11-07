@@ -388,6 +388,28 @@ export const enrolments = pgTable('enrolments', {
   personIdx: index('enrolments_person_idx').on(t.personId),
 }));
 
+// ─── Delivery: online, in person, or both (migration 0060) ──────────────────
+//
+// Kept beside `courses` rather than in it, so code that reads courses never
+// depends on this migration having run. A course with no row is online.
+export const courseDelivery = pgTable('course_delivery', {
+  courseId: integer('course_id').primaryKey().references(() => courses.id),
+  mode: text('mode').notNull().default('online'),       // online | in_person | hybrid
+  venue: text('venue'),
+  schedule: text('schedule'),
+  startsOn: date('starts_on'),
+  seatLimit: integer('seat_limit'),
+  inPersonFeeCode: text('in_person_fee_code'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Which way a learner attends a course that runs both ways. */
+export const enrolmentDelivery = pgTable('enrolment_delivery', {
+  enrolmentId: integer('enrolment_id').primaryKey().references(() => enrolments.id),
+  mode: text('mode').notNull(),                          // online | in_person
+  chosenAt: timestamp('chosen_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const lessonProgress = pgTable('lesson_progress', {
   id: serial('id').primaryKey(),
   enrolmentId: integer('enrolment_id').notNull().references(() => enrolments.id),
