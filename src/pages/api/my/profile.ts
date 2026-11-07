@@ -1,11 +1,13 @@
 // /api/my/profile — attach a member record to the signed-in account.
 //
 //   POST { action: 'claim', federationId, dob }               an existing member
-//   POST { action: 'create', fullName, dob, phone, city? }    someone new to MMAKF
+//   POST { action: 'create', fullName, dob, phone, city?,     someone new to MMAKF
+//          guardianName?, guardianPhone?, guardianRelation?,  (under 18: a parent or
+//          guardianConsent? }                                  guardian, in the same step)
 //
 // Only ever for the caller's own account. Tight rate limit: a member ID plus a
 // date of birth is a factor, so guessing must be slow. The rules (one record per
-// account, no duplicate people, no self-created records for children) live in
+// account, no duplicate people, a parent or guardian for a child) live in
 // src/db/learner-profile.ts.
 
 import type { APIRoute } from 'astro';
@@ -24,7 +26,7 @@ function json(body: unknown, status: number) {
 }
 
 const STATUS: Record<string, number> = {
-  bad_input: 400, no_match: 404, minor: 409, possible_duplicate: 409,
+  bad_input: 400, guardian_required: 400, no_match: 404, possible_duplicate: 409,
   already_linked: 409, linked_elsewhere: 409, not_claimable: 409, no_account: 401,
 };
 
@@ -54,14 +56,15 @@ export const POST: APIRoute = async ({ request }) => {
       case 'create': {
         const r = await createLearnerProfile(db(), {
           userId: identity.userId, fullName: body.fullName, dob: body.dob, phone: body.phone, city: body.city ?? null,
+          guardian: { name: body.guardianName, phone: body.guardianPhone, relation: body.guardianRelation, consent: body.guardianConsent },
         });
-        return json({ ok: true, linked: 'new', federationId: r.federationId }, 200);
+        return json({ ok: true, linked: 'new', federationId: r.federationId, guardianRecorded: r.guardianRecorded }, 200);
       }
       default:
         return json({ error: 'Unknown action', actions: ['claim', 'create'] }, 404);
     }
   } catch (err: any) {
-    if (isLearnerProfileError(err)) return json({ error: err.message, code: err.code }, STATUS[err.code] ?? 409);
+    if (isLearnerProfileError(err)) return json({ error: err.message, code: err.code, field: (err as any).field ?? null }, STATUS[err.code] ?? 409);
     console.error('[api/my/profile] unhandled', err);
     return json({ error: 'The member register did not answer. Nothing was changed.' }, 500);
   }

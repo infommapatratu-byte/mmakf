@@ -1,61 +1,60 @@
 ---
-// /register — create an MMAKF account.
+// /register — create an MMAKF account AND the member record, in one form.
 //
-// IT WORKS WITH JAVASCRIPT OFF, and not as a fallback: there is no script on
-// this page at all. The form is a plain POST back to this same URL and the
-// server renders the answer. A federation site is read on a cheap Android
-// phone on a bad connection, in a dojo with no wifi, and a sign-up that needs
-// 40kB of JavaScript to run before it will accept an email address is a sign-up
-// that does not work for the people this federation is for.
+// ONE FORM, NOT THREE. This used to create a bare login; the member record (the
+// thing courses, payments, grades and certificates hang on) was a second form
+// after signing in, and a child was sent to a third form and an office link-up.
+// Now the learner's details are taken here, and submitRegistration() makes the
+// account and the record together. Under 18, a parent or guardian adds their
+// name, mobile and consent in the same form (src/db/learner-profile.ts). An
+// existing member gives their member ID instead, and their record is linked.
+//
+// IT WORKS WITH JAVASCRIPT OFF. The form is a plain POST back to this URL and the
+// server renders the answer. The small script below only hides the parent
+// section for an adult, shows a typed date in words (a browser set to US format
+// shows 11/08/2009, which is 8 November, not 11 August), and offers the sign-in
+// box on the success screen. Without it the parent section is simply visible,
+// labelled for under-18s, and the success screen links to sign-in.
 //
 // WHY IT POSTS TO ITSELF RATHER THAN TO /api/auth/register. The CSRF middleware
-// requires `application/json` on every /api/ path — a real control, because it
-// is what a cross-site form cannot send without a preflight we never answer. A
-// form without JavaScript can only send `application/x-www-form-urlencoded`.
-// So the form posts here. The Origin check in the same middleware still applies
-// (it is not scoped to /api/), so this page is no less CSRF-protected than the
-// endpoint; it simply satisfies the second rule differently.
+// requires `application/json` on every /api/ path, and a form without
+// JavaScript can only send urlencoded. The Origin check still applies here.
 //
-// THERE IS STILL EXACTLY ONE HANDLER. This page reads the form encoding and
-// then calls submitRegistration() — the same function POST /api/auth/register
-// calls, carrying the rate limit, the validation, the timing equalisation and
-// the deliberately identical answer for "created" and "already existed". A
-// second copy of that logic here is how one of the two ends up weaker; the
-// precedent is /application.astro, which calls the GET handler of
-// /api/application rather than repeating its constant-time compare.
-//
-// NO IDENTIFIER IS ACCEPTED. There is nothing to identify — this page creates
-// an account, it does not read one. When somebody who is ALREADY signed in
-// loads it, whose account they hold comes from identify() and the cookie, never
-// from the URL, exactly as /my/index.astro resolves the member it shows.
-//
-// WHAT IT PROMISES: nothing. An account is not a membership, not a licence and
-// not an authority. That sentence is on the page in the first screenful,
-// because a person who signs up and lands in an empty portal with no
-// explanation concludes the site is broken — and then writes to the office.
+// THERE IS EXACTLY ONE HANDLER: submitRegistration(), the same function POST
+// /api/auth/register calls, carrying the rate limit, the validation, the timing
+// floor and the deliberately identical answer for "created" and "already
+// existed". That is also why registering does not sign you in: a session
+// cookie on one branch and not the other would tell a stranger which email
+// addresses hold MMAKF accounts.
 
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { identify } from '@/lib/session';
 import { isConfigured } from '@/db';
 import { submitRegistration, statusFor, type RegistrationOutcome } from './api/auth/register';
-import { APPLICABLE_ROLES } from '@/db/onboarding';
+import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
 
 export const prerender = false;
 
-// The page echoes an address that was just typed and, when signed in, the
-// caller's own email. Neither belongs in a shared cache.
+// The page echoes what was just typed and, when signed in, the caller's own
+// email. Neither belongs in a shared cache.
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
 
+// Where to go after signing in: only a path on this site, never another origin.
+const safeNext = (v: unknown) => {
+  const n = String(v ?? '');
+  return /^\/(?!\/)[^\\\s]*$/.test(n) ? n : '';
+};
+
 let outcome: RegistrationOutcome | null = null;
-// Kept so the form can be re-rendered with what the person typed rather than
-// making them start again. The password is NEVER echoed back into the markup.
-let typedEmail = '';
-let typedName = '';
+// Kept so the form can be re-rendered with what was typed. Passwords never are.
+const typed: Record<string, string> = {};
+const FIELDS = ['email', 'displayName', 'phone', 'dob', 'city', 'memberId', 'guardianName', 'guardianPhone', 'guardianRelation', 'guardianConsent'];
+let next = safeNext(Astro.url.searchParams.get('next'));
 
 if (Astro.request.method === 'POST') {
   let form: FormData | null = null;
@@ -68,13 +67,25 @@ if (Astro.request.method === 'POST') {
   if (!form) {
     outcome = { kind: 'invalid', field: null, message: 'That form could not be read. Please try again.' };
   } else {
-    typedEmail = String(form.get('email') ?? '').trim();
-    typedName = String(form.get('displayName') ?? '').trim();
+    for (const f of FIELDS) typed[f] = String(form.get(f) ?? '').trim();
+    next = safeNext(form.get('next')) || next;
     outcome = await submitRegistration(Astro.request, {
-      email: typedEmail,
+      email: typed.email,
       password: String(form.get('password') ?? ''),
       confirm: String(form.get('confirm') ?? ''),
-      displayName: typedName,
+      displayName: typed.displayName,
+      learner: {
+        dob: typed.dob,
+        phone: typed.phone,
+        city: typed.city,
+        memberId: typed.memberId,
+        guardian: {
+          name: typed.guardianName,
+          phone: typed.guardianPhone,
+          relation: typed.guardianRelation,
+          consent: typed.guardianConsent,
+        },
+      },
     });
   }
 
@@ -82,219 +93,241 @@ if (Astro.request.method === 'POST') {
   if (outcome.kind === 'rate_limited') {
     Astro.response.headers.set('Retry-After', String(outcome.retryAfterSeconds));
   }
-  // A refusal must not be kept by anything, and neither must the acceptance.
   Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 }
 
 const accepted = outcome?.kind === 'accepted';
 const problem = outcome && outcome.kind !== 'accepted' ? outcome : null;
 const badField = problem?.kind === 'invalid' ? problem.field : null;
-
-// Shown so the page can say what an account is for without inventing a
-// requirement for any of it. The list comes from the module, not from here.
-const applicable = APPLICABLE_ROLES.join(', ');
+const invalid = (f: string) => (badField === f ? 'true' : undefined);
+const signInHref = next ? `/my?next=${encodeURIComponent(next)}` : '/my';
+const today = new Date().toISOString().slice(0, 10);
 ---
 
 <Base
-  title="Create an MMAKF account"
-  description="Create an account with the Modern Martial Arts Karate-Do Federation of India. An account carries no authority in the federation until MMAKF approves an application."
+  title="Create your MMAKF account"
+  description="Create your account with the Modern Martial Arts Karate-Do Federation of India in one step: your member record is made with it, so you can enrol in courses and pay fees straight away."
 >
   <PageHero
     eyebrow="Accounts"
-    title={`Create an <em class="r">account</em>.`}
-    lead="An account is how the federation knows which record is yours. It is not a membership, not a licence and not an appointment — those are decisions MMAKF takes about a person, and an account is only where the answer arrives."
+    title={`Create your <em class="r">account</em>.`}
+    lead="One form. Your account and your member record are made together, so after you sign in you can enrol in courses, pay fees and see your grades and certificates."
   />
 
   <section>
     <div class="container reg-grid">
-      {/* ── The form, or the answer to the last post ─────────────────────── */}
       <div>
         {identity && !accepted && (
           <div class="card" style="margin-bottom:24px">
             <div class="card-eyebrow">Already signed in</div>
             <div class="card-body">
-              This browser is already signed in to MMAKF. You do not need a second account — and a second account would
-              hold no more authority than the first, because accounts hold none.
-              <span style="display:block;margin-top:10px">
-                Go to <a class="text-gold" href="/my">your member area</a>, or
-                <a class="text-gold" href="/join"> apply to the federation</a>.
-              </span>
+              This browser is already signed in to MMAKF. Go to <a class="text-gold" href="/my">My MMAKF</a> — there is
+              no need for a second account.
             </div>
           </div>
         )}
 
         {accepted && outcome?.kind === 'accepted' && (
           <div class="card acc-ok" role="status">
-            <div class="card-eyebrow">Registration processed</div>
-            <h2 class="card-title" style="font-size:1.05rem;margin-bottom:10px">Now sign in.</h2>
+            <div class="card-eyebrow">Done</div>
+            <h2 class="card-title" style="font-size:1.15rem;margin-bottom:10px">Your account is ready. Sign in.</h2>
             <p class="card-body">{outcome.message}</p>
-            <div style="margin-top:20px">
-              <a class="btn btn-primary" href={outcome.nextHref}>Sign in</a>
-              <a class="btn btn-ghost" href="/join" style="margin-left:10px">See what you can apply for</a>
+
+            <form id="quickSignIn" class="qs-form" data-next={next} hidden>
+              <label class="input-label" for="qs-email">Email address</label>
+              <input class="input" type="email" id="qs-email" value={outcome.email} autocomplete="username" required />
+              <label class="input-label" for="qs-password" style="margin-top:12px">Password</label>
+              <input class="input" type="password" id="qs-password" autocomplete="current-password" required />
+              <p id="qs-error" class="qs-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary acc-submit" style="margin-top:16px">Sign in</button>
+            </form>
+            <div class="qs-fallback" style="margin-top:20px">
+              <a class="btn btn-primary" href={signInHref}>Sign in</a>
             </div>
-            <p class="card-body" style="margin-top:18px">
-              If you cannot sign in with the password you just chose, that address already had an account and its own
-              password still applies. Nobody but the account holder can be told which of the two happened, which is
-              deliberate — write to <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a> and the office
-              will help.
-            </p>
           </div>
         )}
 
         {!accepted && (
-<NoScriptNotice what="your registration" />
-                    <form method="post" action="/register" class="card acc-form" novalidate>
-            <div class="card-eyebrow">New account</div>
-            <h2 class="blk-h">Your details</h2>
+          <>
+            <NoScriptNotice what="your registration" />
+            <form method="post" action="/register" class="card acc-form" novalidate>
+              <input type="hidden" name="next" value={next} />
+              {problem && <p class="form-banner" id="reg-error" role="alert">{problem.message}</p>}
 
-            {problem && (
-              <p class="form-banner" id="reg-error" role="alert">{problem.message}</p>
-            )}
+              <fieldset class="acc-set">
+                <legend class="blk-h">The learner</legend>
+                <div class="acc-field">
+                  <label class="input-label" for="reg-name">Full name <span class="req" aria-hidden="true">*</span></label>
+                  <input class="input" type="text" id="reg-name" name="displayName" value={typed.displayName} required maxlength="120" autocomplete="name" aria-invalid={invalid('fullName')} />
+                  <p class="field-help">The person who will train — you, or your child.</p>
+                </div>
+                <div class="acc-two">
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-dob">Date of birth <span class="req" aria-hidden="true">*</span></label>
+                    <input class="input" type="date" id="reg-dob" name="dob" value={typed.dob} required max={today} autocomplete="bday" aria-invalid={invalid('dob')} aria-describedby="reg-dob-words" />
+                    <p class="field-help" id="reg-dob-words" aria-live="polite"></p>
+                  </div>
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-phone">Mobile number <span class="req" aria-hidden="true">*</span></label>
+                    <input class="input" type="tel" id="reg-phone" name="phone" value={typed.phone} required inputmode="tel" autocomplete="tel" placeholder="98765 43210" aria-invalid={invalid('phone')} />
+                  </div>
+                </div>
+                <div class="acc-two">
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-city">City <span class="opt">(optional)</span></label>
+                    <input class="input" type="text" id="reg-city" name="city" value={typed.city} maxlength="80" autocomplete="address-level2" />
+                  </div>
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-member">MMAKF member ID <span class="opt">(if you have one)</span></label>
+                    <input class="input" type="text" id="reg-member" name="memberId" value={typed.memberId} maxlength="40" autocomplete="off" placeholder="MMAKF-MEM-2024-000123" />
+                  </div>
+                </div>
+              </fieldset>
 
-            <div class="acc-field">
-              <label class="input-label" for="reg-email">Email address <span class="req" aria-hidden="true">*</span></label>
-              <input
-                class="input"
-                type="email"
-                id="reg-email"
-                name="email"
-                value={typedEmail}
-                required
-                maxlength="254"
-                autocomplete="email"
-                autocapitalize="off"
-                autocorrect="off"
-                spellcheck="false"
-                aria-describedby={badField === 'email' ? 'reg-email-help reg-error' : 'reg-email-help'}
-                aria-invalid={badField === 'email' ? 'true' : undefined}
-              />
-              <p class="field-help" id="reg-email-help">
-                This is the address you will sign in with. The federation sends no verification message to it — no email
-                transport is configured — so an address you mistype simply will not sign in.
+              <fieldset class="acc-set acc-guardian" id="reg-guardian" aria-invalid={invalid('guardian')}>
+                <legend class="blk-h">Parent or guardian <span class="opt">— only if the learner is under 18</span></legend>
+                <div class="acc-two">
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-g-name">Parent or guardian's name</label>
+                    <input class="input" type="text" id="reg-g-name" name="guardianName" value={typed.guardianName} maxlength="120" autocomplete="off" />
+                  </div>
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-g-phone">Their mobile number</label>
+                    <input class="input" type="tel" id="reg-g-phone" name="guardianPhone" value={typed.guardianPhone} inputmode="tel" autocomplete="off" />
+                  </div>
+                </div>
+                <div class="acc-field">
+                  <label class="input-label" for="reg-g-rel">Relationship</label>
+                  <select class="input" id="reg-g-rel" name="guardianRelation">
+                    <option value="">Choose</option>
+                    {GUARDIAN_RELATIONS.map((r) => <option value={r} selected={typed.guardianRelation === r}>{r}</option>)}
+                  </select>
+                </div>
+                <label class="acc-check">
+                  <input type="checkbox" name="guardianConsent" value="on" checked={typed.guardianConsent === 'on'} />
+                  <span>{GUARDIAN_CONSENT_WORDING}</span>
+                </label>
+              </fieldset>
+
+              <fieldset class="acc-set">
+                <legend class="blk-h">Sign-in</legend>
+                <div class="acc-field">
+                  <label class="input-label" for="reg-email">Email address <span class="req" aria-hidden="true">*</span></label>
+                  <input class="input" type="email" id="reg-email" name="email" value={typed.email} required maxlength="254" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" aria-invalid={invalid('email')} />
+                  <p class="field-help">You sign in with this. A parent may use their own email for a child's account.</p>
+                </div>
+                <div class="acc-two">
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-password">Password <span class="req" aria-hidden="true">*</span></label>
+                    <input class="input" type="password" id="reg-password" name="password" required minlength="12" maxlength="256" autocomplete="new-password" aria-invalid={invalid('password')} aria-describedby="reg-password-help" />
+                  </div>
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-confirm">Repeat the password <span class="req" aria-hidden="true">*</span></label>
+                    <input class="input" type="password" id="reg-confirm" name="confirm" required maxlength="256" autocomplete="new-password" aria-invalid={invalid('confirm')} />
+                  </div>
+                </div>
+                <p class="field-help" id="reg-password-help" style="margin-top:-10px">At least 12 characters. A short phrase you can remember works well.</p>
+              </fieldset>
+
+              <button type="submit" class="btn btn-primary acc-submit">Create my account</button>
+              <p class="field-help" style="margin-top:16px">
+                Already have an account? <a class="text-gold" href={signInHref}>Sign in</a>.
               </p>
-            </div>
-
-            <div class="acc-field">
-              <label class="input-label" for="reg-password">Password <span class="req" aria-hidden="true">*</span></label>
-              <input
-                class="input"
-                type="password"
-                id="reg-password"
-                name="password"
-                required
-                minlength="12"
-                maxlength="256"
-                autocomplete="new-password"
-                aria-describedby={badField === 'password' ? 'reg-password-help reg-error' : 'reg-password-help'}
-                aria-invalid={badField === 'password' ? 'true' : undefined}
-              />
-              <p class="field-help" id="reg-password-help">
-                At least 12 characters. Length is what resists cracking, so there is no rule about capitals or symbols —
-                a phrase you can remember is stronger than <span class="mono">Passw0rd!</span> and easier to type on a
-                phone. Paste from a password manager works.
-              </p>
-            </div>
-
-            <div class="acc-field">
-              <label class="input-label" for="reg-confirm">Repeat the password <span class="req" aria-hidden="true">*</span></label>
-              <input
-                class="input"
-                type="password"
-                id="reg-confirm"
-                name="confirm"
-                required
-                maxlength="256"
-                autocomplete="new-password"
-                aria-describedby={badField === 'confirm' ? 'reg-confirm-help reg-error' : 'reg-confirm-help'}
-                aria-invalid={badField === 'confirm' ? 'true' : undefined}
-              />
-              <p class="field-help" id="reg-confirm-help">
-                Checked on the server. There is no password reset by email on this deployment, so a mistyped password is
-                a trip to the federation office.
-              </p>
-            </div>
-
-            <div class="acc-field">
-              <label class="input-label" for="reg-name">Your name <span class="opt">(optional)</span></label>
-              <input
-                class="input"
-                type="text"
-                id="reg-name"
-                name="displayName"
-                value={typedName}
-                maxlength="120"
-                autocomplete="name"
-                aria-describedby="reg-name-help"
-              />
-              <p class="field-help" id="reg-name-help">
-                Recorded against the account so a reviewer reading a later application knows who filed it. It confers
-                nothing, and it does not link the account to a member record — the federation office does that.
-              </p>
-            </div>
-
-            <button type="submit" class="btn btn-primary acc-submit">Create my account</button>
-
-            <p class="field-help" style="margin-top:16px">
-              Already have one? <a class="text-gold" href="/my">Sign in</a>.
-            </p>
-          </form>
+            </form>
+          </>
         )}
       </div>
 
-      {/* ── What an account is, stated before anybody signs up ───────────── */}
       <aside class="acc-aside">
         <div class="card">
-          <div class="card-eyebrow">Read this first</div>
-          <h2 class="card-title" style="font-size:1rem;margin-bottom:12px">An account grants nothing.</h2>
-          <p class="card-body">
-            Creating an account does not make you a member, a coach, a referee, an official or a seller. A new account
-            holds no authority at all: it can read its own record, and every other page in the federation system refuses
-            it — not because a screen hides a button, but because the authority is genuinely absent.
-          </p>
-          <p class="card-body" style="margin-top:12px">
-            Authority arrives one way. You apply, a person at MMAKF reads the application and decides, and only then does
-            the account hold anything. Until that decision, your portal will look empty. That is the system working, not
-            a fault.
-          </p>
-          <div style="margin-top:18px">
-            <a class="btn btn-gold" href="/join">What you can apply for</a>
-          </div>
-        </div>
-
-        <div class="card" style="margin-top:20px">
-          <div class="card-eyebrow">What happens next</div>
+          <div class="card-eyebrow">How it works</div>
           <ol class="acc-steps">
-            <li><strong>You create an account.</strong> It holds nothing.</li>
-            <li><strong>You apply</strong> for what you actually do — {applicable.toLowerCase()} — or to sell through the
-              federation shop. Each application carries whatever evidence you choose to attach.</li>
-            <li><strong>MMAKF reviews it.</strong> A named person with the authority to confer that role decides, and
-              records a reason either way.</li>
-            <li><strong>If approved</strong>, the account holds that role, in the scope the application named and no
-              wider. If refused, you are told why.</li>
+            <li><strong>Fill in this form.</strong> Your account and member record are made together.</li>
+            <li><strong>Sign in.</strong> Right on the next screen.</li>
+            <li><strong>Start.</strong> Enrol in a course, pay a fee, and see your grades and certificates in My MMAKF.</li>
           </ol>
-          <p class="card-body" style="margin-top:12px">
-            The federation has not set a review turnaround time, so this page does not promise one.
-          </p>
         </div>
-
         <div class="card" style="margin-top:20px">
-          <div class="card-eyebrow">Privacy</div>
-          <p class="card-body">
-            Your address and password are all this page stores. Passwords are hashed with scrypt and are never
-            recoverable — not by you, and not by the federation office. No verification email is sent, because this
-            deployment has no email transport; nothing here will tell you to check an inbox for a message that is never
-            coming.
-          </p>
+          <div class="card-eyebrow">Good to know</div>
+          <p class="card-body"><strong>Under 18?</strong> A parent or guardian adds their name, mobile number and consent in the same form. The office confirms the guardian afterwards; you can start straight away.</p>
+          <p class="card-body" style="margin-top:12px"><strong>Already an MMAKF member?</strong> Enter your member ID and the date of birth on your record, and your grades and certificates come with it.</p>
+          <p class="card-body" style="margin-top:12px"><strong>Instructor, referee or club?</strong> Create your account first, then <a class="text-gold" href="/join">apply for your role</a>; the federation office reviews it.</p>
         </div>
       </aside>
     </div>
   </section>
 </Base>
 
+<script>
+  // Progressive enhancement only: the page works without any of this.
+  const dob = document.getElementById('reg-dob') as HTMLInputElement | null;
+  const words = document.getElementById('reg-dob-words');
+  const guardian = document.getElementById('reg-guardian');
+  function ageOf(v: string): number | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const [y, m, d] = v.split('-').map(Number);
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
+    return age;
+  }
+  function update() {
+    if (!dob) return;
+    const age = ageOf(dob.value);
+    if (words) {
+      words.textContent = age == null ? '' : `${new Date(`${dob.value}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })} · age ${age}`;
+    }
+    // Shown only once the date says the learner is under 18 (without this
+    // script it is always shown, labelled for under-18s).
+    if (guardian) guardian.hidden = !(age != null && age < 18);
+  }
+  dob?.addEventListener('input', update);
+  dob?.addEventListener('change', update);
+  update();
+
+  // The success screen's sign-in box: one password, then straight in.
+  const qs = document.getElementById('quickSignIn') as HTMLFormElement | null;
+  if (qs) {
+    qs.hidden = false;
+    document.querySelector<HTMLElement>('.qs-fallback')?.setAttribute('hidden', '');
+    (document.getElementById('qs-password') as HTMLInputElement | null)?.focus();
+    qs.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const err = document.getElementById('qs-error') as HTMLElement;
+      const btn = qs.querySelector('button[type="submit"]') as HTMLButtonElement;
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in…';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: (document.getElementById('qs-email') as HTMLInputElement).value.trim(),
+            password: (document.getElementById('qs-password') as HTMLInputElement).value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          const next = qs.dataset.next || '';
+          window.location.assign(/^\/(?!\/)[^\\\s]*$/.test(next) ? next : '/my');
+          return;
+        }
+        err.textContent = data.error || 'Sign-in failed.';
+      } catch {
+        err.textContent = 'The sign-in request could not be sent. Check your connection and try again.';
+      }
+      err.hidden = false;
+      btn.disabled = false;
+      btn.textContent = 'Sign in';
+    });
+  }
+</script>
+
 <style>
   .reg-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     gap: 44px;
     align-items: start;
   }
@@ -305,21 +338,31 @@ const applicable = APPLICABLE_ROLES.join(', ');
   .acc-form { padding: 30px; }
   @media (max-width: 480px) { .acc-form { padding: 22px 18px; } }
 
+  .acc-set { border: 0; padding: 0; margin: 0 0 8px; min-width: 0; }
+  .acc-set[hidden] { display: none; }
   .blk-h {
     font-family: var(--font-display);
     font-size: 1.05rem;
     font-weight: 600;
     color: var(--white);
-    margin: 10px 0 22px;
+    margin: 4px 0 16px;
+    padding: 0;
   }
+  .acc-guardian { border-left: 3px solid var(--gold-dim); padding-left: 16px; margin: 6px 0 22px; }
+  .acc-guardian[aria-invalid='true'] { border-left-color: var(--red); }
 
-  .acc-field { margin-bottom: 22px; }
+  .acc-field { margin-bottom: 18px; min-width: 0; }
+  .acc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 560px) { .acc-two { grid-template-columns: 1fr; gap: 0; } }
+
+  .acc-check { display: flex; gap: 10px; align-items: flex-start; font-size: .86rem; line-height: 1.55; color: var(--off-white); cursor: pointer; }
+  .acc-check input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
 
   .field-help {
     color: var(--muted);
     font-size: 0.8rem;
-    line-height: 1.65;
-    margin-top: 8px;
+    line-height: 1.6;
+    margin-top: 7px;
   }
 
   .req { color: var(--red-2); }
@@ -328,9 +371,9 @@ const applicable = APPLICABLE_ROLES.join(', ');
     letter-spacing: 0;
     text-transform: none;
     color: var(--muted);
+    font-weight: 400;
+    font-size: .8rem;
   }
-
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; }
 
   /* A refusal is announced (role="alert" on the element) and also looks like
      one. --red-2 is the text-safe red; --red-3 is a hairline only. */
@@ -345,9 +388,12 @@ const applicable = APPLICABLE_ROLES.join(', ');
     line-height: 1.6;
     margin-bottom: 22px;
   }
+  .input[aria-invalid='true'] { border-color: var(--red); }
 
   .acc-ok { border-left: 3px solid var(--gold-dim); padding: 30px; }
   @media (max-width: 480px) { .acc-ok { padding: 22px 18px; } }
+  .qs-form { margin-top: 20px; max-width: 420px; }
+  .qs-error { margin: 12px 0 0; color: var(--red-2); font-size: .85rem; }
 
   .acc-submit { width: 100%; min-height: 48px; margin-top: 6px; }
 
@@ -383,9 +429,4 @@ const applicable = APPLICABLE_ROLES.join(', ');
     color: var(--gold-2);
   }
   .acc-steps strong { color: var(--white); }
-
-  @media (max-width: 620px) {
-    .btn { width: 100%; margin-left: 0 !important; }
-    .btn + .btn { margin-top: 10px; }
-  }
 </style>

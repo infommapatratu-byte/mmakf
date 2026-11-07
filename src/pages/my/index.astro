@@ -32,6 +32,7 @@ import { ForbiddenError } from '@/lib/rbac';
 import { liveNow, upcomingClasses } from '@/lib/youtube';
 import { resolveStanding, todayIso, type Standing } from '@/db/membership';
 import { dependantsOf } from '@/db/identity';
+import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 
 export const prerender = false;
 
@@ -62,6 +63,10 @@ const configured = isConfigured();
 const viewer = configured ? await viewerFor(Astro) : null;
 const identity = viewer?.identity ?? null;
 const areas = viewer?.areas ?? [];
+// Where "Create your account" should send someone back to: the same page that
+// sent them here (a course's "Sign in to enrol"), and only a path on this site.
+const nextParam = Astro.url.searchParams.get('next') || '';
+const registerHref = /^\/(?!\/)[^\\\s]*$/.test(nextParam) ? `/register?next=${encodeURIComponent(nextParam)}` : '/register';
 
 type Gate = 'no_database' | 'signed_out' | 'shared_credential' | 'no_person' | 'ok';
 
@@ -335,10 +340,9 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               </div>
             </details>
 
-            <p class="text-muted" style="margin-top:18px;font-size:.78rem;line-height:1.7">
-              Member accounts are created by the federation office and linked to your member record. If you have no
-              account, write to <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a> quoting your member
-              ID.
+            <p class="text-muted" style="margin-top:18px;font-size:.86rem;line-height:1.7">
+              New to MMAKF? <a class="text-gold" href={registerHref}>Create your account</a> — one form, and your member
+              record is made with it.
             </p>
           </form>
         </div>
@@ -389,22 +393,37 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               <label class="input-label" for="create-name">Full name</label>
               <input class="input" id="create-name" name="fullName" autocomplete="name" maxlength="120" />
               <label class="input-label" for="create-dob" style="margin-top:12px">Date of birth</label>
-              <input class="input" id="create-dob" name="dob" type="date" />
+              <input class="input" id="create-dob" name="dob" type="date" aria-describedby="create-dob-words" />
+              <p class="dob-words" id="create-dob-words" aria-live="polite"></p>
               <label class="input-label" for="create-phone" style="margin-top:12px">Mobile number</label>
               <input class="input" id="create-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="98765 43210" />
               <label class="input-label" for="create-city" style="margin-top:12px">City</label>
               <input class="input" id="create-city" name="city" autocomplete="address-level2" maxlength="80" />
+              <fieldset class="guardian-set" id="create-guardian" hidden>
+                <legend>Under 18: a parent or guardian fills this in</legend>
+                <label class="input-label" for="create-g-name">Parent or guardian's name</label>
+                <input class="input" id="create-g-name" name="guardianName" maxlength="120" autocomplete="off" />
+                <label class="input-label" for="create-g-phone" style="margin-top:12px">Their mobile number</label>
+                <input class="input" id="create-g-phone" name="guardianPhone" type="tel" inputmode="tel" autocomplete="off" />
+                <label class="input-label" for="create-g-rel" style="margin-top:12px">Relationship</label>
+                <select class="input" id="create-g-rel" name="guardianRelation">
+                  <option value="">Choose</option>
+                  {GUARDIAN_RELATIONS.map((r) => <option value={r}>{r}</option>)}
+                </select>
+                <label class="guardian-consent">
+                  <input type="checkbox" name="guardianConsent" value="on" />
+                  <span>{GUARDIAN_CONSENT_WORDING}</span>
+                </label>
+              </fieldset>
               <button type="submit" class="btn btn-primary" style="width:100%;margin-top:16px;min-height:44px">Create my record</button>
               <div class="link-err" role="alert" hidden></div>
             </form>
           </div>
 
           <p class="body-txt" style="margin-top:18px">
-            Family members may share one mobile number and email address — each person still gets their own record.
-            Registering a child? A record for someone under 18 is made with a parent or guardian's details: use the
-            <a class="text-gold" href="/registration">registration form</a> (choose Athlete), or write to
-            <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a> with the child's name and date of
-            birth. For any other problem, write to the same address with the email you signed in with.
+            Under 18? A parent or guardian adds their name, mobile number and consent in the same form. Family members
+            may share one mobile number. Any problem: write to <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a>
+            with the email you signed in with.
           </p>
           <AccountAreas areas={areas} exclude={['/my']} />
           <WhatsAppLink userId={identity?.userId ?? null} />
@@ -741,6 +760,12 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
   }
   .ms-standing[data-tone='good'] { color: var(--gold-2); border-color: var(--gold-dim); }
   .ms-standing[data-tone='bad'] { color: var(--red-2); border-color: var(--red-3); }
+  .dob-words { margin: 6px 0 0; font-size: .8rem; color: var(--muted); min-height: 1em; }
+  .guardian-set { border: 0; border-left: 3px solid var(--gold-dim); margin: 16px 0 0; padding: 4px 0 4px 14px; min-width: 0; }
+  .guardian-set[hidden] { display: none; }
+  .guardian-set legend { font-weight: 600; font-size: .9rem; margin-bottom: 10px; padding: 0; }
+  .guardian-consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: .84rem; line-height: 1.55; cursor: pointer; }
+  .guardian-consent input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
 </style>
 
 <script>
@@ -755,6 +780,26 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
       input.focus();
     });
   });
+
+  // The date of birth in words (a US-format browser shows 11/08/2009, which is
+  // 8 November), and the parent or guardian fields once it says under 18.
+  const createDob = document.getElementById('create-dob') as HTMLInputElement | null;
+  const createGuardian = document.getElementById('create-guardian');
+  const dobWords = document.getElementById('create-dob-words');
+  const showAge = () => {
+    if (!createDob) return;
+    const v = createDob.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { if (dobWords) dobWords.textContent = ''; if (createGuardian) createGuardian.hidden = true; return; }
+    const [y, m, d] = v.split('-').map(Number);
+    const now = new Date();
+    let age = now.getFullYear() - y;
+    if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age--;
+    if (dobWords) dobWords.textContent = `${new Date(`${v}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })} · age ${age}`;
+    if (createGuardian) createGuardian.hidden = age >= 18;
+  };
+  createDob?.addEventListener('input', showAge);
+  createDob?.addEventListener('change', showAge);
+  showAge();
 
   // Attach a member record to this account: an existing member claims theirs,
   // someone new creates one. The rules live on the server (/api/my/profile).

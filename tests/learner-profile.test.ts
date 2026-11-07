@@ -32,6 +32,15 @@ describe('small rules', () => {
     expect(page).toContain('id="createForm"');
     expect(page).toContain('/api/my/profile');
   });
+  it('a child is registered in the same form, not sent to another one', () => {
+    const page = readFileSync('src/pages/my/index.astro', 'utf8');
+    expect(page).toContain('name="guardianName"');
+    expect(page).toContain('name="guardianConsent"');
+    expect(page).not.toContain('(choose Athlete)');
+    // Signed out, the way to an account is offered, not "write to the office".
+    expect(page).toContain('href={registerHref}');
+    expect(page).not.toContain('Member accounts are created by the federation office');
+  });
 });
 
 describe('the self-service member record, against a real schema', () => {
@@ -127,10 +136,48 @@ describe('the self-service member record, against a real schema', () => {
     expect(err.message).toMatch(/member ID on your card or certificate/);
   });
 
-  it('a child is not created through self-service', async () => {
+  it('a child\'s record needs a parent or guardian\'s name, mobile and consent, and is not made without them', async () => {
     const u = await account('teen@example.com');
-    await expect(createLearnerProfile(db, { userId: u.id, fullName: 'Young Learner', dob: '2012-01-01', phone: '9876500000' }, NOW))
-      .rejects.toMatchObject({ code: 'minor' });
+    const child = { userId: u.id, fullName: 'Young Learner', dob: '2012-01-01', phone: '9876500000' };
+    await expect(createLearnerProfile(db, child, NOW)).rejects.toMatchObject({ code: 'guardian_required' });
+    await expect(createLearnerProfile(db, { ...child, guardian: { name: 'Meena Devi', phone: '9876500001' } }, NOW))
+      .rejects.toMatchObject({ code: 'guardian_required' });   // consent not ticked
+    await expect(createLearnerProfile(db, { ...child, guardian: { name: 'young learner', phone: '9876500001', consent: 'on' } }, NOW))
+      .rejects.toMatchObject({ code: 'guardian_required' });   // the child's own name
+    const [row] = await db.select().from(s.users).where(eq(s.users.id, u.id));
+    expect(row.personId).toBeNull();
+    expect((await db.select().from(s.persons).where(eq(s.persons.fullName, 'Young Learner')))).toHaveLength(0);
+  });
+
+  it('with them, the child\'s record is made at once and the guardian is recorded for the office to confirm', async () => {
+    const u = await account('parent@example.com');
+    const r = await createLearnerProfile(db, {
+      userId: u.id, fullName: 'Riya Kumari', dob: '2014-06-01', phone: '9876511111', city: 'Guwahati',
+      guardian: { name: 'Meena Kumari', phone: '+91 98765 22222', relation: 'Mother', consent: 'on' },
+    }, NOW);
+    expect(r).toMatchObject({ created: true, guardianRecorded: true });
+    const [userRow] = await db.select().from(s.users).where(eq(s.users.id, u.id));
+    expect(userRow.personId).toBe(r.personId);
+
+    const [rel] = await db.select().from(idn.personRelationships).where(eq(idn.personRelationships.subjectPersonId, r.personId));
+    expect(rel).toMatchObject({ type: 'authorized_guardian', status: 'asserted' });
+    expect((rel.evidence as any).statedRelationship).toBe('Mother');
+    const [guardian] = await db.select().from(s.persons).where(eq(s.persons.id, rel.holderPersonId));
+    expect(guardian).toMatchObject({ fullName: 'Meena Kumari', phone: '9876522222', status: 'pending' });
+
+    const [consent] = await db.select().from(idn.consentRecords).where(eq(idn.consentRecords.subjectPersonId, r.personId));
+    expect(consent).toMatchObject({ policyKey: 'guardian.application', decision: 'granted', capacity: 'staff', givenByPersonId: guardian.id, relationshipId: rel.id });
+    expect(consent.policyVersion).toMatch(/^wording:[0-9a-f]{12}$/);
+  });
+
+  it('an adult needs no guardian, and guardian fields sent anyway are ignored', async () => {
+    const u = await account('adult-with-extra@example.com');
+    const r = await createLearnerProfile(db, {
+      userId: u.id, fullName: 'Grown Learner', dob: '1990-01-01', phone: '9876533333',
+      guardian: { name: 'Someone', phone: '9876544444', consent: 'on' },
+    }, NOW);
+    expect(r.guardianRecorded).toBe(false);
+    expect(await db.select().from(idn.personRelationships).where(eq(idn.personRelationships.subjectPersonId, r.personId))).toHaveLength(0);
   });
 
   it('the whole journey: register -> create record -> pay for a course, as an ordinary account with no role', async () => {

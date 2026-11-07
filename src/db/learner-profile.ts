@@ -20,20 +20,37 @@
 //                           sent to the claim door instead. A shared mobile or
 //                           email is NOT a refusal: families share them.
 //
-// CHILDREN ARE NOT CREATED HERE. A record for someone under 18 is created with a
-// parent or guardian through the federation office; self-service for a minor
-// would put a child's record in the register on nobody's verified authority.
+// A CHILD'S RECORD CARRIES A PARENT OR GUARDIAN. Indian data-protection law
+// (DPDP Act 2023, s.9) needs a parent's consent before a child's personal data
+// is kept. So for someone under 18 the same form takes the parent or guardian's
+// name and mobile and their consent, in the same step. It used to refuse and
+// send the family to the long membership application and an office link-up,
+// which was three forms and a wait for what is one decision.
+//
+// What is recorded is exactly what the long form records for a minor
+// (src/db/provisioning.ts): the guardian as a person of their own (pending), an
+// ASSERTED relationship that confers nothing until the office verifies it at
+// /admin/guardianships, and the consent as the federation's record of a claim
+// (capacity 'staff', the claim kept as evidence), never as a guardian's verified
+// authority, because nobody has checked it yet.
 //
 // The person is created by createPersonForSource() — the register's own path,
 // idempotent per source ref, with a federation ID from the atomic allocator —
 // acting as the system for this one purpose, audited with the account's id.
 
+import crypto from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { createPersonForSource, writeAudit, type AuditContext } from '@/db/federation';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { queue } from '@/lib/notifications';
-import { addContact, computeMatchKey, detectPersonDuplicates } from '@/db/identity';
+import { addContact, assertRelationship, computeMatchKey, detectPersonDuplicates, recordConsent } from '@/db/identity';
+
+/** The consent sentence a parent or guardian ticks. Its digest is the consent's version, so the record says what was agreed to. */
+export const GUARDIAN_CONSENT_WORDING =
+  'I am this learner\'s parent or legal guardian. I agree to MMAKF keeping this record and the details on this form to run their training, gradings and payments.';
+
+export const GUARDIAN_RELATIONS = ['Mother', 'Father', 'Guardian'] as const;
 
 type DB = any;
 
@@ -140,29 +157,129 @@ export async function claimMemberRecord(
   return { personId: person.id, federationId: person.federationId, fullName: person.fullName };
 }
 
+export interface GuardianInput {
+  name?: unknown;
+  phone?: unknown;
+  relation?: unknown;
+  /** The consent box: true, 'on', 'yes' or '1' when ticked. */
+  consent?: unknown;
+}
+
+export interface LearnerFields {
+  fullName: unknown;
+  dob: unknown;
+  phone: unknown;
+  city?: unknown;
+  guardian?: GuardianInput | null;
+}
+
+export interface CheckedLearner {
+  fullName: string;
+  dob: string;
+  phone: string;
+  city: string | null;
+  age: number;
+  guardian: { name: string; phone: string; relation: string | null } | null;
+}
+
+const ticked = (v: unknown) => v === true || v === 'on' || v === 'yes' || v === 'true' || v === '1' || v === 1;
+
+/**
+ * Check a learner's details without touching the database. /register runs it
+ * BEFORE the email is looked up, so no answer about these fields can say
+ * anything about whether an account exists. Throws LearnerProfileError, with
+ * `field` naming the input to fix.
+ */
+export function checkLearnerFields(input: LearnerFields, now: Date = new Date()): CheckedLearner {
+  const bad = (field: string, message: string) => Object.assign(new LearnerProfileError('bad_input', message), { field });
+  const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ');
+  if (fullName.length < 2 || fullName.length > 120) throw bad('fullName', 'Enter the learner\'s full name.');
+  const dob = isoDate(input.dob);
+  if (!dob) throw bad('dob', 'Enter the date of birth.');
+  const age = ageOn(dob, now);
+  if (age < 0 || age > 110) throw bad('dob', 'Check the date of birth.');
+  const phone = normalisePhone(input.phone);
+  if (!phone) throw bad('phone', 'Enter a 10-digit mobile number.');
+  const cityText = String(input.city ?? '').trim().slice(0, 80);
+
+  let guardian: CheckedLearner['guardian'] = null;
+  if (age < 18) {
+    const g = input.guardian ?? {};
+    const name = String(g.name ?? '').trim().replace(/\s+/g, ' ');
+    const gPhone = normalisePhone(g.phone);
+    const required = (message: string) => Object.assign(new LearnerProfileError('guardian_required', message), { field: 'guardian' });
+    if (name.length < 2 || name.length > 120) {
+      throw required('The learner is under 18, so a parent or guardian adds their name, mobile number and consent below.');
+    }
+    if (name.toLowerCase() === fullName.toLowerCase()) throw required('Enter the parent or guardian\'s own name, not the learner\'s.');
+    if (!gPhone) throw required('Enter the parent or guardian\'s 10-digit mobile number.');
+    if (!ticked(g.consent)) throw required('The parent or guardian needs to tick the consent box.');
+    const relation = String(g.relation ?? '').trim();
+    guardian = { name, phone: gPhone, relation: (GUARDIAN_RELATIONS as readonly string[]).includes(relation) ? relation : null };
+  }
+  return { fullName, dob, phone, city: cityText || null, age, guardian };
+}
+
+/**
+ * Record a minor's parent or guardian the way a minor's membership application
+ * does: their own (pending) person, an ASSERTED relationship for the office to
+ * verify, and the consent as the federation's record of what was ticked.
+ */
+async function recordGuardian(db: DB, userId: number, childPersonId: number, g: NonNullable<CheckedLearner['guardian']>) {
+  const ctx = systemCtx(userId, 'Parent or guardian recorded for a learner under 18');
+  const guardian = await createPersonForSource(db, ctx, {
+    sourceRef: `self-registration:user:${userId}:guardian`,
+    fullName: g.name,
+    phone: g.phone,
+    // No email: the account's address may be the learner's own, and is not
+    // attributed to the guardian on a guess.
+    status: 'pending',
+  });
+  const rel = await assertRelationship(db, ctx, {
+    holderPersonId: guardian.id,
+    subjectPersonId: childPersonId,
+    type: 'authorized_guardian',
+    evidence: {
+      source: 'self-registration',
+      statedRelationship: g.relation,
+      accountUserId: userId,
+      note: 'Named on the self-service learner form, with the consent box ticked. No evidence of guardianship was supplied or checked.',
+    },
+  });
+  await recordConsent(db, ctx, {
+    subjectPersonId: childPersonId,
+    policyKey: 'guardian.application',
+    policyVersion: `wording:${crypto.createHash('sha256').update(GUARDIAN_CONSENT_WORDING).digest('hex').slice(0, 12)}`,
+    decision: 'granted',
+    // 'staff', never 'guardian': the relationship is only asserted, so this is
+    // the federation's record of a ticked box, with the claim kept beside it.
+    capacity: 'staff',
+    givenByPersonId: guardian.id,
+    relationshipId: rel.id,
+    channel: 'self-registration',
+    evidence: {
+      wording: GUARDIAN_CONSENT_WORDING,
+      claimedCapacity: 'guardian',
+      guardianRelationshipStatus: 'asserted',
+      accountUserId: userId,
+    },
+  });
+  return { guardianPersonId: guardian.id, relationshipId: rel.id };
+}
+
 /**
  * Create a learner record for someone new to MMAKF and link it to their account.
+ * Under 18, the parent or guardian's details and consent come in the same call.
  */
 export async function createLearnerProfile(
   db: DB,
-  input: { userId: number; fullName: string; dob: string; phone: string; city?: string | null },
+  input: { userId: number; fullName: string; dob: string; phone: string; city?: string | null; guardian?: GuardianInput | null },
   now: Date = new Date(),
-): Promise<{ personId: number; federationId: string; created: boolean }> {
+): Promise<{ personId: number; federationId: string; created: boolean; guardianRecorded: boolean }> {
   const user = await loadAccount(db, input.userId);
-  const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ');
-  const dob = isoDate(input.dob);
-  const phone = normalisePhone(input.phone);
-  if (fullName.length < 2 || fullName.length > 120) throw new LearnerProfileError('bad_input', 'Enter your full name.');
-  if (!dob) throw new LearnerProfileError('bad_input', 'Enter your date of birth.');
-  if (!phone) throw new LearnerProfileError('bad_input', 'Enter a 10-digit mobile number.');
-  const age = ageOn(dob, now);
-  if (age < 0 || age > 110) throw new LearnerProfileError('bad_input', 'Check your date of birth.');
-  if (age < 18) {
-    throw new LearnerProfileError(
-      'minor',
-      'A record for someone under 18 is made with a parent or guardian’s details. Register the child through the registration form at /registration (choose Athlete) — the office links it to the parent — or write to admin@mmakf.in.',
-    );
-  }
+  const checked = checkLearnerFields(input, now);
+  const { fullName, dob, phone } = checked;
+  const sourceRef = `self-registration:user:${user.id}`;
 
   // ── THE SAME PERSON, NOT THE SAME TELEPHONE ──────────────────────────────
   //
@@ -180,9 +297,13 @@ export async function createLearnerProfile(
   const email = String(user.email).toLowerCase();
   const key = computeMatchKey(fullName);
   const sameBirthday = await db.select({
-    id: s.persons.id, fullName: s.persons.fullName, matchKey: s.persons.matchKey,
+    id: s.persons.id, fullName: s.persons.fullName, matchKey: s.persons.matchKey, sourceRef: s.persons.sourceRef,
   }).from(s.persons).where(sql`${s.persons.dob} = ${dob}`).limit(500);
-  const samePerson = key ? sameBirthday.find((p: any) => (p.matchKey ?? computeMatchKey(p.fullName)) === key) : null;
+  // This account's own earlier attempt (interrupted before the link) is not
+  // somebody else: createPersonForSource() below finds it by source ref.
+  const samePerson = key
+    ? sameBirthday.find((p: any) => p.sourceRef !== sourceRef && (p.matchKey ?? computeMatchKey(p.fullName)) === key)
+    : null;
   if (samePerson) {
     const linked = (await db.select({ id: s.users.id }).from(s.users)
       .where(eq(s.users.personId, samePerson.id)).limit(1))[0];
@@ -199,14 +320,22 @@ export async function createLearnerProfile(
     dob,
     phone,
     email,
-    city: input.city ? String(input.city).trim().slice(0, 80) : null,
-    sourceRef: `self-registration:user:${user.id}`,
+    city: checked.city,
+    sourceRef,
     status: 'pending',
   });
+  // The guardian BEFORE the link: a child's record is never handed to an
+  // account without its parent's details and consent on file. If this fails,
+  // nothing is linked and a retry finds the same record by its source ref.
+  let guardianRecorded = false;
+  if (checked.guardian) {
+    await recordGuardian(db, user.id, person.id, checked.guardian);
+    guardianRecorded = true;
+  }
   await link(db, user.id, person.id);
   await writeAudit(db, systemCtx(user.id, 'Learner record linked'), {
     entityType: 'user', entityId: user.id, action: 'update',
-    newValue: { personId: person.id, federationId: person.federationId, method: 'self-registration' },
+    newValue: { personId: person.id, federationId: person.federationId, method: 'self-registration', minor: checked.age < 18 },
   });
 
   // The register's own bookkeeping, as provisioning does it — and none of it
@@ -221,5 +350,5 @@ export async function createLearnerProfile(
     }
     try { await detectPersonDuplicates(db, person.id); } catch { /* raises questions; never gates */ }
   }
-  return { personId: person.id, federationId: person.federationId, created: person.created };
+  return { personId: person.id, federationId: person.federationId, created: person.created, guardianRecorded };
 }

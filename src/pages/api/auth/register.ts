@@ -79,8 +79,8 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { registerAccount, isOnboardingError } from '@/db/onboarding';
+import { checkLearnerFields, createLearnerProfile, claimMemberRecord, isLearnerProfileError, type GuardianInput } from '@/db/learner-profile';
 import { equalizeTiming, passwordProblem } from '@/lib/password';
-import { transportStatus } from '@/lib/notifications';
 import { rateLimit } from '@/lib/ratelimit';
 import { clientIp } from '@/lib/session';
 
@@ -90,6 +90,18 @@ export const prerender = false;
 const MAX_EMAIL = 254;          // RFC 5321 addr-spec ceiling
 const MAX_DISPLAY_NAME = 120;
 const MAX_BODY_BYTES = 4096;
+
+/**
+ * The least time an ACCEPTED answer takes, on both branches.
+ *
+ * A new address now also gets its member record made in the same request — a
+ * dozen more queries than the "already had an account" branch, which makes
+ * none. equalizeTiming() covers the password hash only; this floor covers the
+ * record, so the response time does not answer the question the wording
+ * refuses to. Registration happens once in a person's life; a second is cheap.
+ */
+const ACCEPTED_FLOOR_MS = 1500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Five per hour per address family.
@@ -104,7 +116,7 @@ const RATE_LIMIT = { bucket: 'register', limit: 5, windowSeconds: 3600 } as cons
 export type RegistrationOutcome =
   /** An account exists for this address. Says nothing about whether we made it. */
   | { kind: 'accepted'; email: string; message: string; nextHref: string }
-  | { kind: 'invalid'; field: 'email' | 'password' | 'confirm' | null; message: string }
+  | { kind: 'invalid'; field: 'email' | 'password' | 'confirm' | 'fullName' | 'dob' | 'phone' | 'guardian' | null; message: string }
   | { kind: 'rate_limited'; message: string; retryAfterSeconds: number }
   | { kind: 'unavailable'; message: string }
   | { kind: 'failed'; message: string };
@@ -116,6 +128,20 @@ export interface RegistrationFields {
   confirm?: string;
   /** Optional; recorded for a reviewer to read. Confers nothing. */
   displayName?: string;
+  /**
+   * THE LEARNER, IN THE SAME FORM. When a date of birth is sent, the account and
+   * its member record are made together: no second form after signing in. All
+   * of it is checked before the address is looked up; what happens to it after
+   * is never reported, so it cannot become an oracle either.
+   */
+  learner?: {
+    dob?: string;
+    phone?: string;
+    city?: string;
+    /** An existing member's ID: their record is linked instead of a new one made. */
+    memberId?: string;
+    guardian?: GuardianInput;
+  } | null;
 }
 
 /** HTTP status for each outcome, in one place so both callers agree. */
@@ -127,20 +153,6 @@ export function statusFor(outcome: RegistrationOutcome): number {
     case 'unavailable': return 503;
     case 'failed': return 500;
   }
-}
-
-/**
- * What the caller is told about verification.
- *
- * Computed the same way on both branches so the sentence cannot differ between
- * "created" and "already existed" — and computed from the transport that is
- * actually configured, so it is never a promise of an email nobody will send.
- */
-function verificationSentence(): string {
-  const email = transportStatus().find((t) => t.channel === 'email');
-  return email?.configured
-    ? 'No verification email is sent for a new account on this system.'
-    : 'No verification email has been sent: this deployment has no email transport configured.';
 }
 
 /**
@@ -192,6 +204,23 @@ export async function submitRegistration(
     return { kind: 'invalid', field: 'confirm', message: 'The two passwords do not match.' };
   }
 
+  // The learner's details, checked as strictly as the record itself will check
+  // them, and still before any lookup. A member ID is only shape-checked here:
+  // whether it matches is the database's answer, and is never reported.
+  const learner = fields.learner && String(fields.learner.dob ?? '').trim() ? fields.learner : null;
+  const memberId = String(learner?.memberId ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (learner) {
+    try {
+      checkLearnerFields({ fullName: displayName ?? '', dob: learner.dob, phone: learner.phone, city: learner.city, guardian: learner.guardian });
+    } catch (err: any) {
+      if (isLearnerProfileError(err)) return { kind: 'invalid', field: (err as any).field ?? null, message: err.message };
+      throw err;
+    }
+    if (memberId && !/^[A-Z0-9-]{6,40}$/.test(memberId)) {
+      return { kind: 'invalid', field: null, message: 'A member ID looks like MMAKF-MEM-2024-000123. Leave it empty if you do not have one.' };
+    }
+  }
+
   if (!isConfigured()) {
     return {
       kind: 'unavailable',
@@ -201,19 +230,24 @@ export async function submitRegistration(
     };
   }
 
-  // Identical for both branches, built once so neither can drift.
-  const accepted = (): RegistrationOutcome => ({
-    kind: 'accepted',
-    email,
-    nextHref: '/my',
-    message:
-      `Your registration for ${email} has been processed. ` +
-      'If that address did not already have an MMAKF account, one now exists and the password you just chose is its password. ' +
-      'If it did, that account is unchanged and its existing password still applies — nothing has been altered. ' +
-      `${verificationSentence()} ` +
-      'Sign in to continue. An account on its own carries no authority in the federation: it can read its own record and nothing else, ' +
-      'until MMAKF approves an application.',
-  });
+  // Identical for both branches, built once so neither can drift. True both
+  // ways: a new address has an account with this password now; an address that
+  // already had one is unchanged and keeps its own password.
+  const started = Date.now();
+  const accepted = async (): Promise<RegistrationOutcome> => {
+    const wait = ACCEPTED_FLOOR_MS - (Date.now() - started);
+    if (wait > 0) await sleep(wait);
+    return {
+      kind: 'accepted',
+      email,
+      nextHref: '/my',
+      message:
+        // No "check your inbox": nothing is emailed at registration, so the
+        // answer never sends anybody to wait for a message.
+        `Your account for ${email} is ready. Sign in with the password you just chose. ` +
+        'If this email already had an MMAKF account, nothing was changed and that account\'s own password still applies.',
+    };
+  };
 
   try {
     const result = await registerAccount(db(), {
@@ -235,7 +269,30 @@ export async function submitRegistration(
       };
     }
 
-    return accepted();
+    // The member record, made with the account. Never reported either way: a
+    // record that could not be made (the same person already on the register,
+    // a member ID that does not match) is finished on /my after sign-in, where
+    // the account holder is told why — and only the account holder.
+    if (learner) {
+      try {
+        if (memberId) {
+          await claimMemberRecord(db(), { userId: result.userId, federationId: memberId, dob: String(learner.dob) });
+        } else {
+          await createLearnerProfile(db(), {
+            userId: result.userId,
+            fullName: displayName ?? '',
+            dob: String(learner.dob),
+            phone: String(learner.phone ?? ''),
+            city: learner.city ?? null,
+            guardian: learner.guardian ?? null,
+          });
+        }
+      } catch (err: any) {
+        console.warn('[register] account created; member record left for /my:', isLearnerProfileError(err) ? err.code : 'error');
+      }
+    }
+
+    return await accepted();
   } catch (err: any) {
     if (isOnboardingError(err) && err.code === 'email_taken') {
       // The one branch this whole file is about. Same answer, same shape, and
@@ -243,7 +300,7 @@ export async function submitRegistration(
       // question the wording refuses to.
       await equalizeTiming(password);
       console.warn('[register] registration attempt against an address that already has an account');
-      return accepted();
+      return await accepted();
     }
 
     // Anything else is a fact about the server, not about the caller. The
@@ -283,6 +340,15 @@ export const POST: APIRoute = async ({ request }) => {
     // different thing from an empty second box.
     confirm: typeof body.confirm === 'string' ? body.confirm : undefined,
     displayName: typeof body.displayName === 'string' ? body.displayName : '',
+    learner: body.learner && typeof body.learner === 'object' && !Array.isArray(body.learner)
+      ? {
+          dob: typeof body.learner.dob === 'string' ? body.learner.dob : undefined,
+          phone: typeof body.learner.phone === 'string' ? body.learner.phone : undefined,
+          city: typeof body.learner.city === 'string' ? body.learner.city : undefined,
+          memberId: typeof body.learner.memberId === 'string' ? body.learner.memberId : undefined,
+          guardian: body.learner.guardian && typeof body.learner.guardian === 'object' ? body.learner.guardian : undefined,
+        }
+      : null,
   });
 
   const status = statusFor(outcome);
