@@ -108,6 +108,13 @@ export const EXCLUSIONS: Record<string, string> = {
   '/calendar.ics': 'A subscription feed, not a page. It is linked from /calendar, which is what a reader should find.',
   '/sitemap.xml': 'The sitemap does not list itself; robots.txt is how a crawler is told where it is.',
   '/robots.txt': 'A crawler directive, not content.',
+  '/llms.txt':
+    'A plain-text summary of the federation for AI answer engines (the llms.txt convention). Answer '
+    + 'engines fetch it at this fixed address and robots.txt names it; as a search result it would '
+    + 'compete with the pages it summarises.',
+  '/indexnow-key.txt':
+    'The IndexNow ownership key. Search engines fetch it to confirm that a list of changed URLs '
+    + 'really came from mmakf.in; it is a credential check, not content.',
 };
 
 /**
@@ -281,16 +288,42 @@ export function renderSitemap(paths: string[], origin: string = SITE_ORIGIN): st
  * list of paths worth trying. It is used here only for paths already obvious
  * from the site's own footer, which links to /admin and /unit.
  */
+/**
+ * AI crawlers welcomed BY NAME, both the ones that read pages to answer a question
+ * live (OAI-SearchBot, ChatGPT-User, Claude-SearchBot, PerplexityBot…) and the
+ * ones that teach models what MMAKF is (GPTBot, ClaudeBot, Google-Extended,
+ * Applebot-Extended, CCBot…). The federation asked to be found in AI answers
+ * (GEO), and being named is the clearest signal a crawler can be given.
+ *
+ * EACH GROUP CARRIES THE FULL DISALLOW LIST. A crawler that finds a group naming
+ * it obeys THAT group and ignores `User-agent: *` entirely (RFC 9309 §2.2.1), so a
+ * bare "User-agent: GPTBot / Allow: /" would open /admin and /my to it. The
+ * groups are generated from one list of rules so they cannot drift.
+ */
+export const AI_CRAWLERS = [
+  'GPTBot', 'OAI-SearchBot', 'ChatGPT-User',
+  'ClaudeBot', 'Claude-SearchBot', 'Claude-User',
+  'PerplexityBot', 'Perplexity-User',
+  'Google-Extended', 'Applebot-Extended', 'Bingbot',
+  'CCBot', 'Meta-ExternalAgent', 'Amazonbot', 'DuckAssistBot', 'MistralAI-User',
+] as const;
+
 export function renderRobots(origin: string = SITE_ORIGIN): string {
   const base = origin.replace(/\/$/, '');
-  const disallow = [...PRIVATE_PREFIXES]
-    .map((p) => `Disallow: ${p}/`)
-    .concat(['Disallow: /unit', 'Disallow: /checkout', 'Disallow: /application']);
-  return [
-    'User-agent: *',
+  const rules = [
     'Allow: /',
-    ...disallow,
+    ...[...PRIVATE_PREFIXES].map((p) => `Disallow: ${p}/`),
+    'Disallow: /unit',
+    'Disallow: /checkout',
+    'Disallow: /application',
+  ];
+  const groups = ['*', ...AI_CRAWLERS].map((agent) => [`User-agent: ${agent}`, ...rules, ''].join('\n'));
+  return [
+    '# Modern Martial Arts Karate-Do Federation of India (MMAKF).',
+    '# Search engines and AI answer engines are welcome on every public page.',
+    `# A plain-text summary for language models: ${base}/llms.txt`,
     '',
+    ...groups,
     `Sitemap: ${base}/sitemap.xml`,
     '',
   ].join('\n');
@@ -695,4 +728,158 @@ export function productGraph(input: ProductGraphInput, origin: string = SITE_ORI
   }
 
   return graph;
+}
+
+// ── the site, its prices and its courses ────────────────────────────────────
+
+/** The organisation's node id. Base.astro gives its SportsOrganization this
+ *  `@id`, so every offer, course and website graph points at ONE entity
+ *  instead of describing a second organisation with the same name. */
+export const ORG_ID = `${SITE_ORIGIN}/#organization`;
+
+/** Integer paise → the decimal string schema.org expects. String surgery, not division. */
+export function schemaPrice(paise: number): string {
+  return `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
+}
+
+/**
+ * The WebSite, with the search box a search engine may offer for it. Emitted on
+ * the home page only: it describes the whole site, not any one page.
+ */
+export function websiteGraph(origin: string = SITE_ORIGIN): Graph {
+  const base = origin.replace(/\/$/, '');
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': `${base}/#website`,
+    name: 'MMAKF — Modern Martial Arts Karate-Do Federation of India',
+    alternateName: 'MMAKF',
+    url: `${base}/`,
+    inLanguage: 'en-IN',
+    publisher: { '@id': `${base}/#organization` },
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: { '@type': 'EntryPoint', urlTemplate: `${base}/search?q={search_term_string}` },
+      'query-input': 'required name=search_term_string',
+    },
+  };
+}
+
+export interface FeeOfferInput {
+  name: string;
+  pricePaise: number;
+  /** Where the fee is paid: the fee list anchor, or the course page. */
+  url: string;
+  category?: string | null;
+  perMonth?: boolean;
+}
+
+/**
+ * The fees a visitor can pay today, as an OfferCatalog.
+ *
+ * PAYABLE FEES ONLY. A proposed fee is a figure the federation has not agreed;
+ * marking it up as an Offer would tell every search engine it can be bought at
+ * that price. Null when nothing is payable, rather than an empty catalogue.
+ */
+export function feeCatalogGraph(offers: FeeOfferInput[], origin: string = SITE_ORIGIN): Graph | null {
+  const base = origin.replace(/\/$/, '');
+  const items = (offers ?? []).filter((o) => o && String(o.name ?? '').trim() && Number.isInteger(o.pricePaise) && o.pricePaise > 0);
+  if (!items.length) return null;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'OfferCatalog',
+    name: 'MMAKF fees',
+    url: `${base}/fees`,
+    numberOfItems: items.length,
+    itemListElement: items.map((o) => {
+      const price = schemaPrice(o.pricePaise);
+      return {
+        '@type': 'Offer',
+        name: o.name.trim(),
+        url: abs(o.url, base),
+        price,
+        priceCurrency: 'INR',
+        availability: 'https://schema.org/InStock',
+        ...(o.category ? { category: o.category } : {}),
+        ...(o.perMonth
+          ? { priceSpecification: { '@type': 'UnitPriceSpecification', price, priceCurrency: 'INR', unitCode: 'MON', unitText: 'per month' } }
+          : {}),
+        seller: { '@id': `${base}/#organization` },
+        itemOffered: { '@type': 'Service', name: o.name.trim(), provider: { '@id': `${base}/#organization` } },
+      };
+    }),
+  };
+}
+
+export interface CourseGraphInput {
+  name: string;
+  description?: string | null;
+  /** The course page's own path. */
+  url: string;
+  level?: string | null;
+  hours?: number | null;
+  certificate?: boolean;
+  /** One entry per way of attending, with the fee IN FORCE (null when none is, which omits the offer). */
+  ways: Array<{ attend: 'online' | 'in_person'; free: boolean; pricePaise: number | null }>;
+  venue?: string | null;
+  startsOn?: string | null;
+}
+
+/**
+ * A Course, with an offer per way of attending and a CourseInstance per mode.
+ * An offer is stated only where a fee is in force (or the course is free); a fee
+ * still to be confirmed states no price at all.
+ */
+export function courseGraph(input: CourseGraphInput, origin: string = SITE_ORIGIN): Graph | null {
+  const base = origin.replace(/\/$/, '');
+  const name = plainText(input?.name);
+  if (!name) return null;
+  const url = abs(input.url, base);
+  const description = plainText(input.description) || `${name}, a course of the Modern Martial Arts Karate-Do Federation of India.`;
+  const workload = Number.isInteger(input.hours) && (input.hours as number) > 0 ? `PT${input.hours}H` : null;
+
+  const offers = (input.ways ?? []).flatMap((w) => {
+    if (w.free) return [{ '@type': 'Offer', category: 'Free', url }];
+    if (!Number.isInteger(w.pricePaise) || (w.pricePaise as number) <= 0) return [];
+    return [{
+      '@type': 'Offer', category: 'Paid', url,
+      ...(input.ways.length > 1 ? { name: w.attend === 'in_person' ? 'In person' : 'Online' } : {}),
+      price: schemaPrice(w.pricePaise as number), priceCurrency: 'INR',
+      availability: 'https://schema.org/InStock',
+    }];
+  });
+
+  const instances = [...new Set((input.ways ?? []).map((w) => w.attend))].map((attend) => ({
+    '@type': 'CourseInstance',
+    courseMode: attend === 'in_person' ? 'Onsite' : 'Online',
+    ...(workload ? { courseWorkload: workload } : {}),
+    ...(attend === 'in_person' && plainText(input.venue) ? { location: { '@type': 'Place', name: plainText(input.venue) } } : {}),
+    ...(input.startsOn && /^\d{4}-\d{2}-\d{2}$/.test(input.startsOn) ? { startDate: input.startsOn } : {}),
+  }));
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Course',
+    name,
+    description,
+    url,
+    inLanguage: 'en-IN',
+    provider: { '@type': 'SportsOrganization', '@id': `${base}/#organization`, name: 'Modern Martial Arts Karate-Do Federation of India', url: base },
+    ...(plainText(input.level) ? { educationalLevel: plainText(input.level) } : {}),
+    ...(input.certificate ? { educationalCredentialAwarded: 'MMAKF certificate of completion' } : {}),
+    ...(offers.length ? { offers } : {}),
+    ...(instances.length ? { hasCourseInstance: instances } : {}),
+  };
+}
+
+/** A list page's items, each pointing at its own page. Null for an empty list. */
+export function itemListGraph(items: Array<{ name: string; url: string }>, origin: string = SITE_ORIGIN): Graph | null {
+  const base = origin.replace(/\/$/, '');
+  const rows = (items ?? []).filter((i) => i && plainText(i.name) && i.url);
+  if (!rows.length) return null;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    itemListElement: rows.map((i, n) => ({ '@type': 'ListItem', position: n + 1, name: plainText(i.name), url: abs(i.url, base) })),
+  };
 }

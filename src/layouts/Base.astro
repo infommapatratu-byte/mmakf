@@ -11,7 +11,7 @@ import {
   canonicalFor, href as surfaceHref, linkTo, isIndexable, SURFACE_ORIGIN,
   type Surface,
 } from '@/lib/surface';
-import { isPrivatePath, breadcrumbGraph, type Crumb } from '@/lib/seo';
+import { isPrivatePath, breadcrumbGraph, websiteGraph, type Crumb } from '@/lib/seo';
 import { federationChannels } from '@/lib/people';
 import { viewerFor, type Viewer } from '@/lib/viewer';
 import { initialsOf, shortNameOf } from '@/lib/account-areas';
@@ -168,9 +168,16 @@ const crumbGraph = crumbs.length >= 2 ? breadcrumbGraph(crumbs, SITE) : null;
 // Organization structured data — only facts the federation itself publishes.
 const sameAs = social.map((a: any) => a.url);
 
+// The WebSite (and the search box a search engine may offer for it) describes
+// the whole site, so it is stated once, on the home page.
+const siteGraph = indexable && surface === 'public' && currentPath === '/' ? websiteGraph(SITE) : null;
+
 const orgSchema = {
   '@context': 'https://schema.org',
   '@type': 'SportsOrganization',
+  // One node id for the federation, which the WebSite, fee offers and course
+  // graphs point at — so they describe this organisation, not a second one.
+  '@id': `${SITE}/#organization`,
   name: 'Modern Martial Arts Karate-Do Federation of India',
   // Both names are official and the federation uses them interchangeably:
   // "Bharat" is the constitutional name of India, so this is one body under two
@@ -239,8 +246,12 @@ const orgSchema = {
         braces — a header travels with the response, and cannot be missed by a
         crawler that never fetched robots.txt. */}
     {!indexable && <meta name="robots" content="noindex, nofollow" />}
+    {/* On an indexable page, permission for full-length snippets and large image
+        previews: what a search result or an AI answer may quote from the page. */}
+    {indexable && <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />}
     {crumbGraph && <script type="application/ld+json" set:html={JSON.stringify(crumbGraph)} />}
     <script type="application/ld+json" set:html={JSON.stringify(orgSchema)} />
+    {siteGraph && <script type="application/ld+json" set:html={JSON.stringify(siteGraph)} />}
     <script is:inline>
       // P1-15: only enable the hidden-until-revealed state when JS is running.
       document.documentElement.classList.add('js-reveal');
@@ -409,6 +420,8 @@ const orgSchema = {
                   describes the training; this one starts it. */}
               <a href={h('/start')}>Begin an engagement</a>
               <a href={h('/programs')}>Programs</a>
+              <a href={h('/courses')}>Courses</a>
+              <a href={h('/fees')}>Fees & payments</a>
               <a href={h('/academy')}>Online Academy</a>
               <a href={h('/schedule')}>Class Schedule</a>
               <a href={h('/belt-system')}>Belt System & Syllabus</a>

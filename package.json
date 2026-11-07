@@ -26,6 +26,7 @@
     "user:status": "node scripts/user-status.ts",
     "user:disable": "node scripts/disable-user.ts",
     "links:check": "node scripts/check-links.mjs",
+    "seo:indexnow": "node scripts/indexnow.mjs",
     "backup": "node scripts/backup.mjs",
     "content:check": "node scripts/reseed.mjs",
     "content:push": "node scripts/reseed.mjs --write",

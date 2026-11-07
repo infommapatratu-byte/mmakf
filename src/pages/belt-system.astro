@@ -3,11 +3,21 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
 import { get } from '@/lib/storage';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, rupees, STATE_LABEL, type PublicFee } from '@/db/public-fees';
 
 export const prerender = false;
 
 const fed = await get('federation');
 const grading = await get('beltGrading');
+
+// The examination fees are the fee register's — the figures the office
+// published and checkout charges — not the per-belt numbers in the content
+// store, which predate the office's fee master and disagreed with it.
+let gradingFees: PublicFee[] = [];
+try {
+  gradingFees = (await publicFeeList(isConfigured() ? db() : null)).groups.find((g) => g.key === 'grading')?.fees ?? [];
+} catch { gradingFees = []; }
 const syllabus = await get<any[]>('syllabus');
 const programs = await get<any[]>('programs');
 
@@ -45,7 +55,6 @@ const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#245
                   <span class="belt-swatch" style={`background:${beltColors[i] || '#888'}`}></span>
                   {k.rank}
                 </span>
-                <span class="text-gold">₹{Number(k.fee).toLocaleString()}</span>
               </div>
             ))}
           </div>
@@ -65,6 +74,23 @@ const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#245
           </div>
         </div>
       </div>
+
+      {gradingFees.length > 0 && (
+        <div class="belts-col fade grading-fees" id="grading-fees">
+          <div class="belts-h">Grading examination fees</div>
+          <div>
+            {gradingFees.map((f) => (
+              <div class="belts-row">
+                <span>{f.label}{f.state !== 'payable' && <span class="text-muted" style="font-size:.78rem"> · {STATE_LABEL[f.state]}</span>}</span>
+                <span class="text-gold">{rupees(f.amountPaise)}</span>
+              </div>
+            ))}
+          </div>
+          <p class="text-muted" style="font-size:.86rem;margin-top:14px">
+            Paid online with a receipt by email: <a class="text-gold" href="/fees#grading">pay a grading fee →</a>
+          </p>
+        </div>
+      )}
     </div>
   </section>
 
@@ -147,6 +173,7 @@ const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#245
     gap: 28px;
   }
   @media (max-width: 800px) { .belts-grid { grid-template-columns: 1fr; } }
+  .grading-fees { margin-top: 24px; }
   .belts-col {
     background: var(--card);
     border: 1px solid var(--border);

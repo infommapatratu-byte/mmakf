@@ -11,6 +11,7 @@ import { isConfigured, db } from '@/db';
 import { publicCatalogue, catalogueCategories, CATEGORY_LABEL, type CatalogueCourse } from '@/db/course-catalogue';
 import { DELIVERY_LABEL } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
+import { itemListGraph } from '@/lib/seo';
 
 export const prerender = false;
 
@@ -36,6 +37,8 @@ const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
   return `${formatINR(w.amountPaise!)}${mode}`;
 }).join(' · ');
 const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule].filter(Boolean).join(' · ');
+// The unfiltered list only: a category view is a slice of the same list.
+const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.title, url: `/courses/${c.slug}` })));
 ---
 
 <Base
@@ -79,6 +82,7 @@ const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule
           <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
             {category && <a class="btn btn-ghost" href="/courses">See all courses</a>}
             <a class="btn btn-primary" href="/start">Ask for a programme</a>
+            <a class="btn btn-ghost" href="/fees">See every fee</a>
             <a class="btn btn-ghost" href="/register">Register with MMAKF</a>
           </div>
         </div>
@@ -110,10 +114,12 @@ const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule
       <p class="text-muted" style="margin-top:28px;font-size:.86rem;max-width:72ch">
         Looking for training for a school, college, company or community? That is arranged with the office, not
         bought here: <a class="text-gold" href="/start">begin an engagement</a>. The full Shotokan syllabus is in the
-        <a class="text-gold" href="/academy">Online Academy</a>.
+        <a class="text-gold" href="/academy">Online Academy</a>. Monthly training, grading and every other fee:
+        <a class="text-gold" href="/fees">fees and payments</a>.
       </p>
     </div>
   </section>
+  {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd)} />}
 </Base>
 
 <style>

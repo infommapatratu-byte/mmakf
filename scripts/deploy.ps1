@@ -12,6 +12,12 @@
 #
 # Only committed work is deployed. Uncommitted edits in the working tree are
 # never shipped.
+#
+# After a successful deploy, every page in the live sitemap is submitted to
+# IndexNow (Bing, Yandex, Seznam, Naver; ChatGPT search and Copilot read Bing),
+# so changes are recrawled at once. Skip it with:  .\scripts\deploy.ps1 -SkipIndexNow
+
+param([switch]$SkipIndexNow)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -51,6 +57,12 @@ try {
 
   Write-Host ''
   Write-Host "Deployed commit $commit. Check https://www.mmakf.in/api/health"
+
+  if (-not $SkipIndexNow) {
+    Write-Host ''
+    node (Join-Path $repo 'scripts\indexnow.mjs') 'https://www.mmakf.in'
+    if ($LASTEXITCODE -ne 0) { Write-Host 'IndexNow submission did not complete. The deploy itself succeeded; run "npm run seo:indexnow" later.' }
+  }
 }
 finally {
   Set-Location $start

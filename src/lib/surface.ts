@@ -359,6 +359,8 @@ export const PUBLIC_NAV: NavItem[] = [
       // Every published course, with how it is taught and its fee — the way
       // in to enrolling and paying.
       { href: '/courses', label: 'Courses — enrol online' },
+      // Every approved fee, with a Pay button where it can be paid online.
+      { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
       { href: '/training', label: 'Training and engagement' },
       { href: '/karate-for-schools', label: 'For schools' },
       { href: '/karate-for-corporates', label: 'For corporates' },

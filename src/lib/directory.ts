@@ -108,5 +108,25 @@ export async function directorySearch(db: DB | null, q: string): Promise<Directo
     out.push(section('courses', 'Courses', '/courses', courses.filter((c: any) => matchesQuery(query, [c.title, c.summary, c.category, c.level]))
       .map((c: any) => ({ name: c.title, detail: [c.category, c.level].filter(Boolean).join(' · '), href: `/courses/${c.slug}` }))));
   }
+
+  // Fees: from the same list /fees renders, so a search for "grading" or "fee"
+  // lands on the row with the price and the Pay button. Works without a
+  // database too — the office's master is the fallback there as on the page.
+  const { publicFeeList, rupees, STATE_LABEL } = await import('@/db/public-fees');
+  const fees = await safe(() => publicFeeList(db), null);
+  if (fees) {
+    const hits: DirectoryHit[] = [];
+    for (const g of fees.groups) {
+      for (const f of g.fees) {
+        if (!matchesQuery(query, [f.label, g.title, f.note, 'fee fees price prices pay payment cost'])) continue;
+        hits.push({
+          name: f.label,
+          detail: [`${rupees(f.amountPaise)}${f.perMonth ? ' per month' : ''}`, STATE_LABEL[f.state], g.title].join(' · '),
+          href: f.action.kind === 'course' ? f.action.href : `/fees#fee-${f.code.replace(/[^a-z0-9-]/gi, '-')}`,
+        });
+      }
+    }
+    out.push(section('fees', 'Fees', '/fees', hits));
+  }
   return out.filter((x) => x.total > 0);
 }

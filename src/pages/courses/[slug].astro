@@ -15,6 +15,7 @@ import { DELIVERY_LABEL } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
 import { viewerFor } from '@/lib/viewer';
 import { canAnywhere } from '@/lib/rbac';
+import { courseGraph } from '@/lib/seo';
 
 export const prerender = false;
 
@@ -43,6 +44,20 @@ const feeText = (w: PublicCourse['ways'][number]) =>
   w.feeState === 'free' ? 'Free' : w.feeState === 'to_be_confirmed' ? 'Fee to be confirmed by the office' : formatINR(w.amountPaise!);
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }) : null);
 const KIND: Record<string, string> = { video: 'Video', reading: 'Reading', live_class: 'Live class', quiz: 'Quiz', assignment: 'Assignment' };
+
+// Course markup for search and AI answers: one offer per way of attending, and
+// a price only where a fee is in force — "to be confirmed" states none.
+const courseLd = course ? courseGraph({
+  name: course.title,
+  description: course.summary ?? course.description,
+  url: `/courses/${course.slug}`,
+  level: course.level,
+  hours: course.estimatedHours,
+  certificate: course.certificateOnCompletion,
+  ways: course.ways.map((w) => ({ attend: w.attend, free: w.feeState === 'free', pricePaise: w.feeState === 'in_force' ? w.amountPaise : null })),
+  venue: course.delivery.venue,
+  startsOn: course.delivery.startsOn,
+}) : null;
 ---
 
 <Base
@@ -150,6 +165,7 @@ const KIND: Record<string, string> = { video: 'Video', reading: 'Reading', live_
       )}
     </div>
   </section>
+  {courseLd && <script type="application/ld+json" set:html={JSON.stringify(courseLd)} />}
 </Base>
 
 <style>

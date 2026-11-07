@@ -1,0 +1,384 @@
+---
+// /fees — every fee the federation office has published, and the way to pay it.
+//
+// Read from publicFeeList() (src/db/public-fees.ts): the fee register first,
+// the office's fee master for anything the register does not hold yet. The same
+// read feeds /llms.txt and the Offer markup below, so a visitor, a search engine
+// and an AI answer are quoted the same figures.
+//
+// WHAT "PAY ONLINE" DOES. It sends the fee's code (and, for a monthly fee, the
+// number of months) to POST /api/pay/fee, which prices the order from the
+// register; this page never sends an amount. Razorpay takes the payment, and the
+// signed webhook confirms it and emails the receipt. A course fee is paid on the
+// course page, which enrols the learner as it takes the payment. A proposed fee
+// is shown, labelled, and cannot be paid.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, rupees, isPayableNow, STATE_LABEL, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import { feeCatalogGraph, faqGraph } from '@/lib/seo';
+import { activeProvider } from '@/lib/payments';
+
+export const prerender = false;
+
+let list: PublicFeeList | null = null;
+let loadError = false;
+try {
+  list = await publicFeeList(isConfigured() ? db() : null);
+} catch (err) {
+  console.error('[fees] list', err);
+  loadError = true;
+}
+let onlinePayment = false;
+try { onlinePayment = isConfigured() && !!activeProvider(); } catch { onlinePayment = false; }
+
+const groups = list?.groups ?? [];
+const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
+const anchor = (code: string) => `fee-${code.replace(/[^a-z0-9-]/gi, '-')}`;
+const price = (f: PublicFee) => `${rupees(f.amountPaise)}${f.perMonth ? ' / month' : ''}`;
+
+// Offers: payable fees only. A proposed figure is never marked up as a price.
+const catalog = feeCatalogGraph(all.filter(({ f }) => isPayableNow(f)).map(({ f, g }) => ({
+  name: f.label,
+  pricePaise: f.amountPaise,
+  url: f.action.kind === 'course' ? f.action.href : `/fees#${anchor(f.code)}`,
+  category: g.title,
+  perMonth: f.perMonth,
+})));
+
+// Questions people ask about fees, answered from the same list.
+const sentence = (fees: PublicFee[]) => fees.map((f) => `${f.label}: ${price(f).replace(' / month', ' per month')}`).join('; ');
+const training = groups.find((g) => g.key === 'training')?.fees.filter((f) => f.state !== 'proposed') ?? [];
+const grading = groups.find((g) => g.key === 'grading')?.fees.filter((f) => f.state !== 'proposed') ?? [];
+const faqs = [
+  training.length ? { q: 'How much does karate training cost at MMAKF?', a: `${sentence(training)}. Monthly fees can be paid for up to twelve months at once.` } : null,
+  grading.length ? { q: 'How much is a kyu or dan grading examination?', a: `${sentence(grading)}.` } : null,
+  { q: 'How do I pay an MMAKF fee online?', a: 'Find the fee on this page and choose Pay online. Enter the payer\'s name, email and mobile number and, for a monthly fee, the number of months. Razorpay\'s secure checkout takes the payment, and the receipt is emailed as soon as the payment is confirmed. Course fees are paid on the course page when you enrol.' },
+  { q: 'Can a parent pay for a child?', a: 'Yes. Enter your own details as the payer and the student\'s name under "Paying for". The receipt is sent to you.' },
+  { q: 'Do students pay a membership fee?', a: 'No. A student pays for training. MMAKF does not charge a student a membership fee for being a student.' },
+  { q: 'What does "proposed" mean?', a: 'A proposed fee is a figure the federation office has put forward but not yet approved. It is shown so that nothing comes as a surprise, and it cannot be paid until it is approved.' },
+].filter((x): x is { q: string; a: string } => !!x);
+const faqLd = faqGraph(faqs);
+
+const fromLabel = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
+const cheapestTraining = training.filter((f) => f.perMonth).sort((a, b) => a.amountPaise - b.amountPaise)[0];
+const description = cheapestTraining
+  ? `MMAKF fees: Shotokan karate training from ${rupees(cheapestTraining.amountPaise)} a month, complete courses, kyu and dan grading, membership and affiliation. Pay approved fees online with a receipt by email.`
+  : 'Every fee published by the Modern Martial Arts Karate-Do Federation of India — training, courses, grading, membership and affiliation — with online payment for approved fees.';
+---
+
+<Base
+  title="Fees and payments — MMAKF"
+  description={description}
+  breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Fees and payments', url: '/fees' }]}
+>
+  <PageHero
+    image="https://images.unsplash.com/photo-1593810450967-f9c42742e326?auto=format&fit=crop&w=1800&q=70"
+    eyebrow="Fees"
+    title={`Fees and <em>payments</em>.`}
+    lead="Every fee the federation office has published, in one place. Approved fees are paid online here, securely, with the receipt emailed to you."
+    pills={['Approved fees only', 'Secure checkout by Razorpay', 'Receipt by email']}
+  />
+
+  <section>
+    <div class="container">
+      {loadError && (
+        <div class="card" role="alert"><div class="card-body">The fee list could not be read just now. Nothing has changed — please try again in a minute, or write to <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a>.</div></div>
+      )}
+
+      {!loadError && groups.length > 0 && (
+        <nav class="fee-jump" aria-label="Fee groups">
+          {groups.map((g) => <a class="pill" href={`#${g.key}`}>{g.title}</a>)}
+        </nav>
+      )}
+
+      {!onlinePayment && groups.length > 0 && (
+        <p class="fee-notice" role="status">
+          Online payment is not switched on yet, so the Pay buttons are not shown. To pay a fee now, write to
+          <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a>.
+        </p>
+      )}
+
+      <div id="fee-msg" class="fee-msg" role="status" aria-live="polite" hidden></div>
+
+      {groups.map((g) => (
+        <section class="fee-group" aria-labelledby={g.key}>
+          <h2 class="fee-group-h" id={g.key}>{g.title}</h2>
+          {g.blurb && <p class="fee-blurb">{g.blurb}</p>}
+          <table class="fee-table">
+            <thead class="sr-only"><tr><th scope="col">Fee</th><th scope="col">Amount</th><th scope="col">How to pay</th></tr></thead>
+            <tbody>
+              {g.fees.map((f) => (
+                <tr id={anchor(f.code)}>
+                  <th scope="row" class="fee-name">
+                    <span class="fee-label">{f.label}</span>
+                    <span class:list={['fee-state', `fee-state-${f.state}`]}>
+                      {f.state === 'scheduled' ? `Approved · from ${fromLabel(f.from)}` : STATE_LABEL[f.state]}
+                    </span>
+                    {f.note && <span class="fee-note">{f.note}</span>}
+                  </th>
+                  <td class="fee-amount">
+                    {rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}
+                  </td>
+                  <td class="fee-act">
+                    {f.state === 'payable' && f.action.kind === 'pay' && onlinePayment && (
+                      <button type="button" class="btn btn-primary btn-sm fee-pay"
+                        data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}>
+                        Pay online
+                      </button>
+                    )}
+                    {f.action.kind === 'course' && (
+                      <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
+                    )}
+                    {f.kind === 'course' && f.action.kind === 'none' && f.state !== 'proposed' && (
+                      <span class="fee-later">Enrolment opens when the course is published</span>
+                    )}
+                    {f.action.kind === 'link' && (
+                      <a class="text-gold fee-link" href={f.action.href}>{f.action.label} →</a>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+
+      <section class="fee-faq" aria-labelledby="fee-faq-h">
+        <h2 class="fee-group-h" id="fee-faq-h">Questions about fees</h2>
+        {faqs.map((x) => (
+          <details class="fee-q">
+            <summary>{x.q}</summary>
+            <p>{x.a}</p>
+          </details>
+        ))}
+      </section>
+
+      <p class="text-muted fee-foot">
+        Training for a school, college, company or community is priced by quotation, not from this list:
+        <a class="text-gold" href="/start">begin an engagement</a>. Belts, kits and uniforms are in the
+        <a class="text-gold" href="/shop">shop</a>. Questions about a payment: <a class="text-gold" href="mailto:admin@mmakf.in">admin@mmakf.in</a>.
+      </p>
+    </div>
+  </section>
+
+  <dialog id="pay-dialog" class="pay-dialog" aria-labelledby="pay-title">
+    <form id="pay-form" class="pay-form" novalidate data-no-upgrade>
+      <div class="pay-head">
+        <h2 id="pay-title">Pay a fee</h2>
+        <button type="button" class="pay-close" data-close aria-label="Close">×</button>
+      </div>
+      <p class="pay-fee"><strong id="pay-fee-label"></strong><span id="pay-fee-price"></span></p>
+      <input type="hidden" name="feeCode" id="pay-code" />
+
+      <div id="pay-months-row" class="pay-row" hidden>
+        <label class="input-label" for="pay-months">Months</label>
+        <select class="input" id="pay-months" name="months">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option value={String(m)}>{m} {m === 1 ? 'month' : 'months'}</option>)}
+        </select>
+      </div>
+
+      <div class="pay-row">
+        <label class="input-label" for="pay-name">Payer's full name</label>
+        <input class="input" id="pay-name" name="name" autocomplete="name" required maxlength="120" />
+      </div>
+      <div class="pay-row pay-two">
+        <div>
+          <label class="input-label" for="pay-email">Email (for the receipt)</label>
+          <input class="input" id="pay-email" name="email" type="email" autocomplete="email" required maxlength="254" />
+        </div>
+        <div>
+          <label class="input-label" for="pay-phone">Mobile</label>
+          <input class="input" id="pay-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel" />
+        </div>
+      </div>
+      <div class="pay-row pay-two">
+        <div>
+          <label class="input-label" for="pay-for">Paying for (optional)</label>
+          <input class="input" id="pay-for" name="forName" maxlength="120" placeholder="Student's name, if not you" />
+        </div>
+        <div>
+          <label class="input-label" for="pay-member">MMAKF member ID (optional)</label>
+          <input class="input" id="pay-member" name="memberId" maxlength="40" placeholder="MMAKF-MEM-…" />
+        </div>
+      </div>
+
+      <p class="pay-total">Total <strong id="pay-total"></strong></p>
+      <p id="pay-error" class="pay-error" role="alert" hidden></p>
+      <div class="pay-actions">
+        <button type="submit" class="btn btn-primary" id="pay-submit">Continue to payment</button>
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      </div>
+      <p class="pay-small">The amount is set by the federation's fee register, not by this form. You are charged only when you complete the Razorpay checkout.</p>
+    </form>
+  </dialog>
+  <noscript><p class="container fee-notice">Online payment needs JavaScript. To pay without it, write to admin@mmakf.in.</p></noscript>
+
+  {catalog && <script type="application/ld+json" set:html={JSON.stringify(catalog)} />}
+  {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />}
+</Base>
+
+<script>
+  const dialog = document.getElementById('pay-dialog') as HTMLDialogElement | null;
+  const form = document.getElementById('pay-form') as HTMLFormElement | null;
+  const $ = (id: string) => document.getElementById(id);
+  const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
+  let current: { code: string; label: string; paise: number; monthly: boolean } | null = null;
+
+  function say(text: string) {
+    const el = $('fee-msg');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function error(text: string) {
+    const el = $('pay-error');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = !text;
+  }
+  function months(): number {
+    return current?.monthly ? Number(($('pay-months') as HTMLSelectElement).value) || 1 : 1;
+  }
+  function total() {
+    if (!current) return;
+    const n = months();
+    ($('pay-total') as HTMLElement).textContent = money(current.paise * n) + (n > 1 ? ` (${n} months)` : '');
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.fee-pay').forEach((b) => b.addEventListener('click', () => {
+    if (!dialog || !form) return;
+    current = { code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1' };
+    ($('pay-code') as HTMLInputElement).value = current.code;
+    ($('pay-fee-label') as HTMLElement).textContent = current.label;
+    ($('pay-fee-price') as HTMLElement).textContent = ' · ' + money(current.paise) + (current.monthly ? ' per month' : '');
+    ($('pay-months-row') as HTMLElement).hidden = !current.monthly;
+    ($('pay-months') as HTMLSelectElement).value = '1';
+    error('');
+    total();
+    dialog.showModal();
+    ($('pay-name') as HTMLInputElement).focus();
+  }));
+  $('pay-months')?.addEventListener('change', total);
+  dialog?.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+
+  function loadRazorpay(): Promise<boolean> {
+    if ((window as any).Razorpay) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const el = document.createElement('script');
+      el.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      el.onload = () => resolve(true);
+      el.onerror = () => resolve(false);
+      document.head.appendChild(el);
+    });
+  }
+
+  form?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!current || !dialog) return;
+    if (!form.reportValidity()) return;
+    const submit = $('pay-submit') as HTMLButtonElement;
+    const data = Object.fromEntries(new FormData(form).entries()) as Record<string, string>;
+    submit.disabled = true;
+    submit.textContent = 'Preparing payment…';
+    error('');
+    let result: any = null;
+    try {
+      const res = await fetch('/api/pay/fee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ...data, months: months() }),
+      });
+      result = await res.json().catch(() => null);
+      if (!res.ok || !result?.checkout) {
+        error((result?.error || 'The payment could not be started. Nothing has been charged.') + (result?.href ? ' ' : ''));
+        if (result?.href) {
+          const a = document.createElement('a');
+          a.href = result.href; a.className = 'text-gold'; a.textContent = 'Go there →';
+          $('pay-error')?.appendChild(a);
+        }
+        return;
+      }
+      if (!(await loadRazorpay())) {
+        error('The payment window could not be loaded in this browser. Nothing has been charged — please try again or use another browser.');
+        return;
+      }
+      const email = data.email;
+      dialog.close();
+      const rzp = new (window as any).Razorpay({
+        ...result.checkout,
+        description: result.description || result.checkout.description,
+        handler: () => {
+          say(`Payment submitted for ${result.description}. MMAKF confirms it with Razorpay and emails the receipt to ${email} within a few minutes. Your order number is ${result.orderNo}.`);
+          form.reset();
+        },
+        modal: {
+          ondismiss: () => say(`The payment window was closed, so nothing has been charged. Order ${result.orderNo} stays open; choose Pay online again to finish.`),
+        },
+      });
+      rzp.open();
+    } catch {
+      error('The payment could not be started. Nothing has been charged — please check your connection and try again.');
+    } finally {
+      submit.disabled = false;
+      submit.textContent = 'Continue to payment';
+    }
+  });
+</script>
+
+<style>
+  .fee-jump { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
+  .fee-jump a { text-decoration: none; }
+  .fee-notice { padding: 12px 16px; border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: var(--radius); background: var(--card); margin: 0 0 24px; font-size: .92rem; }
+  .fee-msg { padding: 14px 18px; border: 1px solid #a5d6a7; background: #eef7ee; border-radius: var(--radius); margin: 0 0 24px; font-size: .95rem; }
+  .fee-group { margin: 0 0 40px; scroll-margin-top: 90px; }
+  .fee-group-h { font-family: var(--font-display); font-size: 1.35rem; letter-spacing: .02em; margin: 0 0 6px; scroll-margin-top: 90px; }
+  .fee-blurb { color: var(--off-white); margin: 0 0 12px; max-width: 72ch; }
+  .fee-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+  .fee-table tr { border-top: 1px solid var(--border); scroll-margin-top: 90px; }
+  .fee-table tr:first-child { border-top: 0; }
+  .fee-table tr:target { background: #fbf6e7; }
+  .fee-table th, .fee-table td { padding: 14px 16px; vertical-align: top; text-align: left; }
+  .fee-name { font-weight: 400; width: 58%; }
+  .fee-label { display: block; font-weight: 600; color: var(--white); }
+  .fee-state { display: inline-block; margin-top: 6px; font-size: .74rem; padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid var(--border-2); color: var(--muted); }
+  .fee-state-payable { border-color: #a5d6a7; background: #eef7ee; color: #1b5e20; }
+  .fee-state-scheduled, .fee-state-opening { border-color: var(--gold-dim); color: var(--gold-3); }
+  .fee-note { display: block; margin-top: 6px; font-size: .84rem; color: var(--muted); line-height: 1.5; }
+  .fee-amount { white-space: nowrap; font-weight: 700; font-size: 1.05rem; color: var(--white); }
+  .fee-per { font-weight: 400; font-size: .82rem; color: var(--muted); }
+  .fee-act { text-align: right !important; white-space: nowrap; }
+  .fee-later { font-size: .82rem; color: var(--muted); white-space: normal; display: inline-block; max-width: 22ch; }
+  .fee-link { font-size: .88rem; }
+  .fee-faq { margin: 8px 0 32px; }
+  .fee-q { border-top: 1px solid var(--border); padding: 12px 0; }
+  .fee-q summary { cursor: pointer; font-weight: 600; }
+  .fee-q p { margin: 8px 0 0; color: var(--off-white); max-width: 75ch; line-height: 1.6; }
+  .fee-foot { font-size: .86rem; max-width: 75ch; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
+  @media (max-width: 640px) {
+    .fee-table, .fee-table tbody, .fee-table tr, .fee-table th, .fee-table td { display: block; width: auto; }
+    .fee-table th { padding-bottom: 4px; }
+    .fee-table td { padding-top: 4px; }
+    .fee-act { text-align: left !important; padding-bottom: 16px !important; }
+  }
+
+  /* margin: auto restores the centring the browser gives a modal dialog, which
+     the global reset (margin: 0 on everything) otherwise removes. */
+  .pay-dialog { margin: auto; border: 0; border-radius: var(--radius-lg); padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.25); }
+  .pay-dialog::backdrop { background: rgba(20, 16, 12, .55); }
+  .pay-form { padding: 22px 24px 20px; }
+  .pay-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .pay-head h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0; }
+  .pay-close { background: none; border: 0; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--muted); padding: 4px 8px; }
+  .pay-fee { margin: 8px 0 16px; color: var(--off-white); }
+  .pay-row { margin-top: 14px; }
+  .pay-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 520px) { .pay-two { grid-template-columns: 1fr; } }
+  .pay-total { margin: 18px 0 0; font-size: 1.05rem; }
+  .pay-error { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius); background: #fdecea; color: #8e1212; font-size: .9rem; }
+  .pay-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .pay-small { margin: 14px 0 0; font-size: .78rem; color: var(--muted); }
+</style>
