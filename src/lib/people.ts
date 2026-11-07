@@ -175,3 +175,39 @@ export function federationChannels(social: unknown, leadership: unknown): Channe
     (a: any) => a && typeof a.url === 'string' && a.url && !claimed.has(a.url)
   );
 }
+
+// ─── Where a leadership entry belongs ───────────────────────────────────────
+//
+// THE COMPLAINT THIS ANSWERS: /governance printed every entry of the editorial
+// `leadership` list under "Office bearers" — the chief instructor, the kata
+// specialist, a lady instructor and the academy's web and digital assistant
+// beside the Grandmaster and the Co-CEO. Teaching rank and staff work are not
+// governance; a register of office bearers that includes them misstates who
+// governs the federation.
+//
+//   governance  the supreme technical authority and executive/statutory office:
+//               founder or head of the system, president, secretary-general,
+//               treasurer, chief executive, directors, board and commission
+//               chairs.
+//   faculty     instructors, coaches and technical specialists — the teaching
+//               side, listed on /teachers.
+//   staff       assistants and operational posts — listed on /team.
+//
+// An entry may carry `tier: 'governance' | 'faculty' | 'staff'` to decide this
+// explicitly; otherwise it is read from the role. Teaching words win over a
+// secondary office in the same role ("Lady instructor · Tournament Secretary"
+// teaches and sits on the Tournament Commission, which /governance already
+// names under Committees), because the register lists the office a person HOLDS
+// in governance, not every hat they wear.
+export type LeadershipTier = 'governance' | 'faculty' | 'staff';
+
+export function leadershipTier(entry: { role?: unknown; tier?: unknown } | null | undefined): LeadershipTier {
+  const explicit = String(entry?.tier ?? '').toLowerCase();
+  if (explicit === 'governance' || explicit === 'faculty' || explicit === 'staff') return explicit;
+  const role = String(entry?.role ?? '').toLowerCase();
+  if (/assistant|\bweb\b|digital|clerk|staff|executive assistant|office manager|coordinator/.test(role)) return 'staff';
+  if (/founder|head of the system|grandmaster|soke|patron|president|general secretary|secretary[- ]general|treasurer|\bceo\b|co-ceo|chief executive/.test(role)) return 'governance';
+  if (/instructor|coach|specialist|sensei|teacher|trainer|referee|judge|examiner/.test(role)) return 'faculty';
+  if (/director|chair|commission|board|council|secretary/.test(role)) return 'governance';
+  return 'faculty';
+}

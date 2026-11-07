@@ -47,11 +47,27 @@ import PageHero from '@/components/PageHero.astro';
 import EmptyState from '@/components/states/EmptyState.astro';
 import { isConfigured, db } from '@/db';
 import { publicFaculty, facultyFacets, type FacultyMember } from '@/db/coaches';
+import { get } from '@/lib/storage';
+import { leadershipTier, profileHref } from '@/lib/people';
+import { matchesQuery } from '@/lib/directory';
 
 const configured = isConfigured();
 const url = Astro.url;
 
 const language = (url.searchParams.get('language') || '').slice(0, 40).trim();
+// SEARCH: a name, a city, a club, a grade or what they teach. Matched here over
+// the public fields publicFaculty() already returns — nothing private is
+// searchable because nothing private is fetched.
+const q = (url.searchParams.get('q') || '').slice(0, 60).trim();
+const stateName = (url.searchParams.get('state') || '').slice(0, 60).trim();
+
+// THE SENIOR TECHNICAL FACULTY — the federation's own senior instructors and
+// specialists from the editorial list. They used to be printed under
+// "Office bearers" on /governance; teaching rank is not governance, so they are
+// listed here, each with their full profile.
+const senior = (((await get<any[]>('leadership')) || []) as any[])
+  .filter((p) => leadershipTier(p) === 'faculty')
+  .filter((p) => matchesQuery(q, [p.name, p.role, p.rank, p.specialty]));
 
 let faculty: FacultyMember[] = [];
 let facets: { states: string[]; languages: string[]; ageBands: string[]; total: number } =
@@ -70,7 +86,10 @@ if (configured) {
   }
 }
 
-const filtered = Boolean(language);
+faculty = faculty
+  .filter((m) => !stateName || m.state === stateName)
+  .filter((m) => matchesQuery(q, [m.fullName, m.headline, m.bio, m.verifiedGrade, m.statedGrade, m.dojo, m.district, m.state, m.baseCity, ...(m.languages ?? []), ...(m.ageBands ?? [])]));
+const filtered = Boolean(language || q || stateName);
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
@@ -88,8 +107,21 @@ function initials(name: string) {
   />
 
   <section class="container tf-wrap">
-    {facets.languages.length > 0 && (
-      <form class="tf-filters" method="get" action="/teachers">
+    <form class="tf-filters" method="get" action="/teachers" role="search">
+        <div class="tf-f tf-q">
+          <label class="input-label" for="tf-q">Search instructors and coaches</label>
+          <input class="input" id="tf-q" name="q" value={q} placeholder="Name, city, club, grade, kata, children…" />
+        </div>
+        {facets.states.length > 0 && (
+          <div class="tf-f">
+            <label class="input-label" for="tf-state">State</label>
+            <select class="input" id="tf-state" name="state">
+              <option value="">Any</option>
+              {facets.states.map((x) => <option value={x} selected={stateName === x}>{x}</option>)}
+            </select>
+          </div>
+        )}
+        {facets.languages.length > 0 && (
         <div class="tf-f">
           <label class="input-label" for="tf-lang">Language of instruction</label>
           <select class="input" id="tf-lang" name="language">
@@ -99,11 +131,29 @@ function initials(name: string) {
             ))}
           </select>
         </div>
+        )}
         <div class="tf-f tf-go">
-          <button class="btn" type="submit">Filter</button>
+          <button class="btn" type="submit">Search</button>
           {filtered && <a class="tf-clear" href="/teachers">Clear</a>}
         </div>
       </form>
+
+    {senior.length > 0 && (
+      <section class="tf-senior" aria-labelledby="tf-senior-h">
+        <h2 id="tf-senior-h" class="tf-senior-h">Senior technical faculty</h2>
+        <ul class="tf-senior-list">
+          {senior.map((p) => (
+            <li>
+              <a class="tf-senior-card" href={profileHref(p.name) ?? '/teachers'}>
+                <span class="tf-senior-name">{p.name}</span>
+                <span class="tf-senior-role">{p.role}</span>
+                <span class="tf-senior-meta">{[p.rank, p.since ? `since ${p.since}` : null].filter(Boolean).join(' · ')}</span>
+                <span class="tf-senior-go">Full profile →</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
     )}
 
     {!configured ? (
@@ -120,7 +170,7 @@ function initials(name: string) {
     ) : faculty.length === 0 ? (
       <EmptyState
         title={filtered
-          ? 'No instructor in the register teaches in that language.'
+          ? 'No instructor in the register matches that search.'
           : 'MMAKF has not yet published its teaching faculty.'}
         body="Instructors appear here once their application is approved and their profile is active. To find where you can train now, search the club network."
         action={{ label: 'Find a club', href: '/clubs' }}
@@ -129,7 +179,7 @@ function initials(name: string) {
     ) : (
       <ul class="tf-grid">
         {faculty.map((m) => (
-          <li class="tf-card">
+          <li class="tf-card" id={m.federationId ? `t-${m.federationId}` : undefined}>
             <div class="tf-face" aria-hidden="true">
               {m.photoUrl
                 ? <img src={m.photoUrl} alt="" loading="lazy" width="64" height="64" />
@@ -294,4 +344,14 @@ function initials(name: string) {
   @media (max-width: 30rem) {
     .tf-card { flex-direction: column; }
   }
+  .tf-q { flex: 2 1 260px; }
+  .tf-senior { margin: 8px 0 28px; }
+  .tf-senior-h { font-family: var(--font-display); font-size: .82rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+  .tf-senior-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .tf-senior-card { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card, #fff); text-decoration: none; height: 100%; }
+  .tf-senior-card:hover { border-color: var(--gold-dim); }
+  .tf-senior-name { font-family: var(--font-display); font-weight: 600; color: var(--white); }
+  .tf-senior-role { font-size: .74rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-2); }
+  .tf-senior-meta { font-size: .84rem; color: var(--muted); }
+  .tf-senior-go { font-size: .8rem; color: var(--gold-2); margin-top: 4px; }
 </style>

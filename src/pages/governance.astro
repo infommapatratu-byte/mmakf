@@ -3,7 +3,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { get } from '@/lib/storage';
 import { CREST } from '@/lib/brand';
-import { profileHref } from '@/lib/people';
+import { profileHref, leadershipTier } from '@/lib/people';
 
 export const prerender = false;
 
@@ -11,8 +11,14 @@ const fed = await get('federation');
 const leadership = await get<any[]>('leadership');
 const documents = await get<any[]>('documents');
 
-const featured = leadership[0];
-const faculty = leadership.slice(1);
+// GOVERNANCE IS WHO GOVERNS. The editorial list also holds the teaching faculty
+// and staff; they belong on /teachers and /team, not in a register of office
+// bearers (see leadershipTier() in src/lib/people.ts).
+const governing = (leadership || []).filter((p: any) => leadershipTier(p) === 'governance');
+const facultyCount = (leadership || []).filter((p: any) => leadershipTier(p) === 'faculty').length;
+const staffCount = (leadership || []).filter((p: any) => leadershipTier(p) === 'staff').length;
+const featured = governing[0] ?? null;
+const otherGoverning = governing.slice(1);
 
 const initials = (name: string) =>
   name.replace(/^(Shihan|Sensei|Senpai)\s+/i, '').split(/\s+/).map((n) => n[0]).slice(0, 2).join('').toUpperCase();
@@ -91,7 +97,7 @@ const orgLevels = [
             <tr><th scope="col" style="width:52px">No.</th><th scope="col">Designation</th><th scope="col">Name</th><th scope="col">Grade / Credential</th><th scope="col">Serving since</th></tr>
           </thead>
           <tbody>
-            {leadership.map((p: any, i: number) => (
+            {governing.map((p: any, i: number) => (
               <tr>
                 <td class="text-muted">{String(i + 1).padStart(2, '0')}</td>
                 <td style="font-family:var(--font-display);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold)">{p.role}</td>
@@ -171,8 +177,8 @@ const orgLevels = [
     <section class="bg2">
       <div class="container">
         <div class="section-head fade">
-          <div class="eyebrow">Senior Technical Authority</div>
-          <h2 class="display-2">The <em>faculty</em>.</h2>
+          <div class="eyebrow">Supreme Technical Authority</div>
+          <h2 class="display-2">The <em>leadership</em>.</h2>
           <div class="rule"></div>
         </div>
         <div class="feat-grid fade">
@@ -201,7 +207,7 @@ const orgLevels = [
         </div>
 
         <div class="grid grid-2 mt-8">
-          {faculty.map((p: any) => (
+          {otherGoverning.map((p: any) => (
             <a class="card fade prof-card" href={profileHref(p.name) || '#'}>
               <div class="prof-head">
                 {p.img
@@ -220,6 +226,24 @@ const orgLevels = [
               <div class="text-gold" style="font-family:var(--font-display);font-size:.68rem;letter-spacing:.16em;text-transform:uppercase;margin-top:16px">Full profile &rarr;</div>
             </a>
           ))}
+        </div>
+
+        <div class="grid grid-3 mt-8">
+          <a class="card hoverable" href="/teachers">
+            <div class="card-eyebrow">Teaching</div>
+            <div class="card-title" style="font-size:1rem;margin-top:6px">Teaching faculty{facultyCount ? ` · ${facultyCount} senior` : ''}</div>
+            <div class="card-body" style="font-size:.88rem">Instructors, coaches and specialists, with searchable profiles and grades read from the examination register.</div>
+          </a>
+          <a class="card hoverable" href="/team">
+            <div class="card-eyebrow">Operations</div>
+            <div class="card-title" style="font-size:1rem;margin-top:6px">Federation team{staffCount ? ` · ${staffCount} more` : ''}</div>
+            <div class="card-body" style="font-size:.88rem">The people who run the office, the academy and the digital services.</div>
+          </a>
+          <a class="card hoverable" href="/directory">
+            <div class="card-eyebrow">Directory</div>
+            <div class="card-title" style="font-size:1rem;margin-top:6px">Find anyone in the federation</div>
+            <div class="card-body" style="font-size:.88rem">One search across instructors, coaches, officials, black belts, clubs and the team — and rankings by weight category.</div>
+          </a>
         </div>
       </div>
     </section>

@@ -284,6 +284,9 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/about', label: 'About MMAKF' },
       { href: '/governance', label: 'Governance' },
       { href: '/people', label: 'People' },
+      // ONE SEARCH ACROSS EVERY PUBLIC REGISTER of people (governance, faculty,
+      // officials, black belts, team, clubs), and the levels from national to club.
+      { href: '/directory', label: 'Directory — find anyone', note: 'Instructors, coaches, officials, black belts, athletes by weight, clubs' },
       // THREE REGISTERS OF PEOPLE, AND THEY ARE NOT THE SAME REGISTER.
       // /governance is the constitution — committees and the offices held under
       // it. /people is the technical leadership as an editorial page. /team is

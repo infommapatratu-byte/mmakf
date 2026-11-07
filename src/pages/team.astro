@@ -47,6 +47,11 @@ import PageHero from '@/components/PageHero.astro';
 import EmptyState from '@/components/states/EmptyState.astro';
 import { isConfigured, db } from '@/db';
 import { publicTeam, type PublicTeamMember, type OrgLevel } from '@/db/team';
+import { get } from '@/lib/storage';
+import { leadershipTier, profileHref } from '@/lib/people';
+// Staff named on the editorial leadership list (assistants, digital and office
+// posts) used to appear on /governance as office bearers. They are the team.
+const editorialStaff = (((await get<any[]>('leadership')) || []) as any[]).filter((p) => leadershipTier(p) === 'staff');
 
 const configured = isConfigured();
 
@@ -176,6 +181,21 @@ function initials(name: string) {
           </ul>
         </section>
       ))
+    )}
+
+    {editorialStaff.length > 0 && (
+      <section class="t-group" aria-labelledby="t-also">
+        <h2 id="t-also">Also serving the federation</h2>
+        <ul class="t-also">
+          {editorialStaff.map((p) => (
+            <li>
+              {profileHref(p.name) ? <a href={profileHref(p.name)!}><strong>{p.name}</strong></a> : <strong>{p.name}</strong>}
+              <span> — {p.role}{p.since ? `, since ${p.since}` : ''}</span>
+            </li>
+          ))}
+        </ul>
+        <p class="t-foot">Listed by the federation office; not yet recorded as appointments in the register above.</p>
+      </section>
     )}
 
     <p class="t-foot">

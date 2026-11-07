@@ -319,11 +319,28 @@ const pills: string[] =
 
           {periods.length > 1 && (
             <form class="rk-picker fade" method="get" action="/rankings">
+              {/* Narrow the list of tables by what each category IS — the four
+                  parts of its key — so an athlete finds "kumite, female, cadet,
+                  up to 47 kg" without reading every table's name. */}
+              <div class="rk-narrow" data-rk-narrow>
+                {(['discipline', 'gender', 'age', 'weight'] as const).map((part, i) => {
+                  const values = [...new Set(periods.map((p) => String(p.categoryKey).split('|')[i] || '*'))].filter((v) => v && v !== '*').sort();
+                  return values.length > 1 ? (
+                    <label class="rk-narrow-f">
+                      <span class="input-label">{part === 'age' ? 'Age group' : part[0].toUpperCase() + part.slice(1)}</span>
+                      <select class="input" data-part={i}>
+                        <option value="">Any</option>
+                        {values.map((v) => <option value={v}>{part === 'weight' ? (v === 'open' ? 'Open weight' : /^max\d+$/.test(v) ? `Up to ${Number(v.slice(3)) / 1000} kg` : /^min\d+$/.test(v) ? `Over ${Number(v.slice(3)) / 1000} kg` : v) : v.replace(/_/g, ' ')}</option>)}
+                      </select>
+                    </label>
+                  ) : null;
+                })}
+              </div>
               <div class="rk-picker-field">
                 <label class="input-label" for="rk-period">Ranking table</label>
                 <select id="rk-period" name="period" class="input">
                   {periods.map((p) => (
-                    <option value={String(p.id)} selected={p.id === period!.id}>
+                    <option value={String(p.id)} selected={p.id === period!.id} data-key={p.categoryKey}>
                       {humanCategory(p.categoryKey)} — {p.label} ({p.rulesetCode})
                     </option>
                   ))}
@@ -1048,4 +1065,27 @@ const pills: string[] =
   .rk-key-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   @media (max-width: 780px) { .rk-key-grid { grid-template-columns: 1fr; } }
   .rk-key-card { border-top: 3px solid var(--gold-dim); }
+  .rk-narrow { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+  .rk-narrow-f { display: grid; gap: 4px; min-width: 150px; flex: 1 1 150px; }
 </style>
+
+<script>
+  // Narrow the ranking-table list by the parts of each category key.
+  const box = document.querySelector<HTMLElement>('[data-rk-narrow]');
+  const select = document.getElementById('rk-period') as HTMLSelectElement | null;
+  if (box && select) {
+    const filters = [...box.querySelectorAll<HTMLSelectElement>('select[data-part]')];
+    const apply = () => {
+      let firstVisible: HTMLOptionElement | null = null;
+      for (const opt of [...select.options]) {
+        const parts = String(opt.dataset.key ?? '').split('|');
+        const ok = filters.every((f) => !f.value || parts[Number(f.dataset.part)] === f.value);
+        opt.hidden = !ok;
+        opt.disabled = !ok;
+        if (ok && !firstVisible) firstVisible = opt;
+      }
+      if (select.selectedOptions[0]?.disabled && firstVisible) select.value = firstVisible.value;
+    };
+    filters.forEach((f) => f.addEventListener('change', apply));
+  }
+</script>

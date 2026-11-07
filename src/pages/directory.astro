@@ -1,0 +1,166 @@
+---
+// /directory — find anyone in the federation, and see how it is organised.
+//
+// Each kind of person has its own register, built on what the federation can
+// verify. This page is the one door to all of them: a single search across the
+// public registers (src/lib/directory.ts), the federation's levels from
+// national to club, and the routes to athletes — by federation ID, and by
+// weight category through the rankings.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import * as s from '@/db/schema';
+import { asc, sql } from 'drizzle-orm';
+import { directorySearch, type DirectorySection } from '@/lib/directory';
+
+export const prerender = false;
+
+const q = (Astro.url.searchParams.get('q') || '').slice(0, 60).trim();
+let results: DirectorySection[] = [];
+let failed = false;
+let states: Array<{ name: string; districts: number; clubs: number }> = [];
+if (q.length >= 2) {
+  try { results = await directorySearch(isConfigured() ? db() : null, q); } catch { failed = true; }
+}
+if (isConfigured()) {
+  try {
+    states = (await db().select({
+      name: s.stateUnits.name,
+      districts: sql<number>`(select count(*)::int from district_units d where d.state_unit_id = ${s.stateUnits.id})`,
+      clubs: sql<number>`(select count(*)::int from dojos j where j.state_unit_id = ${s.stateUnits.id} and j.status in ('active', 'provisional'))`,
+    }).from(s.stateUnits).orderBy(asc(s.stateUnits.name)).limit(60)) as any[];
+  } catch { states = []; }
+}
+
+const REGISTERS = [
+  { href: '/governance', t: 'Office bearers and governance', d: 'Who governs: the supreme technical authority, executive office, committees and commissions, and the constitution.' },
+  { href: '/teachers', t: 'Instructors and coaches', d: 'Searchable profiles. Grades read from the examination register, never from what someone typed about themselves.' },
+  { href: '/officials', t: 'Licensed officials', d: 'Referees, judges, examiners and licensed instructors — valid on the date you check.' },
+  { href: '/black-belts', t: 'Black belt register', d: 'Every Dan grade on record, with how the federation knows it.' },
+  { href: '/rankings', t: 'Athlete rankings', d: 'By kata or kumite, gender, age group and weight category, under an approved ruleset.' },
+  { href: '/athletes', t: 'Athlete look-up', d: 'Check an athlete by federation ID: grade, standing and record.' },
+  { href: '/team', t: 'Federation team', d: 'The people who run the office, the academy and the digital services.' },
+  { href: '/clubs', t: 'Clubs and dojos', d: 'Where to train, with timings.' },
+  { href: '/courses', t: 'Courses', d: 'Online, in person or both — enrol and pay online.' },
+];
+const LEVELS = [
+  { n: '01', t: 'National federation', d: 'Grandmaster (supreme technical authority), executive office and national committees.', href: '/governance' },
+  { n: '02', t: 'State associations', d: 'One chartered unit per state; state championships and state registers.', href: '/affiliation' },
+  { n: '03', t: 'District associations', d: 'Affiliated through their state; district championships and gradings to brown belt.', href: '/affiliation' },
+  { n: '04', t: 'Clubs, dojos and academies', d: 'Where training and gradings are delivered.', href: '/clubs' },
+  { n: '05', t: 'Instructors, coaches and officials', d: 'Licensed and listed in their own registers.', href: '/teachers' },
+  { n: '06', t: 'Athletes and members', d: 'Graded, ranked by category, and verifiable by federation ID.', href: '/rankings' },
+];
+---
+
+<Base
+  title="Directory — MMAKF"
+  description="Find instructors, coaches, officials, black belts, athletes by weight category, clubs and the federation team — one search across every MMAKF register, and the federation's levels from national to club."
+  breadcrumbs={[{ name: 'Federation', url: '/governance' }, { name: 'Directory', url: '/directory' }]}
+>
+  <PageHero
+    eyebrow="Directory"
+    title={`Find anyone in the <em>federation</em>.`}
+    lead="Office bearers, instructors and coaches, licensed officials, black belts, ranked athletes, clubs and the team each have their own register. Search them all at once."
+  />
+
+  <section>
+    <div class="container">
+      <form class="dir-search" method="get" action="/directory" role="search">
+        <label class="sr-only" for="dir-q">Search the directory</label>
+        <input class="input" id="dir-q" name="q" value={q} minlength="2" maxlength="60" placeholder="A name, member ID, club, city or grade" />
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+
+      {q.length >= 2 && (
+        <div class="dir-results" aria-live="polite">
+          {failed ? (
+            <p class="dir-note">The registers could not be searched just now. Please try again in a minute.</p>
+          ) : results.length === 0 ? (
+            <p class="dir-note">Nobody in the public registers matches “{q}”. Athletes are found by federation ID on <a href="/athletes">athlete look-up</a>; a certificate on <a href={`/verify?id=${encodeURIComponent(q)}`}>verify</a>.</p>
+          ) : results.map((sec) => (
+            <section class="dir-sec" aria-labelledby={`dir-${sec.key}`}>
+              <div class="dir-sec-head">
+                <h2 id={`dir-${sec.key}`}>{sec.title} <span class="dir-count">{sec.total}</span></h2>
+                <a href={sec.seeAll}>Open the register →</a>
+              </div>
+              <ul>
+                {sec.hits.map((h) => (
+                  <li><a href={h.href}><strong>{h.name}</strong>{h.detail && <span>{h.detail}</span>}</a></li>
+                ))}
+              </ul>
+              {sec.total > sec.hits.length && <p class="dir-note">{sec.total - sec.hits.length} more in the register.</p>}
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  </section>
+
+  <section class="bg2">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Registers</div>
+        <h2 class="display-2">Each kind of person, in its <em class="r">own register</em>.</h2>
+        <div class="rule"></div>
+      </div>
+      <div class="grid grid-3">
+        {REGISTERS.map((r) => (
+          <a class="card hoverable" href={r.href}>
+            <div class="card-title" style="font-size:1rem">{r.t}</div>
+            <div class="card-body" style="font-size:.88rem">{r.d}</div>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Hierarchy</div>
+        <h2 class="display-2">From the national federation to the <em class="r">club</em>.</h2>
+        <div class="rule"></div>
+      </div>
+      <ol class="dir-levels">
+        {LEVELS.map((l) => (
+          <li><a href={l.href}><span class="dir-n">{l.n}</span><span><strong>{l.t}</strong><span>{l.d}</span></span></a></li>
+        ))}
+      </ol>
+      {states.length > 0 && (
+        <div class="dir-states">
+          <h3>State units on the register</h3>
+          <ul>
+            {states.map((st) => <li><strong>{st.name}</strong> · {st.districts} district{st.districts === 1 ? '' : 's'} · {st.clubs} club{st.clubs === 1 ? '' : 's'}</li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .dir-search { display: flex; gap: 10px; max-width: 720px; }
+  .dir-search .input { flex: 1; }
+  .dir-results { margin-top: 28px; display: grid; gap: 18px; }
+  .dir-sec { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; background: var(--card, #fff); }
+  .dir-sec-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .dir-sec h2 { font-family: var(--font-display); font-size: .9rem; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
+  .dir-sec-head a { font-size: .84rem; color: var(--gold-2); }
+  .dir-count { font-size: .74rem; padding: 1px 8px; border-radius: 999px; background: var(--bg-2); margin-left: 6px; }
+  .dir-sec ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+  .dir-sec li a { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px; text-decoration: none; color: inherit; }
+  .dir-sec li a:hover { background: var(--bg-2); }
+  .dir-sec li span { font-size: .84rem; color: var(--muted); }
+  .dir-note { font-size: .88rem; color: var(--muted); }
+  .dir-levels { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .dir-levels a { display: flex; gap: 16px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); text-decoration: none; color: inherit; background: var(--card, #fff); }
+  .dir-levels a:hover { border-color: var(--gold-dim); }
+  .dir-levels strong { display: block; }
+  .dir-levels span span { font-size: .88rem; color: var(--muted); }
+  .dir-n { font-family: var(--font-display); font-size: 1.4rem; color: var(--numeral, var(--gold-2)); min-width: 2.2ch; }
+  .dir-states { margin-top: 24px; }
+  .dir-states h3 { font-size: .95rem; margin: 0 0 10px; }
+  .dir-states ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); font-size: .9rem; }
+  @media (max-width: 600px) { .dir-search { flex-direction: column; } }
+</style>
