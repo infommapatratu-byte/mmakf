@@ -66,7 +66,7 @@ import {
 } from '@/db/policy';
 import * as s from '@/db/schema';
 import { desc } from 'drizzle-orm';
-import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { href as surfaceHref, linkTo, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 
 export const prerender = false;
@@ -328,10 +328,11 @@ const headerDescription =
     <EmptyState
       title="No federation database on this deployment"
       body="The policy register lives in Postgres. Without DATABASE_URL there is nothing to read, and this page will not invent a register to fill the space."
+      action={{ label: 'Back to operations', href: h('/admin/command') }}
     />
   )}
 
-  {readError && <ErrorState title="The register could not be read" body={readError} />}
+  {readError && <ErrorState title="The register could not be read" safe="Nothing was changed." body={readError} />}
 
   {/* ═══════ MMAKF'S OWN INSTRUMENTS ═══════ */}
   {configured && !readError && (
@@ -347,6 +348,7 @@ const headerDescription =
         <EmptyState
           title="MMAKF has adopted no instruments yet"
           body="That is the honest state of the register, and it is what docs/governance/MMAKF-REGULATORY-GAP-ANALYSIS.md lists thirty-four of. Nothing is seeded here: a plausible specimen regulation is indistinguishable six months later from one somebody actually approved."
+          action={{ label: 'Publish documents in Governance', href: h('/admin/governance') }}
         />
       ) : (
         <div class="tbl-scroll" tabindex="0" role="region" aria-label="MMAKF instruments">
@@ -409,6 +411,7 @@ const headerDescription =
         <EmptyState
           title="No rules are defined"
           body="Eligibility conditions currently live wherever they were written. Moving one here makes changing it a governance act with a name and a date attached, which is the whole purpose of the engine."
+          action={{ label: 'See the instruments a rule must cite', href: '#inst-h' }}
         />
       ) : (
         <div class="tbl-scroll" tabindex="0" role="region" aria-label="Rules and what is in force">
@@ -463,11 +466,13 @@ const headerDescription =
         <EmptyState
           title="The source register is a separate authority"
           body="Reading source material requires source:read, which this account does not hold. Compiling evidence about other organisations and setting MMAKF policy are deliberately different permissions."
+          action={{ label: 'See what your account can open', href: linkTo(surface, '/portal') }}
         />
       ) : sourceRows.length === 0 ? (
         <EmptyState
           title="No source material is registered"
           body="docs/governance/KARATE-ACADEMY-SOURCE-REGISTER.md holds the research. Loading it here puts every excerpt, URL and retrieval date behind the rules that cite them."
+          action={{ label: 'See the rules that would cite it', href: '#rules-h' }}
         />
       ) : (
         <div class="tbl-scroll" tabindex="0" role="region" aria-label="Source provisions register">
@@ -550,6 +555,7 @@ const headerDescription =
         <EmptyState
           title="No determinations have been recorded"
           body="A determination is written when a rule is evaluated against a real subject. None exists yet, and an empty list is the honest answer."
+          action={{ label: 'See the rules in force', href: '#rules-h' }}
         />
       ) : (
         <div class="tbl-scroll" tabindex="0" role="region" aria-label="Recent determinations">

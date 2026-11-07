@@ -622,6 +622,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
     modules: [
       { href: '/admin/tasks', label: 'Tasks', action: 'task:read' },
       { href: '/admin/support', label: 'Support desk', action: 'support:read' },
+      // Members' WhatsApp messages, the automatic answers, and office replies.
+      { href: '/admin/whatsapp', label: 'WhatsApp desk', action: 'support:read' },
       // How the federation answers "what did the system do on our behalf?"
       // without reading TypeScript.
       { href: '/admin/workflows', label: 'Automations', action: 'workflow:read' },

@@ -51,6 +51,9 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const SIGNATURE_AUTHENTICATED = [
   '/api/payments/webhook',
   '/api/payments/razorpay/webhook',
+  // Meta's WhatsApp Cloud API: X-Hub-Signature-256 under WHATSAPP_APP_SECRET,
+  // checked over the raw body in src/pages/api/whatsapp/webhook.ts.
+  '/api/whatsapp/webhook',
 ];
 
 function deny(reason: string): Response {

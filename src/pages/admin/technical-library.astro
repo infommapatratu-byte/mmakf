@@ -54,7 +54,7 @@ import type { AuditContext } from '@/db/federation';
 import { reviewQueue, reviewLink, LibraryError, mediaUse } from '@/db/library';
 import * as s from '@/db/schema';
 import { eq } from 'drizzle-orm';
-import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { href as surfaceHref, linkTo, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 
 const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
@@ -258,21 +258,23 @@ const headerDescription =
     </p>
   </aside>
 
-  {error && <ErrorState title="Nothing was changed" description={error} />}
+  {error && <ErrorState title="That decision was not recorded" safe="Nothing was changed." body={error} />}
   {done && <p class="done" role="status">{done}</p>}
-  {loadError && <ErrorState title="The queue could not be read" description={loadError} />}
+  {loadError && <ErrorState title="The queue could not be read" safe="Nothing was changed." body={loadError} />}
 
   {!configured && (
     <EmptyState
       title="No federation database on this deployment"
-      description="The technical library lives in Postgres. Until DATABASE_URL is set there is no queue to work, and this screen will not pretend otherwise."
+      body="The technical library lives in Postgres. Until DATABASE_URL is set there is no queue to work, and this screen will not pretend otherwise."
+      action={{ label: 'Back to operations', href: h('/admin/command') }}
     />
   )}
 
   {configured && !mayRead && (
     <EmptyState
       title="This account cannot read the technical library"
-      description="Reading the review queue requires technical:read. Content and media roles do not hold it: reviewing what MMAKF teaches is a separate authority from publishing what MMAKF says."
+      body="Reading the review queue requires technical:read. Content and media roles do not hold it: reviewing what MMAKF teaches is a separate authority from publishing what MMAKF says."
+      action={{ label: 'See what your account can open', href: linkTo(surface, '/portal') }}
     />
   )}
 
@@ -288,7 +290,9 @@ const headerDescription =
       {rows.length === 0 ? (
         <EmptyState
           title="Nothing is waiting"
-          description="No proposed link is in new, classified, rights review or technical review. New material arrives here from channel synchronisation and from the classifier; neither can approve anything."
+          body="No proposed link is in new, classified, rights review or technical review. New material arrives here from channel synchronisation and from the classifier; neither can approve anything."
+          action={{ label: 'See the source registry', href: '#sources-h' }}
+          secondary={{ label: 'The published technique library', href: linkTo(surface, '/shotokan/techniques') }}
         />
       ) : (
         <table class="queue">
@@ -361,7 +365,7 @@ const headerDescription =
           A tier describes where material came from — never whether it is correct.
         </p>
         {sources.length === 0 ? (
-          <EmptyState title="No sources registered" description="Run the technical library seed to load the researched primary sources." />
+          <EmptyState title="No sources registered" body="The researched primary sources are loaded by the office's technical administrator with the library seed (npm run library:seed), which is safe to run more than once." action={{ label: 'How material is approved', href: '#rule-h' }} />
         ) : (
           <ul class="source-list">
             {sources.map((src) => (

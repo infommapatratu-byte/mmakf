@@ -49,7 +49,7 @@ import {
 } from '@/db/scheduling';
 import { register, takeRegister, missingRegisters, isAttendanceError, type Register } from '@/db/attendance';
 import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { href as surfaceHref, linkTo, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 
 export const prerender = false;
@@ -129,8 +129,34 @@ if (Astro.request.method === 'POST') {
       });
     }
 
+    // WALK-INS, by member ID, recorded present.
+    const walkIns = [...new Set(
+      field('walkIns').split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean),
+    )].slice(0, 100);
+    let unknownWalkIns: string[] = [];
+    if (walkIns.length) {
+      try {
+        const found = await db().select({ id: s.persons.id, federationId: s.persons.federationId })
+          .from(s.persons).where(inArray(s.persons.federationId, walkIns));
+        const byId = new Map(found.map((p: any) => [String(p.federationId).toUpperCase(), p.id]));
+        unknownWalkIns = walkIns.filter((w) => !byId.has(w));
+        for (const w of walkIns) {
+          const pid = byId.get(w);
+          if (pid != null && !marks.some((m) => m.personId === pid)) {
+            marks.push({ personId: pid, present: true, note: 'Came without a booking' });
+          }
+        }
+      } catch (err) {
+        console.error('/admin/timetable walk-ins', err);
+        unknownWalkIns = walkIns;
+      }
+    }
+
     try {
-      if (!marks.length) {
+      if (unknownWalkIns.length) {
+        error = `No member has the ID ${unknownWalkIns.join(', ')}. Nothing was recorded — check the ID and save again.`;
+        Astro.response.status = 400;
+      } else if (!marks.length) {
         error = 'Nothing was marked, so nothing was recorded. An empty register is not the same as an empty class.';
         Astro.response.status = 400;
       } else {
@@ -260,11 +286,13 @@ const fmtDay = (iso: string) =>
     <EmptyState
       title="No federation database is configured"
       body="The timetable and its registers live in Postgres. Set DATABASE_URL for this deployment and run the migrations."
+      action={{ label: 'Back to operations', href: h('/admin/command') }}
     />
   ) : !mayRead ? (
     <EmptyState
       title="You do not hold attendance:read"
       body="Reading a register needs attendance:read in some scope. A club administrator and the club's instructors hold it for their own club."
+      action={{ label: 'See what your account can open', href: linkTo(surface, '/portal') }}
     />
   ) : loadError ? (
     <ErrorState title="Could not read the timetable" safe="Nothing was recorded." detail={loadError} />
@@ -298,6 +326,7 @@ const fmtDay = (iso: string) =>
         <EmptyState
           title="Choose a club"
           body="The grid is per club, because a room belongs to one. Pick one above."
+          action={{ label: 'Browse the club register', href: linkTo(surface, '/clubs') }}
         />
       ) : (
         <>
@@ -308,6 +337,7 @@ const fmtDay = (iso: string) =>
               <EmptyState
                 title="No rooms are recorded for this club"
                 body="A grid of rooms needs rooms. Enter them in the venue register; a club with no venue on record cannot have a class placed in one."
+                action={{ label: 'Add rooms in Venues', href: h('/admin/venues') }}
               />
             ) : (
               <div class="tbl-scroll">
@@ -377,16 +407,21 @@ const fmtDay = (iso: string) =>
                 <EmptyState
                   title="This class was cancelled"
                   body="A register cannot be taken at a class that did not happen. If it did happen, the cancellation was the mistake — correct that first."
-                />
-              ) : sheet.rows.length === 0 ? (
-                <EmptyState
-                  title="Nobody is on this register"
-                  body="No place is held on this occurrence and nobody has been marked. Somebody who turned up without booking is added by marking them — enter them below."
+                  action={{ label: 'Correct it in Schedules', href: h('/admin/schedules') }}
                 />
               ) : (
                 <form method="post">
                   <input type="hidden" name="action" value="take-register" />
                   <input type="hidden" name="sessionId" value={sheet.sessionId} />
+                  {sheet.rows.length === 0 && (
+                    <EmptyState
+                      compact
+                      title="Nobody is on this register yet"
+                      body="No place is held on this occurrence and nobody has been marked. Add whoever turned up by member ID below, then save the register."
+                      action={{ label: 'Add who came', href: '#walk-ins' }}
+                    />
+                  )}
+                  {sheet.rows.length > 0 && (
                   <div class="tbl-scroll">
                     <table class="tbl">
                       <caption class="sr-only">Attendance for {sheet.className}</caption>
@@ -430,6 +465,15 @@ const fmtDay = (iso: string) =>
                       </tbody>
                     </table>
                   </div>
+                  )}
+
+                  {/* WALK-INS. Somebody who came without a booking is added by
+                      member ID and recorded present; an ID that matches nobody
+                      refuses the whole save, so a typo never drops a mark. */}
+                  <label class="fld grow walk-ins" id="walk-ins">
+                    <span class="input-label">Came without booking? Their member IDs, separated by commas</span>
+                    <input class="input" name="walkIns" autocomplete="off" placeholder="MMAKF-MEM-2026-000002, MMAKF-MEM-2026-000003" />
+                  </label>
 
                   {/* SHOWN TO EVERY READER OF THE REGISTER, deliberately. An
                       INSTRUCTOR holds attendance:read and NOT attendance:write —

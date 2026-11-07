@@ -245,7 +245,7 @@ describe('the admin menu shows only what the principal may reach', () => {
   it('drops a group entirely when none of its modules are reachable', () => {
     const nav = adminNavFor((a) => a === 'support:read');
     expect(nav).toHaveLength(1);
-    expect(nav[0].modules.map((m) => m.label)).toEqual(['Support desk']);
+    expect(nav[0].modules.map((m) => m.label)).toEqual(['Support desk', 'WhatsApp desk']);
   });
 
   it('shows nothing at all to a principal with no authority', () => {

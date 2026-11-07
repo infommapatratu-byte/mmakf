@@ -72,7 +72,7 @@ import {
 } from '@/db/schedule-announce';
 import { get as editorial } from '@/lib/storage';
 import { and, asc, desc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { href as surfaceHref, linkTo, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 
 export const prerender = false;
@@ -520,11 +520,14 @@ const SLOTS = [0, 1, 2, 3];
     <EmptyState
       title="No federation database is configured"
       body="Schedules live in Postgres. Set DATABASE_URL for this deployment and run the migrations."
+      action={{ label: 'Back to operations', href: h('/admin/command') }}
     />
   ) : !mayRead ? (
     <EmptyState
       title="You do not hold schedule:read"
       body="Reading a timetable in full — including why a day is closed — needs schedule:read in some scope. The public timings themselves are on the club pages and need nothing."
+      action={{ label: 'See the public club timings', href: linkTo(surface, '/clubs') }}
+      secondary={{ label: 'What your account can open', href: linkTo(surface, '/portal') }}
     />
   ) : loadError ? (
     <ErrorState title="Could not read the schedule register" safe="Nothing was changed. Reload, or contact the federation office." detail={loadError} />
@@ -583,6 +586,7 @@ const SLOTS = [0, 1, 2, 3];
           <EmptyState
             title="Nothing is published for this unit"
             body="Not the same as closed. Until a version is published here, this unit inherits from the level above it — and if nothing above it has published either, the site says the timings are not recorded rather than showing an empty week."
+            action={{ label: 'Create a schedule for this unit', href: '#schedules-here' }}
           />
         )}
       </section>
@@ -645,7 +649,7 @@ const SLOTS = [0, 1, 2, 3];
 
       {/* ═══════ SCHEDULES AND VERSIONS ═══════ */}
       <section class="panel">
-        <h2 class="panel-h">Schedules at this level</h2>
+        <h2 class="panel-h" id="schedules-here">Schedules at this level</h2>
         {schedules.length === 0 ? (
           <p class="text-muted">None. This unit inherits from the level above it until one is created here.</p>
         ) : (
