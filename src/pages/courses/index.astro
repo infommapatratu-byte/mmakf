@@ -1,0 +1,128 @@
+---
+// /courses — every course open for enrolment, for anyone to find.
+//
+// Read from the academy engine and the fee register (src/db/course-catalogue.ts):
+// only PUBLISHED courses, with how each is taught and the fee in force for each
+// way of attending. Enrolment and payment happen in /my/courses, after sign-in;
+// each card leads to the course's own page, which leads there.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicCatalogue, catalogueCategories, CATEGORY_LABEL, type CatalogueCourse } from '@/db/course-catalogue';
+import { DELIVERY_LABEL } from '@/db/course-delivery';
+import { formatINR } from '@/db/fees';
+
+export const prerender = false;
+
+const wanted = (Astro.url.searchParams.get('category') || '').trim().toLowerCase();
+const category = wanted && /^[a-z-]{2,40}$/.test(wanted) ? wanted : null;
+
+let courses: CatalogueCourse[] = [];
+let categories: string[] = [];
+let loadError = false;
+if (isConfigured()) {
+  try {
+    [courses, categories] = [await publicCatalogue(db(), { category }), await catalogueCategories(db())];
+  } catch (err) {
+    console.error('[courses] catalogue', err);
+    loadError = true;
+  }
+}
+
+const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
+  const mode = c.ways.length > 1 ? (w.attend === 'in_person' ? ' in person' : ' online') : '';
+  if (w.feeState === 'free') return `Free${mode}`;
+  if (w.feeState === 'to_be_confirmed') return `Fee to be confirmed${mode}`;
+  return `${formatINR(w.amountPaise!)}${mode}`;
+}).join(' · ');
+const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule].filter(Boolean).join(' · ');
+---
+
+<Base
+  title="Courses — MMAKF"
+  description="Every MMAKF course open for enrolment — Shotokan grades, self-defence, the women's programme and more — online, in person, or both, with the approved fee for each."
+  breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Courses', url: '/courses' }]}
+>
+  <PageHero
+    image="https://images.unsplash.com/photo-1591117207239-788bf8de6c3b?auto=format&fit=crop&w=1800&q=70"
+    eyebrow="Courses"
+    title={`Enrol in a <em>course</em>.`}
+    lead="Courses taught online, at a dojo, or both — each with the federation's approved fee. Choose one, sign in, and pay securely; your enrolment starts as soon as the payment is confirmed."
+    pills={['Online · in person · both', 'Approved fees only', 'Receipt by email']}
+  />
+
+  <section>
+    <div class="container">
+      {categories.length > 1 && (
+        <nav class="cc-filter" aria-label="Filter courses">
+          <a href="/courses" class:list={['pill', { 'cc-on': !category }]}>All</a>
+          {categories.map((c) => (
+            <a href={`/courses?category=${encodeURIComponent(c)}`} class:list={['pill', { 'cc-on': category === c }]}>{CATEGORY_LABEL[c] ?? c}</a>
+          ))}
+        </nav>
+      )}
+
+      {loadError && (
+        <div class="card" role="alert"><div class="card-body">The course list could not be read just now. Nothing has changed — please try again in a minute.</div></div>
+      )}
+
+      {!loadError && courses.length === 0 && (
+        <div class="card">
+          <div class="card-eyebrow">{category ? (CATEGORY_LABEL[category] ?? category) : 'Courses'}</div>
+          <div class="card-title" style="margin-top:8px">
+            {category ? 'No course in this group is open for enrolment yet.' : 'No course is open for enrolment yet.'}
+          </div>
+          <div class="card-body" style="margin-top:10px">
+            The federation office publishes each course here as soon as it is ready. Schools, colleges and
+            organisations can ask for a programme now; individuals can register with the federation today.
+          </div>
+          <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
+            {category && <a class="btn btn-ghost" href="/courses">See all courses</a>}
+            <a class="btn btn-primary" href="/start">Ask for a programme</a>
+            <a class="btn btn-ghost" href="/register">Register with MMAKF</a>
+          </div>
+        </div>
+      )}
+
+      {courses.length > 0 && (
+        <div class="grid grid-2">
+          {courses.map((c) => (
+            <a class="card hoverable cc-card" href={`/courses/${c.slug}`}>
+              <div class="card-eyebrow">
+                {[c.category ? CATEGORY_LABEL[c.category] ?? c.category : 'Course', c.level].filter(Boolean).join(' · ')}
+              </div>
+              <div class="card-title" style="margin-top:8px">{c.title}</div>
+              {c.summary && <div class="card-body" style="margin-top:8px">{c.summary}</div>}
+              <div class="cc-pills">
+                <span class="pill">{DELIVERY_LABEL[c.delivery.mode]}</span>
+                {c.lessonCount > 0 && <span class="pill">{c.lessonCount} lesson{c.lessonCount === 1 ? '' : 's'}</span>}
+                {c.hasFreePreview && <span class="pill">Free preview</span>}
+                {c.certificateOnCompletion && <span class="pill">Certificate</span>}
+              </div>
+              {c.delivery.mode !== 'online' && whereWhen(c) && <div class="card-body cc-where">In person: {whereWhen(c)}</div>}
+              <div class="cc-fee">{feeLine(c)}</div>
+              <span class="cc-go">View course →</span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      <p class="text-muted" style="margin-top:28px;font-size:.86rem;max-width:72ch">
+        Looking for training for a school, college, company or community? That is arranged with the office, not
+        bought here: <a class="text-gold" href="/start">begin an engagement</a>. The full Shotokan syllabus is in the
+        <a class="text-gold" href="/academy">Online Academy</a>.
+      </p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cc-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+  .cc-filter a { text-decoration: none; }
+  .cc-filter .cc-on { background: var(--red); color: #f5f0ea; border-color: var(--red); }
+  .cc-card { display: flex; flex-direction: column; text-decoration: none; color: inherit; }
+  .cc-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .cc-where { margin-top: 10px; font-size: .86rem; }
+  .cc-fee { margin-top: 14px; font-weight: 600; color: var(--white); }
+  .cc-go { margin-top: auto; padding-top: 16px; color: var(--gold-2); font-size: .86rem; }
+</style>

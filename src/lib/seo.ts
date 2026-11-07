@@ -124,6 +124,13 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
   '/shotokan/techniques/[slug]': 'Expanded from TECHNIQUES in src/data/shotokan. These are the technique reference pages — substantive editorial content about public martial-arts knowledge, and exactly the kind of page §45 asks to be indexable. The set is small, fixed and editorial, with no register of real people behind it, which is what makes expanding it safe.',
   '/shotokan/kumite/[slug]': 'Expanded from SYSTEMS and CONCEPTS in src/data/shotokan, for the same reason as the technique pages: fixed, editorial, and about the sport rather than about any person.',
   '/clubs/[slug]': 'Expanded from the affiliation register, and ONLY from clubs that are currently affiliated AND carry a slug an administrator set — see publishableClubs() in src/db/clubs.ts. Both halves matter. Expanding lapsed clubs would put the federation\'s recommendation behind a charter that has expired; minting a slug from a name would publish a URL that moves the next time somebody corrects a spelling, breaking a link a parent had bookmarked. The federation\'s instruction is explicit: "DO NOT generate fake location pages. Only index real verified locations."',
+  '/courses/[slug]':
+    'Expanded from publicCatalogue() in src/db/course-catalogue.ts, which returns PUBLISHED '
+    + 'courses only — the same read /courses/[slug] renders from (publicCourse() applies the '
+    + 'identical status = \'published\' condition). A draft or withdrawn course therefore leaves '
+    + 'the sitemap in the same query that stops its page rendering. A course page is editorial '
+    + 'content about an offering, names no learner, and is exactly what a person searching for '
+    + 'a karate or self-defence course should find.',
   '/careers/[slug]':
     'Expanded from publicVacancies() in src/db/workforce.ts, and ONLY through the same two '
     + 'conditions the page itself resolves through — published = true AND status = \'open\'. That '

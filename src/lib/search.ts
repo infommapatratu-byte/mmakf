@@ -527,6 +527,12 @@ export const DEFAULT_URL: UrlResolver = (hit) => {
   if (hit.kind === 'certificate' && hit.ref) {
     return `/api/verify?id=${encodeURIComponent(hit.ref)}`;
   }
+  // /courses/[slug] exists now. It renders a PUBLISHED course and tells anyone
+  // else the course is not open (pointing an editor to its authoring page), so
+  // an editorial hit on a draft still lands somewhere true.
+  if (hit.kind === 'course' && hit.ref) {
+    return `/courses/${encodeURIComponent(hit.ref)}`;
+  }
   return null;
 };
 

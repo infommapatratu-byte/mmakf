@@ -314,7 +314,7 @@ const learnable = (e: any): boolean => {
           )}
 
           {enrolled.map((c) => (
-            <article class="card course-card" data-enrolment={c.enrolment.id}>
+            <article class="card course-card" id={`course-${c.course.id}`} data-enrolment={c.enrolment.id}>
               <header>
                 <div class="card-eyebrow">
                   {`${c.course.category ? titleCase(c.course.category) : 'Course'}${
@@ -551,7 +551,7 @@ const learnable = (e: any): boolean => {
         ) : (
           <div class="grid grid-2">
             {available.map((c: any) => (
-              <div class="card">
+              <div class="card course-offer" id={`course-${c.id}`}>
                 <div class="card-eyebrow">
                   {`${c.category ? titleCase(c.category) : 'Course'}${c.level ? ` · ${titleCase(c.level)}` : ''}`}
                 </div>

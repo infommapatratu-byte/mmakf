@@ -38,6 +38,7 @@ import { KATA } from '@/data/kata';
 import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
 import { publicVacancies } from '@/db/workforce';
+import { publicCatalogue } from '@/db/course-catalogue';
 import {
   publishableListings, publishableStorefronts,
   SITEMAP_LISTING_CAP, SITEMAP_STOREFRONT_CAP,
@@ -177,6 +178,21 @@ async function clubRoutes(): Promise<string[]> {
  * A database failure returns NOTHING rather than throwing, exactly as
  * clubRoutes() does and for the same reason.
  */
+/**
+ * Published courses. publicCatalogue() is the same read /courses and
+ * /courses/[slug] render from, so a withdrawn course leaves the sitemap in the
+ * same query that stops its page rendering. Degrades to nothing on failure.
+ */
+async function courseRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const courses = await publicCatalogue(db());
+    return courses.map((c) => `/courses/${c.slug}`);
+  } catch {
+    return [];
+  }
+}
+
 async function vacancyRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -290,6 +306,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
+  if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
   if (routes.includes('/shop/product/[ref]')) paths.push(...(await productRoutes()));
   if (routes.includes('/shop/seller/[slug]')) paths.push(...(await storefrontRoutes()));
   if (routes.includes('/shop/category/[...path]')) paths.push(...(await categoryRoutes()));

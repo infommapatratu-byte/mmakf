@@ -13,6 +13,20 @@ import { PUBLIC_ACTIONS } from '@/lib/surface';
 
 export const prerender = false;
 
+// "Join the program" used to be href="#enroll": it scrolled to the generic
+// form at the foot of the page and never reached a course. It now leads to the
+// published women's course when there is one, and otherwise to the
+// self-defence shelf of /courses, which says plainly what is open.
+import { isConfigured as dbConfigured, db as fedDb } from '@/db';
+import { womensCourse } from '@/db/course-catalogue';
+let womenHref = '/courses?category=self-defence';
+if (dbConfigured()) {
+  try {
+    const w = await womensCourse(fedDb());
+    if (w) womenHref = `/courses/${w.slug}`;
+  } catch { /* the shelf link stands */ }
+}
+
 const data = await getAll();
 const fed = data.federation;
 const stats = data.stats;
@@ -245,6 +259,12 @@ const lineage = lineageSteps(data.leadership, fed.founded);
           <div class="ms-desc">Athletes, instructors, dojos and officials — apply online, get your application number instantly.</div>
           <div class="ms-arrow">→</div>
         </a>
+        <a href="/courses" class="ms-card">
+          <div class="ms-eyebrow">Courses</div>
+          <div class="ms-title">Enrol in a course</div>
+          <div class="ms-desc">Online, at the dojo, or both — choose a course, pay the approved fee securely, and start.</div>
+          <div class="ms-arrow">→</div>
+        </a>
         <a href="/registration#verify" class="ms-card">
           <div class="ms-eyebrow">Bonafide Check</div>
           <div class="ms-title">Verify a member ID</div>
@@ -362,7 +382,7 @@ const lineage = lineageSteps(data.leadership, fed.founded);
             <li>Free 12-week curriculum delivered through partner schools</li>
             <li>Currently running in 14 schools across Jharkhand</li>
           </ul>
-          <a href="#enroll" class="btn btn-primary mt-8">Join the program</a>
+          <a href={womenHref} class="btn btn-primary mt-8">Join the program</a>
         </div>
         <div class="fade women-stats">
           <div class="women-stat"><div class="women-stat-v">14</div><div class="women-stat-l">Partner schools</div></div>

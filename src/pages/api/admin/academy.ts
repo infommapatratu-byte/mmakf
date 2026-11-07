@@ -23,6 +23,7 @@ import type { AuditContext } from '@/db/federation';
 import { createCourse, addModule, addLesson, publishCourse, withdrawCourse, AcademyError } from '@/db/academy';
 import { registerYouTubeVideo, isCourseAuthoringError, slugify, type TeachingClass } from '@/db/course-authoring';
 import { setDelivery, isCourseDeliveryError } from '@/db/course-delivery';
+import { createCourseFromFee } from '@/db/course-catalogue';
 
 const deliveryInput = (courseId: number, body: any) => ({
   courseId,
@@ -102,6 +103,19 @@ export const POST: APIRoute = async ({ request }) => {
         }
         return json({ ok: true, course, deliveryError }, 200);
       }
+      case 'create-from-fee': {
+        // A DRAFT course from a course fee in the register, title, level,
+        // category and fee prefilled. Nothing is published here.
+        const feeCode = text(body.feeCode, 120);
+        if (!feeCode) return json({ error: 'Which fee?' }, 400);
+        try {
+          const course = await createCourseFromFee(db(), ctx, feeCode);
+          return json({ ok: true, course }, 200);
+        } catch (err: any) {
+          if (err?.code === 'not_a_starter') return json({ error: err.message, code: err.code }, 409);
+          throw err;
+        }
+      }
       case 'set-delivery': {
         const courseId = int(body.courseId);
         if (!courseId) return json({ error: 'Which course?' }, 400);
@@ -154,7 +168,7 @@ export const POST: APIRoute = async ({ request }) => {
         return json({ ok: true, course: await withdrawCourse(db(), ctx, courseId, reason) }, 200);
       }
       default:
-        return json({ error: 'Unknown action', actions: ['create-course', 'set-delivery', 'add-module', 'add-lesson', 'publish', 'withdraw'] }, 404);
+        return json({ error: 'Unknown action', actions: ['create-course', 'create-from-fee', 'set-delivery', 'add-module', 'add-lesson', 'publish', 'withdraw'] }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission to author courses.', code: 'forbidden' }, 403);

@@ -807,6 +807,11 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
         });
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.ok) {
+          // ?next= carries the page that sent them here (a course's "Sign in
+          // to enrol"). Only a path on this site is followed — never another
+          // origin, never a protocol-relative "//host".
+          const next = new URLSearchParams(window.location.search).get('next') || '';
+          if (/^\/(?!\/)[^\\\s]*$/.test(next)) { window.location.assign(next); return; }
           window.location.reload();
           return;
         }

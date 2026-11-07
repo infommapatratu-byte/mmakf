@@ -353,6 +353,9 @@ export const PUBLIC_NAV: NavItem[] = [
       // replaced, so it is listed first, above the pages that describe the
       // training rather than begin it.
       { href: '/start', label: 'Begin an engagement' },
+      // Every published course, with how it is taught and its fee — the way
+      // in to enrolling and paying.
+      { href: '/courses', label: 'Courses — enrol online' },
       { href: '/training', label: 'Training and engagement' },
       { href: '/karate-for-schools', label: 'For schools' },
       { href: '/karate-for-corporates', label: 'For corporates' },

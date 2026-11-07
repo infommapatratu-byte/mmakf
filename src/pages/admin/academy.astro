@@ -14,6 +14,7 @@ import { courseList, courseAuthoringView, TEACHING_CLASSES } from '@/db/course-a
 import { feeRegister, type FeeRegisterRow } from '@/db/fee-register';
 import { formatINR } from '@/db/fees';
 import { deliveryMap, inPersonSeatsTaken, DELIVERY_LABEL, type CourseDelivery } from '@/db/course-delivery';
+import { starterCourses, CATEGORY_LABEL, type StarterCourse } from '@/db/course-catalogue';
 
 export const prerender = false;
 
@@ -28,6 +29,7 @@ let courses: any[] = [];
 let view: Awaited<ReturnType<typeof courseAuthoringView>> = null;
 let fees: FeeRegisterRow[] = [];
 let deliveries = new Map<number, CourseDelivery>();
+let starters: StarterCourse[] = [];
 let seatsTaken = 0;
 if (isConfigured() && mayAuthor) {
   try {
@@ -41,6 +43,7 @@ if (isConfigured() && mayAuthor) {
     } else {
       courses = await courseList(db());
       deliveries = await deliveryMap(db(), courses.map((c: any) => c.id));
+      starters = await starterCourses(db());
     }
   } catch (err: any) {
     loadError = String(err?.message ?? err).slice(0, 300);
@@ -77,6 +80,28 @@ const CLASS_LABEL: Record<string, string> = {
 
   {!courseId && mayAuthor && (
     <>
+      {starters.length > 0 && (
+        <section class="ac-card ac-starters">
+          <h2>Start from the fee register</h2>
+          <p class="ac-sub">
+            These course fees are in the register and no course uses them yet. Create the course for one in a click —
+            it is made as a draft with its title, level, category and fee filled in; you then add lessons (or set it to
+            in-person with a venue) and publish.
+          </p>
+          <ul class="ac-starter-list">
+            {starters.map((f) => (
+              <li>
+                <div>
+                  <strong>{f.title}</strong>
+                  <div class="ac-sub">{CATEGORY_LABEL[f.category] ?? f.category} · {formatINR(f.amountPaise)}{f.state === 'approved' ? '' : ` · ${f.state}, not chargeable until approved`}</div>
+                </div>
+                <button type="button" class="btn btn-sm" data-from-fee={f.feeCode}>Create draft course</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section class="ac-card">
         <h2>New course</h2>
         <form class="ac-form" data-action="create-course">
@@ -175,6 +200,9 @@ const CLASS_LABEL: Record<string, string> = {
         </div>
         <div class="ac-actions">
           {editable && <button type="button" class="btn btn-primary" data-act="publish" data-course={view.course.id}>Publish</button>}
+          {view.course.status === 'published' && (
+            <a class="btn btn-ghost" href={`/courses/${view.course.slug}`} target="_blank" rel="noopener">View public page ↗</a>
+          )}
           {view.course.status === 'published' && (
             <form class="ac-form ac-inline" data-action="withdraw">
               <input type="hidden" name="courseId" value={view.course.id} />
@@ -386,6 +414,18 @@ const CLASS_LABEL: Record<string, string> = {
     });
   });
 
+  document.querySelectorAll<HTMLButtonElement>('button[data-from-fee]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = 'Creating…';
+      const { ok, body } = await send({ action: 'create-from-fee', feeCode: btn.dataset.fromFee });
+      if (ok && body?.course?.id) { location.href = `/admin/academy?course=${body.course.id}`; return; }
+      btn.disabled = false;
+      btn.textContent = 'Create draft course';
+      say(body?.error ?? 'The course could not be created.', false);
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>('button[data-act="publish"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       // Confirmation lives in the page: the viewer refuses window.confirm().
@@ -412,6 +452,8 @@ const CLASS_LABEL: Record<string, string> = {
   .ac-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; }
   .ac-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; }
   .ac-delivery { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; display: grid; gap: 12px; }
+  .ac-starter-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+  .ac-starter-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
   .ac-delivery legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
   .ac-modes { display: flex; flex-wrap: wrap; gap: 8px 20px; }
   [data-when] { display: grid; gap: 12px; }

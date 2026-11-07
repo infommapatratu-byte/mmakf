@@ -1,0 +1,171 @@
+---
+// /courses/<slug> — one course: what it teaches, how and where it is taught,
+// what it costs, and the way in.
+//
+// Public, and only for a PUBLISHED course: a draft is somebody's unfinished
+// work and is not shown (an editor is pointed to its authoring page instead).
+// The outline lists module and lesson titles; lesson content stays behind
+// enrolment in /my/courses, where enrolling and paying happen.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { eq } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import { publicCourse, CATEGORY_LABEL, type PublicCourse } from '@/db/course-catalogue';
+import { DELIVERY_LABEL } from '@/db/course-delivery';
+import { formatINR } from '@/db/fees';
+import { viewerFor } from '@/lib/viewer';
+import { canAnywhere } from '@/lib/rbac';
+
+export const prerender = false;
+
+const slug = String(Astro.params.slug ?? '').toLowerCase();
+let course: PublicCourse | null = null;
+let draftId: number | null = null;
+let loadError = false;
+const viewer = await viewerFor(Astro).catch(() => null);
+
+if (isConfigured() && /^[a-z0-9-]{1,120}$/.test(slug)) {
+  try {
+    course = await publicCourse(db(), slug);
+    if (!course && viewer && canAnywhere(viewer.identity.principal, 'content:write')) {
+      draftId = (await db().select({ id: s.courses.id }).from(s.courses).where(eq(s.courses.slug, slug)).limit(1))[0]?.id ?? null;
+    }
+  } catch (err) {
+    console.error('[courses/slug]', err);
+    loadError = true;
+  }
+}
+if (!course && !loadError) Astro.response.status = 404;
+
+const enrolHref = course ? `/my/courses#course-${course.id}` : '/my/courses';
+const signInHref = `/my?next=${encodeURIComponent(enrolHref)}`;
+const feeText = (w: PublicCourse['ways'][number]) =>
+  w.feeState === 'free' ? 'Free' : w.feeState === 'to_be_confirmed' ? 'Fee to be confirmed by the office' : formatINR(w.amountPaise!);
+const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }) : null);
+const KIND: Record<string, string> = { video: 'Video', reading: 'Reading', live_class: 'Live class', quiz: 'Quiz', assignment: 'Assignment' };
+---
+
+<Base
+  title={course ? `${course.title} — MMAKF course` : 'Course not found — MMAKF'}
+  description={course?.summary ?? 'An MMAKF course.'}
+  breadcrumbs={course ? [{ name: 'Courses', url: '/courses' }, { name: course.title, url: `/courses/${course.slug}` }] : []}
+>
+  <section>
+    <div class="container">
+      {!course ? (
+        <div class="card" style="max-width:720px">
+          <div class="card-eyebrow">Courses</div>
+          <h1 class="display-2" style="margin-top:12px">{loadError ? 'This course could not be read just now.' : 'This course is not open.'}</h1>
+          <p class="card-body" style="margin-top:12px">
+            {loadError
+              ? 'Nothing has changed — please try again in a minute.'
+              : 'It may not be published yet, or it has been withdrawn for revision.'}
+          </p>
+          <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-primary" href="/courses">See the courses that are open</a>
+            {draftId && <a class="btn btn-ghost" href={`/admin/academy?course=${draftId}`}>Open its authoring page</a>}
+          </div>
+        </div>
+      ) : (
+        <div class="cd-grid">
+          <article>
+            <div class="eyebrow">{[course.category ? CATEGORY_LABEL[course.category] ?? course.category : 'Course', course.level].filter(Boolean).join(' · ')}</div>
+            <h1 class="display-2" style="margin-top:14px">{course.title}</h1>
+            <div class="rule"></div>
+            {course.summary && <p class="lead">{course.summary}</p>}
+            {course.description && <div class="body-txt cd-desc">{course.description}</div>}
+
+            <h2 class="cd-h">What it covers</h2>
+            {course.modules.length === 0 || course.lessonCount === 0 ? (
+              <p class="body-txt">
+                {course.delivery.mode === 'in_person'
+                  ? 'Taught in person at the dojo; the syllabus is covered in class.'
+                  : 'The lesson outline is being published.'}
+              </p>
+            ) : (
+              <ol class="cd-modules">
+                {course.modules.map((m) => (
+                  <li>
+                    <strong>{m.title}</strong>
+                    {m.summary && <div class="text-muted" style="font-size:.86rem">{m.summary}</div>}
+                    {m.lessons.length > 0 && (
+                      <ul class="cd-lessons">
+                        {m.lessons.map((l) => (
+                          <li>
+                            <span class="cd-kind">{KIND[l.kind] ?? l.kind}</span> {l.title}
+                            {l.durationMinutes != null && <span class="text-muted"> · {l.durationMinutes} min</span>}
+                            {l.isPreview && <span class="pill" style="margin-left:6px">Free preview</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </article>
+
+          <aside class="card cd-side" aria-label="Enrolment">
+            <div class="card-eyebrow">How it is taught</div>
+            <div class="card-title" style="margin-top:6px">{DELIVERY_LABEL[course.delivery.mode]}</div>
+            {course.delivery.mode !== 'online' && (
+              <div class="card-body" style="margin-top:8px">
+                {course.delivery.venue && <div><strong>Where:</strong> {course.delivery.venue}</div>}
+                {course.delivery.schedule && <div><strong>When:</strong> {course.delivery.schedule}</div>}
+                {day(course.delivery.startsOn) && <div><strong>Starts:</strong> {day(course.delivery.startsOn)}</div>}
+                {course.delivery.seatLimit != null && <div><strong>Seats:</strong> {course.delivery.seatLimit} in person</div>}
+              </div>
+            )}
+
+            <div class="card-eyebrow" style="margin-top:18px">Fee</div>
+            {course.ways.map((w) => (
+              <div class="cd-fee">
+                {course!.ways.length > 1 && <span>{w.attend === 'in_person' ? 'In person' : 'Online'}: </span>}
+                <strong>{feeText(w)}</strong>
+              </div>
+            ))}
+            <p class="text-muted" style="font-size:.8rem;margin-top:6px">The federation office's approved fee, paid securely online. Your receipt is emailed to you.</p>
+
+            <div class="cd-cta">
+              {!viewer ? (
+                <>
+                  <a class="btn btn-primary" href={signInHref}>Sign in to enrol</a>
+                  <a class="btn btn-ghost" href="/register">New? Create an account</a>
+                </>
+              ) : viewer.facts.attributable && viewer.facts.hasPerson ? (
+                <a class="btn btn-primary" href={enrolHref}>Enrol and pay</a>
+              ) : viewer.facts.attributable ? (
+                <a class="btn btn-primary" href="/my">Finish your member record to enrol</a>
+              ) : (
+                <p class="card-body">You are signed in with a shared office credential, which cannot enrol on a course.</p>
+              )}
+            </div>
+            <div class="cd-facts">
+              {course.lessonCount > 0 && <span class="pill">{course.lessonCount} lesson{course.lessonCount === 1 ? '' : 's'}</span>}
+              {course.estimatedHours != null && <span class="pill">About {course.estimatedHours} h</span>}
+              {course.certificateOnCompletion && <span class="pill">Certificate on completion</span>}
+            </div>
+          </aside>
+        </div>
+      )}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cd-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; align-items: start; }
+  .cd-side { position: sticky; top: 100px; }
+  .cd-desc { margin-top: 14px; white-space: pre-line; }
+  .cd-h { font-family: var(--font-display); font-size: 1.15rem; letter-spacing: .04em; text-transform: uppercase; margin: 36px 0 14px; }
+  .cd-modules { padding-left: 20px; display: grid; gap: 14px; }
+  .cd-lessons { list-style: none; padding: 6px 0 0; margin: 0; display: grid; gap: 6px; font-size: .92rem; }
+  .cd-kind { display: inline-block; font-size: .66rem; letter-spacing: .1em; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: var(--bg-2); margin-right: 4px; }
+  .cd-fee { margin-top: 6px; }
+  .cd-cta { display: grid; gap: 10px; margin-top: 18px; }
+  .cd-cta .btn { justify-content: center; text-align: center; }
+  .cd-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+  @media (max-width: 900px) {
+    .cd-grid { grid-template-columns: 1fr; }
+    .cd-side { position: static; }
+  }
+</style>
