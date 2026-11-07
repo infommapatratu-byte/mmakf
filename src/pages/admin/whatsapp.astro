@@ -1,136 +1,277 @@
 ---
-// /admin/whatsapp — the WhatsApp member desk: connection, conversations, replies.
+// /admin/whatsapp — the WhatsApp inbox: every conversation, who it is with,
+// what they asked, and the office's replies, notes and assignments.
 //
-// Members write to the federation's WhatsApp number; the webhook answers the
-// menu (fees, certificates, courses, timetable) from their own records and
-// marks anything for the office. This screen shows whether the number is
-// connected (presence only — never a secret's value), every message both ways,
-// and lets the office reply.
+// Members message the federation's number and the desk answers the menu from
+// their own records; anything for a person ("5 — write to the office") is
+// marked here. Staff read with support:read and act with support:write.
+// Secrets are never shown: the connection card reports presence only.
 import AdminShell from '@/components/AdminShell.astro';
+import WhatsAppNav from '@/components/WhatsAppNav.astro';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
-import { inArray } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { whatsappStatus } from '@/lib/whatsapp';
-import { recentMessages } from '@/db/whatsapp';
+import { whatsappConversations, whatsappMessages, whatsappNotes, whatsappContacts } from '@/db/whatsapp.schema';
+import { outboxCounts } from '@/db/whatsapp-outbox';
 
 export const prerender = false;
 
 const identity = await identify(Astro.request.headers.get('cookie'));
-const mayReply = !!identity && !identity.shared && canAnywhere(identity.principal, 'support:write');
+const mayRead = !!identity && canAnywhere(identity.principal, 'support:read');
+const mayAct = !!identity && !identity.shared && canAnywhere(identity.principal, 'support:write');
 const status = whatsappStatus();
 const connected = status.phoneNumberId && status.accessToken && status.appSecret;
 const WEBHOOK = 'https://www.mmakf.in/api/whatsapp/webhook';
 
-let messages: any[] = [];
+const filter = (Astro.url.searchParams.get('f') || 'all').toLowerCase();
+const q = (Astro.url.searchParams.get('q') || '').trim().slice(0, 60);
+const selected = (Astro.url.searchParams.get('c') || '').replace(/\D/g, '').slice(0, 15) || null;
+const rowsOf = (r: any): any[] => (Array.isArray(r) ? r : r?.rows ?? []);
+
+let conversations: any[] = [];
+let lastByWa = new Map<string, any>();
 let names = new Map<number, string>();
+let thread: any[] = [];
+let notes: any[] = [];
+let contact: any = null;
+let convo: any = null;
+let linkedEmail: string | null = null;
+let stats = { open: 0, unread: 0, office: 0, queued: 0 };
 let loadError: string | null = null;
-if (isConfigured() && identity && canAnywhere(identity.principal, 'support:read')) {
+
+if (isConfigured() && mayRead) {
   try {
-    messages = await recentMessages(db(), 80);
-    const ids = [...new Set(messages.flatMap((m) => m.personIds ?? []))] as number[];
-    if (ids.length) {
-      const rows = await db().select({ id: s.persons.id, fullName: s.persons.fullName, federationId: s.persons.federationId })
-        .from(s.persons).where(inArray(s.persons.id, ids));
-      names = new Map(rows.map((r: any) => [r.id, `${r.fullName} (${r.federationId})`]));
+    // Opening a conversation reads it — before the list is drawn, so its badge clears.
+    if (selected) await db().update(whatsappConversations).set({ unread: 0 }).where(eq(whatsappConversations.waId, selected));
+    const conds: any[] = [];
+    if (filter === 'unread') conds.push(sql`${whatsappConversations.unread} > 0`);
+    if (filter === 'mine' && identity?.userId) conds.push(eq(whatsappConversations.assignedUserId, identity.userId));
+    if (filter === 'unassigned') conds.push(sql`${whatsappConversations.assignedUserId} is null`);
+    if (filter === 'closed') conds.push(eq(whatsappConversations.status, 'closed'));
+    else if (filter !== 'all') conds.push(sql`${whatsappConversations.status} <> 'closed'`);
+    if (filter === 'office') conds.push(sql`exists (select 1 from whatsapp_messages m where m.wa_id = ${whatsappConversations.waId} and m.status = 'needs_office')`);
+    if (q) {
+      const digits = q.replace(/\D/g, '');
+      if (digits.length >= 4) conds.push(sql`${whatsappConversations.waId} like ${'%' + digits + '%'}`);
+      else {
+        const people = await db().select({ id: s.persons.id }).from(s.persons)
+          .where(sql`${s.persons.fullName} ilike ${'%' + q + '%'} or ${s.persons.federationId} ilike ${'%' + q + '%'}`).limit(50);
+        const ids = people.map((x: any) => Number(x.id));
+        conds.push(ids.length
+          ? sql`exists (select 1 from whatsapp_messages m where m.wa_id = ${whatsappConversations.waId} and m.person_ids && ${sql.raw(`ARRAY[${ids.join(',')}]::int[]`)})`
+          : sql`false`);
+      }
+    }
+    conversations = await db().select().from(whatsappConversations)
+      .where(conds.length ? sql.join(conds, sql` and `) : undefined)
+      .orderBy(sql`${whatsappConversations.lastMessageAt} desc nulls last`).limit(100);
+    const was = conversations.map((c) => c.waId);
+    if (was.length) {
+      const last = rowsOf(await db().execute(sql`select distinct on (wa_id) wa_id as "waId", body, direction, status, person_ids as "personIds", created_at as "createdAt"
+        from whatsapp_messages where wa_id in (${sql.join(was.map((w) => sql`${w}`), sql`, `)}) order by wa_id, id desc`));
+      lastByWa = new Map(last.map((m: any) => [m.waId, m]));
+    }
+    const [o] = rowsOf(await db().execute(sql`select
+      count(*) filter (where status <> 'closed')::int as open,
+      count(*) filter (where unread > 0)::int as unread,
+      (select count(*)::int from whatsapp_messages where status = 'needs_office') as office
+      from whatsapp_conversations`));
+    stats = { open: Number(o?.open ?? 0), unread: Number(o?.unread ?? 0), office: Number(o?.office ?? 0), queued: (await outboxCounts(db())).queued };
+
+    if (selected) {
+      thread = (await db().select().from(whatsappMessages).where(eq(whatsappMessages.waId, selected)).orderBy(desc(whatsappMessages.id)).limit(100)).reverse();
+      notes = await db().select({ body: whatsappNotes.body, createdAt: whatsappNotes.createdAt, author: s.users.email })
+        .from(whatsappNotes).leftJoin(s.users, eq(s.users.id, whatsappNotes.authorUserId))
+        .where(eq(whatsappNotes.waId, selected)).orderBy(desc(whatsappNotes.id)).limit(30);
+      contact = (await db().select().from(whatsappContacts).where(eq(whatsappContacts.waId, selected)).limit(1))[0] ?? null;
+      convo = (await db().select().from(whatsappConversations).where(eq(whatsappConversations.waId, selected)).limit(1))[0] ?? null;
+      if (contact?.userId) linkedEmail = (await db().select({ e: s.users.email }).from(s.users).where(eq(s.users.id, contact.userId)).limit(1))[0]?.e ?? null;
+    }
+    const personIds = [...new Set([...lastByWa.values(), ...thread].flatMap((m: any) => m.personIds ?? []).map(Number))];
+    if (personIds.length) {
+      const rows = await db().select({ id: s.persons.id, n: s.persons.fullName, f: s.persons.federationId }).from(s.persons).where(inArray(s.persons.id, personIds));
+      names = new Map(rows.map((r: any) => [r.id, `${r.n} (${r.f})`]));
     }
   } catch (err: any) {
-    const text = String(err?.message ?? err);
-    loadError = /whatsapp_messages/.test(text) && /does not exist/.test(`${text} ${err?.cause?.message ?? ''}`)
-      ? 'The conversation log needs the latest database update (migration 0062). Run npm run db:migrate.'
-      : text.slice(0, 300);
+    const text = `${err?.message ?? err} ${err?.cause?.message ?? ''}`;
+    loadError = /whatsapp_/.test(text) && /does not exist/.test(text)
+      ? 'The WhatsApp tables need the latest database update (migration 0064). Run npm run db:migrate.'
+      : String(err?.message ?? err).slice(0, 300);
   }
 }
-const waiting = messages.filter((m) => m.direction === 'in' && m.status === 'needs_office').length;
-const fmt = (d: unknown) => new Date(String(d)).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+const fmt = (d: unknown) => (d ? new Date(String(d)).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const inWindow = !!contact?.lastInboundAt && Date.now() - new Date(contact.lastInboundAt).getTime() < 24 * 3600 * 1000;
 const STATUS: Record<string, string> = {
-  received: 'Received', replied: 'Answered', needs_office: 'For the office', ignored: 'Ignored',
+  received: 'Received', replied: 'Answered', needs_office: 'For the office', ignored: 'Ignored (too many)',
   sent: 'Sent', dry_run: 'Dry run — not sent', failed: 'Failed', delivered: 'Delivered', read: 'Read',
 };
-const OK = '✓ set';
-const NO = '✗ missing';
+const threadPeople = [...new Set(thread.flatMap((m) => m.personIds ?? []).map(Number))];
+const href = (params: Record<string, string | null>) => {
+  const u = new URLSearchParams();
+  const all = { f: filter, q, c: selected, ...params };
+  for (const [k, v] of Object.entries(all)) if (v && !(k === 'f' && v === 'all')) u.set(k, v);
+  const qs = u.toString();
+  return `/admin/whatsapp${qs ? `?${qs}` : ''}`;
+};
+const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the office'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'], ['closed', 'Closed']];
 ---
 
 <AdminShell
   title="WhatsApp desk"
   requires="support:read"
-  intro="Members message the federation's WhatsApp number and get answers from their own records — fees due, certificates, courses, timetable — or reach the office. Every message, both ways, is kept here."
+  intro="Members message the federation's WhatsApp number and get answers from their own records — fees, certificates, courses, timetable, membership — or reach the office. Every message both ways is kept here, with notes, assignment and replies."
 >
+  <WhatsAppNav active="inbox" />
+
   <section class="wa-card">
-    <h2>Connection</h2>
-    <table class="wa-status">
-      <tbody>
-        <tr><th scope="row">Phone number id</th><td>{status.phoneNumberId ? OK : NO}</td><td>WHATSAPP_PHONE_NUMBER_ID</td></tr>
-        <tr><th scope="row">Access token</th><td>{status.accessToken ? OK : NO}</td><td>WHATSAPP_ACCESS_TOKEN (permanent System User token)</td></tr>
-        <tr><th scope="row">App secret</th><td>{status.appSecret ? OK : NO}</td><td>WHATSAPP_APP_SECRET (verifies every delivery)</td></tr>
-        <tr><th scope="row">Verify token</th><td>{status.verifyToken ? OK : NO}</td><td>WHATSAPP_VERIFY_TOKEN (you choose it)</td></tr>
-        <tr><th scope="row">Sending</th><td>{status.sendEnabled ? 'Live' : 'Dry run'}</td><td>WHATSAPP_SEND_ENABLED = true to send for real</td></tr>
-      </tbody>
-    </table>
-    <p class={connected ? 'msg msg-ok' : 'msg'}>
-      {connected
-        ? (status.sendEnabled ? 'Connected and sending.' : 'Connected. Replies are composed and recorded but NOT sent until WHATSAPP_SEND_ENABLED is set to true.')
-        : 'Not connected yet. The values are entered in Vercel (project mmakf → Settings → Environment Variables), then the site is redeployed.'}
-    </p>
+    <div class="wa-row">
+      <h2>Connection</h2>
+      <span class={connected ? 'wa-pill wa-ok' : 'wa-pill'}>{connected ? (status.sendEnabled ? 'Connected · sending' : 'Connected · dry run') : 'Not connected'}</span>
+    </div>
+    <div class="wa-stats">
+      <span><strong>{stats.open}</strong> open</span>
+      <span><strong>{stats.unread}</strong> unread</span>
+      <span><strong>{stats.office}</strong> for the office</span>
+      <span><strong>{stats.queued}</strong> queued to send</span>
+    </div>
     <details class="wa-steps" open={!connected}>
-      <summary>How to connect the number</summary>
+      <summary>Settings and how to connect the number</summary>
+      <table class="wa-status">
+        <tbody>
+          {([
+            ['WHATSAPP_PHONE_NUMBER_ID', status.phoneNumberId, 'WhatsApp → API Setup → Phone number ID'],
+            ['WHATSAPP_ACCESS_TOKEN', status.accessToken, 'Business settings → System users → token (never expires), with whatsapp_business_messaging and whatsapp_business_management'],
+            ['WHATSAPP_APP_SECRET', status.appSecret, 'App settings → Basic → App secret'],
+            ['WHATSAPP_VERIFY_TOKEN', status.verifyToken, 'Any long random text you choose; type the same into the webhook settings'],
+            ['WHATSAPP_BUSINESS_ACCOUNT_ID', status.businessAccountId, 'WhatsApp → API Setup → WhatsApp Business Account ID (for templates)'],
+            ['WHATSAPP_DISPLAY_NUMBER', status.displayNumber, 'The public number with country code, e.g. 919876543210 (for "message us" links)'],
+          ] as const).map(([k, ok, how]) => (
+            <tr><th scope="row"><code>{k}</code></th><td>{ok ? '✓ set' : '✗ missing'}</td><td>{how}</td></tr>
+          ))}
+          <tr><th scope="row"><code>WHATSAPP_SEND_ENABLED</code></th><td>{status.sendEnabled ? 'true — live' : 'off — dry run'}</td><td>Set to true only after testing: until then replies, announcements and reminders are composed and recorded but not sent.</td></tr>
+        </tbody>
+      </table>
       <ol>
-        <li>Meta developer app → WhatsApp → <strong>API Setup</strong>: copy the <em>Phone number ID</em> into WHATSAPP_PHONE_NUMBER_ID.</li>
-        <li>Business settings → System users → add one with <em>whatsapp_business_messaging</em> → Generate token (never expires) → WHATSAPP_ACCESS_TOKEN.</li>
-        <li>App settings → Basic → <em>App secret</em> → WHATSAPP_APP_SECRET.</li>
-        <li>Choose a long random verify token → WHATSAPP_VERIFY_TOKEN. Redeploy.</li>
-        <li>WhatsApp → Configuration → Webhook: callback URL <code>{WEBHOOK}</code>, the same verify token, then subscribe to <strong>messages</strong>.</li>
-        <li>Message the number "hi" from your phone and watch it appear below (as a dry run). When the answers look right, set WHATSAPP_SEND_ENABLED to true and redeploy.</li>
+        <li>Enter the values in Vercel (project mmakf → Settings → Environment Variables), then redeploy.</li>
+        <li>WhatsApp → Configuration → Webhook: callback <code>{WEBHOOK}</code>, the same verify token, subscribe to <strong>messages</strong>.</li>
+        <li>Templates tab: load the standard set, submit it, then sync until Meta shows Approved.</li>
+        <li>Message the number "hi" from your phone; it appears below. Then switch sending on.</li>
       </ol>
-      <p class="wa-sub">Secrets are typed into Vercel only — never into chat, email or this page.</p>
+      <p class="wa-sub">Secrets go into Vercel only — never into chat, email or this page.</p>
     </details>
   </section>
 
-  {loadError && <p class="msg msg-bad" role="alert">The conversation log could not be read: {loadError}</p>}
+  {loadError && <p class="msg msg-bad" role="alert">The inbox could not be read: {loadError}</p>}
   <div id="wa-msg" class="msg" role="status" hidden></div>
 
-  <section class="wa-card">
-    <h2>Conversations {waiting > 0 && <span class="wa-badge">{waiting} for the office</span>}</h2>
-    {messages.length === 0 ? (
-      <p class="wa-sub">No messages yet. Once the number is connected, every message members send — and every answer — appears here.</p>
-    ) : (
-      <div class="wa-scroll">
-        <table class="wa-table">
-          <thead><tr><th scope="col">When</th><th scope="col">Number</th><th scope="col">Member</th><th scope="col">Message</th><th scope="col">Status</th>{mayReply && <th scope="col"><span class="sr-only">Reply</span></th>}</tr></thead>
-          <tbody>
-            {messages.map((m) => (
-              <tr class:list={[m.direction === 'in' ? 'wa-in' : 'wa-out', { 'wa-needs': m.status === 'needs_office' }]}>
-                <td>{fmt(m.createdAt)}<div class="wa-sub">{m.direction === 'in' ? 'from member' : 'from MMAKF'}</div></td>
-                <td><code>+{m.waId}</code></td>
-                <td>{(m.personIds ?? []).length ? (m.personIds as number[]).map((id) => <div>{names.get(id) ?? `#${id}`}</div>) : <span class="wa-sub">not on a record</span>}</td>
-                <td class="wa-body">{m.body}{m.error && <div class="wa-err">{m.error}</div>}</td>
-                <td><span class={`wa-st wa-st-${m.status}`}>{STATUS[m.status] ?? m.status}</span></td>
-                {mayReply && <td>{m.direction === 'in' && <button type="button" class="btn btn-sm" data-reply={m.waId}>Reply</button>}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )}
-  </section>
-
-  {mayReply && (
-    <section class="wa-card" id="wa-reply-card">
-      <h2>Reply</h2>
-      <p class="wa-sub">WhatsApp accepts a free-form reply only within 24 hours of the member's last message; otherwise Meta refuses it and the refusal is shown here.</p>
-      <form id="wa-reply" class="wa-form">
-        <label>Number (with country code)<input name="to" inputmode="tel" placeholder="919876543210" maxlength="16" /></label>
-        <label>Message<textarea name="text" rows="4" maxlength="4000"></textarea></label>
-        <button type="submit" class="btn btn-primary">Send reply</button>
+  <div class="wa-inbox">
+    <section class="wa-card wa-list" aria-label="Conversations">
+      <form method="get" action="/admin/whatsapp" class="wa-search">
+        <input name="q" value={q} placeholder="Number, name or member ID" aria-label="Search conversations" />
+        {filter !== 'all' && <input type="hidden" name="f" value={filter} />}
+        <button class="btn btn-sm" type="submit">Search</button>
       </form>
+      <div class="wa-filters">
+        {FILTERS.map(([k, label]) => <a href={href({ f: k, c: null })} class:list={['wa-chip', { 'wa-chip-on': filter === k }]}>{label}</a>)}
+      </div>
+      {conversations.length === 0 ? (
+        <p class="wa-sub">{q || filter !== 'all' ? 'No conversation matches.' : 'No conversations yet. Once the number is connected, every member who writes appears here.'}</p>
+      ) : (
+        <ul class="wa-convos">
+          {conversations.map((c) => {
+            const last = lastByWa.get(c.waId);
+            const who = (last?.personIds ?? []).map((id: number) => names.get(Number(id))).filter(Boolean);
+            return (
+              <li>
+                <a href={href({ c: c.waId })} class:list={['wa-convo', { 'wa-convo-on': c.waId === selected, 'wa-convo-high': c.priority === 'high' }]}>
+                  <span class="wa-convo-top">
+                    <strong>{who.length ? who.join(', ') : `+${c.waId}`}</strong>
+                    {c.unread > 0 && <span class="wa-badge">{c.unread}</span>}
+                  </span>
+                  <span class="wa-sub">+{c.waId} · {fmt(c.lastMessageAt)} · {c.status}{c.assignedUserId ? ' · assigned' : ''}</span>
+                  {last?.body && <span class="wa-snippet">{last.direction === 'out' ? 'MMAKF: ' : ''}{String(last.body).slice(0, 90)}</span>}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
-  )}
+
+    <section class="wa-card wa-thread" aria-label="Conversation">
+      {!selected ? (
+        <p class="wa-sub">Choose a conversation.</p>
+      ) : (
+        <>
+          <div class="wa-row">
+            <h2>+{selected}</h2>
+            <span class="wa-sub">
+              {contact?.optedOutAt ? 'Opted out' : contact?.optedInAt ? `Opted in (${contact.optInSource})` : 'No opt-in'}
+              {' · '}{linkedEmail ? `Linked to ${linkedEmail}` : 'Not linked to an account'}
+              {' · '}{inWindow ? 'Replies open (wrote in the last 24 h)' : 'Outside the 24-hour window'}
+            </span>
+          </div>
+          <p class="wa-sub">Records on this number: {threadPeople.length ? threadPeople.map((id) => names.get(id) ?? `#${id}`).join('; ') : 'none'}</p>
+
+          <ol class="wa-msgs">
+            {thread.map((m) => (
+              <li class:list={[m.direction === 'in' ? 'wa-in' : 'wa-out', { 'wa-needs': m.status === 'needs_office' }]}>
+                <div class="wa-bubble">{m.body}</div>
+                <div class="wa-meta">{fmt(m.createdAt)} · {STATUS[m.status] ?? m.status}{m.error ? ` · ${m.error}` : ''}</div>
+              </li>
+            ))}
+          </ol>
+
+          {mayAct && (
+            <>
+              <form id="wa-reply" class="wa-form" data-wa={selected}>
+                <label>Reply
+                  <textarea name="text" rows="3" maxlength="4000" disabled={!inWindow} placeholder={inWindow ? 'Write a reply…' : 'Outside the 24-hour window — send an approved template from Announcements (Selected members).'}></textarea>
+                </label>
+                <button type="submit" class="btn btn-primary" disabled={!inWindow}>Send reply</button>
+              </form>
+              <div class="wa-controls" data-wa={selected}>
+                <button type="button" class="btn btn-sm" data-conv='{"assign":"me"}'>Assign to me</button>
+                <button type="button" class="btn btn-sm" data-conv='{"assign":"none"}'>Unassign</button>
+                <button type="button" class="btn btn-sm" data-conv='{"status":"pending"}'>Mark pending</button>
+                <button type="button" class="btn btn-sm" data-conv='{"status":"closed"}'>Close</button>
+                <button type="button" class="btn btn-sm" data-conv='{"status":"open"}'>Re-open</button>
+                <button type="button" class="btn btn-sm" data-conv={convo?.priority === 'high' ? '{"priority":"normal"}' : '{"priority":"high"}'}>{convo?.priority === 'high' ? 'Normal priority' : 'High priority'}</button>
+              </div>
+              <form id="wa-note" class="wa-form" data-wa={selected}>
+                <label>Internal note (never sent)<textarea name="body" rows="2" maxlength="4000"></textarea></label>
+                <button type="submit" class="btn btn-sm">Add note</button>
+              </form>
+              <details class="wa-steps">
+                <summary>Record consent the office holds evidence for</summary>
+                <form id="wa-consent" class="wa-form" data-wa={selected}>
+                  <label>Evidence<input name="evidence" maxlength="300" placeholder="Signed registration form, 12 Nov 2026, Ranchi dojo" /></label>
+                  <div class="wa-row-btns">
+                    <button type="submit" class="btn btn-sm" data-opt="in">Record opt-in</button>
+                    <button type="submit" class="btn btn-sm" data-opt="out">Record opt-out</button>
+                  </div>
+                </form>
+              </details>
+            </>
+          )}
+          {notes.length > 0 && (
+            <div class="wa-notes">
+              <h3>Notes</h3>
+              <ul>{notes.map((n) => <li><div>{n.body}</div><div class="wa-meta">{n.author ?? 'staff'} · {fmt(n.createdAt)}</div></li>)}</ul>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  </div>
 </AdminShell>
 
 <script>
   const msg = document.getElementById('wa-msg') as HTMLElement | null;
-  const form = document.getElementById('wa-reply') as HTMLFormElement | null;
   const say = (text: string, ok: boolean) => {
     if (!msg) return;
     msg.textContent = text;
@@ -138,61 +279,91 @@ const NO = '✗ missing';
     msg.hidden = false;
     msg.scrollIntoView({ block: 'nearest' });
   };
-  document.querySelectorAll<HTMLButtonElement>('button[data-reply]').forEach((b) => {
-    b.addEventListener('click', () => {
-      if (!form) return;
-      (form.elements.namedItem('to') as HTMLInputElement).value = b.dataset.reply ?? '';
-      document.getElementById('wa-reply-card')?.scrollIntoView({ behavior: 'smooth' });
-      (form.elements.namedItem('text') as HTMLTextAreaElement).focus();
+  async function post(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res?.ok, body };
+  }
+  const reload = () => setTimeout(() => location.reload(), 700);
+
+  // The newest message is at the bottom of the thread; open it there.
+  const thread = document.querySelector('.wa-msgs');
+  if (thread) thread.scrollTop = thread.scrollHeight;
+
+  const reply = document.getElementById('wa-reply') as HTMLFormElement | null;
+  reply?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = (reply.elements.namedItem('text') as HTMLTextAreaElement).value;
+    const { ok, body } = await post({ action: 'reply', to: reply.dataset.wa, text });
+    if (ok) { say(body?.dryRun ? 'Recorded as a dry run — sending is not switched on.' : 'Sent.', true); reload(); }
+    else say(body?.error ?? 'The reply could not be sent.', false);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-conv]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const wa = (b.closest('[data-wa]') as HTMLElement).dataset.wa;
+      const { ok, body } = await post({ action: 'conversation', waId: wa, ...JSON.parse(b.dataset.conv || '{}') });
+      if (ok) reload(); else say(body?.error ?? 'Not saved.', false);
     });
   });
-  form?.addEventListener('submit', async (e) => {
+  const note = document.getElementById('wa-note') as HTMLFormElement | null;
+  note?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
-    btn.disabled = true;
-    const data = new FormData(form);
-    const res = await fetch('/api/admin/whatsapp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reply', to: data.get('to'), text: data.get('text') }),
-    }).catch(() => null);
-    const body = res ? await res.json().catch(() => null) : null;
-    btn.disabled = false;
-    if (res?.ok) {
-      say(body?.dryRun ? 'Recorded as a dry run — nothing was sent (sending is not switched on). Reloading…' : 'Sent. Reloading…', true);
-      setTimeout(() => location.reload(), 900);
-    } else {
-      say(body?.error ?? 'The reply could not be sent.', false);
-    }
+    const { ok, body } = await post({ action: 'note', waId: note.dataset.wa, body: (note.elements.namedItem('body') as HTMLTextAreaElement).value });
+    if (ok) reload(); else say(body?.error ?? 'Not saved.', false);
+  });
+  const consent = document.getElementById('wa-consent') as HTMLFormElement | null;
+  consent?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const which = ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.dataset.opt;
+    const { ok, body } = await post({ action: 'consent', waId: consent.dataset.wa, optIn: which === 'in', evidence: (consent.elements.namedItem('evidence') as HTMLInputElement).value });
+    if (ok) { say('Recorded.', true); reload(); } else say(body?.error ?? 'Not recorded.', false);
   });
 </script>
 
 <style>
-  .wa-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; gap: 12px; }
-  .wa-card h2 { font-size: 1.05rem; margin: 0; display: flex; align-items: center; gap: 10px; }
-  .wa-sub { font-size: .84rem; opacity: .75; }
-  .wa-status { border-collapse: collapse; font-size: .88rem; }
-  .wa-status th, .wa-status td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--border); }
-  .wa-status td:last-child { opacity: .7; font-size: .8rem; }
-  .wa-steps summary { cursor: pointer; font-weight: 600; }
-  .wa-steps ol { margin: 10px 0; padding-left: 20px; display: grid; gap: 6px; font-size: .9rem; line-height: 1.5; }
-  .wa-badge { font-size: .74rem; padding: 2px 8px; border-radius: 999px; background: #fdecea; color: #8c1d18; }
-  .wa-scroll { overflow-x: auto; }
-  .wa-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
-  .wa-table th, .wa-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  .wa-out td { background: var(--bg-2, #f7f5f0); }
-  .wa-needs td { background: #fff4e5; }
-  .wa-body { white-space: pre-wrap; max-width: 46ch; }
-  .wa-err { color: #8c1d18; font-size: .8rem; margin-top: 4px; }
-  .wa-st { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .74rem; font-weight: 600; background: #eeeeee; }
-  .wa-st-replied, .wa-st-sent, .wa-st-delivered, .wa-st-read { background: #e8f5e9; color: #1b5e20; }
-  .wa-st-needs_office { background: #fff3e0; color: #8a5200; }
-  .wa-st-failed { background: #fdecea; color: #8c1d18; }
-  .wa-form { display: grid; gap: 10px; max-width: 560px; }
-  .wa-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
-  .wa-form input, .wa-form textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; }
+  .wa-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; align-content: start; }
+  .wa-card h2 { font-size: 1.05rem; margin: 0; }
+  .wa-card h3 { font-size: .95rem; margin: 6px 0; }
+  .wa-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .wa-row-btns { display: flex; gap: 8px; }
+  .wa-pill { font-size: .78rem; padding: 3px 10px; border-radius: 999px; background: #eee; }
+  .wa-ok { background: #e8f5e9; color: #1b5e20; }
+  .wa-stats { display: flex; gap: 18px; flex-wrap: wrap; font-size: .9rem; }
+  .wa-sub { font-size: .82rem; opacity: .75; }
+  .wa-steps summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+  .wa-steps ol { padding-left: 20px; display: grid; gap: 4px; font-size: .88rem; }
+  .wa-status { border-collapse: collapse; font-size: .82rem; margin: 8px 0; width: 100%; }
+  .wa-status th, .wa-status td { text-align: left; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .wa-inbox { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .wa-search { display: flex; gap: 6px; }
+  .wa-search input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+  .wa-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .wa-chip { font-size: .76rem; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; color: var(--muted); }
+  .wa-chip-on { background: var(--red); color: #f5f0ea; border-color: var(--red); }
+  .wa-convos { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 70vh; overflow-y: auto; }
+  .wa-convo { display: grid; gap: 2px; padding: 9px 10px; border-radius: 6px; text-decoration: none; color: inherit; border: 1px solid transparent; }
+  .wa-convo:hover { background: var(--bg-2); }
+  .wa-convo-on { border-color: var(--gold-dim); background: var(--bg-2); }
+  .wa-convo-high { box-shadow: inset 3px 0 0 #c62828; }
+  .wa-convo-top { display: flex; justify-content: space-between; gap: 8px; }
+  .wa-snippet { font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wa-badge { font-size: .72rem; padding: 1px 7px; border-radius: 999px; background: #c62828; color: #fff; }
+  .wa-msgs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+  .wa-msgs li { display: grid; max-width: 80%; }
+  .wa-in { justify-self: start; }
+  .wa-out { justify-self: end; text-align: right; }
+  .wa-bubble { padding: 8px 11px; border-radius: 10px; white-space: pre-wrap; text-align: left; background: var(--bg-2); font-size: .9rem; }
+  .wa-out .wa-bubble { background: #e7f3e8; }
+  .wa-needs .wa-bubble { background: #fff4e5; border: 1px solid #f0c27a; }
+  .wa-meta { font-size: .72rem; opacity: .65; margin-top: 2px; }
+  .wa-form { display: grid; gap: 8px; }
+  .wa-form label { display: grid; gap: 4px; font-size: .84rem; font-weight: 600; }
+  .wa-form textarea, .wa-form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+  .wa-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+  .wa-notes ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; font-size: .88rem; }
   .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
   .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
   .msg-ok { background: #e8f5e9; }
   .msg-bad { background: #fdecea; }
+  @media (max-width: 900px) { .wa-inbox { grid-template-columns: 1fr; } .wa-msgs li { max-width: 95%; } }
 </style>

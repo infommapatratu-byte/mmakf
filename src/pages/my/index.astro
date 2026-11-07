@@ -22,6 +22,7 @@
 import Base from '@/layouts/Base.astro';
 import { viewerFor } from '@/lib/viewer';
 import AccountAreas from '@/components/AccountAreas.astro';
+import WhatsAppLink from '@/components/WhatsAppLink.astro';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { and, desc, eq, inArray } from 'drizzle-orm';
@@ -406,6 +407,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             birth. For any other problem, write to the same address with the email you signed in with.
           </p>
           <AccountAreas areas={areas} exclude={['/my']} />
+          <WhatsAppLink userId={identity?.userId ?? null} />
         </div>
       )}
 
@@ -525,6 +527,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           {/* Everything else this account reaches — staff area, operations,
               client portal, shop — from the same list as the masthead menu. */}
           <AccountAreas areas={areas} exclude={['/my']} />
+          <WhatsAppLink userId={identity?.userId ?? null} />
         </>
       )}
     </div>

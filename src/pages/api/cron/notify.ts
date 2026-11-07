@@ -26,6 +26,9 @@ import { notifyForEvent, deliverQueued, queueEmailForEssentialNotifications } fr
 import { deliverPushForNotifications, deliverQueuedPush } from '@/lib/push';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { activatePaidCourseEnrolments } from '@/db/course-payments';
+import { enqueueAutomations } from '@/db/whatsapp-automations';
+import { processOutbox } from '@/db/whatsapp-outbox';
+import { whatsappConfig } from '@/lib/whatsapp';
 
 export const prerender = false;
 
@@ -80,6 +83,14 @@ export const GET: APIRoute = async ({ request }) => {
   await step(report, 'pushFanOut', () => deliverPushForNotifications(db()));
   await step(report, 'delivery', () => deliverQueued(db()));
   await step(report, 'pushBacklog', () => deliverQueuedPush(db()));
+  // WhatsApp: queue notices for the events the office switched on (after the
+  // feed above has created this run's notifications), then send a bounded,
+  // paced batch of whatever is due — campaigns included. Not connected, the
+  // outbox is left untouched until it is.
+  await step(report, 'whatsappAutomations', () => enqueueAutomations(db()));
+  await step(report, 'whatsappOutbox', () => processOutbox(db(), whatsappConfig(), {
+    limit: Math.min(Number(process.env.WHATSAPP_BATCH_SIZE) || 120, 300), pauseMs: 60,
+  }));
 
   const ok = !Object.keys(report).some((k) => k.endsWith('Error'));
   return json({ ok, ...report }, ok ? 200 : 500);

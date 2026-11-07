@@ -1,0 +1,319 @@
+---
+// /admin/whatsapp/campaigns — the Announcement Centre.
+//
+// Choose who (a segment answered from the register, within your own scope),
+// choose an approved template and fill it, PREVIEW the exact count and the
+// exact message, save a draft (the count is frozen), get a second person's
+// approval when it is large or nationwide, then send now or schedule — restating
+// the number. Delivery is reported from Meta's own statuses, never estimated.
+import AdminShell from '@/components/AdminShell.astro';
+import WhatsAppNav from '@/components/WhatsAppNav.astro';
+import { isConfigured, db } from '@/db';
+import * as s from '@/db/schema';
+import { asc, desc } from 'drizzle-orm';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { approvalState } from '@/lib/approvals';
+import { whatsappConfig } from '@/lib/whatsapp';
+import { listTemplates } from '@/db/whatsapp-templates';
+import { listCampaigns, campaignDetail, needsApproval, TWO_PERSON_THRESHOLD, NATIONWIDE_THRESHOLD } from '@/db/whatsapp-campaigns';
+import { SEGMENT_KINDS, SEGMENT_LABEL, parseSegment, isNationwide } from '@/db/whatsapp-segments';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const maySend = !!identity && !identity.shared && canAnywhere(identity.principal, 'notification:send');
+const cfg = whatsappConfig();
+const id = Number(Astro.url.searchParams.get('id')) || null;
+
+let campaigns: any[] = [];
+let templates: any[] = [];
+let detail: any = null;
+let approval: any = null;
+let states: any[] = [], districts: any[] = [], dojos: any[] = [], events: any[] = [];
+let loadError: string | null = null;
+if (isConfigured() && identity && canAnywhere(identity.principal, 'notification:read')) {
+  try {
+    templates = await listTemplates(db());
+    if (id) {
+      detail = await campaignDetail(db(), identity.principal, id);
+      if (detail.campaign.approvalRequestId) {
+        try { approval = await approvalState(db(), { principal: identity.principal, authority: 'user' } as any, detail.campaign.approvalRequestId); } catch { approval = null; }
+      }
+    } else {
+      campaigns = await listCampaigns(db(), identity.principal, 40);
+      states = await db().select({ id: s.stateUnits.id, name: s.stateUnits.name }).from(s.stateUnits).orderBy(asc(s.stateUnits.name)).limit(100);
+      districts = await db().select({ id: s.districtUnits.id, name: s.districtUnits.name }).from(s.districtUnits).orderBy(asc(s.districtUnits.name)).limit(800);
+      dojos = await db().select({ id: s.dojos.id, name: s.dojos.name }).from(s.dojos).orderBy(asc(s.dojos.name)).limit(800);
+      events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, startsOn: s.competitionEvents.startsOn })
+        .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn)).limit(60);
+    }
+  } catch (err: any) {
+    const text = `${err?.message ?? err} ${err?.cause?.message ?? ''}`;
+    loadError = /whatsapp_/.test(text) && /does not exist/.test(text)
+      ? 'The WhatsApp tables need the latest database update (migration 0064). Run npm run db:migrate.'
+      : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const c = detail?.campaign;
+const seg = c ? parseSegment(c.segment) : null;
+const approvalNeeded = c ? needsApproval(c.eligibleCount, isNationwide(seg!, identity?.principal ?? null)) : false;
+const fmt = (d: unknown) => (d ? new Date(String(d)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const usable = templates.filter((t) => t.body && !t.body.startsWith('(created directly'));
+const sentOf = (k: any) => (k?.sent ?? 0) + (k?.delivered ?? 0) + (k?.read ?? 0);
+const STATUS: Record<string, string> = { draft: 'Draft', awaiting_approval: 'Awaiting approval', scheduled: 'Scheduled', sending: 'Sending', completed: 'Completed', cancelled: 'Cancelled' };
+---
+
+<AdminShell
+  title="WhatsApp announcements"
+  requires="notification:read"
+  intro="Announcements to a segment of the federation — everyone, a role, a state, district or club, an event's entrants, members with fees due — sent as approved WhatsApp templates to numbers that opted in, one message per number, at a controlled pace."
+>
+  <WhatsAppNav active="campaigns" />
+  {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
+  <div id="wc-msg" class="msg" role="status" hidden></div>
+  {!cfg?.sendEnabled && <p class="msg">Sending is switched off (dry run): announcements go through every step and are recorded, but nothing reaches a phone until WHATSAPP_SEND_ENABLED is true.</p>}
+
+  {c ? (
+    <>
+      <p><a href="/admin/whatsapp/campaigns">← All announcements</a></p>
+      <section class="wc-card">
+        <div class="wc-row"><h2>{c.title}</h2><span class="wc-pill">{STATUS[c.status] ?? c.status}</span></div>
+        <dl class="wc-dl">
+          <dt>Audience</dt><dd>{detail.description}</dd>
+          <dt>Template</dt><dd><code>{c.templateName}</code> ({c.language})</dd>
+          <dt>Values</dt><dd>{(c.variables as string[]).map((v, i) => <div>{`{{${i + 1}}}`} = {v}</div>)}</dd>
+          <dt>Counted at draft</dt><dd><strong>{c.eligibleCount}</strong> numbers can receive it (of {c.audienceCount} people). Not reachable: {c.excluded?.no_number ?? 0} no mobile, {c.excluded?.no_opt_in ?? 0} no opt-in, {c.excluded?.opted_out ?? 0} opted out.</dd>
+          <dt>Created</dt><dd>{fmt(c.createdAt)}{detail.creator ? ` by ${detail.creator}` : ''}</dd>
+          {c.scheduledAt && <><dt>Scheduled</dt><dd>{fmt(c.scheduledAt)}</dd></>}
+          {approvalNeeded && <><dt>Second person</dt><dd>{approval ? `${approval.status}${approval.approvals?.length ? ` — approved by ${approval.approvals.map((a: any) => a.by?.label ?? 'staff').join(', ')}` : ''}` : 'not requested yet'} (required above {TWO_PERSON_THRESHOLD} numbers, or {NATIONWIDE_THRESHOLD} nationwide)</dd></>}
+        </dl>
+      </section>
+
+      <section class="wc-card">
+        <h2>Delivery</h2>
+        <div class="wc-stats">
+          {(['queued', 'sent', 'delivered', 'read', 'failed', 'excluded', 'cancelled', 'dry_run'] as const).map((k) => (
+            <div class="wc-stat"><div class="wc-n">{k === 'sent' ? sentOf(detail.counts) : detail.counts[k]}</div><div class="wc-k">{k === 'dry_run' ? 'dry run' : k === 'sent' ? 'accepted by WhatsApp' : k}</div></div>
+          ))}
+        </div>
+        <p class="wc-sub">"Delivered" and "read" come only from WhatsApp's own delivery reports.</p>
+        {detail.failures.length > 0 && (
+          <details><summary>Not delivered ({detail.failures.length})</summary>
+            <ul class="wc-fail">{detail.failures.map((f: any) => <li><code>+{f.waId}</code> — {f.status}: {f.reason}</li>)}</ul>
+          </details>
+        )}
+      </section>
+
+      {maySend && (
+        <section class="wc-card" data-id={c.id} data-count={c.eligibleCount}>
+          <h2>Act</h2>
+          {['draft', 'awaiting_approval'].includes(c.status) && approvalNeeded && !c.approvalRequestId && (
+            <form id="wc-approve" class="wc-form">
+              <label>Why this announcement is going out (the approver reads this)<textarea name="reason" rows="2" maxlength="1000" required></textarea></label>
+              <button class="btn btn-primary" type="submit">Request a second person's approval</button>
+            </form>
+          )}
+          {['draft', 'awaiting_approval'].includes(c.status) && (!approvalNeeded || approval?.status === 'approved') && (
+            <form id="wc-send" class="wc-form">
+              <label>Type the number of recipients to confirm<input name="confirm" inputmode="numeric" placeholder={String(c.eligibleCount)} required /></label>
+              <label>Send at (optional — leave empty to send now)<input name="at" type="datetime-local" /></label>
+              <button class="btn btn-primary" type="submit">{cfg?.sendEnabled ? 'Send' : 'Run as a dry run'}</button>
+            </form>
+          )}
+          {approvalNeeded && c.approvalRequestId && approval?.status !== 'approved' && ['draft', 'awaiting_approval'].includes(c.status) && (
+            <p class="wc-sub">Waiting for a second person: it is in <a href="/admin/approvals">Approvals</a>. Anyone else with notification:send can approve it; you cannot approve your own.</p>
+          )}
+          <div class="wc-actions">
+            {!['completed', 'cancelled'].includes(c.status) && <button type="button" class="btn btn-ghost" data-act="cancel">Cancel announcement</button>}
+            {detail.counts.failed > 0 && <button type="button" class="btn btn-ghost" data-act="retry">Retry failed ({detail.counts.failed})</button>}
+          </div>
+        </section>
+      )}
+    </>
+  ) : (
+    <>
+      {maySend && (
+        <section class="wc-card">
+          <h2>New announcement</h2>
+          {usable.length === 0 ? (
+            <p class="wc-sub">The template library is empty. Open <a href="/admin/whatsapp/templates">Templates</a> and load the standard set first.</p>
+          ) : (
+            <form id="wc-new" class="wc-form">
+              <label>Title (for the office; members do not see it)<input name="title" maxlength="200" required placeholder="State championship entries open" /></label>
+              <div class="wc-grid">
+                <label>Template
+                  <select name="template" id="wc-template">
+                    {usable.map((t) => <option value={`${t.name}|${t.language}`} data-body={t.body} data-vars={JSON.stringify(t.variables ?? [])} data-status={t.status}>{t.name} · {t.language} · {t.status}</option>)}
+                  </select>
+                </label>
+                <label>Who it is for
+                  <select name="kind" id="wc-kind">
+                    {SEGMENT_KINDS.map((k) => <option value={k}>{SEGMENT_LABEL[k].label}</option>)}
+                  </select>
+                </label>
+              </div>
+              <p class="wc-sub" id="wc-body"></p>
+              <div id="wc-vars" class="wc-grid"></div>
+              <div class="wc-grid">
+                <label>State (optional)<select name="stateUnitId"><option value="">All within your scope</option>{states.map((x) => <option value={x.id}>{x.name}</option>)}</select></label>
+                <label>District (optional)<select name="districtUnitId"><option value="">—</option>{districts.map((x) => <option value={x.id}>{x.name}</option>)}</select></label>
+                <label>Club (optional)<select name="dojoId"><option value="">—</option>{dojos.map((x) => <option value={x.id}>{x.name}</option>)}</select></label>
+              </div>
+              <label data-for="event_entrants" hidden>Event<select name="eventId"><option value="">Choose…</option>{events.map((e) => <option value={e.id}>{String(e.startsOn ?? '').slice(0, 10)} — {e.title}</option>)}</select></label>
+              <label data-for="membership_expiring" hidden>Ending within (days)<input name="withinDays" type="number" min="1" max="365" value="30" /></label>
+              <label data-for="selected" hidden>Member IDs<textarea name="memberIds" rows="3" placeholder="MMAKF-MEM-2026-000002, MMAKF-MEM-2026-000003"></textarea></label>
+              <div class="wc-actions">
+                <button type="button" class="btn" id="wc-preview">Preview</button>
+                <button type="submit" class="btn btn-primary">Save draft</button>
+              </div>
+              <div id="wc-preview-out" class="wc-preview" hidden></div>
+            </form>
+          )}
+        </section>
+      )}
+
+      <section class="wc-card">
+        <h2>Announcements</h2>
+        {campaigns.length === 0 ? <p class="wc-sub">None yet.</p> : (
+          <div class="wc-scroll">
+            <table class="wc-table">
+              <thead><tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Numbers</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Failed</th><th scope="col">Created</th></tr></thead>
+              <tbody>
+                {campaigns.map((r) => (
+                  <tr>
+                    <td><a href={`/admin/whatsapp/campaigns?id=${r.id}`}>{r.title}</a></td>
+                    <td>{STATUS[r.status] ?? r.status}</td>
+                    <td>{r.eligibleCount}</td>
+                    <td>{sentOf(r.counts)}{r.counts.dry_run ? ` (+${r.counts.dry_run} dry run)` : ''}</td>
+                    <td>{r.counts.delivered + r.counts.read}</td>
+                    <td>{r.counts.failed}</td>
+                    <td>{fmt(r.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  )}
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('wc-msg') as HTMLElement | null;
+  const say = (text: string, ok: boolean) => {
+    if (!msg) return;
+    msg.textContent = text; msg.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; msg.hidden = false;
+    msg.scrollIntoView({ block: 'nearest' });
+  };
+  async function post(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res?.ok, body };
+  }
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+  // ── New announcement ──
+  const form = document.getElementById('wc-new') as HTMLFormElement | null;
+  if (form) {
+    const tplSel = form.querySelector('#wc-template') as HTMLSelectElement;
+    const kindSel = form.querySelector('#wc-kind') as HTMLSelectElement;
+    const varsBox = form.querySelector('#wc-vars') as HTMLElement;
+    const bodyP = form.querySelector('#wc-body') as HTMLElement;
+    const syncTpl = () => {
+      const opt = tplSel.selectedOptions[0];
+      const vars = JSON.parse(opt?.dataset.vars || '[]') as Array<{ label: string; example: string }>;
+      bodyP.textContent = opt?.dataset.body ?? '';
+      varsBox.innerHTML = vars.map((v, i) => `<label>{{${i + 1}}} ${esc(v.label)}<input data-var="${i}" maxlength="900" value="${i === 0 && /name/i.test(v.label) ? '{name}' : ''}" placeholder="${esc(v.example)}" /></label>`).join('');
+    };
+    const syncKind = () => form.querySelectorAll<HTMLElement>('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== kindSel.value; });
+    tplSel.addEventListener('change', syncTpl); kindSel.addEventListener('change', syncKind);
+    syncTpl(); syncKind();
+    const payload = () => {
+      const f = new FormData(form);
+      const [templateName, language] = String(f.get('template') ?? '|').split('|');
+      return {
+        title: f.get('title'), templateName, language,
+        variables: [...varsBox.querySelectorAll<HTMLInputElement>('[data-var]')].map((i) => i.value),
+        segment: {
+          kind: f.get('kind'), stateUnitId: f.get('stateUnitId'), districtUnitId: f.get('districtUnitId'), dojoId: f.get('dojoId'),
+          eventId: f.get('eventId'), withinDays: f.get('withinDays'), memberIds: f.get('memberIds'),
+        },
+      };
+    };
+    document.getElementById('wc-preview')?.addEventListener('click', async () => {
+      const { ok, body } = await post({ action: 'campaign-preview', ...payload() });
+      const out = document.getElementById('wc-preview-out')!;
+      if (!ok) { say(body?.error ?? 'Preview failed.', false); return; }
+      const p = body.preview;
+      out.hidden = false;
+      out.innerHTML = `<p><strong>${p.eligible}</strong> WhatsApp numbers will receive this — ${esc(p.description)}.</p>
+        <p class="wc-sub">${p.people} people matched · ${p.numbers} numbers · not reachable: ${p.excluded.no_number} no mobile, ${p.excluded.no_opt_in} no opt-in, ${p.excluded.opted_out} opted out.${p.needsApproval ? ' <strong>A second person must approve this before it is sent.</strong>' : ''}</p>
+        ${p.sample.length ? `<p class="wc-sub">For example: ${p.sample.map(esc).join(' · ')}</p>` : ''}
+        ${p.rendered ? `<div class="wc-bubble">${esc(p.rendered)}</div>` : ''}`;
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { ok, body } = await post({ action: 'campaign-draft', ...payload() });
+      if (ok) location.href = `/admin/whatsapp/campaigns?id=${body.campaign.id}`;
+      else say(body?.error ?? 'The draft could not be saved.', false);
+    });
+  }
+
+  // ── One announcement ──
+  const card = document.querySelector<HTMLElement>('[data-id][data-count]');
+  if (card) {
+    const id = Number(card.dataset.id);
+    const ap = document.getElementById('wc-approve') as HTMLFormElement | null;
+    ap?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { ok, body } = await post({ action: 'campaign-request-approval', id, reason: (ap.elements.namedItem('reason') as HTMLTextAreaElement).value });
+      if (ok) { say('Sent for approval. Reloading…', true); setTimeout(() => location.reload(), 800); } else say(body?.error ?? 'Not sent for approval.', false);
+    });
+    const send = document.getElementById('wc-send') as HTMLFormElement | null;
+    send?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const confirm = (send.elements.namedItem('confirm') as HTMLInputElement).value.replace(/\D/g, '');
+      const at = (send.elements.namedItem('at') as HTMLInputElement).value;
+      const { ok, body } = await post({ action: 'campaign-send', id, confirmedCount: Number(confirm), scheduleAt: at ? new Date(at).toISOString() : null });
+      if (ok) { say(`${body.scheduled ? 'Scheduled' : 'Queued'}: ${body.queued} recipients${body.dryRun ? ' (dry run)' : ''}. They go out in paced batches every few minutes. Reloading…`, true); setTimeout(() => location.reload(), 1200); }
+      else say(body?.error ?? 'Nothing was sent.', false);
+    });
+    card.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Confirm: ${b.textContent}`; return; }
+      const { ok, body } = await post({ action: b.dataset.act === 'cancel' ? 'campaign-cancel' : 'campaign-retry', id, reason: 'Cancelled from the announcement page' });
+      if (ok) { say('Done. Reloading…', true); setTimeout(() => location.reload(), 800); } else say(body?.error ?? 'Not done.', false);
+    }));
+  }
+</script>
+
+<style>
+  .wc-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 12px; }
+  .wc-card h2 { font-size: 1.05rem; margin: 0; }
+  .wc-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .wc-pill { font-size: .78rem; padding: 3px 10px; border-radius: 999px; background: var(--bg-2); }
+  .wc-sub { font-size: .84rem; opacity: .78; }
+  .wc-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: .9rem; }
+  .wc-dl dt { font-weight: 600; }
+  .wc-dl dd { margin: 0; }
+  .wc-form { display: grid; gap: 12px; }
+  .wc-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
+  .wc-form input, .wc-form select, .wc-form textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); }
+  .wc-form [hidden] { display: none !important; }
+  .wc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .wc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .wc-preview { border: 1px solid var(--gold-dim); border-radius: 8px; padding: 12px 14px; background: var(--bg-2); }
+  .wc-bubble { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: #e7f3e8; white-space: pre-wrap; max-width: 520px; }
+  .wc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+  .wc-stat { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .wc-n { font-size: 1.3rem; font-weight: 700; }
+  .wc-k { font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
+  .wc-fail { font-size: .84rem; }
+  .wc-scroll { overflow-x: auto; }
+  .wc-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .wc-table th, .wc-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); margin: 0 0 12px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+</style>

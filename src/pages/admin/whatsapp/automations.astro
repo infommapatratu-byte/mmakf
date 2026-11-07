@@ -1,0 +1,103 @@
+---
+// /admin/whatsapp/automations — which platform events also reach members on
+// WhatsApp. Off until switched on. The recipients are exactly the people the
+// platform's own notification already reaches (src/lib/notifications.ts); this
+// only adds the WhatsApp channel, through an approved template, to numbers that
+// opted in.
+import AdminShell from '@/components/AdminShell.astro';
+import WhatsAppNav from '@/components/WhatsAppNav.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere, visibleScopes } from '@/lib/rbac';
+import { listAutomations } from '@/db/whatsapp-automations';
+import { listTemplates } from '@/db/whatsapp-templates';
+import { outboxCounts } from '@/db/whatsapp-outbox';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const mayManage = !!identity && !identity.shared && canAnywhere(identity.principal, 'notification:send')
+  && visibleScopes(identity.principal, 'notification:send').kind === 'all';
+let rules: any[] = [];
+let templates: any[] = [];
+let auto = { total: 0, sent: 0, delivered: 0, read: 0, failed: 0, excluded: 0, queued: 0, dry_run: 0 } as any;
+let reminders = { ...auto };
+let loadError: string | null = null;
+if (isConfigured() && identity && canAnywhere(identity.principal, 'notification:read')) {
+  try {
+    rules = await listAutomations(db());
+    templates = await listTemplates(db());
+    auto = await outboxCounts(db(), { kind: 'automation' });
+    reminders = await outboxCounts(db(), { kind: 'reminder' });
+  } catch (err: any) {
+    const text = `${err?.message ?? err} ${err?.cause?.message ?? ''}`;
+    loadError = /does not exist/.test(text) ? 'The WhatsApp tables need the latest database update (migration 0064).' : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const groups = [...new Set(rules.map((r) => r.group))];
+const tplStatus = (name: string, lang: string) => templates.find((t) => t.name === name && t.language === lang)?.status ?? 'not in library';
+---
+
+<AdminShell
+  title="WhatsApp automations"
+  requires="notification:read"
+  intro="Platform events that also go to members on WhatsApp: fee reminders, payment received, certificates, grading results, entries, class changes and more. Each is off until switched on, uses an approved template, and reaches only opted-in numbers of the people the platform already notifies."
+>
+  <WhatsAppNav active="automations" />
+  {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
+  <div id="wa-msg" class="msg" role="status" hidden></div>
+
+  <section class="wu-card">
+    <h2>So far</h2>
+    <p class="wu-sub">Automated notices: {auto.sent + auto.delivered + auto.read} accepted, {auto.delivered + auto.read} delivered, {auto.failed} failed, {auto.excluded} not sent (no opt-in / opted out), {auto.queued} queued{auto.dry_run ? `, ${auto.dry_run} dry run` : ''}.
+    Fee reminders: {reminders.sent + reminders.delivered + reminders.read} accepted, {reminders.failed} failed, {reminders.queued} queued{reminders.dry_run ? `, ${reminders.dry_run} dry run` : ''}.</p>
+    {!mayManage && <p class="wu-sub">Switching automations needs notification:send at national scope.</p>}
+  </section>
+
+  {groups.map((g) => (
+    <section class="wu-card">
+      <h2>{g}</h2>
+      <table class="wu-table">
+        <thead><tr><th scope="col">When</th><th scope="col">Template</th><th scope="col">Delay</th><th scope="col">On</th></tr></thead>
+        <tbody>
+          {rules.filter((r) => r.group === g).map((r) => (
+            <tr data-key={r.key}>
+              <td>{r.label}<div class="wu-sub"><code>{r.key}</code></div></td>
+              <td><code>{r.templateName}</code> · {r.language}<div class="wu-sub">{tplStatus(r.templateName, r.language)}</div></td>
+              <td>{mayManage ? <input type="number" min="0" max="10080" value={r.delayMinutes} data-delay aria-label="Delay in minutes" /> : `${r.delayMinutes} min`}</td>
+              <td>{mayManage
+                ? <label class="wu-toggle"><input type="checkbox" checked={r.enabled} data-toggle data-template={r.templateName} data-lang={r.language} /> {r.enabled ? 'On' : 'Off'}</label>
+                : (r.enabled ? 'On' : 'Off')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  ))}
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('wa-msg') as HTMLElement | null;
+  document.querySelectorAll<HTMLInputElement>('[data-toggle]').forEach((box) => box.addEventListener('change', async () => {
+    const row = box.closest('tr') as HTMLElement;
+    const delay = Number((row.querySelector('[data-delay]') as HTMLInputElement | null)?.value ?? 0);
+    const res = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'automation-set', eventKey: row.dataset.key, enabled: box.checked, templateName: box.dataset.template, language: box.dataset.lang, delayMinutes: delay }) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    if (msg) { msg.hidden = false; msg.className = `msg ${res?.ok ? 'msg-ok' : 'msg-bad'}`; msg.textContent = res?.ok ? `Saved: ${box.checked ? 'on' : 'off'}.` : (body?.error ?? 'Not saved.'); }
+    if (!res?.ok) box.checked = !box.checked;
+  }));
+</script>
+
+<style>
+  .wu-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; }
+  .wu-card h2 { font-size: 1.05rem; margin: 0; }
+  .wu-sub { font-size: .8rem; opacity: .75; }
+  .wu-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+  .wu-table th, .wu-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .wu-table input[type=number] { width: 90px; font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .wu-toggle { display: inline-flex; gap: 6px; align-items: center; }
+  .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); margin: 0 0 12px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+</style>

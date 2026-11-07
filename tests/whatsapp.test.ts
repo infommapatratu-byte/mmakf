@@ -148,10 +148,13 @@ describe('the member desk, against a real schema', () => {
     const certs = await lastOut('919876543210');
     expect(certs.body).toContain('BB/2015/0007');
     expect(certs.body).toContain('https://www.mmakf.in/verify?id=BB%2F2015%2F0007');
+    // Fees are private: a number that is only MATCHED (not linked to an account)
+    // is told how to link, and shown nothing (tests/whatsapp-system.test.ts
+    // covers the linked answer).
     await handleWebhook(db, dry, inbound('919876543210', 'fees'));
     const fees = await lastOut('919876543210');
-    expect(fees.body).toContain('MMAKF-ORD-2026-000777');
-    expect(fees.body).toContain('(Anya Kumar)');
+    expect(fees.body).toMatch(/linked to your MMAKF account/);
+    expect(fees.body).not.toContain('MMAKF-ORD-2026-000777');
   });
 
   it("a number on no record is told how to add it, and shown nobody's data", async () => {

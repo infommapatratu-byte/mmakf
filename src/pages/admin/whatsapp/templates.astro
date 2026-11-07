@@ -1,0 +1,107 @@
+---
+// /admin/whatsapp/templates — the template library.
+//
+// WhatsApp accepts a message MMAKF starts (announcement, reminder, automated
+// notice) only as a template Meta has APPROVED. Load MMAKF's standard set
+// (English and Hindi), submit each to Meta, and sync to read Meta's decision
+// back. Nothing unapproved is ever sent; the outbox records why when it refuses.
+import AdminShell from '@/components/AdminShell.astro';
+import WhatsAppNav from '@/components/WhatsAppNav.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere, visibleScopes } from '@/lib/rbac';
+import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
+import { listTemplates, STANDARD_TEMPLATES } from '@/db/whatsapp-templates';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const mayManage = !!identity && !identity.shared && canAnywhere(identity.principal, 'notification:send')
+  && visibleScopes(identity.principal, 'notification:send').kind === 'all';
+const cfg = whatsappConfig();
+const st = whatsappStatus();
+let templates: any[] = [];
+let loadError: string | null = null;
+if (isConfigured() && identity && canAnywhere(identity.principal, 'notification:read')) {
+  try { templates = await listTemplates(db()); } catch (err: any) {
+    const text = `${err?.message ?? err} ${err?.cause?.message ?? ''}`;
+    loadError = /does not exist/.test(text) ? 'The WhatsApp tables need the latest database update (migration 0064).' : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const purpose = (name: string, lang: string) => STANDARD_TEMPLATES.find((t) => t.name === name && t.language === lang)?.purpose ?? '';
+const TONE: Record<string, string> = { APPROVED: 'ok', PENDING: 'wait', REJECTED: 'bad', PAUSED: 'bad', DISABLED: 'bad', LOCAL: '' };
+---
+
+<AdminShell
+  title="WhatsApp templates"
+  requires="notification:read"
+  intro="Every message MMAKF starts on WhatsApp is an approved template. Load the standard set, submit it to Meta, and sync to see Meta's decision."
+>
+  <WhatsAppNav active="templates" />
+  {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
+  <div id="wt-msg" class="msg" role="status" hidden></div>
+
+  {mayManage && (
+    <section class="wt-card">
+      <div class="wt-actions">
+        <button class="btn" data-act="templates-load">Load the standard templates</button>
+        <button class="btn" data-act="templates-sync" disabled={!cfg || !st.businessAccountId}>Sync decisions from Meta</button>
+      </div>
+      {(!cfg || !st.businessAccountId) && <p class="wt-sub">Submitting and syncing need the number connected and WHATSAPP_BUSINESS_ACCOUNT_ID set.</p>}
+      <p class="wt-sub">Meta usually decides within minutes to a day. A rejected template shows Meta's reason; edit nothing here — submit a corrected version under a new name if needed.</p>
+    </section>
+  )}
+
+  <section class="wt-card">
+    <h2>Library ({templates.length})</h2>
+    {templates.length === 0 ? <p class="wt-sub">Empty. Load the standard templates to begin.</p> : (
+      <div class="wt-scroll">
+        <table class="wt-table">
+          <thead><tr><th scope="col">Name</th><th scope="col">Lang</th><th scope="col">Category</th><th scope="col">Wording</th><th scope="col">Meta</th>{mayManage && <th scope="col"><span class="sr-only">Act</span></th>}</tr></thead>
+          <tbody>
+            {templates.map((t) => (
+              <tr>
+                <td><code>{t.name}</code><div class="wt-sub">{purpose(t.name, t.language)}</div></td>
+                <td>{t.language}</td>
+                <td>{t.category}</td>
+                <td class="wt-body">{t.body}</td>
+                <td><span class={`wt-st wt-${TONE[t.status] ?? ''}`}>{t.status}</span>{t.rejectedReason && <div class="wt-sub">{t.rejectedReason}</div>}{t.syncedAt && <div class="wt-sub">synced {new Date(t.syncedAt).toLocaleString('en-IN')}</div>}</td>
+                {mayManage && <td>{['LOCAL', 'REJECTED'].includes(t.status) && <button class="btn btn-sm" data-act="template-submit" data-id={t.id} disabled={!cfg || !st.businessAccountId}>Submit to Meta</button>}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('wt-msg') as HTMLElement | null;
+  document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const res = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: b.dataset.act, id: Number(b.dataset.id) || undefined }) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    if (msg) { msg.hidden = false; msg.className = `msg ${res?.ok ? 'msg-ok' : 'msg-bad'}`; msg.textContent = res?.ok ? 'Done. Reloading…' : (body?.error ?? 'Not done.'); }
+    if (res?.ok) setTimeout(() => location.reload(), 700); else b.disabled = false;
+  }));
+</script>
+
+<style>
+  .wt-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; }
+  .wt-card h2 { font-size: 1.05rem; margin: 0; }
+  .wt-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .wt-sub { font-size: .8rem; opacity: .75; }
+  .wt-scroll { overflow-x: auto; }
+  .wt-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+  .wt-table th, .wt-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .wt-body { max-width: 46ch; white-space: pre-wrap; }
+  .wt-st { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .74rem; font-weight: 600; background: #eee; }
+  .wt-ok { background: #e8f5e9; color: #1b5e20; }
+  .wt-wait { background: #fff3e0; color: #8a5200; }
+  .wt-bad { background: #fdecea; color: #8c1d18; }
+  .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
+  .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); margin: 0 0 12px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+</style>

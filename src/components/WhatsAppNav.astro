@@ -1,0 +1,22 @@
+---
+// The WhatsApp section's own tabs: inbox, announcements, templates, automations.
+export interface Props { active: 'inbox' | 'campaigns' | 'templates' | 'automations' }
+const { active } = Astro.props;
+const TABS = [
+  { key: 'inbox', href: '/admin/whatsapp', label: 'Inbox' },
+  { key: 'campaigns', href: '/admin/whatsapp/campaigns', label: 'Announcements' },
+  { key: 'templates', href: '/admin/whatsapp/templates', label: 'Templates' },
+  { key: 'automations', href: '/admin/whatsapp/automations', label: 'Automations' },
+] as const;
+---
+<nav class="wn" aria-label="WhatsApp">
+  {TABS.map((t) => (
+    <a href={t.href} class:list={['wn-tab', { 'wn-on': t.key === active }]} aria-current={t.key === active ? 'page' : undefined}>{t.label}</a>
+  ))}
+</nav>
+<style>
+  .wn { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin: 0 0 18px; }
+  .wn-tab { padding: 9px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; font-size: .9rem; }
+  .wn-tab:hover { color: var(--white); }
+  .wn-on { color: var(--gold-2); border-bottom-color: var(--gold); font-weight: 600; }
+</style>
