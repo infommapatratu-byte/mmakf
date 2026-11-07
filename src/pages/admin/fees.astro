@@ -1146,6 +1146,12 @@ const rzp = razorpayCapability();
   requires="feeframework:read"
   intro="The federation's single fee framework, versioned. Nothing else in this system sets a price: a figure either comes from a rule here, or the answer is that a quotation must be prepared by hand."
 >
+  <p class="msg" role="note" style="border:1px solid var(--border);margin:0 0 20px">
+    <strong>Looking for course and training fees?</strong> The prices learners pay online for courses, training
+    batches, gradings and memberships are in the <a href="/admin/fee-register">Fee register</a> (approve, propose,
+    archive). Attach one to a course in <a href="/admin/academy">Academy courses</a>. This page is the separate
+    rule-based framework used for quotations to institutions.
+  </p>
   {topError && <p class="msg msg-bad" role="alert">{topError}</p>}
   {doneMessage && <p class="msg msg-ok" role="status">{doneMessage}</p>}
 
