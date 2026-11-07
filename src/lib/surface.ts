@@ -571,6 +571,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
   {
     label: 'People',
     modules: [
+      // Sign-ins of every kind — members, instructors, unit administrators,
+      // staff, national administrators — and the roles they hold.
+      { href: '/admin/accounts', label: 'Accounts and access', action: 'user:read' },
       { href: '/admin/coaches', label: 'Coaches', action: 'coach:read' },
       { href: '/admin/membership', label: 'Members', action: 'membership:read' },
       // The establishment — who holds which post in the federation office.

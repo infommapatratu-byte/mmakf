@@ -16,6 +16,7 @@ import { canAnywhere } from '@/lib/rbac';
 import { whatsappStatus } from '@/lib/whatsapp';
 import { whatsappConversations, whatsappMessages, whatsappNotes, whatsappContacts } from '@/db/whatsapp.schema';
 import { outboxCounts } from '@/db/whatsapp-outbox';
+import { whatsappTemplates } from '@/db/whatsapp.schema';
 
 export const prerender = false;
 
@@ -40,6 +41,8 @@ let contact: any = null;
 let convo: any = null;
 let linkedEmail: string | null = null;
 let stats = { open: 0, unread: 0, office: 0, queued: 0 };
+let templatesApproved = 0;
+let templatesTotal = 0;
 let loadError: string | null = null;
 
 if (isConfigured() && mayRead) {
@@ -80,6 +83,9 @@ if (isConfigured() && mayRead) {
       (select count(*)::int from whatsapp_messages where status = 'needs_office') as office
       from whatsapp_conversations`));
     stats = { open: Number(o?.open ?? 0), unread: Number(o?.unread ?? 0), office: Number(o?.office ?? 0), queued: (await outboxCounts(db())).queued };
+    const [t] = rowsOf(await db().execute(sql`select count(*)::int as total, count(*) filter (where status = 'APPROVED')::int as approved from whatsapp_templates`));
+    templatesTotal = Number(t?.total ?? 0);
+    templatesApproved = Number(t?.approved ?? 0);
 
     if (selected) {
       thread = (await db().select().from(whatsappMessages).where(eq(whatsappMessages.waId, selected)).orderBy(desc(whatsappMessages.id)).limit(100)).reverse();
@@ -117,57 +123,69 @@ const href = (params: Record<string, string | null>) => {
   const qs = u.toString();
   return `/admin/whatsapp${qs ? `?${qs}` : ''}`;
 };
+// The setup, as five steps a person can follow — each with the one thing to do
+// and the technical name kept small underneath, not a table of variable names.
+const keys = status.accessToken && status.appSecret && status.verifyToken;
+const STEPS = [
+  { done: status.phoneNumberId, title: 'Connect the federation\'s WhatsApp number', how: 'Meta developer app → WhatsApp → API Setup: add the federation\'s own number and copy its Phone number ID.', tech: ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_BUSINESS_ACCOUNT_ID', 'WHATSAPP_DISPLAY_NUMBER'] },
+  { done: keys, title: 'Add the security keys in Vercel', how: 'A permanent System User token, the app secret, and a verify token you choose. Typed into Vercel only — never into chat or email — then redeploy.', tech: ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'] },
+  { done: stats.open > 0 || conversations.length > 0, title: 'Point Meta\'s webhook here', how: 'WhatsApp → Configuration → Webhook: paste the address below, the same verify token, and subscribe to “messages”. Then send “hi” from your phone.', tech: [] },
+  { done: templatesApproved > 0, title: 'Get the message templates approved', how: templatesTotal ? `${templatesApproved} of ${templatesTotal} approved by Meta. Submit the rest from Templates.` : 'Open Templates, load the standard set and submit it to Meta.', tech: [] },
+  { done: status.sendEnabled, title: 'Switch sending on', how: 'Until then everything is composed and recorded as a dry run. When the test answers look right, set sending on in Vercel and redeploy.', tech: ['WHATSAPP_SEND_ENABLED = true'] },
+];
+const stepsDone = STEPS.filter((x) => x.done).length;
 const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the office'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'], ['closed', 'Closed']];
 ---
 
 <AdminShell
   title="WhatsApp desk"
   requires="support:read"
-  intro="Members message the federation's WhatsApp number and get answers from their own records — fees, certificates, courses, timetable, membership — or reach the office. Every message both ways is kept here, with notes, assignment and replies."
+  intro="Members' WhatsApp conversations, the automatic answers, and the office's replies — in one inbox."
 >
   <WhatsAppNav active="inbox" />
 
-  <section class="wa-card">
-    <div class="wa-row">
-      <h2>Connection</h2>
-      <span class={connected ? 'wa-pill wa-ok' : 'wa-pill'}>{connected ? (status.sendEnabled ? 'Connected · sending' : 'Connected · dry run') : 'Not connected'}</span>
-    </div>
-    <div class="wa-stats">
+  {!connected || !status.sendEnabled ? (
+    <section class="wa-setup" aria-labelledby="wa-setup-h">
+      <div class="wa-setup-head">
+        <div>
+          <h2 id="wa-setup-h">{connected ? 'Almost live' : 'Set up WhatsApp'}</h2>
+          <p class="wa-sub">{stepsDone} of {STEPS.length} done · {connected ? 'connected, sending is off (dry run)' : 'not connected yet'}</p>
+        </div>
+        <div class="wa-meter" role="img" aria-label={`${stepsDone} of ${STEPS.length} steps done`}><span style={`width:${Math.round((stepsDone / STEPS.length) * 100)}%`}></span></div>
+      </div>
+      <ol class="wa-steps-list">
+        {STEPS.map((st, i) => (
+          <li class:list={['wa-step', { 'wa-step-done': st.done }]}>
+            <span class="wa-step-n" aria-hidden="true">{st.done ? '✓' : i + 1}</span>
+            <div>
+              <strong>{st.title}</strong>
+              <p>{st.how}</p>
+              {i === 2 && (
+                <div class="wa-copy">
+                  <code>{WEBHOOK}</code>
+                  <button type="button" class="btn btn-sm" data-copy={WEBHOOK}>Copy</button>
+                </div>
+              )}
+              {st.tech.length > 0 && <p class="wa-tech">{st.tech.join(' · ')}</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  ) : (
+    <div class="wa-strip">
+      <span class="wa-pill wa-ok">Live</span>
       <span><strong>{stats.open}</strong> open</span>
       <span><strong>{stats.unread}</strong> unread</span>
       <span><strong>{stats.office}</strong> for the office</span>
-      <span><strong>{stats.queued}</strong> queued to send</span>
+      <span><strong>{stats.queued}</strong> queued</span>
     </div>
-    <details class="wa-steps" open={!connected}>
-      <summary>Settings and how to connect the number</summary>
-      <table class="wa-status">
-        <tbody>
-          {([
-            ['WHATSAPP_PHONE_NUMBER_ID', status.phoneNumberId, 'WhatsApp → API Setup → Phone number ID'],
-            ['WHATSAPP_ACCESS_TOKEN', status.accessToken, 'Business settings → System users → token (never expires), with whatsapp_business_messaging and whatsapp_business_management'],
-            ['WHATSAPP_APP_SECRET', status.appSecret, 'App settings → Basic → App secret'],
-            ['WHATSAPP_VERIFY_TOKEN', status.verifyToken, 'Any long random text you choose; type the same into the webhook settings'],
-            ['WHATSAPP_BUSINESS_ACCOUNT_ID', status.businessAccountId, 'WhatsApp → API Setup → WhatsApp Business Account ID (for templates)'],
-            ['WHATSAPP_DISPLAY_NUMBER', status.displayNumber, 'The public number with country code, e.g. 919876543210 (for "message us" links)'],
-          ] as const).map(([k, ok, how]) => (
-            <tr><th scope="row"><code>{k}</code></th><td>{ok ? '✓ set' : '✗ missing'}</td><td>{how}</td></tr>
-          ))}
-          <tr><th scope="row"><code>WHATSAPP_SEND_ENABLED</code></th><td>{status.sendEnabled ? 'true — live' : 'off — dry run'}</td><td>Set to true only after testing: until then replies, announcements and reminders are composed and recorded but not sent.</td></tr>
-        </tbody>
-      </table>
-      <ol>
-        <li>Enter the values in Vercel (project mmakf → Settings → Environment Variables), then redeploy.</li>
-        <li>WhatsApp → Configuration → Webhook: callback <code>{WEBHOOK}</code>, the same verify token, subscribe to <strong>messages</strong>.</li>
-        <li>Templates tab: load the standard set, submit it, then sync until Meta shows Approved.</li>
-        <li>Message the number "hi" from your phone; it appears below. Then switch sending on.</li>
-      </ol>
-      <p class="wa-sub">Secrets go into Vercel only — never into chat, email or this page.</p>
-    </details>
-  </section>
+  )}
 
   {loadError && <p class="msg msg-bad" role="alert">The inbox could not be read: {loadError}</p>}
   <div id="wa-msg" class="msg" role="status" hidden></div>
 
+  {(connected || conversations.length > 0 || q || filter !== 'all') && (
   <div class="wa-inbox">
     <section class="wa-card wa-list" aria-label="Conversations">
       <form method="get" action="/admin/whatsapp" class="wa-search">
@@ -268,6 +286,7 @@ const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the offic
       )}
     </section>
   </div>
+  )}
 </AdminShell>
 
 <script>
@@ -285,6 +304,10 @@ const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the offic
     return { ok: !!res?.ok, body };
   }
   const reload = () => setTimeout(() => location.reload(), 700);
+
+  document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy || ''); b.textContent = 'Copied'; } catch { b.textContent = 'Select and copy'; }
+  }));
 
   // The newest message is at the bottom of the thread; open it there.
   const thread = document.querySelector('.wa-msgs');
@@ -334,6 +357,22 @@ const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the offic
   .wa-steps ol { padding-left: 20px; display: grid; gap: 4px; font-size: .88rem; }
   .wa-status { border-collapse: collapse; font-size: .82rem; margin: 8px 0; width: 100%; }
   .wa-status th, .wa-status td { text-align: left; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .wa-setup { border: 1px solid var(--border); border-radius: 12px; background: var(--card, #fff); padding: 22px 24px; margin: 0 0 18px; }
+  .wa-setup-head { display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+  .wa-setup h2 { font-size: 1.15rem; margin: 0 0 2px; }
+  .wa-meter { width: 180px; height: 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); overflow: hidden; }
+  .wa-meter span { display: block; height: 100%; background: var(--gold-2, #a07c1e); }
+  .wa-steps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .wa-step { display: grid; grid-template-columns: 32px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+  .wa-step strong { display: block; font-size: .95rem; }
+  .wa-step p { margin: 3px 0 0; font-size: .88rem; color: var(--muted); line-height: 1.55; }
+  .wa-step-n { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
+  .wa-step-done .wa-step-n { background: #e8f5e9; border-color: #a5d6a7; color: #1b5e20; }
+  .wa-step-done strong { color: var(--muted); }
+  .wa-tech { font-family: ui-monospace, Consolas, monospace; font-size: .72rem !important; opacity: .7; }
+  .wa-copy { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .wa-copy code { padding: 6px 10px; background: var(--bg-2); border-radius: 6px; font-size: .82rem; word-break: break-all; }
+  .wa-strip { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card, #fff); margin: 0 0 16px; font-size: .9rem; }
   .wa-inbox { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
   .wa-search { display: flex; gap: 6px; }
   .wa-search input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }

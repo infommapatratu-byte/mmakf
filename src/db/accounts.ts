@@ -1,0 +1,245 @@
+// Accounts: creating every kind of account from the office, and what each one may do.
+//
+// THE GAP. Accounts could be made only from a terminal (scripts/create-user.ts)
+// and roles granted only by a database operator. The office could not create a
+// coach's account, a club administrator, a finance officer or a second national
+// administrator.
+//
+// WHAT AN "ACCOUNT TYPE" IS. A sign-in, optionally linked to a member record,
+// and optionally given ONE role at ONE place in the hierarchy (the whole
+// federation, a state, a district, a club or a client institution). What a
+// role may DO is defined once, in src/lib/rbac.ts; tuning that matrix is a
+// separate, later step and nothing here changes it.
+//
+// THE RULES THAT KEEP IT SAFE — all from the existing model, none relaxed:
+//   · creating or changing accounts needs user:write;
+//   · a role is conferred only through canGrantRole(): the granter must hold
+//     role:grant over that place, may not confer a role more powerful than
+//     their own, and SUPER_ADMIN / HR / safeguarding / medical roles need a
+//     SUPER_ADMIN;
+//   · a member record links to one account only;
+//   · a new account's password is a one-time password shown ONCE to the office
+//     and must be changed at first sign-in; it is never stored in clear or
+//     written to the audit trail;
+//   · nobody disables or strips their own account here.
+//
+// Members, athletes and parents need NO role: their own records are reached
+// through the member link, and a role would only ever widen what they see.
+
+import crypto from 'node:crypto';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import { createUser, grantRole, revokeRole } from '@/db/users';
+import { writeAudit, type AuditContext } from '@/db/federation';
+import { hashPassword } from '@/lib/password';
+import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
+
+type DB = any;
+
+export class AccountError extends Error {
+  constructor(public code: string, message: string) { super(message); this.name = 'AccountError'; }
+}
+export const isAccountError = (e: unknown): e is AccountError => e instanceof AccountError;
+
+/** Every account type the office can create, grouped as people think of them. */
+export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; role: Role | null; scope: ScopeType[]; hint: string }> = [
+  { group: 'Members', key: 'member', label: 'Member / athlete / parent', role: null, scope: [], hint: 'Signs in to their own record: courses, fees, certificates, family. No office access.' },
+  { group: 'Teaching and officiating', key: 'instructor', label: 'Instructor / coach', role: 'INSTRUCTOR', scope: ['dojo', 'district', 'state', 'national'], hint: 'Their club\'s members, classes, registers and gradings.' },
+  { group: 'Teaching and officiating', key: 'examiner', label: 'Examiner', role: 'EXAMINER', scope: ['state', 'national', 'district'], hint: 'Grading panels and scoring.' },
+  { group: 'Teaching and officiating', key: 'referee', label: 'Referee', role: 'REFEREE', scope: ['national', 'state', 'district'], hint: 'Competition results entry.' },
+  { group: 'Teaching and officiating', key: 'judge', label: 'Judge', role: 'JUDGE', scope: ['national', 'state', 'district'], hint: 'Competition results entry.' },
+  { group: 'Units', key: 'dojo_admin', label: 'Club administrator', role: 'DOJO_ADMIN', scope: ['dojo'], hint: 'Runs one club: members, timetable, announcements.' },
+  { group: 'Units', key: 'district_admin', label: 'District administrator', role: 'DISTRICT_ADMIN', scope: ['district'], hint: 'One district and its clubs.' },
+  { group: 'Units', key: 'state_admin', label: 'State administrator', role: 'STATE_ADMIN', scope: ['state'], hint: 'One state, its districts and clubs.' },
+  { group: 'Federation staff', key: 'finance', label: 'Finance officer', role: 'FINANCE_OFFICER', scope: ['national', 'state'], hint: 'Fees, payments, reconciliation.' },
+  { group: 'Federation staff', key: 'support', label: 'Support agent', role: 'SUPPORT_AGENT', scope: ['national', 'state'], hint: 'Support desk and WhatsApp inbox.' },
+  { group: 'Federation staff', key: 'media', label: 'Media officer', role: 'MEDIA_OFFICER', scope: ['national'], hint: 'Content and media.' },
+  { group: 'Federation staff', key: 'education', label: 'Education officer', role: 'EDUCATION_OFFICER', scope: ['national'], hint: 'Courses and learning.' },
+  { group: 'Federation staff', key: 'training_ops', label: 'Training operations', role: 'TRAINING_OPERATIONS', scope: ['national', 'state'], hint: 'Programmes, sessions and coaches.' },
+  { group: 'Federation staff', key: 'training_director', label: 'Training director', role: 'TRAINING_DIRECTOR', scope: ['national'], hint: 'Training and engagement.' },
+  { group: 'Federation staff', key: 'coach_manager', label: 'Coach manager', role: 'COACH_MANAGER', scope: ['national', 'state'], hint: 'Coach applications and assignments.' },
+  { group: 'Federation staff', key: 'competition_admin', label: 'Competition administrator', role: 'COMPETITION_ADMIN', scope: ['national', 'state'], hint: 'Events, entries, draws and results.' },
+  { group: 'Federation staff', key: 'school_pm', label: 'School programme manager', role: 'SCHOOL_PROGRAM_MANAGER', scope: ['national', 'state'], hint: 'School programmes.' },
+  { group: 'Federation staff', key: 'corporate_pm', label: 'Corporate programme manager', role: 'CORPORATE_PROGRAM_MANAGER', scope: ['national', 'state'], hint: 'Corporate programmes.' },
+  { group: 'Federation staff', key: 'university_pm', label: 'University programme manager', role: 'UNIVERSITY_PROGRAM_MANAGER', scope: ['national', 'state'], hint: 'University programmes.' },
+  { group: 'Federation staff', key: 'auditor', label: 'Auditor', role: 'AUDITOR', scope: ['national'], hint: 'Read-only oversight.' },
+  { group: 'Federation staff', key: 'hr', label: 'HR officer', role: 'HR_OFFICER', scope: ['national'], hint: 'Staff records. Only a super administrator can create this.' },
+  { group: 'Federation staff', key: 'safeguarding', label: 'Safeguarding officer', role: 'SAFEGUARDING_OFFICER', scope: ['national', 'state'], hint: 'Child-protection casework. Only a super administrator can create this.' },
+  { group: 'Federation staff', key: 'medical', label: 'Medical officer', role: 'MEDICAL_OFFICER', scope: ['national', 'state'], hint: 'Medical records. Only a super administrator can create this.' },
+  { group: 'National leadership', key: 'president', label: 'President', role: 'PRESIDENT', scope: ['national'], hint: 'Statutory office.' },
+  { group: 'National leadership', key: 'general_secretary', label: 'General Secretary', role: 'GENERAL_SECRETARY', scope: ['national'], hint: 'Statutory office.' },
+  { group: 'National leadership', key: 'technical_director', label: 'Technical Director', role: 'TECHNICAL_DIRECTOR', scope: ['national'], hint: 'Technical standards, gradings.' },
+  { group: 'National leadership', key: 'federation_admin', label: 'Federation administrator', role: 'FEDERATION_ADMIN', scope: ['national'], hint: 'Runs the federation\'s operations.' },
+  { group: 'National leadership', key: 'super_admin', label: 'Super administrator (all access)', role: 'SUPER_ADMIN', scope: ['national'], hint: 'Everything, including conferring every role. Only a super administrator can create this.' },
+  { group: 'Client institutions', key: 'institution_admin', label: 'Institution administrator', role: 'INSTITUTION_ADMIN', scope: ['institution'], hint: 'A school, college or company: its programmes and invoices.' },
+  { group: 'Client institutions', key: 'institution_coordinator', label: 'Institution coordinator', role: 'INSTITUTION_COORDINATOR', scope: ['institution'], hint: 'Day-to-day contact for an institution.' },
+];
+
+export const ROLE_LABEL: Record<string, string> = Object.fromEntries(
+  ACCOUNT_TYPES.filter((t) => t.role).map((t) => [t.role as string, t.label]),
+);
+
+/** A strong one-time password: 18 characters from an unambiguous alphabet. */
+export function oneTimePassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = crypto.randomBytes(18);
+  let out = '';
+  for (const b of bytes) out += alphabet[b % alphabet.length];
+  return `${out.slice(0, 6)}-${out.slice(6, 12)}-${out.slice(12)}`;
+}
+
+function scopeFor(type: (typeof ACCOUNT_TYPES)[number], scopeType: unknown, scopeId: unknown): { scopeType: ScopeType; scopeId: number | null } {
+  const st = String(scopeType ?? type.scope[0] ?? 'national') as ScopeType;
+  if (!type.scope.includes(st)) throw new AccountError('bad_scope', `A ${type.label.toLowerCase()} is given at: ${type.scope.join(', ')}.`);
+  if (st === 'national') return { scopeType: st, scopeId: null };
+  const id = Number(scopeId);
+  if (!Number.isInteger(id) || id <= 0) throw new AccountError('scope_required', `Choose the ${st} this account is for.`);
+  return { scopeType: st, scopeId: id };
+}
+
+export interface CreateAccountInput {
+  email: string;
+  typeKey: string;
+  scopeType?: string | null;
+  scopeId?: number | string | null;
+  memberId?: string | null;
+}
+
+/** Create an account of any type. Returns the one-time password exactly once. */
+export async function createAccount(db: DB, ctx: AuditContext, input: CreateAccountInput) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  const email = String(input.email ?? '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email)) throw new AccountError('bad_email', 'Enter a valid email address.');
+  const type = ACCOUNT_TYPES.find((t) => t.key === input.typeKey);
+  if (!type) throw new AccountError('bad_type', 'Choose the kind of account.');
+  const scope = type.role ? scopeFor(type, input.scopeType, input.scopeId) : null;
+  if (type.role && !canGrantRole(ctx.principal, type.role, scope!)) {
+    throw new AccountError('cannot_grant', `Your account cannot create a ${type.label.toLowerCase()} there — the role would exceed your own authority or your area.`);
+  }
+
+  let personId: number | null = null;
+  const memberId = String(input.memberId ?? '').trim().toUpperCase();
+  if (memberId) {
+    const person = (await db.select({ id: s.persons.id }).from(s.persons).where(sql`upper(${s.persons.federationId}) = ${memberId}`).limit(1))[0];
+    if (!person) throw new AccountError('no_member', `No member record has the ID ${memberId}.`);
+    const taken = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.personId, person.id)).limit(1))[0];
+    if (taken) throw new AccountError('member_linked', 'That member record is already linked to another account.');
+    personId = person.id;
+  }
+
+  const existing = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  if (existing) throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
+
+  const password = oneTimePassword();
+  const user = await createUser(db, { email, password, personId, mustChangePassword: true } as any);
+  await writeAudit(db, ctx, {
+    entityType: 'user', entityId: user.id, action: 'create',
+    newValue: { email, type: type.key, personId, mustChangePassword: true },
+  });
+  let bindingId: number | null = null;
+  if (type.role) {
+    bindingId = (await grantRole(db, ctx, { userId: user.id, role: type.role, scopeType: scope!.scopeType, scopeId: scope!.scopeId })).id;
+  }
+  return { userId: user.id, email, oneTimePassword: password, bindingId };
+}
+
+/** Give an existing account one more role, under the same grant rules. */
+export async function addRole(db: DB, ctx: AuditContext, input: { userId: number; typeKey: string; scopeType?: string | null; scopeId?: number | string | null }) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  const type = ACCOUNT_TYPES.find((t) => t.key === input.typeKey && t.role);
+  if (!type) throw new AccountError('bad_type', 'Choose a role.');
+  const scope = scopeFor(type, input.scopeType, input.scopeId);
+  if (!canGrantRole(ctx.principal, type.role!, scope)) {
+    throw new AccountError('cannot_grant', `Your account cannot give the ${type.label.toLowerCase()} role there.`);
+  }
+  const user = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+  if (!user) throw new AccountError('no_account', 'No such account.');
+  return grantRole(db, ctx, { userId: input.userId, role: type.role!, scopeType: scope.scopeType, scopeId: scope.scopeId });
+}
+
+/** Withdraw a role. You need the authority to have granted it; you cannot strip your own. */
+export async function removeRole(db: DB, ctx: AuditContext, bindingId: number, reason: string) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  const b = (await db.select().from(s.roleBindings).where(eq(s.roleBindings.id, bindingId)).limit(1))[0];
+  if (!b) throw new AccountError('no_role', 'No such role.');
+  if (b.userId === ctx.principal.userId) throw new AccountError('own_role', 'You cannot remove a role from your own account here.');
+  if (!canGrantRole(ctx.principal, b.role as Role, { scopeType: b.scopeType, scopeId: b.scopeId })) {
+    throw new AccountError('cannot_grant', 'Your account does not have the authority over that role.');
+  }
+  if (!String(reason ?? '').trim()) throw new AccountError('reason_required', 'Say why the role is being removed.');
+  await revokeRole(db, ctx, bindingId, String(reason).trim());
+}
+
+/** A fresh one-time password; every session of that account ends. */
+export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  if (userId === ctx.principal.userId) throw new AccountError('own_account', 'Change your own password from your account menu instead.');
+  const target = (await db.select().from(s.users).where(eq(s.users.id, userId)).limit(1))[0];
+  if (!target) throw new AccountError('no_account', 'No such account.');
+  const roles = await db.select({ role: s.roleBindings.role, scopeType: s.roleBindings.scopeType, scopeId: s.roleBindings.scopeId })
+    .from(s.roleBindings).where(and(eq(s.roleBindings.userId, userId), eq(s.roleBindings.status, 'active')));
+  // Resetting someone's password is acting as them: only over accounts whose
+  // every role you could have granted yourself, where it is held.
+  for (const r of roles) {
+    if (!canGrantRole(ctx.principal, r.role as Role, { scopeType: r.scopeType as ScopeType, scopeId: r.scopeId ?? null })) {
+      throw new AccountError('cannot_reset', 'That account holds a role above your authority; ask a super administrator.');
+    }
+  }
+  const password = oneTimePassword();
+  await db.update(s.users).set({
+    passwordHash: await hashPassword(password), mustChangePassword: 'yes', failedAttempts: 0, lockedUntil: null,
+    sessionEpoch: sql`${s.users.sessionEpoch} + 1`, updatedAt: new Date(),
+  }).where(eq(s.users.id, userId));
+  await writeAudit(db, ctx, { entityType: 'user', entityId: userId, action: 'password_reset', newValue: { sessionsInvalidated: true, mustChangePassword: true } });
+  return { oneTimePassword: password };
+}
+
+/** Disable or re-enable an account. Disabling ends every session at once. */
+export async function setStatus(db: DB, ctx: AuditContext, userId: number, status: 'active' | 'disabled', reason: string) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  if (userId === ctx.principal.userId) throw new AccountError('own_account', 'You cannot disable your own account.');
+  if (!String(reason ?? '').trim()) throw new AccountError('reason_required', 'Say why.');
+  const target = (await db.select().from(s.users).where(eq(s.users.id, userId)).limit(1))[0];
+  if (!target) throw new AccountError('no_account', 'No such account.');
+  await db.update(s.users).set({
+    status, updatedAt: new Date(),
+    ...(status === 'disabled' ? { sessionEpoch: sql`${s.users.sessionEpoch} + 1` } : { failedAttempts: 0, lockedUntil: null }),
+  }).where(eq(s.users.id, userId));
+  await writeAudit(db, { ...ctx, reason }, {
+    entityType: 'user', entityId: userId, action: status === 'disabled' ? 'suspend' : 'reinstate',
+    oldValue: { status: target.status }, newValue: { status },
+  });
+}
+
+/** Accounts for the office list: search by email or linked name, filter by role. */
+export async function listAccounts(db: DB, opts: { q?: string; role?: string; limit?: number } = {}) {
+  const conds: any[] = [];
+  const q = String(opts.q ?? '').trim();
+  if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(s.persons.federationId, `%${q}%`)));
+  if (opts.role && (ROLES as readonly string[]).includes(opts.role)) {
+    conds.push(sql`exists (select 1 from role_bindings b where b.user_id = ${s.users.id} and b.status = 'active' and b.role = ${opts.role})`);
+  }
+  if (opts.role === 'none') conds.push(sql`not exists (select 1 from role_bindings b where b.user_id = ${s.users.id} and b.status = 'active')`);
+  const rows = await db.select({
+    id: s.users.id, email: s.users.email, status: s.users.status, lastLoginAt: s.users.lastLoginAt,
+    mustChangePassword: s.users.mustChangePassword, personId: s.users.personId,
+    fullName: s.persons.fullName, federationId: s.persons.federationId,
+  }).from(s.users).leftJoin(s.persons, eq(s.persons.id, s.users.personId))
+    .where(conds.length ? and(...conds) : undefined).orderBy(desc(s.users.id)).limit(opts.limit ?? 100);
+  const ids = rows.map((r: any) => r.id);
+  const bindings = ids.length
+    ? await db.select().from(s.roleBindings).where(and(inArray(s.roleBindings.userId, ids), eq(s.roleBindings.status, 'active')))
+    : [];
+  return rows.map((r: any) => ({ ...r, roles: bindings.filter((b: any) => b.userId === r.id) }));
+}
+
+/** Names for scope ids, so a role reads "State administrator — Jharkhand". */
+export async function scopeNames(db: DB) {
+  const [states, districts, dojos, institutions] = await Promise.all([
+    db.select({ id: s.stateUnits.id, name: s.stateUnits.name }).from(s.stateUnits).limit(100),
+    db.select({ id: s.districtUnits.id, name: s.districtUnits.name }).from(s.districtUnits).limit(1000),
+    db.select({ id: s.dojos.id, name: s.dojos.name }).from(s.dojos).limit(2000),
+    db.execute(sql`select id, name from institutions order by name limit 1000`).then((r: any) => (Array.isArray(r) ? r : r?.rows ?? [])).catch(() => []),
+  ]);
+  return { state: states, district: districts, dojo: dojos, institution: institutions as Array<{ id: number; name: string }> };
+}

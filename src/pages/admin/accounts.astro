@@ -1,0 +1,265 @@
+---
+// /admin/accounts — create every kind of account and manage its roles.
+//
+// One clear form: who (email, optional member ID), what kind of account, and
+// where it applies. The new account gets a one-time password, shown once, to
+// hand over; it must be changed at first sign-in. What each kind of account may
+// DO is the role matrix in src/lib/rbac.ts, unchanged here.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere, canGrantRole } from '@/lib/rbac';
+import { ACCOUNT_TYPES, ROLE_LABEL, listAccounts, scopeNames } from '@/db/accounts';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const mayWrite = !!identity && !identity.shared && canAnywhere(identity.principal, 'user:write');
+const q = (Astro.url.searchParams.get('q') || '').slice(0, 80).trim();
+const roleFilter = (Astro.url.searchParams.get('role') || '').trim();
+let accounts: any[] = [];
+let names: any = { state: [], district: [], dojo: [], institution: [] };
+let loadError: string | null = null;
+if (isConfigured() && identity && canAnywhere(identity.principal, 'user:read')) {
+  try {
+    accounts = await listAccounts(db(), { q, role: roleFilter || undefined, limit: 150 });
+    names = await scopeNames(db());
+  } catch (err: any) { loadError = String(err?.message ?? err).slice(0, 300); }
+}
+const label = (kind: string, id: number | null) => {
+  if (kind === 'national' || id == null) return 'Whole federation';
+  const row = (names[kind] ?? []).find((x: any) => Number(x.id) === Number(id));
+  return row ? row.name : `${kind} #${id}`;
+};
+// Only offer what this account may actually confer.
+const p = identity?.principal ?? null;
+const offerable = ACCOUNT_TYPES.filter((t) => !t.role
+  || (!!p && p.bindings.some((b) => canGrantRole(p, t.role!, { scopeType: b.scopeType, scopeId: b.scopeId ?? null }))));
+const groups = [...new Set(offerable.map((t) => t.group))];
+const fmt = (d: unknown) => (d ? new Date(String(d)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'never');
+const scopeOptions = JSON.stringify(names);
+---
+
+<AdminShell
+  title="Accounts"
+  requires="user:read"
+  intro="Create any kind of account — member, instructor, official, club, district or state administrator, federation staff or national administrator — and manage its roles."
+>
+  {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
+  <div id="ac-msg" class="msg" role="status" hidden></div>
+
+  {mayWrite && (
+    <section class="acc-card" aria-labelledby="acc-new-h">
+      <h2 id="acc-new-h">New account</h2>
+      <form id="acc-new" class="acc-form" data-scopes={scopeOptions}>
+        <div class="acc-grid">
+          <label>Email<input name="email" type="email" required placeholder="name@example.com" autocomplete="off" /></label>
+          <label>Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
+        </div>
+        <div class="acc-grid">
+          <label>Kind of account
+            <select name="typeKey" id="acc-type">
+              {groups.map((g) => (
+                <optgroup label={g}>
+                  {offerable.filter((t) => t.group === g).map((t) => <option value={t.key} data-scope={t.scope.join(',')} data-hint={t.hint}>{t.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <label id="acc-scope-wrap">Where it applies
+            <select name="scopeType" id="acc-scope"></select>
+          </label>
+          <label id="acc-place-wrap" hidden>Which one
+            <select name="scopeId" id="acc-place"></select>
+          </label>
+        </div>
+        <p class="acc-hint" id="acc-hint"></p>
+        <button type="submit" class="btn btn-primary">Create account</button>
+      </form>
+      <div id="acc-otp" class="acc-otp" hidden></div>
+    </section>
+  )}
+
+  <section class="acc-card" aria-labelledby="acc-list-h">
+    <div class="acc-row">
+      <h2 id="acc-list-h">Accounts <span class="acc-n">{accounts.length}</span></h2>
+      <form method="get" class="acc-search">
+        <input name="q" value={q} placeholder="Email, name or member ID" aria-label="Search accounts" />
+        <select name="role" aria-label="Filter by role">
+          <option value="">Any role</option>
+          <option value="none" selected={roleFilter === 'none'}>No role (members)</option>
+          {Object.entries(ROLE_LABEL).map(([r, l]) => <option value={r} selected={roleFilter === r}>{l}</option>)}
+        </select>
+        <button class="btn btn-sm" type="submit">Search</button>
+      </form>
+    </div>
+    {accounts.length === 0 ? <p class="acc-hint">No account matches.</p> : (
+      <ul class="acc-list">
+        {accounts.map((a) => (
+          <li class="acc-item" data-user={a.id}>
+            <div class="acc-who">
+              <strong>{a.fullName ?? a.email}</strong>
+              <span>{a.fullName ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
+              <span class="acc-meta">
+                <span class:list={['acc-st', { 'acc-st-off': a.status !== 'active' }]}>{a.status}</span>
+                {a.mustChangePassword === 'yes' && <span class="acc-st">must set password</span>}
+                <span>last sign-in {fmt(a.lastLoginAt)}</span>
+              </span>
+            </div>
+            <div class="acc-roles">
+              {a.roles.length === 0 ? <span class="acc-chip acc-chip-plain">Member access</span> : a.roles.map((r: any) => (
+                <span class="acc-chip">{ROLE_LABEL[r.role] ?? r.role} · {label(r.scopeType, r.scopeId)}
+                </span>
+              ))}
+            </div>
+            {mayWrite && (
+              <details class="acc-more">
+                <summary>Manage</summary>
+                <div class="acc-more-body">
+                  <form class="acc-inline" data-add={a.id}>
+                    <select name="typeKey" class="acc-add-type">
+                      {offerable.filter((t) => t.role).map((t) => <option value={t.key} data-scope={t.scope.join(',')}>{t.label}</option>)}
+                    </select>
+                    <select name="scopeType" class="acc-add-scope"></select>
+                    <select name="scopeId" class="acc-add-place" hidden></select>
+                    <button class="btn btn-sm" type="submit">Add role</button>
+                  </form>
+                  <div class="acc-inline">
+                    <button type="button" class="btn btn-sm" data-reset={a.id}>New one-time password</button>
+                  </div>
+                  <form class="acc-inline" data-status={a.status === 'active' ? 'disabled' : 'active'} data-id={a.id}>
+                    <input name="reason" required maxlength="300" placeholder={a.status === 'active' ? 'Reason for disabling' : 'Reason for re-enabling'} />
+                    <button class="btn btn-sm" type="submit">{a.status === 'active' ? 'Disable account' : 'Re-enable account'}</button>
+                  </form>
+                  {a.roles.length > 0 && (
+                    <form class="acc-inline" data-remove-form>
+                      <select name="bindingId">{a.roles.map((r: any) => <option value={r.id}>{ROLE_LABEL[r.role] ?? r.role} · {label(r.scopeType, r.scopeId)}</option>)}</select>
+                      <input name="reason" required maxlength="300" placeholder="Reason for removing" />
+                      <button class="btn btn-sm" type="submit">Remove role</button>
+                    </form>
+                  )}
+                </div>
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('ac-msg') as HTMLElement | null;
+  const say = (text: string, ok: boolean) => { if (!msg) return; msg.textContent = text; msg.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+  async function post(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    return { ok: !!res?.ok, body: res ? await res.json().catch(() => null) : null };
+  }
+  const form = document.getElementById('acc-new') as HTMLFormElement | null;
+  const scopes = form ? JSON.parse(form.dataset.scopes || '{}') : {};
+  const SCOPE_LABEL: Record<string, string> = { national: 'Whole federation', state: 'A state', district: 'A district', dojo: 'A club', institution: 'An institution' };
+  function wire(typeSel: HTMLSelectElement, scopeSel: HTMLSelectElement, placeSel: HTMLSelectElement, placeWrap: HTMLElement | null, scopeWrap: HTMLElement | null, hint?: HTMLElement | null) {
+    const syncPlace = () => {
+      const list = scopes[scopeSel.value] || [];
+      const need = scopeSel.value && scopeSel.value !== 'national';
+      placeSel.innerHTML = list.length
+        ? list.map((x: any) => `<option value="${x.id}">${String(x.name).replace(/</g, '&lt;')}</option>`).join('')
+        : '<option value="" disabled selected>None on the register yet</option>';
+      (placeWrap ?? placeSel).hidden = !need;
+    };
+    const syncType = () => {
+      const opt = typeSel.selectedOptions[0];
+      const allowed = (opt?.dataset.scope || '').split(',').filter(Boolean);
+      scopeSel.innerHTML = allowed.map((s) => `<option value="${s}">${SCOPE_LABEL[s] ?? s}</option>`).join('');
+      if (scopeWrap) scopeWrap.hidden = allowed.length === 0;
+      if (hint) hint.textContent = opt?.dataset.hint || '';
+      syncPlace();
+    };
+    typeSel.addEventListener('change', syncType);
+    scopeSel.addEventListener('change', syncPlace);
+    syncType();
+  }
+  if (form) {
+    wire(form.querySelector('#acc-type')!, form.querySelector('#acc-scope')!, form.querySelector('#acc-place')!,
+      document.getElementById('acc-place-wrap'), document.getElementById('acc-scope-wrap'), document.getElementById('acc-hint'));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), typeKey: f.get('typeKey'), scopeType: f.get('scopeType'), scopeId: f.get('scopeId') });
+      if (!ok) { say(body?.error ?? 'The account could not be created.', false); return; }
+      const box = document.getElementById('acc-otp')!;
+      box.hidden = false;
+      box.innerHTML = '';
+      const p = document.createElement('p');
+      p.textContent = `Account created for ${body.email}. Give them this one-time password — it is shown only now, and they must change it when they first sign in at mmakf.in/admin (or /my for members):`;
+      const code = document.createElement('div');
+      code.className = 'acc-otp-code';
+      code.textContent = body.oneTimePassword;
+      box.append(p, code);
+      form.reset();
+    });
+  }
+  document.querySelectorAll<HTMLFormElement>('form[data-add]').forEach((f) => {
+    wire(f.querySelector('.acc-add-type')!, f.querySelector('.acc-add-scope')!, f.querySelector('.acc-add-place')!, null, null);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = new FormData(f);
+      const { ok, body } = await post({ action: 'add-role', userId: f.dataset.add, typeKey: d.get('typeKey'), scopeType: d.get('scopeType'), scopeId: d.get('scopeId') });
+      if (ok) location.reload(); else say(body?.error ?? 'The role was not added.', false);
+    });
+  });
+  // Reasons are typed into the page itself; the in-app browser refuses prompt() and confirm().
+  document.querySelectorAll<HTMLFormElement>('form[data-remove-form]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = new FormData(f);
+    const { ok, body } = await post({ action: 'remove-role', bindingId: d.get('bindingId'), reason: d.get('reason') });
+    if (ok) location.reload(); else say(body?.error ?? 'Not removed.', false);
+  }));
+  document.querySelectorAll<HTMLButtonElement>('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirm: new password'; return; }
+    const { ok, body } = await post({ action: 'reset', userId: b.dataset.reset });
+    if (ok) { say(`New one-time password (shown once): ${body.oneTimePassword} — every session of that account has been signed out.`, true); b.textContent = 'Done'; }
+    else say(body?.error ?? 'Not reset.', false);
+  }));
+  document.querySelectorAll<HTMLFormElement>('form[data-status]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const { ok, body } = await post({ action: 'status', userId: f.dataset.id, status: f.dataset.status, reason: new FormData(f).get('reason') });
+    if (ok) location.reload(); else say(body?.error ?? 'Not changed.', false);
+  }));
+</script>
+
+<style>
+  .acc-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card, #fff); padding: 20px 22px; margin: 0 0 18px; display: grid; gap: 14px; }
+  .acc-card h2 { font-size: 1.1rem; margin: 0; }
+  .acc-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .acc-n { font-size: .78rem; padding: 1px 8px; border-radius: 999px; background: var(--bg-2); margin-left: 6px; }
+  .acc-form { display: grid; gap: 12px; }
+  .acc-form label { display: grid; gap: 5px; font-size: .85rem; font-weight: 600; }
+  .acc-form label[hidden] { display: none; }
+  .acc-opt { font-weight: 400; opacity: .65; }
+  .acc-form input, .acc-form select, .acc-search input, .acc-search select, .acc-inline select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg, #fff); min-height: 40px; }
+  .acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .acc-hint { font-size: .85rem; color: var(--muted); margin: 0; }
+  .acc-otp { border: 1px dashed var(--gold-dim); border-radius: 10px; padding: 14px 16px; background: var(--bg-2); }
+  .acc-otp-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.3rem; letter-spacing: .08em; margin-top: 6px; user-select: all; }
+  .acc-search { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acc-list { list-style: none; margin: 0; padding: 0; display: grid; }
+  .acc-item { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }
+  .acc-who { display: grid; gap: 2px; }
+  .acc-who > span { font-size: .84rem; color: var(--muted); }
+  .acc-meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: .76rem !important; }
+  .acc-st { padding: 0 7px; border-radius: 4px; background: #e8f5e9; color: #1b5e20; }
+  .acc-st-off { background: #fdecea; color: #8c1d18; }
+  .acc-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+  .acc-chip { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; padding: 4px 10px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); }
+  .acc-chip-plain { opacity: .7; }
+  .acc-inline input { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; min-width: 160px; flex: 1; }
+  .acc-more summary { cursor: pointer; font-size: .84rem; color: var(--gold-2); }
+  .acc-more-body { display: grid; gap: 8px; margin-top: 8px; min-width: 260px; }
+  .acc-inline { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
+  .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); margin: 0 0 12px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+  @media (max-width: 900px) { .acc-item { grid-template-columns: 1fr; } }
+</style>

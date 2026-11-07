@@ -116,10 +116,14 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
         {groups.length === 0 ? (
           <p class="ad-side-empty">No modules are available to this account.</p>
         ) : (
+          // CURATED, NOT A WALL OF LINKS. Forty-odd modules printed at once made
+          // every screen read as clutter. Each group is a disclosure: the one
+          // holding this page is open, the rest show only their name — every
+          // module is still one click away and still in the DOM.
           groups.map((g) => (
-            <nav class="ad-group" aria-label={g.label}>
-              <p class="ad-group-h">{g.label}</p>
-              <ul>
+            <details class="ad-group" open={g.modules.some((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) || groups.length <= 2}>
+              <summary class="ad-group-h">{g.label}<span class="ad-group-n">{g.modules.length}</span></summary>
+              <ul aria-label={g.label}>
                 {g.modules.map((m) => (
                   <li>
                     <a
@@ -130,7 +134,7 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
                   </li>
                 ))}
               </ul>
-            </nav>
+            </details>
           ))
         )}
       </aside>
@@ -205,18 +209,26 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
     align-items: start;
   }
 
-  .ad-side { position: sticky; top: 92px; }
+  .ad-side { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow-y: auto; padding-right: 6px; }
   .ad-side-h {
     font-family: var(--font-display); font-size: .78rem;
     letter-spacing: .18em; text-transform: uppercase;
     color: var(--muted); margin: 0 0 18px;
   }
   .ad-side-empty { color: var(--muted); font-size: .88rem; line-height: 1.6; }
-  .ad-group { margin-bottom: 22px; }
+  .ad-group { margin-bottom: 6px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .ad-group:last-of-type { border-bottom: 0; }
   .ad-group-h {
     font-size: .72rem; letter-spacing: .14em; text-transform: uppercase;
-    color: var(--gold-dim); margin: 0 0 7px;
+    color: var(--muted); margin: 0; padding: 8px 0; cursor: pointer;
+    list-style: none; display: flex; justify-content: space-between; align-items: center;
   }
+  .ad-group-h::-webkit-details-marker { display: none; }
+  .ad-group-h::after { content: '▸'; font-size: .7rem; opacity: .6; transition: transform .15s; }
+  .ad-group[open] > .ad-group-h::after { transform: rotate(90deg); }
+  .ad-group[open] > .ad-group-h { color: var(--gold-2); }
+  .ad-group-n { margin-left: auto; margin-right: 8px; font-size: .66rem; letter-spacing: 0; opacity: .55; }
+  .ad-group ul { padding-bottom: 6px !important; }
   .ad-group ul { list-style: none; margin: 0; padding: 0; }
   .ad-group a {
     display: block; padding: 6px 10px; margin-left: -10px;
@@ -270,14 +282,15 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
     .ad-grid { grid-template-columns: 1fr; gap: 24px; }
     .ad-side {
       position: static;
+      max-height: none;
       border-bottom: 1px solid var(--border);
       padding-bottom: 14px;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
     }
     .ad-side-h { display: none; }
-    .ad-group { display: inline-block; margin: 0 20px 0 0; vertical-align: top; }
-    .ad-group ul { display: flex; gap: 4px; }
+    .ad-group { display: block; margin: 0; }
+    .ad-group ul { display: flex; flex-wrap: wrap; gap: 4px; }
     .ad-group a { white-space: nowrap; padding: 9px 12px; margin-left: 0; min-height: 44px; }
     .ad-group a.active { box-shadow: inset 0 -2px 0 var(--gold); }
   }
