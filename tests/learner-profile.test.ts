@@ -197,7 +197,10 @@ describe('the self-service member record, against a real schema', () => {
     const started = await startCoursePayment(db, { principal, reason: null, authority: 'user' } as any, {
       courseId: course.id, personId: created.personId, buyerName: 'Journey Learner', email: 'journey@example.com',
     });
-    expect(started).toMatchObject({ totalPaise: 800000, reused: false });
+    // The course fee, plus the one-time ₹500 admission a new student pays with their first payment.
+    expect(started).toMatchObject({ totalPaise: 800000 + 50000, reused: false });
+    const orderLines = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, started.orderId));
+    expect(orderLines.map((l: any) => l.feeCode).sort()).toEqual(['admission.academy', 'course.shotokan.01-taste-the-discipline']);
     const [enrolment] = await db.select().from(s.enrolments)
       .where(and(eq(s.enrolments.courseId, course.id), eq(s.enrolments.personId, created.personId)));
     expect(enrolment.status).toBe('pending_payment');

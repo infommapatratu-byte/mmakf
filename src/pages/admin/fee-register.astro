@@ -17,6 +17,8 @@ import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { feeRegister, type FeeRegisterRow, type FeeState } from '@/db/fee-register';
 import { FEE_GROUPS, FEE_MASTER, FEE_MASTER_EXCLUSIONS, FEE_MASTER_SOURCE } from '@/data/fee-master-2026';
+import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION } from '@/data/fee-additions-2026-11-08';
+import { FEE_KINDS } from '@/db/fee-register';
 import { formatINR } from '@/db/fees';
 
 export const prerender = false;
@@ -43,6 +45,34 @@ const byGroup = (g: string) => rows.filter((r) => (r.group ?? 'Other fees') === 
 
 const counts: Record<FeeState, number> = { approved: 0, scheduled: 0, proposed: 0, refused: 0, archived: 0 };
 for (const r of rows) counts[r.state]++;
+
+// The 8 November figures not yet in the register (same code AND amount).
+const additionsMissing = FEE_ADDITIONS.filter((a) => !rows.some((r) => r.code === a.code && r.amountPaise === a.amountPaise));
+
+// ── The reconciliation, read against the live register ──
+type Tone = 'ok' | 'warn' | 'bad' | 'mute';
+const MASTER_CODES = new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code)]);
+const AWAITING_CODES = new Set(FEE_AWAITING_FIGURE.map((a) => a.code));
+function liveStatus(code: string): { text: string; tone: Tone } {
+  const rs = rows.filter((r) => r.code === code);
+  const approved = rs.find((r) => r.state === 'approved');
+  const proposed = rs.filter((r) => r.state === 'proposed');
+  const held = approved && FEE_HOLDS.some((h) => h.code === code && h.label === approved.label);
+  if (approved && proposed.length) return { text: `Approved ${formatINR(approved.amountPaise)} · proposed ${proposed.map((p) => formatINR(p.amountPaise)).join(', ')} awaiting a decision`, tone: 'warn' };
+  if (held) return { text: `Approved ${formatINR(approved!.amountPaise)} · held from online sale`, tone: 'warn' };
+  if (approved) return { text: `Approved ${formatINR(approved.amountPaise)}`, tone: 'ok' };
+  if (rs.some((r) => r.state === 'scheduled')) return { text: 'Approved, starts later', tone: 'ok' };
+  if (rs.some((r) => r.state === 'refused')) return { text: 'Refused by the student rule', tone: 'bad' };
+  if (proposed.length) return { text: `Proposed ${formatINR(proposed[0].amountPaise)}`, tone: 'warn' };
+  if (MASTER_CODES.has(code)) return { text: 'In the documents, not loaded', tone: 'mute' };
+  if (AWAITING_CODES.has(code)) return { text: 'No figure yet', tone: 'mute' };
+  return { text: 'Not in the register', tone: 'mute' };
+}
+const VERDICT: Record<string, string> = {
+  register: 'In the register', product: 'Shop product', quotation: 'Quotation', awaiting_figure: 'Awaiting a figure', decision: 'Decision needed',
+};
+const knownCodes = [...new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code)])].sort();
+const today = new Date().toISOString().slice(0, 10);
 
 const STATE_LABEL: Record<FeeState, string> = {
   approved: 'Approved — charged',
@@ -78,6 +108,35 @@ const STATE_LABEL: Record<FeeState, string> = {
       </p>
       <button type="button" class="btn btn-primary" data-action="import">Load the fee master</button>
     </section>
+  )}
+
+  {mayWrite && additionsMissing.length > 0 && (
+    <section class="fr-card">
+      <h2>Load the 8 November figures</h2>
+      <p>
+        {additionsMissing.length} figures from the {FEE_ADDITIONS_SOURCE}: {additionsMissing.map((a) => `${a.label} ${formatINR(a.amountPaise)}`).join('; ')}.
+        All are loaded as <strong>Proposed</strong> and none is charged until approved. A figure for a fee already charged
+        is loaded as a proposed new price: the approved price stays in force until you approve the new one.
+      </p>
+      <button type="button" class="btn btn-primary" data-action="import_additions">Load as proposed</button>
+    </section>
+  )}
+
+  {mayWrite && (
+    <details class="fr-card fr-add">
+      <summary><h2>Add a fee, or a new price</h2></summary>
+      <form id="fr-propose" class="fr-form" novalidate>
+        <p class="fr-help">Entered as <strong>Proposed</strong>; nothing is charged until someone with publish rights approves it. A new price for a fee already charged retires the old price the day before the new one starts, so two prices are never in force together. Categories still awaiting a figure are in the list of codes.</p>
+        <label>Code<input name="code" list="fr-codes" required maxlength="80" placeholder="training.online.standard.month" /></label>
+        <datalist id="fr-codes">{knownCodes.map((c) => <option value={c} />)}</datalist>
+        <label>Name<input name="label" required maxlength="160" placeholder="Standard Online Batch (per month)" /></label>
+        <label>Kind<select name="kind">{FEE_KINDS.map((k) => <option value={k}>{k.replace('_', ' ')}</option>)}</select></label>
+        <label>Amount (₹)<input name="amountRupees" required inputmode="decimal" placeholder="1500" /></label>
+        <label>Starts on<input name="effectiveFrom" type="date" min={today} value={today} /></label>
+        <label class="fr-wide">Note (optional)<input name="notes" maxlength="500" placeholder="Why this figure, and on whose authority" /></label>
+        <button type="submit" class="btn btn-primary">Add as proposed</button>
+      </form>
+    </details>
   )}
 
   <p id="fr-msg" class="msg" role="status" hidden></p>
@@ -120,6 +179,33 @@ const STATE_LABEL: Record<FeeState, string> = {
     <p class="fr-empty">The register is empty, so nothing fee-coded can be charged yet.{mayWrite ? ' Load the fee master above.' : ''}</p>
   )}
 
+  <section class="fr-card fr-recon" id="reconciliation">
+    <h2>Reconciliation: the 8 November catalogue against this register</h2>
+    <p class="fr-help">Every line of the catalogue and where it stands now. Nothing approved was overwritten; anything not approved shows "Fee to be confirmed" to the public.</p>
+    <ol class="fr-rlist">
+      {FEE_RECONCILIATION.map((l) => (
+        <li class="fr-rline" data-verdict={l.verdict}>
+          <div class="fr-rhead">
+            <strong>{l.item}</strong>
+            <span class="fr-stated">{l.stated}</span>
+            <span class={`badge badge-v-${l.verdict}`}>{VERDICT[l.verdict]}</span>
+          </div>
+          {l.codes.length > 0 && (
+            <ul class="fr-codes">
+              {l.codes.map((c) => { const st = liveStatus(c); return <li><span class={`tone tone-${st.tone}`}>{st.text}</span> <code>{c}</code></li>; })}
+            </ul>
+          )}
+          {l.note && <p class="fr-rnote">{l.note}</p>}
+        </li>
+      ))}
+    </ol>
+    {FEE_HOLDS.length > 0 && (
+      <ul class="fr-holds">
+        {FEE_HOLDS.map((h) => <li><strong>Held from online sale:</strong> <code>{h.code}</code> — {h.question}</li>)}
+      </ul>
+    )}
+  </section>
+
   <section class="fr-card fr-excl">
     <h2>Lines of the fee document that are not fees here</h2>
     <ul>
@@ -143,7 +229,7 @@ const STATE_LABEL: Record<FeeState, string> = {
     const action = btn.dataset.action!;
     const label = btn.dataset.label ?? 'this fee';
     // Confirmation is part of the page: the viewer refuses window.confirm().
-    if (btn.dataset.armed !== '1' && action !== 'import') {
+    if (btn.dataset.armed !== '1' && action !== 'import' && action !== 'import_additions') {
       btn.dataset.armed = '1';
       btn.textContent = action === 'approve' ? `Confirm: charge "${label}"` : `Confirm: stop charging "${label}"`;
       return;
@@ -156,7 +242,7 @@ const STATE_LABEL: Record<FeeState, string> = {
     }).catch(() => null);
     const body = res ? await res.json().catch(() => null) : null;
     if (res && res.ok) {
-      if (action === 'import' && body?.report) {
+      if ((action === 'import' || action === 'import_additions') && body?.report) {
         const r = body.report;
         say(`Loaded ${r.inserted}: ${r.approved} approved, ${r.proposed} proposed, ${r.refused} refused by the student rule; ${r.skippedExisting} already present. Reloading…`, true);
       } else {
@@ -166,13 +252,66 @@ const STATE_LABEL: Record<FeeState, string> = {
     } else {
       btn.disabled = false;
       delete btn.dataset.armed;
-      btn.textContent = action === 'approve' ? 'Approve' : action === 'archive' ? 'Archive' : 'Load the fee master';
+      btn.textContent = action === 'approve' ? 'Approve' : action === 'archive' ? 'Archive' : action === 'import_additions' ? 'Load as proposed' : 'Load the fee master';
       say(body?.error ?? 'The register did not answer. Check your connection and try again.', false);
     }
   });
 </script>
 
+<script>
+  // Add a fee or a new price: always proposed; the server checks the rights.
+  const proposeForm = document.getElementById('fr-propose') as HTMLFormElement | null;
+  proposeForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('fr-msg') as HTMLElement | null;
+    const data = Object.fromEntries(new FormData(proposeForm).entries());
+    const btn = proposeForm.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await fetch('/api/admin/fee-register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'propose', ...data }),
+    }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    btn.disabled = false;
+    if (msg) {
+      msg.hidden = false;
+      msg.className = `msg ${res?.ok ? 'msg-ok' : 'msg-bad'}`;
+      msg.textContent = res?.ok ? 'Added as proposed. Approve it in its group below to make it chargeable. Reloading…' : (body?.error ?? 'The register did not answer.');
+      msg.scrollIntoView({ block: 'nearest' });
+    }
+    if (res?.ok) setTimeout(() => location.reload(), 1100);
+  });
+</script>
+
 <style>
+  .fr-add summary { cursor: pointer; list-style: none; }
+  .fr-add summary h2 { display: inline; }
+  .fr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; margin-top: 12px; }
+  .fr-form label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; font-weight: 600; }
+  .fr-form input, .fr-form select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-weight: 400; }
+  .fr-form .fr-wide { grid-column: 1 / -1; }
+  .fr-form button { justify-self: start; }
+  .fr-help { grid-column: 1 / -1; margin: 0 0 4px; font-size: .86rem; opacity: .85; }
+  .fr-rlist { list-style: none; margin: 8px 0 0; padding: 0; }
+  .fr-rline { padding: 10px 0; border-top: 1px solid var(--border); }
+  .fr-rhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+  .fr-rhead strong { flex: 1 1 260px; }
+  .fr-stated { font-variant-numeric: tabular-nums; font-size: .88rem; opacity: .85; }
+  .fr-rnote { margin: 4px 0 0; font-size: .82rem; opacity: .8; }
+  .fr-codes { list-style: none; margin: 4px 0 0; padding: 0; font-size: .84rem; }
+  .fr-codes li { margin: 2px 0; }
+  .fr-codes code { font-size: .74rem; opacity: .7; }
+  .fr-mute { opacity: .6; }
+  .tone { font-size: .8rem; font-weight: 600; }
+  .tone-ok { color: #1b5e20; }
+  .tone-warn { color: #8a5200; }
+  .tone-bad { color: #8c1d18; }
+  .tone-mute { color: #616161; font-weight: 400; }
+  .badge-v-register { background: #e8f5e9; color: #1b5e20; }
+  .badge-v-decision { background: #fff3e0; color: #8a5200; }
+  .badge-v-awaiting_figure { background: #eeeeee; color: #424242; }
+  .badge-v-product, .badge-v-quotation { background: #e3f2fd; color: #0d47a1; }
+  .fr-holds { margin: 12px 0 0; padding-left: 18px; font-size: .86rem; }
   .fr-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 20px; }
   .pill { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: .85rem; }
   .pill-ok { border-color: #2e7d32; color: #1b5e20; }

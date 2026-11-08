@@ -112,7 +112,7 @@ export async function directorySearch(db: DB | null, q: string): Promise<Directo
   // Fees: from the same list /fees renders, so a search for "grading" or "fee"
   // lands on the row with the price and the Pay button. Works without a
   // database too — the office's master is the fallback there as on the page.
-  const { publicFeeList, rupees, STATE_LABEL } = await import('@/db/public-fees');
+  const { publicFeeList, priceText, STATE_LABEL, feeAnchor } = await import('@/db/public-fees');
   const fees = await safe(() => publicFeeList(db), null);
   if (fees) {
     const hits: DirectoryHit[] = [];
@@ -121,8 +121,8 @@ export async function directorySearch(db: DB | null, q: string): Promise<Directo
         if (!matchesQuery(query, [f.label, g.title, f.note, 'fee fees price prices pay payment cost'])) continue;
         hits.push({
           name: f.label,
-          detail: [`${rupees(f.amountPaise)}${f.perMonth ? ' per month' : ''}`, STATE_LABEL[f.state], g.title].join(' · '),
-          href: f.action.kind === 'course' ? f.action.href : `/fees#fee-${f.code.replace(/[^a-z0-9-]/gi, '-')}`,
+          detail: [priceText(f), f.amountPaise != null ? STATE_LABEL[f.state] : null, g.title].filter(Boolean).join(' · '),
+          href: f.action.kind === 'course' ? f.action.href : `/fees#${feeAnchor(f.code)}`,
         });
       }
     }

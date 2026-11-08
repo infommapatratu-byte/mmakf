@@ -25,7 +25,7 @@ import { consume } from '@/lib/domain-events';
 import { notifyForEvent, deliverQueued, queueEmailForEssentialNotifications } from '@/lib/notifications';
 import { deliverPushForNotifications, deliverQueuedPush } from '@/lib/push';
 import { legacyAdminPrincipal } from '@/lib/rbac';
-import { activatePaidCourseEnrolments } from '@/db/course-payments';
+import { activatePaidCourseEnrolments, enrolPrepaidLearners } from '@/db/course-payments';
 import { enqueueAutomations } from '@/db/whatsapp-automations';
 import { processOutbox } from '@/db/whatsapp-outbox';
 import { whatsappConfig } from '@/lib/whatsapp';
@@ -79,6 +79,8 @@ export const GET: APIRoute = async ({ request }) => {
   });
   // Paid course enrolments the webhook did not get to (interrupted, retried).
   await step(report, 'courseActivation', () => activatePaidCourseEnrolments(db()));
+  // Programmes paid in advance on /fees: enrolled once their course is published.
+  await step(report, 'coursePrepaid', () => enrolPrepaidLearners(db()));
   await step(report, 'emailFanOut', () => queueEmailForEssentialNotifications(db()));
   await step(report, 'pushFanOut', () => deliverPushForNotifications(db()));
   await step(report, 'delivery', () => deliverQueued(db()));

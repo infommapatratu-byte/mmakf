@@ -76,13 +76,14 @@ const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.tit
             {category ? 'No course in this group is open for enrolment yet.' : 'No course is open for enrolment yet.'}
           </div>
           <div class="card-body" style="margin-top:10px">
-            The federation office publishes each course here as soon as it is ready. Schools, colleges and
-            organisations can ask for a programme now; individuals can register with the federation today.
+            The federation office publishes each course here as soon as it is ready. Regular training, the Foundation
+            programme and the Complete Black Belt can already be paid for on Programmes and fees — a programme paid now
+            enrols you automatically when its course opens. Schools, colleges and organisations can ask for a programme.
           </div>
           <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
             {category && <a class="btn btn-ghost" href="/courses">See all courses</a>}
             <a class="btn btn-primary" href="/start">Ask for a programme</a>
-            <a class="btn btn-ghost" href="/fees">See every fee</a>
+            <a class="btn btn-ghost" href="/programs">Programmes and fees</a>
             <a class="btn btn-ghost" href="/register">Register with MMAKF</a>
           </div>
         </div>

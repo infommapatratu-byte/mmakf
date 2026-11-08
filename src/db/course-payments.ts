@@ -30,6 +30,7 @@ import { enrol, activateEnrolment } from '@/db/academy';
 import { createOrder, federationToday } from '@/db/orders';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { getDelivery, offers, feeCodeFor, defaultAttend, recordAttendMode, inPersonSeatsTaken, attendModes, type AttendMode } from '@/db/course-delivery';
+import { admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 import { log } from '@/lib/observability';
 
 type DB = any;
@@ -151,6 +152,28 @@ export async function startCoursePayment(
     }
   }
 
+  // ── PAID IN ADVANCE, FROM THE FEE LIST ──
+  // A learner who paid this programme's fee on /fees before the course page
+  // existed is not charged again: that payment is attached to this enrolment,
+  // and activateEnrolment() accepts it because the paid line carries the
+  // course's fee code for the same person.
+  const prepaid = await prepaidOrderFor(db, input.personId, feeCode);
+  if (prepaid) {
+    await db.update(s.enrolments).set({ orderId: prepaid })
+      .where(and(eq(s.enrolments.id, enrolment.id), eq(s.enrolments.status, 'pending_payment')));
+    await recordAttendMode(db, enrolment.id, attend);
+    await activatePaidCourseEnrolments(db, { orderId: prepaid });
+    throw new CoursePaymentError('already_paid', 'You paid for this programme earlier, so nothing more is charged: you are now enrolled. Refresh the page.');
+  }
+
+  // The one-time admission, for a new student who has not paid it — as its own
+  // line, so the receipt shows it separately, and never alongside another open
+  // order that already carries it (src/db/admission.ts).
+  const admission = await admissionStatus(db, input.personId);
+  if (admission.owed && (await admissionInProgress(db, input.personId))) {
+    throw new CoursePaymentError('payment_in_progress', 'Another payment carrying your one-time admission is waiting to be completed. Finish it first, or try again in two hours, so the admission is never charged twice.');
+  }
+
   // Priced by createOrder() from the fee register; a proposed or unpublished
   // fee throws OrderError('fee_not_published') and nothing is created.
   const order = await createOrder(db, ctx, {
@@ -158,7 +181,10 @@ export async function startCoursePayment(
     buyerName: input.buyerName ?? undefined,
     email: input.email ?? undefined,
     phone: input.phone ?? undefined,
-    lines: [{ kind: 'course', description: attend === 'in_person' && delivery.mode === 'hybrid' ? `${course.title} (in person)` : course.title, feeCode, refType: 'course', refId: course.id }],
+    lines: [
+      { kind: 'course', description: attend === 'in_person' && delivery.mode === 'hybrid' ? `${course.title} (in person)` : course.title, feeCode, refType: 'course', refId: course.id },
+      ...(admission.owed ? [admissionLine(admission.fee.label)] : []),
+    ],
   });
   await db.update(s.enrolments).set({ orderId: order.id })
     .where(and(eq(s.enrolments.id, enrolment.id), eq(s.enrolments.status, 'pending_payment')));
@@ -213,6 +239,72 @@ export async function activatePaidCourseEnrolments(
     } catch (err: any) {
       report.failed++;
       report.errors.push(`#${r.id}: ${String(err?.message ?? err).slice(0, 200)}`);
+    }
+  }
+  return report;
+}
+
+/**
+ * A PAID order of this person carrying `feeCode` on a fee-list line (a course
+ * paid on /fees before its page existed) that no enrolment has used yet.
+ */
+async function prepaidOrderFor(db: DB, personId: number, feeCode: string): Promise<number | null> {
+  const rows = await db.select({ orderId: s.orders.id }).from(s.orderLines)
+    .innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+    .where(and(
+      eq(s.orders.personId, personId),
+      eq(s.orderLines.feeCode, feeCode),
+      eq(s.orderLines.refType, 'fee_list'),
+      isNotNull(s.orders.paidAt),
+    ))
+    .orderBy(desc(s.orders.paidAt)).limit(5);
+  for (const r of rows) {
+    const used = (await db.select({ id: s.enrolments.id }).from(s.enrolments).where(eq(s.enrolments.orderId, r.orderId)).limit(1))[0];
+    if (!used) return r.orderId;
+  }
+  return null;
+}
+
+export interface PrepaidReport { considered: number; enrolled: number; failed: number; errors: string[] }
+
+/**
+ * Enrol everybody who paid a programme on /fees in advance, once a published
+ * course charges that programme's fee. Run by the five-minute cron, so a
+ * learner who paid before the office opened the course is enrolled within
+ * minutes of it opening, without paying again. Safe to run any number of
+ * times: a payment is used by one enrolment only.
+ */
+export async function enrolPrepaidLearners(db: DB, opts: { limit?: number } = {}): Promise<PrepaidReport> {
+  const ctx: AuditContext = {
+    principal: legacyAdminPrincipal(),
+    reason: 'A programme paid in advance on the fee list; the course it pays for is now open.',
+    authority: 'MMAKF payments',
+  } as AuditContext;
+  const report: PrepaidReport = { considered: 0, enrolled: 0, failed: 0, errors: [] };
+  const courses = await db.select({ id: s.courses.id, feeCode: s.courses.feeCode }).from(s.courses)
+    .where(and(eq(s.courses.status, 'published'), isNotNull(s.courses.feeCode)));
+  for (const course of courses) {
+    const paid = await db.select({ orderId: s.orders.id, personId: s.orders.personId }).from(s.orderLines)
+      .innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+      .where(and(eq(s.orderLines.feeCode, course.feeCode), eq(s.orderLines.refType, 'fee_list'), isNotNull(s.orders.paidAt), isNotNull(s.orders.personId)))
+      .limit(opts.limit ?? 200);
+    for (const p of paid) {
+      const used = (await db.select({ id: s.enrolments.id }).from(s.enrolments).where(eq(s.enrolments.orderId, p.orderId)).limit(1))[0];
+      if (used) continue;
+      const already = (await db.select({ id: s.enrolments.id, status: s.enrolments.status }).from(s.enrolments)
+        .where(and(eq(s.enrolments.courseId, course.id), eq(s.enrolments.personId, p.personId))).limit(1))[0];
+      if (already && already.status !== 'pending_payment') continue;
+      report.considered++;
+      try {
+        const enrolment = already ?? await enrol(db, ctx, { courseId: course.id, personId: p.personId });
+        await db.update(s.enrolments).set({ orderId: p.orderId })
+          .where(and(eq(s.enrolments.id, enrolment.id), eq(s.enrolments.status, 'pending_payment')));
+        await activateEnrolment(db, ctx, enrolment.id);
+        report.enrolled++;
+      } catch (err: any) {
+        report.failed++;
+        report.errors.push(`order ${p.orderId}: ${String(err?.message ?? err).slice(0, 200)}`);
+      }
     }
   }
   return report;

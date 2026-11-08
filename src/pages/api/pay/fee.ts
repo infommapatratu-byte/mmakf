@@ -2,9 +2,14 @@
 //
 // The client names WHICH fee and, for a monthly fee, how many months. It never
 // sends an amount: startFeePayment() prices the order from the fee register
-// through createOrder(), exactly as every other checkout does, and refuses a
-// proposed fee, a fee not yet in the register, and a fee that is paid on its own
-// page (a course is paid when the learner enrols on it).
+// through createOrder(), exactly as every other checkout does, and refuses a fee
+// still to be confirmed, a fee paid on its own page, and a second admission.
+//
+// EVERY PAYMENT IS A REGISTERED STUDENT'S. The order is filed against the
+// signed-in account's own member record — never one the request names — so the
+// receipt, the admission rule and the student's account all agree. A visitor
+// is answered with the link to the one-form registration, which brings them
+// back to this fee.
 //
 // Nothing is marked paid here. Razorpay's signed webhook confirms the capture,
 // emails the receipt and posts the ledger, as for every other order.
@@ -51,26 +56,34 @@ export const POST: APIRoute = async ({ request }) => {
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid request' }, 400);
 
-  // A signed-in payer's order is filed against their OWN member record, so it
-  // appears in their account. Never a record the request names.
+  // The payer is the signed-in account's own member record.
   let personId: number | null = null;
+  let defaults: { name: string; email: string; phone: string } = { name: '', email: '', phone: '' };
+  let signedIn = false;
   try {
     const identity = await identify(request.headers.get('cookie'));
     if (identity?.userId != null) {
-      const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1);
+      signedIn = true;
+      const [u] = await db().select({ personId: s.users.personId, email: s.users.email }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1);
       personId = u?.personId ?? null;
+      if (personId != null) {
+        const [p] = await db().select({ fullName: s.persons.fullName, phone: s.persons.phone }).from(s.persons).where(eq(s.persons.id, personId)).limit(1);
+        defaults = { name: p?.fullName ?? '', email: u?.email ?? '', phone: p?.phone ?? '' };
+      }
     }
   } catch { personId = null; }
+  if (signedIn && personId == null) {
+    return json({ error: 'Your account has no member record yet. Finish it on My MMAKF (one short form), then pay.', code: 'no_record', href: '/my' }, 403);
+  }
 
   try {
     const started = await startFeePayment(db(), {
       feeCode: body.feeCode,
       months: body.months,
-      name: body.name,
-      email: body.email,
-      phone: body.phone,
-      forName: body.forName,
-      memberId: body.memberId,
+      // The receipt goes where the student says; their own record fills the gaps.
+      name: typeof body.name === 'string' && body.name.trim() ? body.name : defaults.name,
+      email: typeof body.email === 'string' && body.email.trim() ? body.email : defaults.email,
+      phone: typeof body.phone === 'string' && body.phone.trim() ? body.phone : defaults.phone,
       personId,
     });
 
@@ -94,13 +107,17 @@ export const POST: APIRoute = async ({ request }) => {
       ok: true,
       orderNo: started.orderNo,
       amountPaise: started.totalPaise,
-      description: started.quantity > 1 ? `${started.label} × ${started.quantity} months` : started.label,
+      description: (started.quantity > 1 ? `${started.label} × ${started.quantity} months` : started.label)
+        + (started.admissionPaise > 0 ? ' + one-time admission' : ''),
+      admissionPaise: started.admissionPaise,
+      prepay: started.prepay,
       // Public checkout parameters only — never a secret.
       checkout: providerOrder.checkout,
     }, 200);
   } catch (err: any) {
     if (isFeePaymentError(err)) {
-      const status = err.code === 'not_payable' || err.code === 'pay_on_course_page' || err.code === 'pay_elsewhere' ? 409 : 400;
+      const status = err.code === 'sign_in_required' ? 401
+        : ['not_payable', 'pay_on_course_page', 'pay_elsewhere', 'admission_not_due', 'payment_in_progress', 'already_paid'].includes(err.code) ? 409 : 400;
       return json({ error: err.message, code: err.code, href: err.href }, status);
     }
     if (err instanceof OrderError) {

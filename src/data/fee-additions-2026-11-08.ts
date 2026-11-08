@@ -1,0 +1,139 @@
+// The consolidated MMAKF fee catalogue of 2026-11-08, reconciled against the
+// office's fee master of 2026-11-06 (src/data/fee-master-2026.ts).
+//
+// THE RULE IT WAS SUPPLIED WITH: the Fee Register is the single source of
+// truth; nothing approved is overwritten; anything not approved shows "Fee to
+// be confirmed"; no figure is invented; no category is silently dropped.
+//
+// So this file holds four things, and decides none of them:
+//
+//   FEE_ADDITIONS        figures the catalogue states that the master does not.
+//                        Every one is PROPOSED. Loaded into the register they
+//                        are recorded and never charged until a person with
+//                        feeframework:publish approves them. A figure for a
+//                        code the register already prices (the one-to-one online
+//                        rate) is loaded as a proposed NEW PRICE for that code:
+//                        the approved price stays in force until the office
+//                        approves the new one, which then retires the old.
+//   FEE_AWAITING_FIGURE  categories the catalogue names with no figure. Shown as
+//                        "Fee to be confirmed" until the office enters a price
+//                        under the same code at /admin/fee-register.
+//   FEE_HOLDS            approved fees the catalogue says must not be sold online
+//                        until a question is answered. A hold matches the exact
+//                        label it was raised on, so approving a new price whose
+//                        label states the answer releases it with no code change.
+//   FEE_RECONCILIATION   every line of the catalogue and where it stands — the
+//                        approved-versus-unapproved report /admin/fee-register
+//                        renders against the live register.
+
+import type { FeeGroup, FeeMasterRow } from '@/data/fee-master-2026';
+
+export const FEE_ADDITIONS_SOURCE = 'MMAKF consolidated fee catalogue, 2026-11-08 (every figure proposed until approved)';
+
+const rs = (rupees: number) => Math.round(rupees * 100);
+
+export const FEE_ADDITIONS: FeeMasterRow[] = [
+  { group: '01 Long-term Training', code: 'training.online.one-to-one.month', label: 'Online One-to-one (per month)', kind: 'training', amountPaise: rs(15000), status: 'proposed',
+    notes: 'Proposed new price (catalogue of 8 November: "Private Online, one-to-one"). The approved price stays in force until this is approved.' },
+  { group: '02 Academy Courses', code: 'programme.white-belt', label: 'White Belt programme', kind: 'course', amountPaise: rs(6500), status: 'proposed',
+    notes: 'Proposed. The office to settle how it relates to Course 01 (White to Yellow Belt).' },
+  { group: '02 Academy Courses', code: 'programme.yellow-belt.3-months', label: 'Yellow Belt training (3 months)', kind: 'course', amountPaise: rs(4500), status: 'proposed',
+    notes: 'Proposed. A three-month package.' },
+  { group: '10 Executive Education', code: 'executive.online.month', label: 'Executive Online (per participant, per month)', kind: 'training', amountPaise: rs(20000), status: 'proposed',
+    notes: 'Proposed. At most 9 participants in a cohort.' },
+  { group: '10 Executive Education', code: 'executive.private', label: 'Executive Private, one-to-one (per participant)', kind: 'training', amountPaise: rs(150000), status: 'proposed',
+    notes: 'Proposed. Whether this is per month or per programme is still to be confirmed.' },
+];
+
+export interface AwaitingFigure {
+  group: FeeGroup;
+  code: string;
+  label: string;
+  kind: FeeMasterRow['kind'];
+}
+
+export const FEE_AWAITING_FIGURE: AwaitingFigure[] = [
+  { group: '05 Kyu & Dan Grading', code: 'grading.re-examination', label: 'Grading re-examination', kind: 'grading' },
+  { group: '05 Kyu & Dan Grading', code: 'certification.dan', label: 'Dan certification', kind: 'certificate' },
+  { group: '06 Membership', code: 'membership.renewal.annual', label: 'Membership renewal (annual)', kind: 'membership' },
+  { group: '06 Membership', code: 'membership.judge-registration.annual', label: 'Judge registration (annual)', kind: 'membership' },
+  { group: '06 Membership', code: 'membership.examiner-registration.annual', label: 'Examiner registration (annual)', kind: 'membership' },
+  { group: '06 Membership', code: 'membership.assistant-coach.annual', label: 'Assistant coach registration (annual)', kind: 'membership' },
+  { group: '06 Membership', code: 'membership.senior-coach.annual', label: 'Senior coach registration (annual)', kind: 'membership' },
+  { group: '06 Membership', code: 'licence.coach', label: 'Coach licence and certification renewal', kind: 'other' },
+  { group: '06 Membership', code: 'licence.referee', label: 'Referee licence', kind: 'other' },
+  { group: '06 Membership', code: 'licence.judge', label: 'Judge licence', kind: 'other' },
+  { group: '07 Affiliation', code: 'affiliation.academy.annual', label: 'Affiliation – Academy (annual)', kind: 'affiliation' },
+  { group: '07 Affiliation', code: 'affiliation.institutional.annual', label: 'Affiliation – Institution (annual)', kind: 'affiliation' },
+  { group: '07 Affiliation', code: 'affiliation.renewal.annual', label: 'Affiliation renewal (annual)', kind: 'affiliation' },
+  { group: '08 Tournaments & Events', code: 'event.championship-registration', label: 'Championship registration', kind: 'event_entry' },
+  { group: '08 Tournaments & Events', code: 'event.accreditation', label: 'Event accreditation', kind: 'event_entry' },
+  { group: '08 Tournaments & Events', code: 'event.training-camp', label: 'Training camp', kind: 'event_entry' },
+  { group: '08 Tournaments & Events', code: 'event.workshop', label: 'Workshop', kind: 'event_entry' },
+  { group: '08 Tournaments & Events', code: 'programme.technical-development', label: 'Technical development programme', kind: 'event_entry' },
+  { group: '09 Equipment & Certificates', code: 'certificate.issue', label: 'Certificate issuance', kind: 'certificate' },
+  { group: '09 Equipment & Certificates', code: 'document.membership-card', label: 'Membership card', kind: 'certificate' },
+  { group: '09 Equipment & Certificates', code: 'document.verification', label: 'Documentation and verification', kind: 'certificate' },
+];
+
+/** Approved fees held back from online sale, by the exact label the question was raised on. */
+export const FEE_HOLDS: Array<{ code: string; label: string; question: string }> = [
+  {
+    code: 'programme.womens-self-defence.12-week',
+    label: "Women's Self-Defence (12-week programme)",
+    question: 'Is ₹20,000 the price for one woman, or for a group or institution? It is not sold online until the office says. '
+      + 'To release it, approve a new price whose label states the basis, for example "Women\'s Self-Defence (12 weeks, per person)".',
+  },
+];
+
+export type ReconciliationVerdict = 'register' | 'product' | 'quotation' | 'awaiting_figure' | 'decision';
+
+export interface ReconciliationLine {
+  item: string;
+  /** The catalogue's own figure, as written there. */
+  stated: string;
+  /** Register codes it corresponds to (empty when it is not a register fee). */
+  codes: string[];
+  verdict: ReconciliationVerdict;
+  note: string;
+}
+
+/** Every line of the 8 November catalogue, and where it belongs. Statuses are read live from the register. */
+export const FEE_RECONCILIATION: ReconciliationLine[] = [
+  { item: 'Student admission (one-time)', stated: '₹500', codes: ['admission.academy'], verdict: 'register', note: 'Charged once per student: added automatically to a new student\'s first training or course payment, never twice, never to an existing member.' },
+  { item: 'Regular Karate training / online batch', stated: '₹1,500 a month', codes: ['training.online.standard.month', 'training.onsite.standard.student-month'], verdict: 'register', note: 'Online and on-site standard batches.' },
+  { item: 'Premium online batch', stated: '₹3,000 a month', codes: ['training.online.premium.month'], verdict: 'register', note: 'The catalogue adds a 25-student cap: cohort limits are a later phase.' },
+  { item: 'Private online (one-to-one)', stated: '₹15,000 a month', codes: ['training.online.one-to-one.month'], verdict: 'decision', note: 'The office master approved ₹7,000. ₹15,000 is loaded as a proposed new price; approving it retires ₹7,000.' },
+  { item: 'Online delivery charge', stated: '₹150', codes: ['delivery.online-belt'], verdict: 'register', note: 'Added to a shop order when a belt is posted.' },
+  { item: 'On-site institutional batch', stated: 'Quotation, 50 paid students minimum', codes: [], verdict: 'quotation', note: 'Institutional pricing engine (Standard 50 / Premium 25 / One-to-one, cohort tiers, day multipliers): next phase, as a draft for approval.' },
+  { item: 'Belt', stated: '₹350', codes: [], verdict: 'product', note: 'A product: sold in the shop with stock, not as a fee.' },
+  { item: 'Kyu grading examinations', stated: '₹1,000–₹1,700', codes: ['grading.kyu.yellow', 'grading.kyu.orange', 'grading.kyu.green', 'grading.kyu.blue-6', 'grading.kyu.blue-5', 'grading.kyu.brown-3', 'grading.kyu.brown-2', 'grading.kyu.brown-1'], verdict: 'register', note: 'Per grade, as in the office master.' },
+  { item: 'White Belt programme', stated: '₹6,500', codes: ['programme.white-belt'], verdict: 'register', note: 'New, proposed.' },
+  { item: 'Yellow Belt training (3 months)', stated: '₹4,500', codes: ['programme.yellow-belt.3-months'], verdict: 'register', note: 'New, proposed.' },
+  { item: 'Dan gradings, Shodan to Godan', stated: '₹7,000–₹25,000', codes: ['grading.dan.shodan', 'grading.dan.nidan', 'grading.dan.sandan', 'grading.dan.yondan', 'grading.dan.godan'], verdict: 'register', note: 'The office master records these as examination fees, approved.' },
+  { item: 'Foundation: Taste the Discipline', stated: '₹8,000', codes: ['course.shotokan.01-taste-the-discipline'], verdict: 'register', note: '' },
+  { item: 'Complete Black Belt (54 months)', stated: '₹1,43,800', codes: ['course.shotokan.02-the-black-belt'], verdict: 'register', note: 'Includes the ₹45,000 student kit; the kit is never charged again with it.' },
+  { item: 'Shodan to Nidan', stated: '₹46,000', codes: ['course.shotokan.03a-shodan-to-nidan'], verdict: 'register', note: '' },
+  { item: 'Nidan to Sandan', stated: '₹69,000', codes: ['course.shotokan.03b-nidan-to-sandan'], verdict: 'register', note: '' },
+  { item: 'Shodan to Sandan pathway', stated: '₹1,15,000', codes: ['course.shotokan.advanced-black-belt'], verdict: 'register', note: '' },
+  { item: 'Student kit (standalone)', stated: '₹45,000', codes: [], verdict: 'product', note: 'A product in the shop; included in Course 02.' },
+  { item: 'WKF competitive development', stated: '₹15,000 a month', codes: ['wkf.online.batch.month', 'wkf.onsite.batch.student-month'], verdict: 'register', note: '' },
+  { item: 'Premium athlete development', stated: '₹30,000 a month', codes: ['wkf.online.premium.month', 'wkf.onsite.premium.student-month'], verdict: 'register', note: '' },
+  { item: 'WKF professional coaching session', stated: '300 CHF a session', codes: [], verdict: 'quotation', note: 'In Swiss francs: the register charges rupees only, so this is quoted case by case.' },
+  { item: "Women's Self-Defence (12 weeks)", stated: '₹20,000', codes: ['programme.womens-self-defence.12-week'], verdict: 'decision', note: 'Held from online sale until the office says whether it is an individual or a group price.' },
+  { item: 'Advanced Self-Defence', stated: '₹30,000', codes: ['programme.advanced-self-defence'], verdict: 'register', note: '' },
+  { item: "Children's Karate", stated: '₹1,500 a month', codes: ['programme.childrens-karate.month'], verdict: 'register', note: 'The one-time admission applies.' },
+  { item: 'Executive online', stated: '₹20,000 a month', codes: ['executive.online.month'], verdict: 'register', note: 'New, proposed. Cohort cap of 9: a later phase.' },
+  { item: 'Executive private', stated: '₹1,50,000', codes: ['executive.private'], verdict: 'register', note: 'New, proposed. Billing period to be confirmed.' },
+  { item: 'Individual membership, athlete affiliation', stated: 'Range ₹5,000–₹30,000 (not approved)', codes: ['membership.individual.annual', 'membership.athlete-registration.annual'], verdict: 'register', note: 'Refused by the student rule where they charge a student for standing; never charged.' },
+  { item: 'Coach, referee and instructor registration', stated: 'Not approved', codes: ['membership.coach-affiliation.annual', 'membership.referee-registration.annual', 'membership.instructor.annual'], verdict: 'register', note: 'Proposed in the office master.' },
+  { item: 'Club, school, college, corporate, district, state affiliation', stated: 'Range ₹5,000–₹30,000 (not approved)', codes: ['affiliation.club-dojo.annual', 'affiliation.school.annual', 'affiliation.college-university.annual', 'affiliation.corporate.annual', 'affiliation.district-association.annual', 'affiliation.state-association.annual'], verdict: 'register', note: 'Each category has its own proposed figure in the office master; none is a universal fee.' },
+  { item: 'Judge, examiner, assistant and senior coach registration; licences; renewals', stated: 'No figure', codes: ['membership.judge-registration.annual', 'membership.examiner-registration.annual', 'membership.assistant-coach.annual', 'membership.senior-coach.annual', 'licence.coach', 'licence.referee', 'licence.judge', 'membership.renewal.annual'], verdict: 'awaiting_figure', note: 'Shown as "Fee to be confirmed" until a figure is entered.' },
+  { item: 'Academy and institutional affiliation; affiliation renewal', stated: 'No figure', codes: ['affiliation.academy.annual', 'affiliation.institutional.annual', 'affiliation.renewal.annual'], verdict: 'awaiting_figure', note: 'University affiliation is the office master\'s College / University line.' },
+  { item: 'Tournaments, seminars, team entry', stated: 'Not approved', codes: ['event.tournament.individual-entry', 'event.tournament.team-entry', 'event.kata', 'event.kumite', 'seminar.coaching', 'seminar.technical', 'seminar.referee'], verdict: 'register', note: 'Proposed in the office master.' },
+  { item: 'Championship registration, accreditation, camps, workshops, technical development', stated: 'No figure', codes: ['event.championship-registration', 'event.accreditation', 'event.training-camp', 'event.workshop', 'programme.technical-development'], verdict: 'awaiting_figure', note: '' },
+  { item: 'Grading re-examination, Dan certification', stated: 'No figure', codes: ['grading.re-examination', 'certification.dan'], verdict: 'awaiting_figure', note: '' },
+  { item: 'Certificates, membership card, documentation and verification', stated: 'No figure (duplicate certificate proposed)', codes: ['certificate.duplicate', 'certificate.issue', 'document.membership-card', 'document.verification', 'document.student-identity-card'], verdict: 'awaiting_figure', note: '' },
+  { item: 'Equipment, uniform, training materials', stated: 'Product-wise', codes: [], verdict: 'product', note: 'Products in the shop catalogue.' },
+  { item: 'School, college, university, corporate, community programmes', stated: 'Quotation (tiers ₹2,500–₹850 a student a month proposed)', codes: [], verdict: 'quotation', note: 'Institutional pricing engine: next phase, as a draft framework, published only when approved.' },
+];

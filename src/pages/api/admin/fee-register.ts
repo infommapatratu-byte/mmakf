@@ -1,6 +1,9 @@
 // /api/admin/fee-register — load, approve and archive the prices checkout charges.
 //
 //   POST { action: 'import' }                 load the 2026 fee master   (feeframework:write)
+//   POST { action: 'import_additions' }       load the 8 Nov figures, all proposed (feeframework:write)
+//   POST { action: 'propose', code, label,    enter a fee or a new price, proposed (feeframework:write)
+//          kind, amountRupees, effectiveFrom?, notes? }
 //   POST { action: 'approve', id }            proposed -> chargeable     (feeframework:publish)
 //   POST { action: 'archive', id }            stop charging, keep record (feeframework:publish)
 //
@@ -13,7 +16,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { importFeeMaster, approveFee, archiveFee, isFeeRegisterError } from '@/db/fee-register';
+import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, archiveFee, isFeeRegisterError } from '@/db/fee-register';
 
 export const prerender = false;
 
@@ -55,6 +58,13 @@ export const POST: APIRoute = async ({ request }) => {
     switch (action) {
       case 'import':
         return json({ ok: true, report: await importFeeMaster(db(), ctx) }, 200);
+      case 'import_additions':
+        return json({ ok: true, report: await importFeeAdditions(db(), ctx) }, 200);
+      case 'propose':
+        return json({ ok: true, fee: await proposeFee(db(), ctx, {
+          code: body.code, label: body.label, kind: body.kind, amountRupees: body.amountRupees,
+          effectiveFrom: body.effectiveFrom, notes: body.notes,
+        }) }, 200);
       case 'approve':
         if (!Number.isInteger(id) || id <= 0) return json({ error: 'Which fee? An id is required.' }, 400);
         return json({ ok: true, fee: await approveFee(db(), ctx, id) }, 200);
@@ -62,7 +72,7 @@ export const POST: APIRoute = async ({ request }) => {
         if (!Number.isInteger(id) || id <= 0) return json({ error: 'Which fee? An id is required.' }, 400);
         return json({ ok: true, fee: await archiveFee(db(), ctx, id) }, 200);
       default:
-        return json({ error: 'Unknown action', actions: ['import', 'approve', 'archive'] }, 404);
+        return json({ error: 'Unknown action', actions: ['import', 'import_additions', 'propose', 'approve', 'archive'] }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission for this.', code: 'forbidden' }, 403);

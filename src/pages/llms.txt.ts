@@ -18,7 +18,7 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { SITE_ORIGIN } from '@/lib/seo';
-import { publicFeeList, rupees, isPayableNow, type PublicFee } from '@/db/public-fees';
+import { publicFeeList, rupees, priceText, isPayableNow, type PublicFee } from '@/db/public-fees';
 
 export const prerender = false;
 
@@ -44,18 +44,17 @@ const PAGES: Array<[string, string, string]> = [
 ];
 
 function feeLine(base: string, f: PublicFee, groupKey: string): string {
-  const per = f.perMonth ? ' per month' : '';
+  // A figure the office has not approved is never quoted, here or anywhere.
+  if (f.amountPaise == null) return `- ${f.label}: fee to be confirmed by the federation office.`;
   const where = f.action.kind === 'course' ? `${base}${f.action.href}` : `${base}/fees#${groupKey}`;
   const status = isPayableNow(f)
-    ? `payable online at ${where}`
+    ? `payable online by registered students at ${where}`
     : f.state === 'scheduled' ? `approved, takes effect on ${f.from}`
       : f.state === 'opening' ? 'approved; online payment opening soon'
-        : f.state === 'proposed' ? 'proposed, not yet approved or payable'
-          : f.action.kind === 'link' ? `approved; paid through ${base}${f.action.href}`
-            : f.kind === 'course' ? 'approved; enrolment opens when the course is published'
-              : 'approved';
+        : f.action.kind === 'link' ? `approved; paid through ${base}${f.action.href}`
+          : 'approved';
   const note = f.note ? ` ${f.note}` : '';
-  return `- ${f.label}: ${rupees(f.amountPaise)}${per} (${status}).${note}`;
+  return `- ${f.label}: ${priceText(f)} (${status}).${note}`;
 }
 
 export const GET: APIRoute = async ({ site }) => {

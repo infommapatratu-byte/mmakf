@@ -15,9 +15,15 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
-import { publicFeeList, rupees, isPayableNow, STATE_LABEL, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import * as schema from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import {
+  publicFeeList, rupees, priceText, isPayableNow, admissionDueFor, feeAnchor, findFee, ADMISSION_CODE,
+  STATE_LABEL, type PublicFeeList, type PublicFee,
+} from '@/db/public-fees';
 import { feeCatalogGraph, faqGraph } from '@/lib/seo';
 import { activeProvider } from '@/lib/payments';
+import { viewerFor } from '@/lib/viewer';
 
 export const prerender = false;
 
@@ -32,39 +38,63 @@ try {
 let onlinePayment = false;
 try { onlinePayment = isConfigured() && !!activeProvider(); } catch { onlinePayment = false; }
 
+// Who is looking: a registered student pays; anyone else is shown the way to
+// register (one form) and come back to the same fee.
+const viewer = await viewerFor(Astro).catch(() => null);
+const userId = viewer?.identity?.userId ?? null;
+let payer: { name: string; email: string; phone: string } | null = null;
+let personId: number | null = null;
+let admissionDue = 0;
+if (userId != null && isConfigured()) {
+  try {
+    const [u] = await db().select({ personId: schema.users.personId, email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+    personId = u?.personId ?? null;
+    if (personId != null) {
+      const [p] = await db().select({ fullName: schema.persons.fullName, phone: schema.persons.phone }).from(schema.persons).where(eq(schema.persons.id, personId)).limit(1);
+      payer = { name: p?.fullName ?? '', email: u?.email ?? '', phone: p?.phone ?? '' };
+      admissionDue = await admissionDueFor(db(), personId);
+    }
+  } catch { payer = null; }
+}
+const signedInNoRecord = userId != null && personId == null;
+
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
-const anchor = (code: string) => `fee-${code.replace(/[^a-z0-9-]/gi, '-')}`;
-const price = (f: PublicFee) => `${rupees(f.amountPaise)}${f.perMonth ? ' / month' : ''}`;
+const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees#${feeAnchor(code)}`)}`;
+const signInHref = `/my?next=${encodeURIComponent('/fees')}`;
 
-// Offers: payable fees only. A proposed figure is never marked up as a price.
+// Offers: payable fees only. A figure still to be confirmed is never marked up as a price.
 const catalog = feeCatalogGraph(all.filter(({ f }) => isPayableNow(f)).map(({ f, g }) => ({
   name: f.label,
-  pricePaise: f.amountPaise,
-  url: f.action.kind === 'course' ? f.action.href : `/fees#${anchor(f.code)}`,
+  pricePaise: f.amountPaise as number,
+  url: f.action.kind === 'course' ? f.action.href : `/fees#${feeAnchor(f.code)}`,
   category: g.title,
   perMonth: f.perMonth,
 })));
 
 // Questions people ask about fees, answered from the same list.
-const sentence = (fees: PublicFee[]) => fees.map((f) => `${f.label}: ${price(f).replace(' / month', ' per month')}`).join('; ');
-const training = groups.find((g) => g.key === 'training')?.fees.filter((f) => f.state !== 'proposed') ?? [];
-const grading = groups.find((g) => g.key === 'grading')?.fees.filter((f) => f.state !== 'proposed') ?? [];
+const priced = (fees: PublicFee[]) => fees.filter((f) => f.amountPaise != null);
+const sentence = (fees: PublicFee[]) => priced(fees).map((f) => `${f.label}: ${priceText(f)}`).join('; ');
+const training = priced(groups.find((g) => g.key === 'training')?.fees ?? []);
+const grading = priced(groups.find((g) => g.key === 'grading')?.fees ?? []);
+const admission = list ? findFee(list, ADMISSION_CODE) : null;
 const faqs = [
   training.length ? { q: 'How much does karate training cost at MMAKF?', a: `${sentence(training)}. Monthly fees can be paid for up to twelve months at once.` } : null,
+  admission?.amountPaise ? { q: 'Is there an admission fee?', a: `A new student pays a one-time admission of ${rupees(admission.amountPaise)} with their first training or course payment. It is never charged twice, and existing members do not pay it.` } : null,
   grading.length ? { q: 'How much is a kyu or dan grading examination?', a: `${sentence(grading)}.` } : null,
-  { q: 'How do I pay an MMAKF fee online?', a: 'Find the fee on this page and choose Pay online. Enter the payer\'s name, email and mobile number and, for a monthly fee, the number of months. Razorpay\'s secure checkout takes the payment, and the receipt is emailed as soon as the payment is confirmed. Course fees are paid on the course page when you enrol.' },
-  { q: 'Can a parent pay for a child?', a: 'Yes. Enter your own details as the payer and the student\'s name under "Paying for". The receipt is sent to you.' },
+  { q: 'How do I pay an MMAKF fee online?', a: 'Create your account (one form, with your member record made at the same time) or sign in, find the fee on this page and choose Pay online. Razorpay\'s secure checkout takes the payment, and the receipt is emailed as soon as the payment is confirmed.' },
+  { q: 'Can a parent pay for a child?', a: 'Yes. The child\'s account is created with a parent or guardian\'s details and consent, and a parent can sign in to it and pay. The receipt goes to the email entered at payment.' },
   { q: 'Do students pay a membership fee?', a: 'No. A student pays for training. MMAKF does not charge a student a membership fee for being a student.' },
-  { q: 'What does "proposed" mean?', a: 'A proposed fee is a figure the federation office has put forward but not yet approved. It is shown so that nothing comes as a surprise, and it cannot be paid until it is approved.' },
+  { q: 'What does "Fee to be confirmed" mean?', a: 'The federation office has not approved a figure yet. Nothing is charged for it until it is approved and shown here with its price.' },
 ].filter((x): x is { q: string; a: string } => !!x);
 const faqLd = faqGraph(faqs);
 
 const fromLabel = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
-const cheapestTraining = training.filter((f) => f.perMonth).sort((a, b) => a.amountPaise - b.amountPaise)[0];
+const cheapestTraining = training.filter((f) => f.perMonth).sort((a, b) => (a.amountPaise as number) - (b.amountPaise as number))[0];
 const description = cheapestTraining
-  ? `MMAKF fees: Shotokan karate training from ${rupees(cheapestTraining.amountPaise)} a month, complete courses, kyu and dan grading, membership and affiliation. Pay approved fees online with a receipt by email.`
-  : 'Every fee published by the Modern Martial Arts Karate-Do Federation of India — training, courses, grading, membership and affiliation — with online payment for approved fees.';
+  ? `MMAKF fees: Shotokan karate training from ${rupees(cheapestTraining.amountPaise as number)} a month, foundation and black belt programmes, kyu and dan grading. Register once and pay approved fees online with a receipt by email.`
+  : 'Every fee of the Modern Martial Arts Karate-Do Federation of India — training, programmes, grading, membership and affiliation — with online payment for approved fees.';
+const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISSION_CODE && (f.kind === 'training' || f.kind === 'course');
 ---
 
 <Base
@@ -99,6 +129,20 @@ const description = cheapestTraining
         </p>
       )}
 
+      {onlinePayment && !payer && !signedInNoRecord && groups.length > 0 && (
+        <p class="fee-notice">
+          Fees are paid by registered students, so every receipt lands on the right record.
+          <a class="text-gold" href="/register?next=%2Ffees">Create your account</a> (one form) or
+          <a class="text-gold" href={signInHref}>sign in</a>.
+        </p>
+      )}
+      {signedInNoRecord && (
+        <p class="fee-notice">Your account has no member record yet. <a class="text-gold" href="/my">Finish it on My MMAKF</a> (one short form), then pay here.</p>
+      )}
+      {payer && admissionDue > 0 && (
+        <p class="fee-notice">Welcome, {payer.name}. As a new student, your first training or programme payment also carries the one-time admission of {rupees(admissionDue)}, shown as its own line.</p>
+      )}
+
       <div id="fee-msg" class="fee-msg" role="status" aria-live="polite" hidden></div>
 
       {groups.map((g) => (
@@ -109,7 +153,7 @@ const description = cheapestTraining
             <thead class="sr-only"><tr><th scope="col">Fee</th><th scope="col">Amount</th><th scope="col">How to pay</th></tr></thead>
             <tbody>
               {g.fees.map((f) => (
-                <tr id={anchor(f.code)}>
+                <tr id={feeAnchor(f.code)}>
                   <th scope="row" class="fee-name">
                     <span class="fee-label">{f.label}</span>
                     <span class:list={['fee-state', `fee-state-${f.state}`]}>
@@ -117,21 +161,29 @@ const description = cheapestTraining
                     </span>
                     {f.note && <span class="fee-note">{f.note}</span>}
                   </th>
-                  <td class="fee-amount">
-                    {rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}
+                  <td class:list={['fee-amount', { 'fee-tbc': f.amountPaise == null }]}>
+                    {f.amountPaise != null ? (
+                      <>{rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}</>
+                    ) : 'Fee to be confirmed'}
                   </td>
                   <td class="fee-act">
-                    {f.state === 'payable' && f.action.kind === 'pay' && onlinePayment && (
+                    {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && payer && (
                       <button type="button" class="btn btn-primary btn-sm fee-pay"
-                        data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}>
-                        Pay online
+                        data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}
+                        data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-prepay={f.action.prepay ? '1' : ''}>
+                        {f.action.prepay ? 'Pay and reserve your place' : 'Pay online'}
                       </button>
+                    )}
+                    {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && !payer && (
+                      signedInNoRecord
+                        ? <a class="btn btn-ghost btn-sm" href="/my">Finish your record</a>
+                        : <a class="btn btn-primary btn-sm" href={registerHref(f.code)}>Register to pay</a>
+                    )}
+                    {f.action.kind === 'pay' && f.action.prepay && isPayableNow(f) && (
+                      <span class="fee-later">Enrolled automatically when the course opens</span>
                     )}
                     {f.action.kind === 'course' && (
                       <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
-                    )}
-                    {f.kind === 'course' && f.action.kind === 'none' && f.state !== 'proposed' && (
-                      <span class="fee-later">Enrolment opens when the course is published</span>
                     )}
                     {f.action.kind === 'link' && (
                       <a class="text-gold fee-link" href={f.action.href}>{f.action.label} →</a>
@@ -179,29 +231,21 @@ const description = cheapestTraining
       </div>
 
       <div class="pay-row">
-        <label class="input-label" for="pay-name">Payer's full name</label>
-        <input class="input" id="pay-name" name="name" autocomplete="name" required maxlength="120" />
+        <label class="input-label" for="pay-name">Student</label>
+        <input class="input" id="pay-name" name="name" autocomplete="name" required maxlength="120" value={payer?.name ?? ''} readonly />
       </div>
       <div class="pay-row pay-two">
         <div>
           <label class="input-label" for="pay-email">Email (for the receipt)</label>
-          <input class="input" id="pay-email" name="email" type="email" autocomplete="email" required maxlength="254" />
+          <input class="input" id="pay-email" name="email" type="email" autocomplete="email" required maxlength="254" value={payer?.email ?? ''} />
         </div>
         <div>
           <label class="input-label" for="pay-phone">Mobile</label>
-          <input class="input" id="pay-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel" />
+          <input class="input" id="pay-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel" value={payer?.phone ?? ''} />
         </div>
       </div>
-      <div class="pay-row pay-two">
-        <div>
-          <label class="input-label" for="pay-for">Paying for (optional)</label>
-          <input class="input" id="pay-for" name="forName" maxlength="120" placeholder="Student's name, if not you" />
-        </div>
-        <div>
-          <label class="input-label" for="pay-member">MMAKF member ID (optional)</label>
-          <input class="input" id="pay-member" name="memberId" maxlength="40" placeholder="MMAKF-MEM-…" />
-        </div>
-      </div>
+      <p id="pay-admission" class="pay-line" hidden></p>
+      <p id="pay-prepay" class="pay-line" hidden>The course is not open yet. You are enrolled automatically, without paying again, when the office opens it, and the office confirms your start date.</p>
 
       <p class="pay-total">Total <strong id="pay-total"></strong></p>
       <p id="pay-error" class="pay-error" role="alert" hidden></p>
@@ -223,7 +267,7 @@ const description = cheapestTraining
   const form = document.getElementById('pay-form') as HTMLFormElement | null;
   const $ = (id: string) => document.getElementById(id);
   const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
-  let current: { code: string; label: string; paise: number; monthly: boolean } | null = null;
+  let current: { code: string; label: string; paise: number; monthly: boolean; admission: number; prepay: boolean } | null = null;
 
   function say(text: string) {
     const el = $('fee-msg');
@@ -241,15 +285,25 @@ const description = cheapestTraining
   function months(): number {
     return current?.monthly ? Number(($('pay-months') as HTMLSelectElement).value) || 1 : 1;
   }
+  // An estimate for the eye only: the server prices the order from the register.
   function total() {
     if (!current) return;
     const n = months();
-    ($('pay-total') as HTMLElement).textContent = money(current.paise * n) + (n > 1 ? ` (${n} months)` : '');
+    const sum = current.paise * n + current.admission;
+    const parts = [n > 1 ? `${n} months` : '', current.admission ? `incl. ${money(current.admission)} admission` : ''].filter(Boolean);
+    ($('pay-total') as HTMLElement).textContent = money(sum) + (parts.length ? ` (${parts.join(', ')})` : '');
   }
 
   document.querySelectorAll<HTMLButtonElement>('.fee-pay').forEach((b) => b.addEventListener('click', () => {
     if (!dialog || !form) return;
-    current = { code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1' };
+    current = {
+      code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1',
+      admission: Number(b.dataset.admission || 0), prepay: b.dataset.prepay === '1',
+    };
+    const adm = $('pay-admission') as HTMLElement;
+    adm.hidden = !current.admission;
+    adm.textContent = current.admission ? `+ ${money(current.admission)} one-time admission, as a new student. It is never charged again.` : '';
+    ($('pay-prepay') as HTMLElement).hidden = !current.prepay;
     ($('pay-code') as HTMLInputElement).value = current.code;
     ($('pay-fee-label') as HTMLElement).textContent = current.label;
     ($('pay-fee-price') as HTMLElement).textContent = ' · ' + money(current.paise) + (current.monthly ? ' per month' : '');
@@ -258,7 +312,7 @@ const description = cheapestTraining
     error('');
     total();
     dialog.showModal();
-    ($('pay-name') as HTMLInputElement).focus();
+    ($('pay-email') as HTMLInputElement).focus();
   }));
   $('pay-months')?.addEventListener('change', total);
   dialog?.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
@@ -381,4 +435,7 @@ const description = cheapestTraining
   .pay-error { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius); background: #fdecea; color: #8e1212; font-size: .9rem; }
   .pay-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
   .pay-small { margin: 14px 0 0; font-size: .78rem; color: var(--muted); }
+  .pay-line { margin: 14px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--card-2); font-size: .86rem; line-height: 1.5; }
+  .fee-tbc { font-weight: 500; font-size: .9rem; color: var(--muted); }
+  #pay-name[readonly] { background: var(--card-2); }
 </style>

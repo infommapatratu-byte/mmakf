@@ -1,57 +1,61 @@
-// The public fee list: every price the federation office has published, and
-// how each one is paid.
+// The public fee list: every fee the federation charges or has named, and how
+// each one is paid.
 //
-// ONE READ, THREE READERS. /fees (people), /llms.txt (AI answer engines) and the
-// Offer markup on /fees (search engines) all come from publicFeeList(), so a
+// ONE READ, EVERY READER. /fees, /programs, /llms.txt, the directory search,
+// the belt-system page and the Offer markup all come from publicFeeList(), so a
 // person, a crawler and an AI summary can never be quoted different figures.
 //
-// WHERE A FIGURE COMES FROM
-//   The fee register (fee_schedule) first: it is what checkout charges.
-//   The office's fee master (src/data/fee-master-2026.ts) for any fee the
-//   register has not been loaded with yet. The office stated those figures, so
-//   they are shown, with the governance the office gave them, and nothing is
-//   payable until the register holds the row, because createOrder() reads only
-//   the register.
+// WHERE A FIGURE COMES FROM, in order:
+//   1. the fee register (fee_schedule) — what checkout charges;
+//   2. the office's fee master of 2026-11-06, for a fee the register has not
+//      been loaded with (approved ones show "online payment opening soon");
+//   3. the consolidated catalogue of 2026-11-08 (proposed figures) and the
+//      categories it names with no figure (src/data/fee-additions-2026-11-08.ts).
 //
-// WHAT IS NEVER SHOWN
-//   · a fee the student rule refuses: a student is never charged for standing,
-//     so printing a price for it would advertise a charge that cannot be made;
-//   · an archived fee: it is history, not a price;
-//   · any figure that is not a positive whole number of paise.
+// AN UNAPPROVED FEE IS NEVER PRINTED. A proposed figure, a category with no
+// figure, and an approved fee held back by an open question all come out as
+// "Fee to be confirmed" — with amountPaise null, so no surface can print the
+// figure by accident. A fee the student rule refuses is not listed at all, and
+// neither is an archived one.
+//
+// EVERY PAYMENT IS A STUDENT'S. startFeePayment() takes the signed-in person's
+// own member record; a visitor is sent to the one-form registration and back.
+// A new student's first training or course payment carries the one-time
+// admission as its own line (src/db/admission.ts).
 //
 // HOW EACH FEE IS PAID (decided here, once)
-//   training, grading, certificate, other  on /fees directly, via startFeePayment()
-//   an admission (admission.*)             on /fees directly too, billed as an
-//                                          'other' line: paying it admits, it does
-//                                          not issue a membership, and a membership
-//                                          line with no configured term would be
-//                                          parked as a blocked entitlement
-//   course                                 on its course page, which enrols the
-//                                          learner as it takes the payment. A course
-//                                          fee paid anywhere else would be money with
-//                                          no enrolment behind it, and
-//                                          activateEnrolment() could never match it.
+//   training, grading, certificate, other  on /fees, via startFeePayment()
+//   admission                              on /fees too, once, billed as 'other'
+//   course with a published course page    on that page, which enrols as it charges
+//   course with no course page yet         on /fees as a PRE-PAYMENT: the learner
+//                                          is enrolled without paying again when
+//                                          the course is published
+//                                          (attachPrepaidCoursePayment / the cron)
 //   membership, affiliation, event entry   through their own application flows
 //   delivery charges                       added to the shop order they belong to
 //
-// A TRAINING MONTH PAID HERE is an order line of kind 'training', so it is
-// receipted, reported as training income and visible to the office. The
-// right-to-train engine (src/db/training-products.ts) prices from the fee
-// framework, not this register, so it records such a line as blocked rather
-// than issuing a term. The office places the learner in the batch.
+// A TRAINING MONTH PAID HERE is an order line of kind 'training': receipted,
+// reported as training income, visible to the office. The right-to-train
+// engine prices from the fee framework, not this register, so it records such a
+// line as blocked rather than issuing a term; the office places the learner in
+// the batch.
 
-import { eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { feeRegister, studentRefusal, type FeeRegisterRow } from '@/db/fee-register';
 import { createOrder, federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS } from '@/data/fee-additions-2026-11-08';
+import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 
 type DB = any;
 
-export type PublicFeeState = 'payable' | 'scheduled' | 'opening' | 'proposed';
+export type PublicFeeState = 'payable' | 'scheduled' | 'opening' | 'to_be_confirmed';
+/** Why a fee is to be confirmed: a proposed figure, no figure at all, or an approved figure held back. */
+export type TbcReason = 'proposed' | 'no_figure' | 'held';
 
 export type FeeAction =
-  | { kind: 'pay'; perMonth: boolean }
+  | { kind: 'pay'; perMonth: boolean; prepay: boolean }
   | { kind: 'course'; href: string; title: string }
   | { kind: 'link'; href: string; label: string }
   | { kind: 'none' };
@@ -61,8 +65,10 @@ export interface PublicFee {
   label: string;
   /** The register's kind: training, course, grading, membership… */
   kind: string;
-  amountPaise: number;
+  /** Null whenever the fee is to be confirmed: an unapproved figure is never published. */
+  amountPaise: number | null;
   state: PublicFeeState;
+  tbc: TbcReason | null;
   /** For a scheduled fee: the date it takes effect. */
   from: string | null;
   perMonth: boolean;
@@ -79,10 +85,10 @@ export interface PublicFeeGroup {
 
 export interface PublicFeeList {
   groups: PublicFeeGroup[];
-  /** Fees a visitor can pay right now, on this page or on a course page. */
+  /** Fees a visitor can pay right now, on /fees or on a course page. */
   payableCount: number;
   total: number;
-  /** False when the register could not be read (or is empty): every figure is then the office's master. */
+  /** False when the register could not be read (or is empty): figures then come from the office's documents. */
   registerLoaded: boolean;
   asOf: string;
 }
@@ -91,50 +97,54 @@ export const STATE_LABEL: Record<PublicFeeState, string> = {
   payable: 'Approved',
   scheduled: 'Approved · starts later',
   opening: 'Approved · online payment opening soon',
-  proposed: 'Proposed · not yet payable',
+  to_be_confirmed: 'Fee to be confirmed',
 };
 
 const GROUP_INFO: Record<FeeGroup, { key: string; title: string; blurb: string | null }> = {
-  '01 Long-term Training': { key: 'training', title: 'Long-term karate training', blurb: 'Monthly training, online or on-site, in a batch or one-to-one.' },
-  '02 Academy Courses': { key: 'courses', title: 'Complete Shotokan courses', blurb: 'Structured courses from white belt to Sandan. Paid when you enrol on the course.' },
-  '03 WKF Performance': { key: 'wkf', title: 'WKF performance pathway', blurb: 'One integrated long-term programme: kihon, WKF kata and kumite, rules and strategy, conditioning, competition preparation and assessment.' },
+  '01 Long-term Training': { key: 'training', title: 'Regular Karate training', blurb: 'Monthly training, online or on-site, in a batch or one-to-one. Three classes a day to choose from; a new student pays the one-time admission once.' },
+  '02 Academy Courses': { key: 'courses', title: 'Foundation and black belt programmes', blurb: 'Structured programmes from white belt to Sandan, paid once per programme.' },
+  '03 WKF Performance': { key: 'wkf', title: 'WKF competitive development', blurb: 'One integrated long-term programme: kihon, WKF kata and kumite, rules and strategy, conditioning, competition preparation and assessment.' },
   '04 Specialised Programmes': { key: 'programmes', title: 'Specialised programmes', blurb: null },
+  '10 Executive Education': { key: 'executive', title: 'Executive programmes', blurb: 'Personal programmes for executives: small online cohorts or one-to-one.' },
   '05 Kyu & Dan Grading': { key: 'grading', title: 'Kyu and Dan grading examinations', blurb: 'The examination fee for each grade.' },
-  '06 Membership': { key: 'membership', title: 'Membership and registration', blurb: null },
-  '07 Affiliation': { key: 'affiliation', title: 'Affiliation', blurb: 'For clubs, schools, colleges, companies and associations.' },
+  '06 Membership': { key: 'membership', title: 'Admission, membership and registration', blurb: null },
+  '07 Affiliation': { key: 'affiliation', title: 'Affiliation', blurb: 'For clubs, academies, schools, colleges, companies and associations.' },
   '08 Tournaments & Events': { key: 'events', title: 'Tournaments, seminars and events', blurb: null },
-  '09 Equipment & Certificates': { key: 'certificates', title: 'Certificates and delivery', blurb: null },
+  '09 Equipment & Certificates': { key: 'certificates', title: 'Certificates and delivery', blurb: 'Belts, kits and uniforms are sold in the shop.' },
 };
 const OTHER_GROUP = { key: 'other', title: 'Other fees', blurb: null };
 
 const ON_SITE_NOTE = 'On-site batches run where at least 50 paid students train at one location; below that, the group trains online.';
 
-/** What the public is told about a fee from the office's master: the useful facts, none of the governance wording. */
+/** What the public is told about a fee: the useful facts, none of the governance wording. */
 const PUBLIC_NOTES: Record<string, string> = {
   'training.onsite.standard.student-month': ON_SITE_NOTE,
   'training.onsite.premium.student-month': ON_SITE_NOTE,
   'wkf.onsite.batch.student-month': ON_SITE_NOTE,
   'wkf.onsite.premium.student-month': ON_SITE_NOTE,
-  'course.shotokan.02-the-black-belt': '54 months. Includes the ₹45,000 online student kit.',
+  'admission.academy': 'Once per student, with the first training or course payment. Existing members do not pay it.',
+  'course.shotokan.02-the-black-belt': '54 months, white belt to Shodan. Includes the ₹45,000 online student kit.',
   'course.shotokan.advanced-black-belt': 'Courses 03A and 03B together.',
-  'programme.womens-self-defence.12-week': 'A 12-week programme.',
   'delivery.online-belt': 'Added to a shop order when a belt is posted to you. Collecting a belt in person carries no delivery charge.',
+  'executive.online.month': 'At most 9 participants in a cohort.',
 };
+const HELD_NOTE = 'The federation office is confirming how this is priced.';
 
 const MASTER_BY_CODE = new Map(FEE_MASTER.map((m) => [m.code, m]));
+const ADDITION_BY_CODE = new Map(FEE_ADDITIONS.map((m) => [m.code, m]));
+const AWAITING_BY_CODE = new Map(FEE_AWAITING_FIGURE.map((m) => [m.code, m]));
+const ORDER = [...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((m) => m.code), ...FEE_AWAITING_FIGURE.map((m) => m.code)];
 
 /** Paid on /fees itself. Every other kind has a page of its own that takes the payment. */
 const DIRECT_KINDS = new Set(['training', 'grading', 'certificate', 'other']);
 
-/** The order-line kind a directly paid fee is billed as. */
-const LINE_KIND: Record<string, 'training' | 'grading' | 'certificate' | 'other'> = {
-  training: 'training', grading: 'grading', certificate: 'certificate', other: 'other',
-};
-
 const isAdmission = (code: string) => code.startsWith('admission.');
 
-function lineKindFor(code: string, kind: string): 'training' | 'grading' | 'certificate' | 'other' {
-  return isAdmission(code) ? 'other' : LINE_KIND[kind] ?? 'other';
+/** The order-line kind a fee paid from the list is billed as. */
+function lineKindFor(code: string, kind: string): 'training' | 'grading' | 'certificate' | 'course' | 'other' {
+  if (isAdmission(code)) return 'other';
+  if (kind === 'training' || kind === 'grading' || kind === 'certificate' || kind === 'course') return kind;
+  return 'other';
 }
 
 export function isPerMonth(code: string, label: string): boolean {
@@ -154,6 +164,11 @@ export function rupees(paise: number): string {
   return rest ? `₹${grouped}.${String(rest).padStart(2, '0')}` : `₹${grouped}`;
 }
 
+/** What a fee costs, as a person reads it: the price, or "Fee to be confirmed". */
+export function priceText(f: Pick<PublicFee, 'amountPaise' | 'perMonth'>): string {
+  return f.amountPaise == null ? 'Fee to be confirmed' : `${rupees(f.amountPaise)}${f.perMonth ? ' a month' : ''}`;
+}
+
 function cleanNote(notes: string | null): string | null {
   if (!notes) return null;
   const n = notes
@@ -163,13 +178,17 @@ function cleanNote(notes: string | null): string | null {
   return n || null;
 }
 
+function isHeld(code: string, label: string): boolean {
+  return FEE_HOLDS.some((h) => h.code === code && h.label === label);
+}
+
 function actionFor(code: string, kind: string, label: string, courses: Map<string, { slug: string; title: string }>): FeeAction {
   if (code.startsWith('delivery.')) return { kind: 'none' };
   if (kind === 'course') {
     const c = courses.get(code);
-    return c ? { kind: 'course', href: `/courses/${c.slug}`, title: c.title } : { kind: 'none' };
+    return c ? { kind: 'course', href: `/courses/${c.slug}`, title: c.title } : { kind: 'pay', perMonth: false, prepay: true };
   }
-  if (DIRECT_KINDS.has(kind) || isAdmission(code)) return { kind: 'pay', perMonth: isPerMonth(code, label) };
+  if (DIRECT_KINDS.has(kind) || isAdmission(code)) return { kind: 'pay', perMonth: isPerMonth(code, label), prepay: false };
   if (kind === 'affiliation') return { kind: 'link', href: '/affiliation', label: 'How affiliation works' };
   if (kind === 'event_entry') return { kind: 'link', href: '/competitions', label: 'Competitions and entries' };
   if (kind === 'membership') return { kind: 'link', href: '/join', label: 'How to join' };
@@ -202,9 +221,7 @@ function decisiveRow(rows: FeeRegisterRow[]): FeeRegisterRow | null {
     ?? newest(rows.filter((r) => r.state === 'proposed'));
 }
 
-const STATE_OF_REGISTER: Record<string, PublicFeeState> = { approved: 'payable', scheduled: 'scheduled', proposed: 'proposed' };
-
-/** Every published fee, grouped as the office's master groups them. */
+/** Every fee, grouped as the office's documents group them. */
 export async function publicFeeList(db: DB | null, now: Date = new Date()): Promise<PublicFeeList> {
   let register: FeeRegisterRow[] = [];
   let courses = new Map<string, { slug: string; title: string }>();
@@ -222,48 +239,50 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
 
   const grouped = new Map<string, PublicFee[]>();
   const add = (group: string, fee: PublicFee) => {
-    if (!Number.isInteger(fee.amountPaise) || fee.amountPaise <= 0) return;
+    if (fee.amountPaise != null && (!Number.isInteger(fee.amountPaise) || fee.amountPaise <= 0)) return;
     const list = grouped.get(group) ?? [];
     list.push(fee);
     grouped.set(group, list);
   };
+  const groupOf = (code: string) =>
+    MASTER_BY_CODE.get(code)?.group ?? ADDITION_BY_CODE.get(code)?.group ?? AWAITING_BY_CODE.get(code)?.group ?? OTHER_GROUP.key;
+  const tbc = (reason: TbcReason, base: Omit<PublicFee, 'amountPaise' | 'state' | 'tbc' | 'from' | 'note'>, note: string | null): PublicFee =>
+    ({ ...base, amountPaise: null, state: 'to_be_confirmed', tbc: reason, from: null, note });
 
   for (const [code, rows] of byCode) {
     const row = decisiveRow(rows);
     if (!row) continue;
-    const master = MASTER_BY_CODE.get(code);
-    const state = STATE_OF_REGISTER[row.state];
-    add(master?.group ?? OTHER_GROUP.key, {
-      code,
-      label: row.label,
-      kind: row.kind,
+    const base = { code, label: row.label, kind: row.kind, perMonth: isPerMonth(code, row.label), action: actionFor(code, row.kind, row.label, courses) };
+    const known = MASTER_BY_CODE.has(code) || ADDITION_BY_CODE.has(code);
+    const note = known ? (PUBLIC_NOTES[code] ?? null) : cleanNote(row.notes);
+    if (row.state === 'proposed') { add(groupOf(code), tbc('proposed', base, note)); continue; }
+    if (row.state === 'approved' && isHeld(code, row.label)) { add(groupOf(code), tbc('held', base, HELD_NOTE)); continue; }
+    add(groupOf(code), {
+      ...base,
       amountPaise: row.amountPaise,
-      state,
-      from: state === 'scheduled' ? row.effectiveFrom : null,
-      perMonth: isPerMonth(code, row.label),
-      note: master ? (PUBLIC_NOTES[code] ?? null) : cleanNote(row.notes),
-      action: actionFor(code, row.kind, row.label, courses),
+      state: row.state === 'scheduled' ? 'scheduled' : 'payable',
+      tbc: null,
+      from: row.state === 'scheduled' ? row.effectiveFrom : null,
+      note,
     });
   }
 
-  // The office's own figures for anything the register does not hold yet.
-  for (const m of FEE_MASTER) {
+  // The office's own documents, for whatever the register does not hold yet.
+  for (const m of [...FEE_MASTER, ...FEE_ADDITIONS]) {
     if (byCode.has(m.code) || studentRefusal(m)) continue;
-    add(m.group, {
-      code: m.code,
-      label: m.label,
-      kind: m.kind,
-      amountPaise: m.amountPaise,
-      state: m.status === 'approved' ? 'opening' : 'proposed',
-      from: null,
-      perMonth: isPerMonth(m.code, m.label),
-      note: PUBLIC_NOTES[m.code] ?? null,
-      action: actionFor(m.code, m.kind, m.label, courses),
-    });
+    byCode.set(m.code, []);   // first document wins (the master before the additions)
+    const base = { code: m.code, label: m.label, kind: m.kind, perMonth: isPerMonth(m.code, m.label), action: actionFor(m.code, m.kind, m.label, courses) };
+    if (m.status !== 'approved') { add(m.group, tbc('proposed', base, PUBLIC_NOTES[m.code] ?? null)); continue; }
+    if (isHeld(m.code, m.label)) { add(m.group, tbc('held', base, HELD_NOTE)); continue; }
+    add(m.group, { ...base, amountPaise: m.amountPaise, state: 'opening', tbc: null, from: null, note: PUBLIC_NOTES[m.code] ?? null });
+  }
+  for (const a of FEE_AWAITING_FIGURE) {
+    if (byCode.has(a.code)) continue;
+    add(a.group, tbc('no_figure', { code: a.code, label: a.label, kind: a.kind, perMonth: false, action: actionFor(a.code, a.kind, a.label, courses) }, null));
   }
 
   const order = (code: string) => {
-    const i = FEE_MASTER.findIndex((m) => m.code === code);
+    const i = ORDER.indexOf(code);
     return i < 0 ? Number.MAX_SAFE_INTEGER : i;
   };
   const groups: PublicFeeGroup[] = [];
@@ -285,9 +304,49 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
   };
 }
 
-/** True when a visitor can pay this fee today, here or on its course page. */
+/** True when a student can pay this fee today, here or on its course page. */
 export function isPayableNow(f: PublicFee): boolean {
-  return f.state === 'payable' && (f.action.kind === 'pay' || f.action.kind === 'course');
+  return f.state === 'payable' && f.amountPaise != null && (f.action.kind === 'pay' || f.action.kind === 'course');
+}
+
+/** One fee by code, from the same list every surface reads. */
+export function findFee(list: PublicFeeList, code: string): PublicFee | null {
+  for (const g of list.groups) for (const f of g.fees) if (f.code === code) return f;
+  return null;
+}
+
+// ─── Programmes ─────────────────────────────────────────────────────────────
+
+/**
+ * Which fees each programme on /programs is paid with. Fee CODES, never
+ * figures: the price always comes from the list above. Kata and kumite are
+ * parts of regular training, not separate subscriptions.
+ */
+const PROGRAMME_FEES: Record<string, { codes: string[]; note?: string }> = {
+  'shotokan karate': { codes: ['training.online.standard.month', 'training.onsite.standard.student-month'] },
+  kata: { codes: ['training.online.standard.month'], note: 'Taught within regular training: not a separate fee.' },
+  kumite: { codes: ['training.onsite.standard.student-month'], note: 'Taught within regular training: not a separate fee.' },
+  'self defence': { codes: ['programme.advanced-self-defence'] },
+  'womens training': { codes: ['programme.womens-self-defence.12-week'] },
+  children: { codes: ['programme.childrens-karate.month'] },
+  'competitive development': { codes: ['wkf.online.batch.month', 'wkf.online.premium.month'] },
+  'online academy': { codes: ['training.online.standard.month', 'training.online.premium.month', 'training.online.one-to-one.month'] },
+  'dan preparation': { codes: ['programme.dan-preparation', 'grading.dan.shodan'] },
+};
+
+export function programmeKey(name: unknown): string {
+  return String(name ?? '').toLowerCase().replace(/defense/g, 'defence').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export function programmeFees(list: PublicFeeList, name: unknown): { fees: PublicFee[]; note: string | null } {
+  const entry = PROGRAMME_FEES[programmeKey(name)];
+  if (!entry) return { fees: [], note: null };
+  return { fees: entry.codes.map((c) => findFee(list, c)).filter((f): f is PublicFee => !!f), note: entry.note ?? null };
+}
+
+/** The anchor of a fee's row on /fees. */
+export function feeAnchor(code: string): string {
+  return `fee-${code.replace(/[^a-z0-9-]/gi, '-')}`;
 }
 
 // ─── Paying a fee from the list ─────────────────────────────────────────────
@@ -309,11 +368,8 @@ export interface FeePaymentInput {
   name: unknown;
   email: unknown;
   phone: unknown;
-  /** The student, when somebody else (a parent) is paying. */
-  forName?: unknown;
-  memberId?: unknown;
-  /** The signed-in payer's own linked member record, never one the request names. */
-  personId?: number | null;
+  /** The signed-in student's own member record, never one the request names. */
+  personId: number | null;
 }
 
 export interface StartedFeePayment {
@@ -323,6 +379,8 @@ export interface StartedFeePayment {
   currency: string;
   label: string;
   quantity: number;
+  admissionPaise: number;
+  prepay: boolean;
   buyerName: string;
   email: string;
   phone: string;
@@ -332,7 +390,7 @@ const text = (v: unknown, max: number) =>
   typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
 /** Contact details checked the way a receipt needs them. Throws FeePaymentError. */
-export function payerDetails(input: Pick<FeePaymentInput, 'name' | 'email' | 'phone' | 'forName' | 'memberId'>) {
+export function payerDetails(input: Pick<FeePaymentInput, 'name' | 'email' | 'phone'>) {
   const name = text(input.name, 120);
   if (name.length < 2) throw new FeePaymentError('name_required', 'Enter the payer\'s full name.');
   const email = text(input.email, 254).toLowerCase();
@@ -343,34 +401,46 @@ export function payerDetails(input: Pick<FeePaymentInput, 'name' | 'email' | 'ph
   if (!/^\+?\d{10,15}$/.test(phone)) {
     throw new FeePaymentError('phone_invalid', 'Enter a mobile number of 10 to 15 digits.');
   }
-  const forName = text(input.forName, 120) || null;
-  const memberId = text(input.memberId, 40).replace(/[^A-Za-z0-9-]/g, '').toUpperCase() || null;
-  return { name, email, phone, forName, memberId };
+  return { name, email, phone };
+}
+
+/** A paid order of this person already carrying this fee code (a course paid in advance), or null. */
+async function paidLineFor(db: DB, personId: number, feeCode: string): Promise<string | null> {
+  const rows = await db.select({ orderNo: s.orders.orderNo }).from(s.orderLines)
+    .innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+    .where(and(eq(s.orders.personId, personId), eq(s.orderLines.feeCode, feeCode), isNotNull(s.orders.paidAt)))
+    .limit(1);
+  return rows[0]?.orderNo ?? null;
 }
 
 /**
  * Open an order for one fee from the list, priced by createOrder() from the
- * register. Nothing here sets an amount. A proposed fee, a fee not yet in the
- * register, or a fee paid on its own page is refused before any order exists.
+ * register — this sends no amount. Refused before any order exists: a visitor
+ * with no member record, a fee still to be confirmed, a fee paid on its own
+ * page, a second admission, a course already paid for.
  */
 export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date = new Date()): Promise<StartedFeePayment> {
   const code = text(input.feeCode, 80);
   if (!/^[a-z0-9][a-z0-9.-]{2,79}$/.test(code)) throw new FeePaymentError('unknown_fee', 'Choose a fee from the list.');
+  const back = `/fees#${feeAnchor(code)}`;
+  if (input.personId == null) {
+    throw new FeePaymentError('sign_in_required',
+      'Fees are paid by registered students, so every receipt is on the right record. Create your account (one form) or sign in, and you come straight back here.',
+      `/register?next=${encodeURIComponent(back)}`);
+  }
+  const personId = input.personId;
   const payer = payerDetails(input);
 
   const list = await publicFeeList(db, now);
-  const fee = list.groups.flatMap((g) => g.fees).find((f) => f.code === code);
+  const fee = findFee(list, code);
   if (!fee) throw new FeePaymentError('unknown_fee', 'That fee is not on the federation\'s fee list.');
 
-  // The course page first: it enrols as it charges, and says itself when its fee
-  // is not yet confirmed. Then whether the fee can be charged at all, and only
-  // then where else it is paid — so a proposed fee is always called proposed.
   if (fee.action.kind === 'course') {
     throw new FeePaymentError('pay_on_course_page', `This fee is paid when you enrol on ${fee.action.title}.`, fee.action.href);
   }
-  if (fee.state !== 'payable') {
-    const why = fee.state === 'proposed'
-      ? 'This fee is proposed and has not been approved, so it cannot be paid yet.'
+  if (fee.state !== 'payable' || fee.amountPaise == null) {
+    const why = fee.state === 'to_be_confirmed'
+      ? 'This fee is still to be confirmed by the federation office, so it cannot be paid yet.'
       : fee.state === 'scheduled'
         ? `This fee takes effect on ${fee.from}.`
         : 'Online payment for this fee is not open yet.';
@@ -379,9 +449,32 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   if (fee.action.kind !== 'pay') {
     throw new FeePaymentError('pay_elsewhere', fee.action.kind === 'link'
       ? `This fee is paid through its own application: ${fee.action.label.toLowerCase()}.`
-      : fee.kind === 'course'
-        ? 'This course fee is paid when you enrol, and enrolment opens when the office publishes the course. Nothing has been charged.'
-        : 'This fee is not paid on its own. Nothing has been charged.', fee.action.kind === 'link' ? fee.action.href : null);
+      : 'This fee is not paid on its own. Nothing has been charged.', fee.action.kind === 'link' ? fee.action.href : null);
+  }
+
+  // ── The one-time admission ──
+  const admission = await admissionStatus(db, personId, now);
+  const inProgress = await admissionInProgress(db, personId, now);
+  if (isAdmission(code)) {
+    if (!admission.owed) {
+      throw new FeePaymentError('admission_not_due', admission.reason === 'paid'
+        ? 'Your admission is already paid. It is charged once per student.'
+        : 'No admission is due: existing members do not pay it.');
+    }
+    if (inProgress) {
+      throw new FeePaymentError('payment_in_progress', `Order ${inProgress} already carries your admission and is waiting for payment. Finish it, or try again in two hours.`);
+    }
+  }
+  const addAdmission = !isAdmission(code) && (fee.kind === 'training' || fee.kind === 'course') && admission.owed;
+  if (addAdmission && inProgress) {
+    throw new FeePaymentError('payment_in_progress', `Order ${inProgress}, which carries your one-time admission, is waiting for payment. Finish it first, or try again in two hours, so the admission is never charged twice.`);
+  }
+
+  // ── A course paid before its course page exists: once ──
+  const prepay = fee.action.prepay;
+  if (prepay) {
+    const paid = await paidLineFor(db, personId, code);
+    if (paid) throw new FeePaymentError('already_paid', `You have already paid for this programme (order ${paid}). You are enrolled when the course opens.`);
   }
 
   let quantity = 1;
@@ -393,24 +486,14 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     quantity = months;
   }
 
-  const order = await createOrder(db, null, {
-    personId: input.personId ?? null,
-    buyerName: payer.name,
-    email: payer.email,
-    phone: payer.phone,
-    lines: [{
-      kind: lineKindFor(fee.code, fee.kind),
-      description: fee.label,
-      quantity,
-      feeCode: fee.code,
-      refType: 'fee_list',
-    }],
-  });
+  const lines: any[] = [{ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' }];
+  if (addAdmission && admission.owed) lines.push(admissionLine(admission.fee.label));
+
+  const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines });
 
   const notes = [
     'Paid from the public fee list (/fees).',
-    payer.forName ? `For: ${payer.forName}.` : null,
-    payer.memberId ? `Member ID: ${payer.memberId}.` : null,
+    prepay ? 'The course is not open yet: the learner is enrolled, without paying again, when it is published.' : null,
   ].filter(Boolean).join(' ');
   await db.update(s.orders).set({ notes }).where(eq(s.orders.id, order.id));
 
@@ -421,8 +504,18 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     currency: order.currency ?? 'INR',
     label: fee.label,
     quantity,
+    admissionPaise: addAdmission && admission.owed ? admission.fee.amountPaise : 0,
+    prepay,
     buyerName: payer.name,
     email: payer.email,
     phone: payer.phone,
   };
 }
+
+/** For /fees and /programs: is this signed-in student owed the admission (shown before they pay)? */
+export async function admissionDueFor(db: DB, personId: number | null): Promise<number> {
+  const st = await admissionStatus(db, personId);
+  return st.owed ? st.fee.amountPaise : 0;
+}
+
+export { ADMISSION_CODE };

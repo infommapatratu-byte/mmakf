@@ -1,9 +1,11 @@
 // The public fee list, paying from it, and the search/AI surfaces built on it.
 //
 // The office's rule still governs: "The payment system should never charge a
-// proposed fee until an authorised administrator approves it." These tests drive
-// the real createOrder() and confirmPayment(), so a pass means the money path
-// works or refuses where it matters.
+// proposed fee until an authorised administrator approves it." And the
+// catalogue of 8 November adds: unapproved fees show "Fee to be confirmed";
+// every payment belongs to a registered student; the admission is charged once
+// per student. These tests drive the real createOrder() and confirmPayment(),
+// so a pass means the money path works or refuses where it matters.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -14,11 +16,16 @@ import { and, eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import { __setTestClient } from '../src/db';
 import { beginPayment, confirmPayment } from '../src/db/orders';
-import { importFeeMaster, studentRefusal } from '../src/db/fee-register';
+import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, studentRefusal } from '../src/db/fee-register';
 import { FEE_MASTER } from '../src/data/fee-master-2026';
-import { legacyAdminPrincipal } from '../src/lib/rbac';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION } from '../src/data/fee-additions-2026-11-08';
+import { createUser } from '../src/db/users';
+import { createLearnerProfile } from '../src/db/learner-profile';
+import { enrolPrepaidLearners, startCoursePayment } from '../src/db/course-payments';
+import { legacyAdminPrincipal, ForbiddenError } from '../src/lib/rbac';
 import {
-  publicFeeList, startFeePayment, payerDetails, rupees, isPerMonth, isPayableNow, type PublicFee,
+  publicFeeList, startFeePayment, payerDetails, rupees, priceText, isPerMonth, isPayableNow, findFee,
+  programmeFees, programmeKey, type PublicFee,
 } from '../src/db/public-fees';
 import {
   renderRobots, classifyRoute, AI_CRAWLERS, PRIVATE_PREFIXES,
@@ -30,6 +37,7 @@ import type { VerifiedPayment } from '../src/lib/payments';
 process.env.DATABASE_URL = 'postgresql://public-fees-test/pglite';
 
 const ctx = { principal: legacyAdminPrincipal(), reason: 'test', authority: 'test' } as any;
+const nobody = { principal: null, reason: 'test', authority: 'test' } as any;
 const fees = (l: { groups: { fees: PublicFee[] }[] }) => l.groups.flatMap((g) => g.fees);
 const payer = { name: 'Asha Devi', email: 'Asha@Example.com', phone: '+91 98765 43210' };
 const captured = (over: Partial<VerifiedPayment> = {}): VerifiedPayment => ({
@@ -43,37 +51,17 @@ describe('formatting a price', () => {
     expect(rupees(14380000)).toBe('₹1,43,800');
     expect(rupees(15050)).toBe('₹150.50');
   });
-  it('refuses to print a missing fee as a price', () => {
+  it('refuses to print a missing fee as a price; a fee to be confirmed reads as such', () => {
     expect(() => rupees(0)).toThrow(RangeError);
     expect(() => rupees(-100)).toThrow(RangeError);
     expect(() => rupees(1.5)).toThrow(RangeError);
+    expect(priceText({ amountPaise: null, perMonth: true })).toBe('Fee to be confirmed');
+    expect(priceText({ amountPaise: 150000, perMonth: true })).toBe('₹1,500 a month');
   });
   it('knows a monthly fee by its code or its label', () => {
     expect(isPerMonth('training.online.standard.month', 'x')).toBe(true);
     expect(isPerMonth('wkf.onsite.batch.student-month', 'x')).toBe(true);
     expect(isPerMonth('grading.kyu.yellow', 'Kyu grading – Yellow')).toBe(false);
-  });
-});
-
-describe('the list before the register is loaded: the office\'s own figures', () => {
-  it('shows every master fee the student rule allows, approved ones as opening soon, and nothing payable', async () => {
-    const list = await publicFeeList(null);
-    const shown = new Map(fees(list).map((f) => [f.code, f]));
-    for (const m of FEE_MASTER) {
-      if (studentRefusal(m)) { expect(shown.has(m.code), `${m.code} is refused and must not be advertised`).toBe(false); continue; }
-      const f = shown.get(m.code)!;
-      expect(f, m.code).toBeTruthy();
-      expect(f.amountPaise).toBe(m.amountPaise);
-      expect(f.state).toBe(m.status === 'approved' ? 'opening' : 'proposed');
-    }
-    expect(list.payableCount).toBe(0);
-    expect(list.registerLoaded).toBe(false);
-  });
-  it('keeps the office\'s group order and never states a zero', async () => {
-    const list = await publicFeeList(null);
-    expect(list.groups[0].key).toBe('training');
-    expect(list.groups.map((g) => g.key)).toContain('grading');
-    for (const f of fees(list)) expect(f.amountPaise).toBeGreaterThan(0);
   });
   it('a payer\'s details are checked the way a receipt needs them', () => {
     expect(payerDetails(payer)).toMatchObject({ name: 'Asha Devi', email: 'asha@example.com', phone: '+919876543210' });
@@ -81,13 +69,61 @@ describe('the list before the register is loaded: the office\'s own figures', ()
     expect(codeOf(() => payerDetails({ ...payer, name: 'A' }))).toBe('name_required');
     expect(codeOf(() => payerDetails({ ...payer, email: 'asha@' }))).toBe('email_invalid');
     expect(codeOf(() => payerDetails({ ...payer, phone: '12345' }))).toBe('phone_invalid');
-    expect(payerDetails({ ...payer, memberId: ' mmakf-mem-2026-000401<script>' }).memberId).toBe('MMAKF-MEM-2026-000401SCRIPT');
   });
 });
 
-describe('the list and payment against the real register', () => {
+describe('the list before the register is loaded: the office\'s documents, and nothing unapproved printed', () => {
+  it('approved master fees show their figure (opening soon); everything unapproved is "Fee to be confirmed" with no figure', async () => {
+    const list = await publicFeeList(null);
+    const shown = new Map(fees(list).map((f) => [f.code, f]));
+    for (const m of FEE_MASTER) {
+      if (studentRefusal(m)) { expect(shown.has(m.code), `${m.code} is refused and must not be advertised`).toBe(false); continue; }
+      const f = shown.get(m.code)!;
+      expect(f, m.code).toBeTruthy();
+      const held = FEE_HOLDS.some((h) => h.code === m.code && h.label === m.label);
+      if (m.status === 'approved' && !held) {
+        expect(f).toMatchObject({ state: 'opening', amountPaise: m.amountPaise });
+      } else {
+        expect(f, m.code).toMatchObject({ state: 'to_be_confirmed', amountPaise: null });
+      }
+    }
+    for (const a of FEE_ADDITIONS) expect(shown.get(a.code)!.state).toBe(a.code === 'training.online.one-to-one.month' ? 'opening' : 'to_be_confirmed');
+    for (const a of FEE_AWAITING_FIGURE) expect(shown.get(a.code)).toMatchObject({ state: 'to_be_confirmed', tbc: 'no_figure', amountPaise: null });
+    expect(list.payableCount).toBe(0);
+    expect(list.registerLoaded).toBe(false);
+  });
+  it('keeps the office\'s group order and never states a zero', async () => {
+    const list = await publicFeeList(null);
+    expect(list.groups[0].key).toBe('training');
+    expect(list.groups.map((g) => g.key)).toEqual(expect.arrayContaining(['grading', 'executive', 'affiliation']));
+    for (const f of fees(list)) if (f.amountPaise != null) expect(f.amountPaise).toBeGreaterThan(0);
+  });
+  it('every catalogue line is accounted for, and no code in it is unknown', () => {
+    const known = new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code)]);
+    for (const line of FEE_RECONCILIATION) for (const c of line.codes) expect(known.has(c), `${line.item}: ${c}`).toBe(true);
+    expect(FEE_RECONCILIATION.length).toBeGreaterThan(30);
+  });
+});
+
+describe('paying against the real register', () => {
   let db: any;
   let courseSlug = '';
+  let existingId = 0;
+  const pay = async (started: { orderId: number; totalPaise: number }) => {
+    const payment = await beginPayment(db, started.orderId, {
+      provider: 'razorpay', providerOrderId: `order_${crypto.randomBytes(5).toString('hex')}`,
+      amountPaise: started.totalPaise, idempotencyKey: crypto.randomUUID(),
+    });
+    await confirmPayment(db, null, captured({ providerOrderId: payment.providerOrderId, amountPaise: started.totalPaise }));
+  };
+  let n = 0;
+  /** A new student, made through the one-form registration's own record path. */
+  const newStudent = async (name: string) => {
+    const u = await createUser(db, { email: `student${++n}@example.com`, password: 'correct horse battery staple 7' } as any);
+    const r = await createLearnerProfile(db, { userId: u.id, fullName: name, dob: `199${n % 10}-0${(n % 9) + 1}-1${n % 9}`, phone: `98765${String(10000 + n).slice(-5)}` });
+    return r.personId;
+  };
+  const lines = async (orderId: number) => db.select().from(s.orderLines).where(eq(s.orderLines.orderId, orderId));
 
   beforeAll(async () => {
     const client = new PGlite();
@@ -101,70 +137,95 @@ describe('the list and payment against the real register', () => {
     await importFeeMaster(db, ctx);
     courseSlug = 'taste-the-discipline';
     await db.insert(s.courses).values({ slug: courseSlug, title: 'Taste the Discipline', status: 'published', feeCode: 'course.shotokan.01-taste-the-discipline' } as any);
+    // An existing member: entered by the office, not self-registered.
+    [{ id: existingId }] = await db.insert(s.persons).values({ federationId: 'MMAKF-MEM-2019-000777', fullName: 'Old Member', status: 'active' }).returning();
   }, 120_000);
 
-  it('an approved fee is payable; a proposed one is shown and labelled, never payable', async () => {
+  it('an approved fee is payable; unapproved ones carry no figure at all', async () => {
     const list = await publicFeeList(db);
     const by = new Map(fees(list).map((f) => [f.code, f]));
-    expect(by.get('training.online.standard.month')).toMatchObject({ state: 'payable', perMonth: true, action: { kind: 'pay', perMonth: true }, amountPaise: 150000 });
+    expect(by.get('training.online.standard.month')).toMatchObject({ state: 'payable', perMonth: true, action: { kind: 'pay', perMonth: true, prepay: false }, amountPaise: 150000 });
     expect(by.get('grading.dan.shodan')).toMatchObject({ state: 'payable', action: { kind: 'pay' } });
-    expect(by.get('programme.dan-preparation')).toMatchObject({ state: 'proposed' });
-    expect(isPayableNow(by.get('programme.dan-preparation')!)).toBe(false);
+    expect(by.get('programme.dan-preparation')).toMatchObject({ state: 'to_be_confirmed', tbc: 'proposed', amountPaise: null });
+    expect(by.get('programme.womens-self-defence.12-week')).toMatchObject({ state: 'to_be_confirmed', tbc: 'held', amountPaise: null });
+    expect(by.get('membership.judge-registration.annual')).toMatchObject({ state: 'to_be_confirmed', tbc: 'no_figure', amountPaise: null });
+    for (const f of fees(list)) if (f.state === 'to_be_confirmed') expect(f.amountPaise, f.code).toBeNull();
     expect(list.registerLoaded).toBe(true);
     expect(list.payableCount).toBeGreaterThan(20);
   });
 
-  it('a course fee leads to its published course; one with no course is not paid here', async () => {
+  it('a course fee goes to its open course page; with no course page it is paid in advance', async () => {
     const by = new Map(fees(await publicFeeList(db)).map((f) => [f.code, f]));
     expect(by.get('course.shotokan.01-taste-the-discipline')!.action).toEqual({ kind: 'course', href: `/courses/${courseSlug}`, title: 'Taste the Discipline' });
-    expect(by.get('course.shotokan.03a-shodan-to-nidan')!.action).toEqual({ kind: 'none' });
+    expect(by.get('course.shotokan.03a-shodan-to-nidan')!.action).toEqual({ kind: 'pay', perMonth: false, prepay: true });
     expect(by.get('delivery.online-belt')!.action).toEqual({ kind: 'none' });
     expect(by.get('affiliation.club-dojo.annual')!.action).toMatchObject({ kind: 'link', href: '/affiliation' });
   });
 
-  it('three months of training: priced by the register, billed as training, the student and member ID noted', async () => {
-    const started = await startFeePayment(db, { feeCode: 'training.online.standard.month', months: 3, ...payer, forName: 'Riya Devi', memberId: 'MMAKF-MEM-2026-000401' });
-    expect(started.totalPaise).toBe(3 * 150000);
-    expect(started.quantity).toBe(3);
-    const [order] = await db.select().from(s.orders).where(eq(s.orders.id, started.orderId));
-    expect(order).toMatchObject({ email: 'asha@example.com', buyerName: 'Asha Devi', phone: '+919876543210' });
-    expect(order.notes).toContain('Paid from the public fee list');
-    expect(order.notes).toContain('For: Riya Devi.');
-    expect(order.notes).toContain('Member ID: MMAKF-MEM-2026-000401.');
-    const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, started.orderId));
-    expect(line).toMatchObject({ kind: 'training', quantity: 3, feeCode: 'training.online.standard.month', unitPricePaise: 150000 });
+  it('a visitor is sent to the one-form registration and back to the same fee', async () => {
+    await expect(startFeePayment(db, { feeCode: 'training.online.standard.month', ...payer, personId: null }))
+      .rejects.toMatchObject({ code: 'sign_in_required', href: '/register?next=%2Ffees%23fee-training-online-standard-month' });
+  });
+
+  it('a new student\'s first training payment carries the ₹500 admission as its own line — and only the first', async () => {
+    const student = await newStudent('Riya Kumari');
+    const first = await startFeePayment(db, { feeCode: 'training.online.standard.month', months: 3, ...payer, personId: student });
+    expect(first).toMatchObject({ quantity: 3, admissionPaise: 50000, totalPaise: 3 * 150000 + 50000 });
+    const l1 = await lines(first.orderId);
+    expect(l1.map((l: any) => [l.kind, l.feeCode, l.quantity]).sort()).toEqual([['other', 'admission.academy', 1], ['training', 'training.online.standard.month', 3]]);
+    await pay(first);
+    const blocked = await db.select().from(s.entitlements).where(and(eq(s.entitlements.orderId, first.orderId), eq(s.entitlements.status, 'blocked')));
+    expect(blocked).toEqual([]);
+
+    const second = await startFeePayment(db, { feeCode: 'training.online.standard.month', ...payer, personId: student });
+    expect(second).toMatchObject({ admissionPaise: 0, totalPaise: 150000 });
+    await expect(startFeePayment(db, { feeCode: 'admission.academy', ...payer, personId: student }))
+      .rejects.toMatchObject({ code: 'admission_not_due' });
+  });
+
+  it('two open payments can never both carry the admission', async () => {
+    const student = await newStudent('Kabir Das');
+    const open = await startFeePayment(db, { feeCode: 'training.online.standard.month', ...payer, personId: student });
+    expect(open.admissionPaise).toBe(50000);
+    await expect(startFeePayment(db, { feeCode: 'programme.childrens-karate.month', ...payer, personId: student }))
+      .rejects.toMatchObject({ code: 'payment_in_progress' });
+  });
+
+  it('an existing member is never charged the admission', async () => {
+    const started = await startFeePayment(db, { feeCode: 'training.online.standard.month', ...payer, personId: existingId });
+    expect(started).toMatchObject({ admissionPaise: 0, totalPaise: 150000 });
+    expect(await lines(started.orderId)).toHaveLength(1);
+    await expect(startFeePayment(db, { feeCode: 'admission.academy', ...payer, personId: existingId }))
+      .rejects.toMatchObject({ code: 'admission_not_due' });
   });
 
   it('months apply to monthly fees only, and only between 1 and 12', async () => {
-    const one = await startFeePayment(db, { feeCode: 'grading.kyu.yellow', months: 5, ...payer });
-    expect(one.quantity).toBe(1);
-    expect(one.totalPaise).toBe(100000);
-    await expect(startFeePayment(db, { feeCode: 'training.online.standard.month', months: 13, ...payer })).rejects.toMatchObject({ code: 'bad_months' });
-    await expect(startFeePayment(db, { feeCode: 'training.online.standard.month', months: 0, ...payer })).rejects.toMatchObject({ code: 'bad_months' });
+    const one = await startFeePayment(db, { feeCode: 'grading.kyu.yellow', months: 5, ...payer, personId: existingId });
+    expect(one).toMatchObject({ quantity: 1, totalPaise: 100000 });
+    await expect(startFeePayment(db, { feeCode: 'training.online.standard.month', months: 13, ...payer, personId: existingId })).rejects.toMatchObject({ code: 'bad_months' });
+    await expect(startFeePayment(db, { feeCode: 'training.online.standard.month', months: 0, ...payer, personId: existingId })).rejects.toMatchObject({ code: 'bad_months' });
   });
 
-  it('refuses before any order exists: proposed, paid elsewhere, unknown, or a bad payer', async () => {
+  it('refuses before any order exists: to be confirmed, held, paid elsewhere, unknown, or a bad payer', async () => {
     const before = (await db.select().from(s.orders)).length;
-    await expect(startFeePayment(db, { feeCode: 'registration.black-belt', ...payer })).rejects.toMatchObject({ code: 'not_payable' });
-    await expect(startFeePayment(db, { feeCode: 'course.shotokan.01-taste-the-discipline', ...payer }))
+    const as = { ...payer, personId: existingId };
+    await expect(startFeePayment(db, { feeCode: 'registration.black-belt', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'programme.dan-preparation', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'programme.womens-self-defence.12-week', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'membership.judge-registration.annual', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'course.shotokan.01-taste-the-discipline', ...as }))
       .rejects.toMatchObject({ code: 'pay_on_course_page', href: `/courses/${courseSlug}` });
-    await expect(startFeePayment(db, { feeCode: 'course.shotokan.03a-shodan-to-nidan', ...payer })).rejects.toMatchObject({ code: 'pay_elsewhere' });
-    await expect(startFeePayment(db, { feeCode: 'delivery.online-belt', ...payer })).rejects.toMatchObject({ code: 'pay_elsewhere' });
-    await expect(startFeePayment(db, { feeCode: 'affiliation.club-dojo.annual', ...payer })).rejects.toMatchObject({ code: 'not_payable' });
-    await expect(startFeePayment(db, { feeCode: 'programme.dan-preparation', ...payer })).rejects.toMatchObject({ code: 'not_payable' });
-    await expect(startFeePayment(db, { feeCode: 'no.such.fee', ...payer })).rejects.toMatchObject({ code: 'unknown_fee' });
-    await expect(startFeePayment(db, { feeCode: 'grading.kyu.yellow', ...payer, email: 'nope' })).rejects.toMatchObject({ code: 'email_invalid' });
+    await expect(startFeePayment(db, { feeCode: 'delivery.online-belt', ...as })).rejects.toMatchObject({ code: 'pay_elsewhere' });
+    await expect(startFeePayment(db, { feeCode: 'affiliation.club-dojo.annual', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'no.such.fee', ...as })).rejects.toMatchObject({ code: 'unknown_fee' });
+    await expect(startFeePayment(db, { feeCode: 'grading.kyu.yellow', ...as, email: 'nope' })).rejects.toMatchObject({ code: 'email_invalid' });
     expect((await db.select().from(s.orders)).length).toBe(before);
   });
 
   it('a captured payment confirms cleanly and is booked as grading or training income', async () => {
     for (const [feeCode, kind] of [['grading.dan.shodan', 'grading'], ['training.online.premium.month', 'training']] as const) {
-      const started = await startFeePayment(db, { feeCode, months: 2, ...payer });
-      const payment = await beginPayment(db, started.orderId, {
-        provider: 'razorpay', providerOrderId: `order_${crypto.randomBytes(5).toString('hex')}`,
-        amountPaise: started.totalPaise, idempotencyKey: crypto.randomUUID(),
-      });
-      await confirmPayment(db, null, captured({ providerOrderId: payment.providerOrderId, amountPaise: started.totalPaise }));
+      const started = await startFeePayment(db, { feeCode, months: 2, ...payer, personId: existingId });
+      await pay(started);
       const [order] = await db.select().from(s.orders).where(eq(s.orders.id, started.orderId));
       expect(order.status, feeCode).toBe('paid');
       const ledger = await db.select().from(s.ledgerEntries).where(and(eq(s.ledgerEntries.orderId, started.orderId), eq(s.ledgerEntries.direction, 'credit')));
@@ -172,36 +233,81 @@ describe('the list and payment against the real register', () => {
     }
   });
 
-  it('an admission is paid here, billed as a plain fee: it admits, it issues no membership to block', async () => {
-    const f = fees(await publicFeeList(db)).find((x) => x.code === 'admission.academy');
-    if (studentRefusal(FEE_MASTER.find((m) => m.code === 'admission.academy')!)) {
-      expect(f, 'a refused admission is neither advertised nor payable').toBeUndefined();
-      return;
-    }
-    expect(f!.action).toEqual({ kind: 'pay', perMonth: false });
-    const started = await startFeePayment(db, { feeCode: 'admission.academy', ...payer });
-    const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, started.orderId));
-    expect(line).toMatchObject({ kind: 'other', feeCode: 'admission.academy', unitPricePaise: f!.amountPaise });
-    const payment = await beginPayment(db, started.orderId, {
-      provider: 'razorpay', providerOrderId: `order_${crypto.randomBytes(5).toString('hex')}`,
-      amountPaise: started.totalPaise, idempotencyKey: crypto.randomUUID(),
-    });
-    await confirmPayment(db, null, captured({ providerOrderId: payment.providerOrderId, amountPaise: started.totalPaise }));
-    const [order] = await db.select().from(s.orders).where(eq(s.orders.id, started.orderId));
-    expect(order.status).toBe('paid');
-    const blocked = await db.select().from(s.entitlements).where(and(eq(s.entitlements.orderId, started.orderId), eq(s.entitlements.status, 'blocked')));
-    expect(blocked).toEqual([]);
+  it('a programme paid before its course opens is enrolled automatically when it opens, without paying again', async () => {
+    const started = await startFeePayment(db, { feeCode: 'course.shotokan.03a-shodan-to-nidan', ...payer, personId: existingId });
+    expect(started).toMatchObject({ prepay: true, totalPaise: 4600000 });
+    const [line] = await lines(started.orderId);
+    expect(line).toMatchObject({ kind: 'course', refType: 'fee_list', feeCode: 'course.shotokan.03a-shodan-to-nidan' });
+    await pay(started);
+    await expect(startFeePayment(db, { feeCode: 'course.shotokan.03a-shodan-to-nidan', ...payer, personId: existingId }))
+      .rejects.toMatchObject({ code: 'already_paid' });
+
+    const [course] = await db.insert(s.courses).values({ slug: 'shodan-to-nidan', title: 'Shodan to Nidan', status: 'published', feeCode: 'course.shotokan.03a-shodan-to-nidan' } as any).returning();
+    expect(await enrolPrepaidLearners(db)).toMatchObject({ enrolled: 1, failed: 0 });
+    const [enrolment] = await db.select().from(s.enrolments).where(and(eq(s.enrolments.courseId, course.id), eq(s.enrolments.personId, existingId)));
+    expect(enrolment).toMatchObject({ status: 'active', orderId: started.orderId });
+    expect(await enrolPrepaidLearners(db)).toMatchObject({ considered: 0, enrolled: 0 });
   });
 
-  it('/llms.txt quotes the register: payable fees with their page, proposed ones as proposed', async () => {
+  it('enrolling on the course page honours a payment made in advance', async () => {
+    const student = await newStudent('Meera Joshi');
+    const started = await startFeePayment(db, { feeCode: 'course.shotokan.03b-nidan-to-sandan', ...payer, personId: student });
+    expect(started.admissionPaise).toBe(50000);   // a new student's first programme payment
+    await pay(started);
+    const [course] = await db.insert(s.courses).values({ slug: 'nidan-to-sandan', title: 'Nidan to Sandan', status: 'published', feeCode: 'course.shotokan.03b-nidan-to-sandan' } as any).returning();
+    await expect(startCoursePayment(db, ctx, { courseId: course.id, personId: student })).rejects.toMatchObject({ code: 'already_paid' });
+    const [enrolment] = await db.select().from(s.enrolments).where(and(eq(s.enrolments.courseId, course.id), eq(s.enrolments.personId, student)));
+    expect(enrolment.status).toBe('active');
+  });
+
+  it('a new price, once approved, retires the old one: two prices are never in force together', async () => {
+    const before = findFee(await publicFeeList(db), 'training.online.one-to-one.month')!;
+    expect(before.amountPaise).toBe(700000);
+    const report = await importFeeAdditions(db, ctx);
+    expect(report.proposed).toBe(FEE_ADDITIONS.length);
+    expect((await importFeeAdditions(db, ctx)).inserted).toBe(0);   // idempotent
+    // Still the approved price to the public while the new one waits.
+    expect(findFee(await publicFeeList(db), 'training.online.one-to-one.month')!.amountPaise).toBe(700000);
+    const [proposed] = await db.select().from(s.feeSchedule).where(and(eq(s.feeSchedule.code, 'training.online.one-to-one.month'), eq(s.feeSchedule.amountPaise, 1500000)));
+    await approveFee(db, ctx, proposed.id);
+    const rows = await db.select().from(s.feeSchedule).where(eq(s.feeSchedule.code, 'training.online.one-to-one.month'));
+    const old = rows.find((r: any) => Number(r.amountPaise) === 700000);
+    expect(old.effectiveTo).not.toBeNull();
+    const started = await startFeePayment(db, { feeCode: 'training.online.one-to-one.month', ...payer, personId: existingId });
+    expect(started.totalPaise).toBe(1500000);
+  });
+
+  it('a fee entered by the office is always proposed first, and needs the rights to enter', async () => {
+    await expect(proposeFee(db, nobody, { code: 'event.workshop', label: 'Workshop', kind: 'event_entry', amountRupees: '1000' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(proposeFee(db, ctx, { code: 'event.workshop', label: 'Workshop', kind: 'event_entry', amountRupees: '0' })).rejects.toMatchObject({ code: 'bad_amount' });
+    await expect(proposeFee(db, ctx, { code: 'Bad Code', label: 'Workshop', kind: 'event_entry', amountRupees: '100' })).rejects.toMatchObject({ code: 'bad_code' });
+    const row = await proposeFee(db, ctx, { code: 'grading.re-examination', label: 'Grading re-examination', kind: 'grading', amountRupees: '₹1,200' });
+    expect(row).toMatchObject({ active: false, amountPaise: 120000 });
+    expect(findFee(await publicFeeList(db), 'grading.re-examination')).toMatchObject({ state: 'to_be_confirmed', tbc: 'proposed', amountPaise: null });
+    await approveFee(db, ctx, row.id);
+    expect(findFee(await publicFeeList(db), 'grading.re-examination')).toMatchObject({ state: 'payable', amountPaise: 120000 });
+  });
+
+  it('programmes map to their fees by code, never by figure', async () => {
+    const list = await publicFeeList(db);
+    expect(programmeKey("Women's training")).toBe('womens training');
+    expect(programmeKey('Self-Defense')).toBe('self defence');
+    expect(programmeFees(list, 'Shotokan Karate').fees.map((f) => f.code)).toEqual(['training.online.standard.month', 'training.onsite.standard.student-month']);
+    expect(programmeFees(list, 'Kata').note).toMatch(/not a separate fee/);
+    expect(programmeFees(list, "Women's training").fees[0]).toMatchObject({ state: 'to_be_confirmed', amountPaise: null });
+    expect(programmeFees(list, 'Unknown thing').fees).toEqual([]);
+  });
+
+  it('/llms.txt quotes approved figures only; everything else is "fee to be confirmed"', async () => {
     const { GET } = await import('../src/pages/llms.txt');
     const res = await GET({ site: new URL('https://www.mmakf.in') } as any);
     const body = await (res as Response).text();
     expect((res as Response).headers.get('content-type')).toContain('text/plain');
     expect(body).toMatch(/^# MMAKF — Modern Martial Arts Karate-Do Federation of India/);
-    expect(body).toContain('Standard Online Batch (per month): ₹1,500 per month (payable online at https://www.mmakf.in/fees#training)');
-    expect(body).toContain('Dan Preparation: ₹15,000 (proposed, not yet approved or payable)');
-    expect(body).toContain(`payable online at https://www.mmakf.in/courses/${courseSlug}`);
+    expect(body).toContain('Standard Online Batch (per month): ₹1,500 a month (payable online by registered students at https://www.mmakf.in/fees#training)');
+    expect(body).toContain('Dan Preparation: fee to be confirmed by the federation office.');
+    expect(body).toContain("Women's Self-Defence (12-week programme): fee to be confirmed by the federation office.");
+    expect(body).not.toContain('₹15,000 (proposed');
     expect(body).toContain('https://www.mmakf.in/verify');
     for (const m of FEE_MASTER) if (studentRefusal(m)) expect(body).not.toContain(m.label);
   });
@@ -282,13 +388,26 @@ describe('wired: the page, the payment route, the menu and the sync to search en
     expect(route).toContain("rateLimit(request, 'fee-pay'");
     expect(route).not.toMatch(/body\.(amount|price|total)/);
   });
-  it('the menu, the footer, the course list, the belt page and the directory lead to the fee list', () => {
+  it('the menu, the footer, the course list, the belt page, the programmes and the directory lead to the fee list', () => {
     expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("href: '/fees'");
+    const programmes = readFileSync('src/pages/programs.astro', 'utf8');
+    expect(programmes).toContain('programmeFees(');
+    expect(programmes).toContain('priceText(');
+    expect(programmes).not.toMatch(/₹\s*\d/);   // no figure typed into the page
     expect(readFileSync('src/layouts/Base.astro', 'utf8')).toContain("h('/fees')");
     expect(readFileSync('src/pages/courses/index.astro', 'utf8')).toContain('href="/fees"');
     expect(readFileSync('src/pages/belt-system.astro', 'utf8')).toContain('/fees#grading');
     expect(readFileSync('src/pages/belt-system.astro', 'utf8')).not.toContain('k.fee');
     expect(readFileSync('src/lib/directory.ts', 'utf8')).toContain("section('fees'");
+  });
+  it('the office can load the new figures, enter a price, and read the reconciliation; the cron enrols pre-paid learners', () => {
+    const api = readFileSync('src/pages/api/admin/fee-register.ts', 'utf8');
+    expect(api).toContain("case 'import_additions':");
+    expect(api).toContain("case 'propose':");
+    const page = readFileSync('src/pages/admin/fee-register.astro', 'utf8');
+    expect(page).toContain('FEE_RECONCILIATION.map(');
+    expect(page).toContain('id="fr-propose"');
+    expect(readFileSync('src/pages/api/cron/notify.ts', 'utf8')).toContain("'coursePrepaid', () => enrolPrepaidLearners(db())");
   });
   it('the organisation has one node id, and the home page states the website', () => {
     const base = readFileSync('src/layouts/Base.astro', 'utf8');

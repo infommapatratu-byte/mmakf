@@ -34,13 +34,16 @@ export type FeeGroup =
   | '06 Membership'
   | '07 Affiliation'
   | '08 Tournaments & Events'
-  | '09 Equipment & Certificates';
+  | '09 Equipment & Certificates'
+  // Added with the consolidated catalogue of 2026-11-08 (src/data/fee-additions-2026-11-08.ts).
+  | '10 Executive Education';
 
 export const FEE_GROUPS: FeeGroup[] = [
   '01 Long-term Training',
   '02 Academy Courses',
   '03 WKF Performance',
   '04 Specialised Programmes',
+  '10 Executive Education',
   '05 Kyu & Dan Grading',
   '06 Membership',
   '07 Affiliation',

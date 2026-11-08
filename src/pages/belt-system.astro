@@ -4,7 +4,7 @@ import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
 import { get } from '@/lib/storage';
 import { isConfigured, db } from '@/db';
-import { publicFeeList, rupees, STATE_LABEL, type PublicFee } from '@/db/public-fees';
+import { publicFeeList, priceText, STATE_LABEL, type PublicFee } from '@/db/public-fees';
 
 export const prerender = false;
 
@@ -81,8 +81,8 @@ const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#245
           <div>
             {gradingFees.map((f) => (
               <div class="belts-row">
-                <span>{f.label}{f.state !== 'payable' && <span class="text-muted" style="font-size:.78rem"> · {STATE_LABEL[f.state]}</span>}</span>
-                <span class="text-gold">{rupees(f.amountPaise)}</span>
+                <span>{f.label}{f.state !== 'payable' && f.amountPaise != null && <span class="text-muted" style="font-size:.78rem"> · {STATE_LABEL[f.state]}</span>}</span>
+                <span class="text-gold">{priceText(f)}</span>
               </div>
             ))}
           </div>

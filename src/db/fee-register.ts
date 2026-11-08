@@ -30,6 +30,7 @@ import { assertCanAnywhere } from '@/lib/rbac';
 import { classifyScheduledFee } from '@/db/student-rule';
 import { federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_MASTER_SOURCE, type FeeMasterRow } from '@/data/fee-master-2026';
+import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE } from '@/data/fee-additions-2026-11-08';
 
 type DB = any;
 
@@ -87,7 +88,16 @@ export function stateOf(
   return 'proposed';
 }
 
-const GROUP_BY_CODE = new Map(FEE_MASTER.map((r) => [r.code, r.group]));
+const GROUP_BY_CODE = new Map<string, string>([
+  ...FEE_AWAITING_FIGURE.map((r) => [r.code, r.group] as [string, string]),
+  ...FEE_ADDITIONS.map((r) => [r.code, r.group] as [string, string]),
+  ...FEE_MASTER.map((r) => [r.code, r.group] as [string, string]),
+]);
+
+/** The group a fee code is shown under: the office's documents first, then by kind. */
+export function groupForCode(code: string): string | null {
+  return GROUP_BY_CODE.get(code) ?? null;
+}
 
 /** Every row of the register, newest first within each code. */
 export async function feeRegister(db: DB, now: Date = new Date()): Promise<FeeRegisterRow[]> {
@@ -182,6 +192,86 @@ export async function importFeeMaster(
   return report;
 }
 
+/**
+ * Load the 8 November catalogue's figures. ALL PROPOSED — none is charged until
+ * approved here. Unlike the master import, a code that already has a row still
+ * receives the catalogue's figure when it is a DIFFERENT amount: that is a
+ * proposed new price, and the approved one stays in force until somebody with
+ * feeframework:publish approves the new one (which then retires the old).
+ * Idempotent: a row with the same code and amount is never added twice.
+ */
+export async function importFeeAdditions(db: DB, ctx: AuditContext, now: Date = new Date()): Promise<ImportReport> {
+  assertCanAnywhere(ctx.principal, 'feeframework:write');
+  const report: ImportReport = { inserted: 0, approved: 0, proposed: 0, refused: 0, skippedExisting: 0, refusedCodes: [] };
+  const today = federationToday(now);
+  for (const row of FEE_ADDITIONS) {
+    const same = (await db.select({ id: s.feeSchedule.id }).from(s.feeSchedule)
+      .where(and(eq(s.feeSchedule.code, row.code), eq(s.feeSchedule.amountPaise, row.amountPaise))).limit(1))[0];
+    if (same) { report.skippedExisting++; continue; }
+    const refusal = studentRefusal(row);
+    const notes = refusal
+      ? `${REFUSED_PREFIX}${refusal} | ${row.notes}`
+      : `PROPOSED — not chargeable until approved. ${row.notes}`;
+    const [inserted] = await db.insert(s.feeSchedule).values({
+      code: row.code, label: row.label, kind: row.kind, amountPaise: row.amountPaise,
+      scopeType: 'national', effectiveFrom: today, approvedBy: null, notes, active: false,
+    }).returning();
+    report.inserted++;
+    if (refusal) { report.refused++; report.refusedCodes.push(row.code); } else report.proposed++;
+    await writeAudit(db, ctx, {
+      entityType: 'fee_schedule', entityId: inserted.id, action: 'create',
+      newValue: { code: row.code, amountPaise: row.amountPaise, kind: row.kind, active: false, governance: refusal ? 'refused' : 'proposed', source: FEE_ADDITIONS_SOURCE },
+    });
+  }
+  return report;
+}
+
+export const FEE_KINDS = ['training', 'course', 'grading', 'membership', 'affiliation', 'event_entry', 'certificate', 'other'] as const;
+
+/**
+ * Enter a fee, or a new price for an existing one. ALWAYS PROPOSED: entering a
+ * figure (feeframework:write) and allowing it to be charged
+ * (feeframework:publish) are two decisions, as for every other fee here.
+ */
+export async function proposeFee(
+  db: DB,
+  ctx: AuditContext,
+  input: { code: unknown; label: unknown; kind: unknown; amountRupees: unknown; effectiveFrom?: unknown; notes?: unknown },
+  now: Date = new Date(),
+) {
+  assertCanAnywhere(ctx.principal, 'feeframework:write');
+  const code = String(input.code ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9.-]{2,79}$/.test(code)) {
+    throw new FeeRegisterError('bad_code', 'A fee code is lower-case letters, digits, dots and dashes, e.g. training.online.standard.month.');
+  }
+  const label = String(input.label ?? '').trim().replace(/\s+/g, ' ');
+  if (label.length < 3 || label.length > 160) throw new FeeRegisterError('bad_label', 'Give the fee a name people will understand.');
+  const kind = String(input.kind ?? '');
+  if (!(FEE_KINDS as readonly string[]).includes(kind)) throw new FeeRegisterError('bad_kind', 'Choose what kind of fee this is.');
+  const rupees = String(input.amountRupees ?? '').replace(/[₹,\s]/g, '');
+  if (!/^\d{1,8}(\.\d{1,2})?$/.test(rupees)) throw new FeeRegisterError('bad_amount', 'Enter the amount in rupees, e.g. 1500 or 1500.50.');
+  const [whole, frac = ''] = rupees.split('.');
+  const amountPaise = Number(whole) * 100 + Number((frac + '00').slice(0, 2));
+  if (!Number.isInteger(amountPaise) || amountPaise <= 0) throw new FeeRegisterError('bad_amount', 'An amount must be more than zero.');
+  const today = federationToday(now);
+  const from = String(input.effectiveFrom ?? '').trim() || today;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || from < today) throw new FeeRegisterError('bad_date', 'A new price starts today or later; history is never rewritten.');
+  const note = String(input.notes ?? '').trim().slice(0, 500);
+
+  const refusal = studentRefusal({ code, label, kind });
+  const [inserted] = await db.insert(s.feeSchedule).values({
+    code, label, kind, amountPaise, scopeType: 'national', effectiveFrom: from, approvedBy: null, active: false,
+    notes: refusal
+      ? `${REFUSED_PREFIX}${refusal}${note ? ` | ${note}` : ''}`
+      : `PROPOSED — not chargeable until approved.${note ? ` ${note}` : ''}`,
+  }).returning();
+  await writeAudit(db, ctx, {
+    entityType: 'fee_schedule', entityId: inserted.id, action: 'create',
+    newValue: { code, label, kind, amountPaise, effectiveFrom: from, active: false, governance: refusal ? 'refused' : 'proposed', source: 'entered at /admin/fee-register' },
+  });
+  return inserted;
+}
+
 async function loadRow(db: DB, id: number) {
   const row = (await db.select().from(s.feeSchedule).where(eq(s.feeSchedule.id, id)).limit(1))[0];
   if (!row) throw new FeeRegisterError('not_found', 'No such fee.');
@@ -215,6 +305,28 @@ export async function approveFee(db: DB, ctx: AuditContext, id: number, now: Dat
     entityType: 'fee_schedule', entityId: id, action: 'approve',
     oldValue: { active: false }, newValue: { active: true, approvedBy, effectiveFrom, amountPaise: row.amountPaise },
   });
+
+  // ── ONE PRICE IN FORCE PER CODE ──
+  //
+  // Approving a new price for a code that is already charged RETIRES the old
+  // price the day before the new one starts. Without this both rows would be
+  // active over the same dates and checkout would pick between them by
+  // insertion order. The old row is kept as history, as archiveFee() keeps it.
+  const others = await db.select().from(s.feeSchedule).where(and(eq(s.feeSchedule.code, row.code), eq(s.feeSchedule.active, true)));
+  for (const old of others) {
+    if (old.id === id) continue;
+    const oldFrom = String(old.effectiveFrom);
+    const oldTo = old.effectiveTo ? String(old.effectiveTo) : null;
+    if (oldFrom > effectiveFrom) continue;             // a price scheduled later keeps its own start
+    if (oldTo && oldTo < effectiveFrom) continue;      // already over before the new one starts
+    const retireOn = dayBefore(effectiveFrom);
+    await db.update(s.feeSchedule).set({ effectiveTo: retireOn, ...(retireOn < today ? { active: false } : {}) }).where(eq(s.feeSchedule.id, old.id));
+    await writeAudit(db, ctx, {
+      entityType: 'fee_schedule', entityId: old.id, action: 'revoke',
+      oldValue: { effectiveTo: oldTo, amountPaise: Number(old.amountPaise) },
+      newValue: { effectiveTo: retireOn, supersededBy: id, newAmountPaise: Number(row.amountPaise) },
+    });
+  }
   return updated;
 }
 
