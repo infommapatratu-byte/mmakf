@@ -27,6 +27,7 @@ import {
   FEDERATION_KATA_FOOTAGE, MOVEMENT_COUNT_NOTE, VIDEO_POSITION,
 } from '@/data/kata';
 import { canonicalFor, type Surface } from '@/lib/surface';
+import { syllabusRows, placeKata } from '@/lib/syllabus';
 
 export const prerender = false;
 
@@ -42,6 +43,8 @@ if (!kata) {
 
 const terms = kataTerms(kata);
 const { prev, next } = kataNeighbours(kata);
+// Where the federation's published syllabus names this kata (src/lib/syllabus.ts).
+const placement = placeKata(await syllabusRows(), kata);
 
 // The addresses below are the SURFACE's own, not literals. They were written
 // as https://www.mmakf.in/... , so the copy of this page served from learn
@@ -130,19 +133,15 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
     </div>
   </section>
 
-  {/* ═══════ THE SYLLABUS GAP ═══════ */}
+  {/* ═══════ IN THE MMAKF SYLLABUS ═══════ */}
   <section class="bg2">
     <div class="container">
       <div class="gap-panel fade">
-        <div class="eyebrow">The honest gap</div>
-        <h2 class="gap-h">MMAKF has not published a grading syllabus.</h2>
-        <p class="gap-p">
-          So this page tells you nothing about where {kata.name} sits in an examination, because the federation
-          has not decided it. There is a named, empty place in the library for that association, and it stays
-          empty until the federation fills it. What the federation <em>has</em> published about belts and
-          progression is on the belt system page.
-        </p>
-        <a class="btn btn-ghost" href="/belt-system">The belt system &amp; grading &rarr;</a>
+        <div class="eyebrow">In the MMAKF syllabus</div>
+        <h2 class="gap-h">{placement.heading}</h2>
+        <p class="gap-p">{placement.sentence}</p>
+        {placement.levelSlug && <a class="btn btn-ghost" href={`/courses/levels/${placement.levelSlug}`}>The grade that studies it &rarr;</a>}
+        <a class="btn btn-ghost" href="/belt-system">The belt system &amp; syllabus &rarr;</a>
       </div>
     </div>
   </section>

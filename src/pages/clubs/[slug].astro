@@ -105,7 +105,7 @@ const where = club ? [club.city, club.district, club.state].filter(Boolean).join
  *               rather than repeating it in weaker words.
  */
 const scheduleClaim = !profile?.week?.configured
-  ? 'Training timings for this club are not published to the federation.'
+  ? 'This club has not listed its training timings yet — contact the club before travelling.'
   : profile.week.isOwnSchedule
     ? 'This club publishes its own training timings, which are not the federation headquarters’.'
     : `The timings shown follow ${profile.week.inheritedFromLabel || 'the level above this club'} — this club has not published its own.`;

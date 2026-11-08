@@ -251,20 +251,15 @@ describe('the Shotokan technical library, over HTTP', () => {
     expect(res.status).toBe(404);
   }, 60_000);
 
-  it('states the syllabus gap on a technique page rather than omitting it', async () => {
-    // The absence must be VISIBLE. A page that silently omitted the grade would
-    // read as an oversight; one that names it is honest and is also correct.
-    const { body } = await load('/shotokan/techniques/gyaku-zuki');
-    expect(body).toMatch(/has not published its grading syllabus/i);
-    expect(body).toMatch(/Not placed at a grade/i);
-  }, 60_000);
-
-  it('never states a grade for a technique', async () => {
-    for (const path of ['/shotokan/techniques/gyaku-zuki', '/shotokan/techniques/mae-geri', '/shotokan/kihon']) {
-      const text = (await load(path)).body.replace(/<[^>]+>/g, ' ');
-      expect(text, `${path} placed a technique at a grade`)
-        .not.toMatch(/\b\d+(st|nd|rd|th)\s+kyu\b/i);
-    }
+  it('places a technique where the federation\'s published syllabus names it', async () => {
+    // The syllabus is published on /belt-system; the technique pages read it
+    // (src/lib/syllabus.ts) instead of saying it does not exist.
+    const mae = (await load('/shotokan/techniques/mae-geri')).body.replace(/<[^>]+>/g, ' ');
+    expect(mae).toMatch(/In the MMAKF syllabus/i);
+    expect(mae).toMatch(/9th → 8th Kyu/);
+    const gyaku = (await load('/shotokan/techniques/gyaku-zuki')).body.replace(/<[^>]+>/g, ' ');
+    expect(gyaku).toMatch(/complete kihon/i);
+    expect(gyaku).not.toMatch(/has not published its grading syllabus/i);
   }, 90_000);
 
   it('states no competition rule value on the sport pages', async () => {

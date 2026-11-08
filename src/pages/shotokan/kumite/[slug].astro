@@ -24,6 +24,7 @@ import { kumiteSystem, kumiteConcept, techniqueBySlug, terms as resolveTerms } f
 import { kataBySlug } from '@/data/kata';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
 import { metaDescription } from '@/lib/seo';
+import { syllabusRows, placeKumite } from '@/lib/syllabus';
 
 export const prerender = false;
 
@@ -41,6 +42,8 @@ if (!system && !concept) {
 
 const record = (system ?? concept)!;
 const glossary = resolveTerms(record.terms);
+// Where the federation's published syllabus names this kumite form (src/lib/syllabus.ts).
+const placement = placeKumite(await syllabusRows(), record as any);
 
 // Concept-only fields, resolved once so the template stays declarative.
 const relatedTechniques = concept
@@ -146,15 +149,12 @@ const jsonLd = {
             <a class="btn btn-ghost" href={h('/regulations')}>Competition regulations &rarr;</a>
           </aside>
         ) : (
-          <aside class="fade panel" aria-labelledby="not-a-syllabus">
-            <div class="eyebrow">MMAKF curriculum status</div>
-            <h3 id="not-a-syllabus" class="panel-h">Not placed at a grade.</h3>
-            <p class="panel-p">
-              <strong>MMAKF has not published its grading syllabus.</strong> This page does not say at which
-              grade {record.name} is examined or required. The federation has not decided it, and this
-              library does not decide it on the federation&rsquo;s behalf.
-            </p>
-            <a class="btn btn-ghost" href={h('/belt-system')}>The belt system &amp; grading &rarr;</a>
+          <aside class="fade panel" aria-labelledby="in-syllabus">
+            <div class="eyebrow">In the MMAKF syllabus</div>
+            <h3 id="in-syllabus" class="panel-h">{placement.heading}</h3>
+            <p class="panel-p">{placement.sentence}</p>
+            {placement.levelSlug && <a class="btn btn-ghost" href={h(`/courses/levels/${placement.levelSlug}`)}>The grade that studies it &rarr;</a>}
+            <a class="btn btn-ghost" href={h('/belt-system')}>The belt system &amp; syllabus &rarr;</a>
           </aside>
         )}
       </div>

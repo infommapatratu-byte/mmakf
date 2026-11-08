@@ -19,12 +19,12 @@
  * WHAT IT MAY NOT
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * 1. NO GRADE. Which technique MMAKF examines at which kyu is federation
- *    policy, MMAKF has not published it, and inventing it is the failure this
- *    project treats as unforgivable. Every entry carries `curriculum: null`.
- *    The field exists so that the day the syllabus is published it is filled
- *    in rather than designed; the null is the honest current state, and the
- *    surfaces name the absence out loud instead of quietly omitting it.
+ * 1. NO GRADE STORED HERE. Which technique MMAKF examines at which kyu is the
+ *    federation's syllabus, published on /belt-system from the content store.
+ *    The pages READ it (src/lib/syllabus.ts places each technique at the
+ *    examination that first names it), so a record never restates it and the
+ *    two cannot disagree. `curriculum` stays null on every entry for that
+ *    reason: the syllabus, not this file, is where a grade comes from.
  *
  * 2. NO INVENTED GRADING COMBINATION. §12 of the directive is explicit. The
  *    combinations here are described as the CONCEPTUAL FAMILIES they are —

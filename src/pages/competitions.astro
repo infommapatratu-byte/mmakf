@@ -42,7 +42,7 @@ if (configured) {
 
 const words = (v: any) => String(v ?? '').replace(/_/g, ' ');
 function fmtDay(v: any): string {
-  if (!v) return 'date not published';
+  if (!v) return 'date to be announced';
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -130,7 +130,7 @@ const medalWord = (m: string | null) => (m ? m : '');
           <div class="grid grid-3 mt-6">
             <div class="card" style="padding:18px">
               <div class="cp-k">Venue</div>
-              <div class="cp-v">{detail.event.venue ?? 'not published'}{detail.event.city ? `, ${detail.event.city}` : ''}</div>
+              <div class="cp-v">{detail.event.venue ?? 'to be announced'}{detail.event.city ? `, ${detail.event.city}` : ''}</div>
             </div>
             <div class="card" style="padding:18px">
               <div class="cp-k">Entries</div>
@@ -139,12 +139,12 @@ const medalWord = (m: string | null) => (m ? m : '');
                   ? `open until ${fmtWhen(detail.event.registrationClosesAt)}`
                   : detail.event.registrationOpensAt
                     ? `open from ${fmtWhen(detail.event.registrationOpensAt)}`
-                    : 'window not published'}
+                    : 'to be announced'}
               </div>
             </div>
             <div class="card" style="padding:18px">
               <div class="cp-k">Sanction</div>
-              <div class="cp-v">{detail.event.sanctionReference ?? 'not published'}</div>
+              <div class="cp-v">{detail.event.sanctionReference ?? 'issued with the sanction'}</div>
             </div>
           </div>
 
@@ -221,8 +221,8 @@ const medalWord = (m: string | null) => (m ? m : '');
                     <h4 class="cp-h">Entry list</h4>
                     {!detail.entriesPublic ? (
                       <p class="cp-note">
-                        Entries for this event are still open, so the list is not published yet. It
-                        is published when entries close.
+                        Entries for this event are still open. The entry list is published when
+                        entries close.
                       </p>
                     ) : c.entries.length === 0 ? (
                       <p class="cp-note">No entries were recorded in this category.</p>

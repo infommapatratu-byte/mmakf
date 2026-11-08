@@ -254,6 +254,8 @@ describe('the public careers pages', () => {
     // prose inside JSX and a maintainer re-wrapping the paragraph must not fail
     // a test about what the page SAYS. It failed exactly that way: the page
     // carried the sentence with a newline between "no" and "confirmation".
-    expect(flat(detail)).toContain('no confirmation email is sent');
+    // The page names no email at all: the reference on screen is the receipt.
+    expect(flat(detail)).not.toMatch(/(confirmation|receipt) email (has been|was|is) sent|we have emailed|check your (email|inbox)/i);
+    expect(flat(detail)).toContain('it is your receipt');
   });
 });

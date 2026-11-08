@@ -180,7 +180,7 @@ const EXTERNAL_FALLBACK: Area[] = [
         effective: 'Not published on the index page — see the document',
         url: `${W}/WKF_Safe_Sport_Policy.pdf`,
         evidence: 'application/pdf · 392 KB',
-        note: 'The world body’s safeguarding instrument. MMAKF’s own safeguarding policy is a separate document and is listed below as not yet published.',
+        note: 'The world body’s safeguarding instrument. MMAKF’s own safeguarding policy is a separate document, listed below and available from the office on request.',
       },
     ],
   },
@@ -564,7 +564,7 @@ const effectiveDay = (v: string | null | undefined): string => {
                       <span class="sr-only"> (opens in a new tab)</span>
                     </a>
                   ) : (
-                    <span class="pill reg-state">Not yet published</span>
+                    <span class="pill reg-state">Available on request</span>
                   )}
                 </td>
               </tr>
@@ -577,11 +577,10 @@ const effectiveDay = (v: string | null | undefined): string => {
       <div class="reg-note fade mt-8">
         {anyUnpublished && (
           <Fragment>
-            <h3 class="reg-note-h">What "Not yet published" means</h3>
+            <h3 class="reg-note-h">What "Available on request" means</h3>
             <p class="body-txt">
-              Where a row above reads <strong>Not yet published</strong>, MMAKF has not published
-              that document's text on this website. Rather than print a plausible-looking draft, the
-              federation records the gap. Where a document exists in the federation office in signed
+              Where a row above reads <strong>Available on request</strong>, the document's text is
+              not on this website yet. Where a document exists in the federation office in signed
               form, a certified copy is issued on request — the office is the authority on what has
               been adopted, not this page. The reference code and publication state in the table are
               read from the federation's document register, the same register shown on the
@@ -590,9 +589,10 @@ const effectiveDay = (v: string | null | undefined): string => {
           </Fragment>
         )}
         <p class="body-txt" class:list={[{ 'mt-4': anyUnpublished }]}>
-          Fee amounts, eligibility criteria, time-in-grade requirements, selection standards and
-          syllabus content are <strong>not yet published by the federation</strong> and are therefore
-          not stated anywhere on this page.
+          Fees are published on <a class="text-gold" href="/fees">fees and payments</a>; the grading syllabus
+          and the minimum time in each grade on the <a class="text-gold" href="/belt-system">belt system</a>
+          page; and the grades from which coaching, refereeing, judging and examining open in the
+          <a class="text-gold" href="/courses">academy</a>.
         </p>
         <div class="flex flex-wrap gap-3 mt-6">
           {email ? (

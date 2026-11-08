@@ -499,8 +499,8 @@ describe('the intake is the engine, not a copy of it', () => {
     const page = readFileSync('src/pages/start/individual.astro', 'utf8');
     expect(page).not.toMatch(/within \d+\s*(hours?|days?|working)/i);
     expect(page).not.toMatch(/\b(24|48|72)\s*hours\b/i);
-    // And it says outright that no response time has been published.
-    expect(page).toMatch(/not published a (standard )?response time/i);
+    // And it says what does happen instead: the enquiry is queued and answered.
+    expect(page).toMatch(/training office queue/i);
   });
 
   it('quotes no fee of its own', () => {

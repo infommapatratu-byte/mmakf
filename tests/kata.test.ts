@@ -146,11 +146,13 @@ describe('no kata claims a grade it was never assigned', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('says outright that the federation has not published a syllabus', () => {
-    // The absence must be STATED. A page that simply omits the syllabus reads
-    // as an oversight; one that says it is unpublished is credible.
-    expect(/has not (?:yet )?published/i.test(indexSrc)).toBe(true);
-    expect(/has not (?:yet )?published/i.test(detailSrc)).toBe(true);
+  it('reads the federation\'s published syllabus instead of claiming there is none', () => {
+    // The syllabus is published on /belt-system. The detail page places the
+    // kata from it at render time (src/lib/syllabus.ts) — never from a grade
+    // typed into this library — and neither page says it does not exist.
+    expect(detailSrc).toContain('placeKata(await syllabusRows(), kata)');
+    expect(/has not (?:yet )?published (?:its|a) grading syllabus/i.test(indexSrc)).toBe(false);
+    expect(/has not (?:yet )?published (?:its|a) grading syllabus/i.test(detailSrc)).toBe(false);
   });
 
   it('sends the reader to /belt-system from both surfaces', () => {

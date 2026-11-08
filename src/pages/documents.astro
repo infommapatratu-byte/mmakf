@@ -45,7 +45,7 @@ const published = documents.filter((d: any) => d.url);
                 {d.ref && <p class="d-ref"><code>{d.ref}</code></p>}
               </div>
               <span class={d.url ? 'd-state d-pub' : 'd-state'}>
-                {d.url ? 'Published' : 'Held, not published'}
+                {d.url ? 'Published' : 'Available on request'}
               </span>
             </li>
           ))}

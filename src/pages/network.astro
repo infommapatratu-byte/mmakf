@@ -81,7 +81,7 @@ const districts = [...new Set(branches.map((b: any) => b.district).filter(Boolea
               {t.sunday && <p class="n-when">{t.sunday}</p>}
               {/* Stated, not guessed. A centre that has not filed its timings
                   says so, rather than borrowing the headquarters' clock. */}
-              {!hasTimings(t) && <p class="n-when n-when-none">Timings not published — ask the centre before travelling.</p>}
+              {!hasTimings(t) && <p class="n-when n-when-none">Timings not listed yet — ask the centre before travelling.</p>}
               {b.status && <p class="n-status">{b.status}</p>}
             </li>
             );
