@@ -52,7 +52,7 @@ export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'
  * Directories under src/pages whose contents are public. Declaring these is
  * what makes an undeclared directory an error rather than a silent publication.
  */
-export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses'] as const;
+export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation'] as const;
 
 /**
  * Public URLs that exist and are deliberately NOT advertised, with the reason.

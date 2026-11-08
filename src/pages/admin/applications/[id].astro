@@ -52,6 +52,8 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { applicationDetail, isApplicationError } from '@/db/applications';
+import { applicationPayments, levelByKey } from '@/db/affiliation-payments';
+import { formatMinor } from '@/lib/inr';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -89,6 +91,15 @@ if (principal && canAnywhere(principal, 'engagement:read') && configured && idIs
 }
 
 const app = detail?.application ?? null;
+
+// An affiliation application carries its level in the stored payload; its
+// first-year fee is paid against the application (src/db/affiliation-payments.ts).
+const affLevel = app ? levelByKey((app.payload as any)?.affiliationLevel) : null;
+const affPayments: any[] = affLevel ? await applicationPayments(db(), app.id).catch(() => []) : [];
+const ORDER_STATE: Record<string, string> = {
+  paid: 'Paid', fulfilled: 'Paid', awaiting_payment: 'Awaiting payment', expired: 'Not completed',
+  cancelled: 'Cancelled', failed: 'Failed', refunded: 'Refunded', partially_refunded: 'Partly refunded', draft: 'Draft',
+};
 const events = (detail?.events ?? []) as any[];
 const tasks = (detail?.tasks ?? []) as any[];
 const score = detail?.score ?? null;
@@ -295,6 +306,24 @@ const paletteEntity = app ? { kind: 'application' as const, id: app.id, label: a
           ))}
         </dl>
       </section>
+
+      {affLevel && (
+        <section class="ap-sec" aria-labelledby="ap-fee">
+          <h2 class="ap-h2" id="ap-fee">Affiliation fee — {affLevel.label}</h2>
+          {affPayments.length === 0 ? (
+            <p>No payment has been started for this application. The fee code is <code>{affLevel.feeCode}</code>; once that fee is approved in the fee register, applicants pay it as they apply.</p>
+          ) : (
+            <dl class="ap-facts">
+              {affPayments.map((p) => (
+                <div>
+                  <dt>{p.orderNo}</dt>
+                  <dd>{ORDER_STATE[p.status] ?? p.status} · {formatMinor(p.totalPaise)}{p.paidAt ? ` · paid ${fmtDate(p.paidAt)}` : ''}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+      )}
 
       <section class="ap-sec" aria-labelledby="ap-work">
         <h2 class="ap-h2" id="ap-work">Work on this application</h2>

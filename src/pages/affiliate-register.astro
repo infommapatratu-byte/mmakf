@@ -1,69 +1,255 @@
 ---
+// /affiliate-register — apply for affiliation and pay the first year at once.
+//
+// The levels and their annual fees are read from the fee register through
+// src/db/affiliation-payments.ts; nothing on this page states a figure of its
+// own. A fee that is approved is charged when the application is sent (Razorpay,
+// or UPI where that is the configured provider). A fee still to be confirmed is
+// shown as "Fee to be confirmed" and the application is recorded without a
+// charge. The renewal each year is /affiliation/renew.
+
 import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, priceText, type PublicFee } from '@/db/public-fees';
+import { levelsWithFees, levelByKey, levelByFeeCode } from '@/db/affiliation-payments';
+import { paymentStatusReport } from '@/lib/payments';
+
 export const prerender = false;
+
+const list = await publicFeeList(isConfigured() ? db() : null).catch(() => null);
+const pay = paymentStatusReport();
+const levels = levelsWithFees(list).map((l) => ({
+  ...l,
+  payNow: l.payable && pay.ready,
+  price: annual(l.fee),
+}));
+const chosen = levelByKey(Astro.url.searchParams.get('level'))?.key
+  ?? levelByFeeCode(Astro.url.searchParams.get('fee'))?.key
+  ?? null;
+
+function annual(fee: PublicFee | null): string {
+  if (!fee || fee.amountPaise == null) return 'Fee to be confirmed';
+  const when = fee.state === 'scheduled' && fee.from
+    ? ` from ${new Date(`${fee.from}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`
+    : '';
+  return `${priceText(fee)} a year${when}`;
+}
+
+const faq = [
+  { q: 'When is the affiliation fee paid?', a: 'When you apply: the first year is paid online as you send the application. After that the affiliation is renewed once a year, online, with your affiliation code.' },
+  { q: 'How do we pay?', a: 'By Razorpay’s secure checkout — UPI, debit or credit card, or net banking. The receipt is emailed as soon as the payment is confirmed.' },
+  { q: 'What happens after we apply?', a: 'The federation office reviews your documents and your instructors, then grants a provisional or full charter. Your club or institution then appears in the federation register.' },
+  { q: 'How does renewal work?', a: 'Renew from the affiliation renewal page with the code on your charter. Each renewal adds one full year from your current expiry date, so renewing early loses nothing.' },
+];
+const faqLd = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+};
 ---
-<Base title="Affiliate registration — MMAKF" description="Register an individual, club, district, state, school, corporate or international MMAKF affiliate.">
-  <section class="container" style="max-width:760px;padding:72px 20px">
-    <div class="eyebrow">MMAKF registration</div>
-    <h1 class="display-2">Register as an <em class="r">affiliate</em>.</h1>
-    <p class="lead">Submit your details for review. Approval and payment are handled by the federation; submitting this form does not create a charter.</p>
-    <form id="affiliateForm" class="card" style="padding:28px;margin-top:28px">
-      <label class="input-label" for="level">Affiliate level</label>
-      <select class="input" id="level" required>
-        <option value="">Choose one</option><option value="individual">Individual — ₹5,000/year</option>
-        <option value="club">Club — ₹8,000/year</option><option value="district">District — ₹20,000/year</option>
-        <option value="state">State — ₹50,000/year</option><option value="school">School — ₹8,000/year</option>
-        <option value="corporate">Corporate — ₹8,000/year</option><option value="international">International — CHF 1,000/year (manual review)</option>
-      </select>
-      <label class="input-label" for="name" style="margin-top:14px">Name</label><input class="input" id="name" required maxlength="180" />
-      <label class="input-label" for="contactName" style="margin-top:14px">Responsible person</label><input class="input" id="contactName" required maxlength="120" />
-      <label class="input-label" for="email" style="margin-top:14px">Email</label><input class="input" type="email" id="email" required maxlength="254" />
-      <label class="input-label" for="phone" style="margin-top:14px">Phone</label><input class="input" id="phone" maxlength="40" />
-      <label class="input-label" for="address" style="margin-top:14px">Address</label><input class="input" id="address" maxlength="240" />
-      <label class="input-label" for="city" style="margin-top:14px">City</label><input class="input" id="city" maxlength="100" />
-      <label class="input-label" for="state" style="margin-top:14px">State / country</label><input class="input" id="state" maxlength="100" />
-      <div id="result" role="status" style="margin-top:16px;display:none"></div>
-      <button class="btn btn-primary" style="margin-top:20px" type="submit">Submit registration</button>
-    </form>
+
+<Base
+  title="Affiliate with MMAKF — apply and pay online"
+  description="Affiliate a karate club, academy, school, college, company, district or state association with MMAKF. Apply online and pay the annual affiliation fee by UPI, card or net banking."
+>
+  <section class="af">
+    <div class="container af-wrap">
+      <p class="eyebrow">Affiliation</p>
+      <h1 class="af-h1">Affiliate with MMAKF</h1>
+      <p class="af-lead">Apply in a few minutes. The first year’s fee is paid as you apply, and the affiliation is renewed every year.</p>
+
+      <ol class="af-steps" aria-label="How it works">
+        <li><span>1</span>Apply</li>
+        <li><span>2</span>Pay the annual fee</li>
+        <li><span>3</span>Review and charter</li>
+        <li><span>4</span>Renew each year</li>
+      </ol>
+
+      <form id="af-form" class="af-card" novalidate>
+        <fieldset class="af-levels">
+          <legend class="af-legend">What is affiliating?</legend>
+          {levels.map((l) => (
+            <label class="af-level">
+              <input type="radio" name="level" value={l.key} required checked={chosen === l.key}
+                data-pay={l.payNow ? '1' : '0'} data-price={l.price} data-label={l.label} />
+              <span class="af-level-body">
+                <span class="af-level-name">{l.label}</span>
+                <span class:list={['af-level-price', { tbc: !l.fee || l.fee.amountPaise == null }]}>{l.price}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div class="af-grid">
+          <div class="af-field af-span">
+            <label class="input-label" for="af-name">Name of the club or institution</label>
+            <input class="input" id="af-name" name="name" required maxlength="180" autocomplete="organization" />
+          </div>
+          <div class="af-field">
+            <label class="input-label" for="af-city">City or town</label>
+            <input class="input" id="af-city" name="city" required maxlength="100" autocomplete="address-level2" />
+          </div>
+          <div class="af-field">
+            <label class="input-label" for="af-state">State</label>
+            <input class="input" id="af-state" name="state" required maxlength="100" autocomplete="address-level1" />
+          </div>
+          <div class="af-field af-span">
+            <label class="input-label" for="af-address">Address <span class="af-opt">(optional)</span></label>
+            <input class="input" id="af-address" name="address" maxlength="240" autocomplete="street-address" />
+          </div>
+          <div class="af-field af-span">
+            <label class="input-label" for="af-contact">Responsible person</label>
+            <input class="input" id="af-contact" name="contactName" required maxlength="120" autocomplete="name" />
+          </div>
+          <div class="af-field">
+            <label class="input-label" for="af-email">Email</label>
+            <input class="input" type="email" id="af-email" name="email" required maxlength="254" autocomplete="email" inputmode="email" />
+          </div>
+          <div class="af-field">
+            <label class="input-label" for="af-phone">Mobile</label>
+            <input class="input" type="tel" id="af-phone" name="phone" maxlength="20" autocomplete="tel" inputmode="tel" />
+          </div>
+        </div>
+
+        <p class="af-summary" id="af-summary" aria-live="polite">Choose what is affiliating to see the fee.</p>
+        <p class="af-error" id="af-error" role="alert" hidden></p>
+        <button class="btn btn-primary af-submit" id="af-submit" type="submit">Apply</button>
+        <p class="af-small">The fee comes from the federation’s fee register. Payment is taken by Razorpay — UPI, card or net banking — and the receipt is emailed.</p>
+      </form>
+
+      <div class="af-result" id="af-result" role="status" hidden></div>
+
+      <nav class="af-links" aria-label="Related">
+        <a href="/affiliation/renew">Already affiliated? <strong>Renew</strong></a>
+        <a href="/register">Joining as a student? <strong>Register</strong></a>
+        <a href="/affiliation">How affiliation <strong>works</strong></a>
+      </nav>
+
+      <section class="af-faq" aria-labelledby="af-faq-h">
+        <h2 class="af-h2" id="af-faq-h">Questions</h2>
+        {faq.map((f) => (
+          <details class="af-q">
+            <summary>{f.q}</summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </section>
+    </div>
   </section>
-  <script>
-    const form = document.getElementById('affiliateForm');
-    const result = document.getElementById('result');
-    form?.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const value = (id) => document.getElementById(id)?.value || '';
-      const response = await fetch('/api/affiliate/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        level: value('level'), name: value('name'), contactName: value('contactName'), email: value('email'),
-        phone: value('phone'), address: value('address'), city: value('city'), state: value('state')
-      }) });
-      const body = await response.json().catch(() => ({}));
-      if (result && response.ok) {
-        result.textContent = `${body.message} Reference: ${body.ref}`;
-        if (value('level') !== 'international') {
-          const payment = await fetch('/api/payments/checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: value('contactName'), email: value('email'),
-              lines: [{ kind: 'affiliation', description: `${value('level')} affiliation`, feeCode: body.feeCode, refType: 'institution_application', refId: body.applicationId }]
-            })
-          }).then((r) => r.json().catch(() => ({})));
-          if (payment?.checkout?.url) {
-            const link = document.createElement('a');
-            link.className = 'text-gold';
-            link.href = payment.checkout.url;
-            link.textContent = 'Continue to payment';
-            result.append(' ', link);
-          }
-          else result.textContent += ' Payment will be issued after federation review.';
-        } else {
-          result.textContent += ' International payment is arranged after federation review.';
-        }
-        result.style.display = 'block'; result.style.color = 'var(--gold-2)';
-      } else if (result) {
-        result.textContent = body.error || 'Registration failed.';
-        result.style.display = 'block'; result.style.color = 'var(--red-2)';
-      }
-    });
-  </script>
+  <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />
 </Base>
+
+<script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+
+  const form = document.getElementById('af-form') as HTMLFormElement | null;
+  const summary = document.getElementById('af-summary')!;
+  const errorBox = document.getElementById('af-error')!;
+  const submit = document.getElementById('af-submit') as HTMLButtonElement;
+  const resultBox = document.getElementById('af-result')!;
+
+  const chosen = () => form?.querySelector<HTMLInputElement>('input[name="level"]:checked') ?? null;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+  function refresh() {
+    const c = chosen();
+    if (!c) { summary.textContent = 'Choose what is affiliating to see the fee.'; submit.textContent = 'Apply'; return; }
+    const payNow = c.dataset.pay === '1';
+    const price = c.dataset.price || '';
+    summary.innerHTML = payNow
+      ? `<strong>${esc(c.dataset.label)}</strong> · ${esc(price)}, paid now.`
+      : `<strong>${esc(c.dataset.label)}</strong> · ${esc(price)}. The federation office contacts you to collect it.`;
+    submit.textContent = payNow ? `Apply and pay ${price.replace(/ a year.*$/, '')}` : 'Send application';
+  }
+  form?.addEventListener('change', (e) => { if ((e.target as HTMLInputElement).name === 'level') refresh(); });
+  refresh();
+
+  function fail(text: string) { errorBox.textContent = text; errorBox.hidden = false; }
+
+  function done(html: string) {
+    resultBox.innerHTML = html;
+    resultBox.hidden = false;
+    if (form) form.hidden = true;
+    resultBox.scrollIntoView({ block: 'start' });
+  }
+
+  form?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    errorBox.hidden = true;
+    if (!chosen()) { fail('Choose what is affiliating.'); return; }
+    if (!form.reportValidity()) return;
+    const data = Object.fromEntries(new FormData(form).entries()) as Record<string, string>;
+    const label = chosen()!.dataset.label || 'Affiliation';
+    submit.disabled = true;
+    const before = submit.textContent;
+    submit.textContent = 'Sending…';
+    try {
+      const res = await fetch('/api/affiliate/register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify(data),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) { fail(body?.error || 'The application could not be sent. Please try again.'); return; }
+      const track = body.statusHref ? ` <a class="text-gold" href="${esc(body.statusHref)}">Track your application</a>` : '';
+      const head = `<h2 class="af-h2">Application ${esc(body.ref)} received</h2>`;
+      if (body.payment !== 'open') {
+        done(`${head}<p>${esc(body.message)}</p><p>Keep your reference: <strong>${esc(body.ref)}</strong>.${track}</p>`);
+        return;
+      }
+      const upiBox = document.createElement('div');
+      const opened = await openCheckout(body, upiBox, {
+        description: `${label} — affiliation`,
+        onPaid: () => done(`${head}<p><strong>Payment received.</strong> MMAKF confirms it with Razorpay and emails the receipt to ${esc(data.email)}. Order ${esc(body.orderNo)}.</p><p>The office now reviews your application.${track}</p>`),
+        onClosed: () => done(`${head}<p>The payment window was closed, so nothing was charged. Your application is saved under <strong>${esc(body.ref)}</strong>; the federation office will contact you to collect the fee.${track}</p>`),
+      });
+      if (opened.kind === 'upi') done(`${head}${upiBox.innerHTML}<p>${track}</p>`);
+      if (opened.kind === 'unavailable') done(`${head}<p>The payment window could not be opened in this browser, so nothing was charged. Your application is saved; the federation office will contact you to collect the fee.${track}</p>`);
+    } catch {
+      fail('The application could not be sent — please check your connection and try again.');
+    } finally {
+      submit.disabled = false;
+      submit.textContent = before;
+    }
+  });
+</script>
+
+<style>
+  .af { padding: 40px 0 72px; }
+  .af-wrap { max-width: 760px; }
+  .af-h1 { font-family: var(--font-display); font-size: clamp(1.9rem, 6vw, 2.8rem); line-height: 1.1; margin: 6px 0 10px; color: var(--white); }
+  .af-lead { color: var(--off-white); font-size: 1.05rem; margin: 0 0 18px; max-width: 56ch; }
+  .af-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0 0 22px; }
+  .af-steps li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: .86rem; color: var(--off-white); }
+  .af-steps span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--gold); color: #fff; font-size: .75rem; font-weight: 700; }
+  .af-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md, 12px); padding: 20px; }
+  .af-levels { border: 0; padding: 0; margin: 0 0 18px; display: grid; grid-template-columns: 1fr; gap: 8px; }
+  @media (min-width: 640px) { .af-levels { grid-template-columns: 1fr 1fr; } }
+  .af-legend { font-family: var(--font-display); font-size: 1.1rem; color: var(--white); margin-bottom: 10px; padding: 0; }
+  .af-level { position: relative; display: block; cursor: pointer; }
+  .af-level input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .af-level-body { display: flex; flex-direction: column; gap: 2px; min-height: 56px; padding: 12px 14px; border: 1px solid var(--border-2, var(--border)); border-radius: 10px; background: var(--bg, #fff); }
+  .af-level input:checked + .af-level-body { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
+  .af-level input:focus-visible + .af-level-body { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+  .af-level-name { font-weight: 600; color: var(--white); }
+  .af-level-price { font-size: .9rem; color: var(--gold-2, var(--gold)); }
+  .af-level-price.tbc { color: var(--muted); }
+  .af-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 640px) { .af-grid { grid-template-columns: 1fr 1fr; } .af-span { grid-column: 1 / -1; } }
+  .af-field .input { width: 100%; min-height: 46px; font-size: 16px; }
+  .af-opt { color: var(--muted); font-weight: 400; }
+  .af-summary { margin: 18px 0 10px; padding: 12px 14px; border-left: 3px solid var(--gold); background: var(--bg-2); border-radius: 6px; }
+  .af-error { color: var(--red-2, #b3261e); margin: 0 0 10px; }
+  .af-submit { width: 100%; min-height: 52px; font-size: 1rem; }
+  @media (min-width: 640px) { .af-submit { width: auto; padding-left: 28px; padding-right: 28px; } }
+  .af-small { color: var(--muted); font-size: .84rem; margin: 10px 0 0; }
+  .af-result { background: var(--card); border: 1px solid var(--gold); border-radius: var(--radius-md, 12px); padding: 20px; margin-top: 8px; }
+  .af-links { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 22px 0 8px; }
+  @media (min-width: 640px) { .af-links { grid-template-columns: repeat(3, 1fr); } }
+  .af-links a { display: block; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); text-decoration: none; color: var(--off-white); font-size: .92rem; }
+  .af-links strong { color: var(--gold-2, var(--gold)); }
+  .af-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
+  .af-faq { margin-top: 28px; }
+  .af-q { border-top: 1px solid var(--border); padding: 12px 0; }
+  .af-q summary { cursor: pointer; font-weight: 600; color: var(--white); }
+  .af-q p { color: var(--off-white); margin: 8px 0 0; }
+</style>

@@ -38,6 +38,7 @@ import { expireStaleOrders, confirmPayment, markWebhookProcessed } from '@/db/or
 import { releaseExpiredReservations } from '@/db/inventory';
 import { runDailySweeps } from '@/db/automations';
 import { detectReviewPatterns, computeAllPerformance } from '@/db/marketplace-trust';
+import { remindRenewals } from '@/db/affiliation-payments';
 import { consume } from '@/lib/domain-events';
 import { notifyForEvent, deliverQueued } from '@/lib/notifications';
 import { deliverQueuedPush } from '@/lib/push';
@@ -87,6 +88,7 @@ export const STEPS: ReadonlyArray<{ errorKey: string; name: string }> = [
   { errorKey: 'operationsError', name: 'daily-sweeps' },
   { errorKey: 'reviewPatternsError', name: 'detect-review-patterns' },
   { errorKey: 'performanceError', name: 'seller-performance' },
+  { errorKey: 'renewalsDueError', name: 'affiliation-renewals-due' },
 ];
 
 /**
@@ -354,6 +356,17 @@ export const GET: APIRoute = async ({ request }) => {
     );
   } catch (err: any) {
     report.performanceError = String(err?.message ?? err).slice(0, 300);
+  }
+
+  // ── 9. Affiliation renewals falling due ──────────────────────────────────
+  //
+  // A chartered unit whose charter ends within thirty days is marked renewal
+  // due: a notice on its record, not a withdrawal. Lapsing stays the office's
+  // decision. Paying on /affiliation/renew extends the charter by a year.
+  try {
+    report.renewalsDue = await remindRenewals(db());
+  } catch (err: any) {
+    report.renewalsDueError = String(err?.message ?? err).slice(0, 300);
   }
 
   const { ok, failedSteps, stepsTotal, everyStepFailed } = outcome(report);

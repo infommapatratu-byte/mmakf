@@ -1,0 +1,201 @@
+---
+// /affiliation/renew — renew a chartered club's, district's or state unit's
+// affiliation for one more year, online.
+//
+// The unit is found by the affiliation code on its charter; the fee is the
+// register's annual affiliation fee for that kind of unit
+// (src/db/affiliation-payments.ts). Once the payment is confirmed the
+// five-minute cron extends the charter by one year from its current expiry.
+
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, findFee, priceText } from '@/db/public-fees';
+import { AFFILIATION_LEVELS } from '@/db/affiliation-payments';
+
+export const prerender = false;
+
+const list = await publicFeeList(isConfigured() ? db() : null).catch(() => null);
+const renewable = AFFILIATION_LEVELS.filter((l) => l.unitKind && l.key !== 'academy');
+const fees = renewable.map((l) => {
+  const f = list ? findFee(list, l.feeCode) : null;
+  return { label: l.label, price: f && f.amountPaise != null ? `${priceText(f)} a year` : 'Fee to be confirmed' };
+});
+const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 60);
+---
+
+<Base
+  title="Renew your MMAKF affiliation — pay online"
+  description="Renew a club, district or state association's MMAKF affiliation online with the code on its charter. Each renewal adds one full year from the current expiry date."
+>
+  <section class="rn">
+    <div class="container rn-wrap">
+      <p class="eyebrow">Affiliation</p>
+      <h1 class="rn-h1">Renew your affiliation</h1>
+      <p class="rn-lead">Enter the affiliation code on your charter. Each renewal adds one full year from your current expiry date, so renewing early loses nothing.</p>
+
+      <form id="rn-find" class="rn-card rn-find" novalidate>
+        <label class="input-label" for="rn-code">Affiliation code</label>
+        <div class="rn-row">
+          <input class="input" id="rn-code" name="code" required maxlength="60" placeholder="MMAKF-DOJO-…" value={prefill}
+            autocapitalize="characters" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-primary" type="submit" id="rn-find-btn">Find</button>
+        </div>
+        <p class="rn-error" id="rn-find-error" role="alert" hidden></p>
+      </form>
+
+      <div class="rn-card rn-unit" id="rn-unit" hidden>
+        <p class="rn-unit-kind" id="rn-kind"></p>
+        <h2 class="rn-h2" id="rn-name"></h2>
+        <dl class="rn-facts">
+          <div><dt>Code</dt><dd id="rn-code-out"></dd></div>
+          <div><dt>Valid until</dt><dd id="rn-until"></dd></div>
+          <div><dt>After renewal</dt><dd id="rn-to"></dd></div>
+          <div><dt>Renewal fee</dt><dd id="rn-fee"></dd></div>
+        </dl>
+        <p class="rn-note" id="rn-note" hidden></p>
+
+        <form id="rn-pay" novalidate hidden>
+          <div class="rn-grid">
+            <div class="rn-span">
+              <label class="input-label" for="rn-person">Your name</label>
+              <input class="input" id="rn-person" name="name" required maxlength="120" autocomplete="name" />
+            </div>
+            <div>
+              <label class="input-label" for="rn-email">Email for the receipt</label>
+              <input class="input" type="email" id="rn-email" name="email" required maxlength="254" autocomplete="email" inputmode="email" />
+            </div>
+            <div>
+              <label class="input-label" for="rn-phone">Mobile</label>
+              <input class="input" type="tel" id="rn-phone" name="phone" maxlength="20" autocomplete="tel" inputmode="tel" />
+            </div>
+          </div>
+          <p class="rn-error" id="rn-pay-error" role="alert" hidden></p>
+          <button class="btn btn-primary rn-submit" id="rn-submit" type="submit">Pay and renew</button>
+          <p class="rn-small">Payment by Razorpay — UPI, card or net banking. The receipt is emailed, and the charter is extended within minutes of the payment being confirmed.</p>
+        </form>
+      </div>
+
+      <div class="rn-card rn-result" id="rn-result" role="status" hidden></div>
+
+      <section class="rn-fees" aria-labelledby="rn-fees-h">
+        <h2 class="rn-h2" id="rn-fees-h">Annual renewal fees</h2>
+        <ul>
+          {fees.map((f) => <li><span>{f.label}</span><strong>{f.price}</strong></li>)}
+        </ul>
+        <p class="rn-small">Not affiliated yet? <a class="text-gold" href="/affiliate-register">Apply and pay online</a>. Schools, colleges and companies renew through the federation office.</p>
+      </section>
+    </div>
+  </section>
+</Base>
+
+<script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+
+  const $ = (id: string) => document.getElementById(id)!;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+  const date = (iso: string | null) => iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '—';
+  const KIND: Record<string, string> = { dojo: 'Club or dojo', district: 'District association', state: 'State association' };
+
+  const find = $('rn-find') as HTMLFormElement;
+  const payForm = $('rn-pay') as HTMLFormElement;
+  let unitCode = '';
+  let unitName = '';
+
+  async function post(body: unknown) {
+    const res = await fetch('/api/affiliate/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+    return { ok: res.ok, body: await res.json().catch(() => null) as any };
+  }
+
+  find.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('rn-find-error');
+    err.hidden = true;
+    const code = ($('rn-code') as HTMLInputElement).value.trim();
+    if (!code) { err.textContent = 'Enter the code on your charter.'; err.hidden = false; return; }
+    const btn = $('rn-find-btn') as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const { ok, body } = await post({ action: 'lookup', code });
+      if (!ok || !body?.ok) { $('rn-unit').hidden = true; err.textContent = body?.error || 'That code could not be checked. Please try again.'; err.hidden = false; return; }
+      const u = body.unit;
+      unitCode = u.code; unitName = u.name;
+      $('rn-kind').textContent = KIND[u.kind] || 'Affiliated unit';
+      $('rn-name').textContent = u.name;
+      $('rn-code-out').textContent = u.code;
+      $('rn-until').textContent = date(u.validUntil);
+      $('rn-to').textContent = body.renewsTo ? date(body.renewsTo) : '—';
+      $('rn-fee').textContent = body.fee ? body.fee.price : 'Fee to be confirmed';
+      const note = $('rn-note');
+      const canPay = body.renewable && body.fee?.payable && body.paymentOpen;
+      note.hidden = !!canPay;
+      note.textContent = !body.renewable ? body.refusal
+        : !body.fee?.payable ? 'The renewal fee is being confirmed. The federation office will contact you to collect it.'
+        : 'Online payment is being switched on. The federation office will contact you to collect the renewal fee.';
+      payForm.hidden = !canPay;
+      if (canPay) ($('rn-submit') as HTMLButtonElement).textContent = `Pay ${body.fee.price.replace(/ a year.*$/, '')} and renew`;
+      $('rn-unit').hidden = false;
+      $('rn-result').hidden = true;
+    } catch {
+      err.textContent = 'That code could not be checked — please check your connection.'; err.hidden = false;
+    } finally { btn.disabled = false; }
+  });
+
+  payForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('rn-pay-error');
+    err.hidden = true;
+    if (!payForm.reportValidity()) return;
+    const data = Object.fromEntries(new FormData(payForm).entries()) as Record<string, string>;
+    const btn = $('rn-submit') as HTMLButtonElement;
+    const before = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Preparing payment…';
+    const result = $('rn-result');
+    const show = (html: string) => { result.innerHTML = html; result.hidden = false; result.scrollIntoView({ block: 'start' }); };
+    try {
+      const { ok, body } = await post({ action: 'pay', code: unitCode, ...data });
+      if (!ok || !body?.checkout) { err.textContent = body?.error || 'The payment could not be started. Nothing has been charged.'; err.hidden = false; return; }
+      const box = document.createElement('div');
+      const opened = await openCheckout(body, box, {
+        description: `${unitName} — affiliation renewal`,
+        onPaid: () => show(`<h2 class="rn-h2">Renewal paid</h2><p>MMAKF confirms the payment with Razorpay, extends <strong>${esc(unitName)}</strong>'s charter by one year, and emails the receipt to ${esc(data.email)}. Order ${esc(body.orderNo)}.</p>`),
+        onClosed: () => show(`<p>The payment window was closed, so nothing was charged. Choose <strong>Pay and renew</strong> again when you are ready.</p>`),
+      });
+      if (opened.kind === 'upi') show(box.innerHTML);
+      if (opened.kind === 'unavailable') { err.textContent = 'The payment window could not be opened in this browser. Nothing has been charged — please try another browser.'; err.hidden = false; }
+    } catch {
+      err.textContent = 'The payment could not be started — please check your connection. Nothing has been charged.'; err.hidden = false;
+    } finally { btn.disabled = false; btn.textContent = before; }
+  });
+
+  if (($('rn-code') as HTMLInputElement).value) find.requestSubmit();
+</script>
+
+<style>
+  .rn { padding: 40px 0 72px; }
+  .rn-wrap { max-width: 720px; }
+  .rn-h1 { font-family: var(--font-display); font-size: clamp(1.9rem, 6vw, 2.8rem); line-height: 1.1; margin: 6px 0 10px; color: var(--white); }
+  .rn-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
+  .rn-lead { color: var(--off-white); font-size: 1.05rem; margin: 0 0 20px; max-width: 56ch; }
+  .rn-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md, 12px); padding: 20px; margin-bottom: 16px; }
+  .rn-row { display: flex; gap: 8px; }
+  .rn-row .input { flex: 1; min-height: 48px; font-size: 16px; text-transform: uppercase; }
+  .rn-row .btn { min-height: 48px; }
+  .rn-unit-kind { font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); margin: 0 0 4px; }
+  .rn-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 6px 0 14px; }
+  .rn-facts dt { font-size: .78rem; color: var(--muted); }
+  .rn-facts dd { margin: 2px 0 0; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+  .rn-note { padding: 12px 14px; border-left: 3px solid var(--gold); background: var(--bg-2); border-radius: 6px; }
+  .rn-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 640px) { .rn-grid { grid-template-columns: 1fr 1fr; } .rn-span { grid-column: 1 / -1; } }
+  .rn-grid .input { width: 100%; min-height: 46px; font-size: 16px; }
+  .rn-error { color: var(--red-2, #b3261e); margin: 10px 0 0; }
+  .rn-submit { width: 100%; min-height: 52px; margin-top: 14px; }
+  @media (min-width: 640px) { .rn-submit { width: auto; padding-left: 28px; padding-right: 28px; } }
+  .rn-small { color: var(--muted); font-size: .84rem; margin: 10px 0 0; }
+  .rn-result { border-color: var(--gold); }
+  .rn-fees { margin-top: 28px; }
+  .rn-fees ul { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  .rn-fees li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--border); }
+  .rn-fees li:first-child { border-top: 0; }
+  .rn-fees li strong { color: var(--gold-2, var(--gold)); white-space: nowrap; }
+</style>

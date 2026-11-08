@@ -140,9 +140,22 @@ const DIRECT_KINDS = new Set(['training', 'grading', 'certificate', 'other']);
 
 const isAdmission = (code: string) => code.startsWith('admission.');
 
+/**
+ * Annual registrations a coach, referee, judge, examiner or instructor pays for
+ * themselves, signed in, on /fees. Professional standing, never a student's
+ * membership: the student rule in createOrder() still applies to every line.
+ */
+const PROFESSIONAL_CODES = new Set([
+  'membership.coach-affiliation.annual', 'membership.referee-registration.annual', 'membership.instructor.annual',
+  'membership.judge-registration.annual', 'membership.examiner-registration.annual',
+  'membership.assistant-coach.annual', 'membership.senior-coach.annual',
+  'licence.coach', 'licence.referee', 'licence.judge',
+]);
+
 /** The order-line kind a fee paid from the list is billed as. */
-function lineKindFor(code: string, kind: string): 'training' | 'grading' | 'certificate' | 'course' | 'other' {
+function lineKindFor(code: string, kind: string): 'training' | 'grading' | 'certificate' | 'course' | 'membership' | 'other' {
   if (isAdmission(code)) return 'other';
+  if (PROFESSIONAL_CODES.has(code)) return 'membership';
   if (kind === 'training' || kind === 'grading' || kind === 'certificate' || kind === 'course') return kind;
   return 'other';
 }
@@ -188,8 +201,12 @@ function actionFor(code: string, kind: string, label: string, courses: Map<strin
     const c = courses.get(code);
     return c ? { kind: 'course', href: `/courses/${c.slug}`, title: c.title } : { kind: 'pay', perMonth: false, prepay: true };
   }
-  if (DIRECT_KINDS.has(kind) || isAdmission(code)) return { kind: 'pay', perMonth: isPerMonth(code, label), prepay: false };
-  if (kind === 'affiliation') return { kind: 'link', href: '/affiliation', label: 'How affiliation works' };
+  if (DIRECT_KINDS.has(kind) || isAdmission(code) || PROFESSIONAL_CODES.has(code)) return { kind: 'pay', perMonth: isPerMonth(code, label), prepay: false };
+  if (kind === 'affiliation') {
+    return code === 'affiliation.renewal.annual'
+      ? { kind: 'link', href: '/affiliation/renew', label: 'Renew online' }
+      : { kind: 'link', href: `/affiliate-register?fee=${encodeURIComponent(code)}`, label: 'Apply and pay' };
+  }
   if (kind === 'event_entry') return { kind: 'link', href: '/competitions', label: 'Competitions and entries' };
   if (kind === 'membership') return { kind: 'link', href: '/join', label: 'How to join' };
   return { kind: 'none' };

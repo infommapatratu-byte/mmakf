@@ -26,6 +26,7 @@ import { notifyForEvent, deliverQueued, queueEmailForEssentialNotifications } fr
 import { deliverPushForNotifications, deliverQueuedPush } from '@/lib/push';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { activatePaidCourseEnrolments, enrolPrepaidLearners } from '@/db/course-payments';
+import { applyPaidRenewals } from '@/db/affiliation-payments';
 import { enqueueAutomations } from '@/db/whatsapp-automations';
 import { processOutbox } from '@/db/whatsapp-outbox';
 import { whatsappConfig } from '@/lib/whatsapp';
@@ -81,6 +82,8 @@ export const GET: APIRoute = async ({ request }) => {
   await step(report, 'courseActivation', () => activatePaidCourseEnrolments(db()));
   // Programmes paid in advance on /fees: enrolled once their course is published.
   await step(report, 'coursePrepaid', () => enrolPrepaidLearners(db()));
+  // Affiliation renewals paid on /affiliation/renew: each extends its charter by a year, once.
+  await step(report, 'affiliationRenewals', () => applyPaidRenewals(db()));
   await step(report, 'emailFanOut', () => queueEmailForEssentialNotifications(db()));
   await step(report, 'pushFanOut', () => deliverPushForNotifications(db()));
   await step(report, 'delivery', () => deliverQueued(db()));

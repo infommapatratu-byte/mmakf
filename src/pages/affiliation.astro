@@ -4,12 +4,18 @@ import Icon from '@/components/Icon.astro';
 import PageHero from '@/components/PageHero.astro';
 import { get } from '@/lib/storage';
 import { centreTimings, hasTimings } from '@/lib/timings';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, priceText } from '@/db/public-fees';
+import { levelsWithFees } from '@/db/affiliation-payments';
 
 export const prerender = false;
 
 const fed = await get('federation');
 const branches = await get<any[]>('branches');
 const stateUnits = await get<any[]>('stateUnits');
+// The annual fees, from the fee register — the same figures the form charges.
+const affFees = levelsWithFees(await publicFeeList(isConfigured() ? db() : null).catch(() => null))
+  .map((l) => ({ key: l.key, label: l.label, price: l.fee && l.fee.amountPaise != null ? `${priceText(l.fee)} a year` : 'Fee to be confirmed' }));
 
 const ladder = [
   { n: '01', t: 'National Federation', d: 'MMAKF — the apex body. Syllabus, gradings, national calendar, WKF pathway and the register of all affiliated units.' },
@@ -50,9 +56,23 @@ const ladder = [
       </div>
     </div>
   </section>
-  <section>
+  <section id="fees">
     <div class="container">
-      <p><a class="btn btn-primary" href="/affiliate-register">Start affiliate registration</a></p>
+      <div class="section-head fade">
+        <div class="eyebrow">Annual fees</div>
+        <h2 class="display-2">Affiliate <em class="r">online</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">Apply and pay the first year’s fee online. Renew once a year with the code on your charter.</p>
+      </div>
+      <ul class="aff-fees">
+        {affFees.map((f) => (
+          <li><a href={`/affiliate-register?level=${f.key}`}><span>{f.label}</span><strong>{f.price}</strong></a></li>
+        ))}
+      </ul>
+      <div class="aff-actions">
+        <a class="btn btn-primary" href="/affiliate-register">Apply and pay</a>
+        <a class="btn btn-ghost" href="/affiliation/renew">Renew an affiliation</a>
+      </div>
     </div>
   </section>
 
@@ -153,10 +173,11 @@ const ladder = [
         <div class="fade">
           <div class="steps">
             {[
-              { n: '01', t: 'Apply',                 d: `Write to ${fed.contact.email} with your club profile, instructor credentials and premises details.` },
+              { n: '01', t: 'Apply and pay',         d: 'Apply online with your club’s details and pay the first year’s affiliation fee. Instructor credentials and premises details follow for review.' },
               { n: '02', t: 'Technical review',      d: 'A senior sensei visits (or reviews by video) — instructors demonstrate the syllabus, premises are inspected.' },
               { n: '03', t: 'Provisional charter',   d: 'One probationary year under a mentor sensei. Your first joint grading is held with hombu examiners.' },
               { n: '04', t: 'Full affiliation',      d: 'Charter granted. Your dojo appears in the federation register and gains grading and tournament rights.' },
+              { n: '05', t: 'Renew each year',       d: 'Renew online with your affiliation code. Each renewal adds a full year from the current expiry date.' },
             ].map((s) => (
               <div class="step">
                 <div class="step-n">{s.n}</div>
@@ -247,12 +268,12 @@ const ladder = [
       <div class="eyebrow center fade">Begin</div>
       <h2 class="display-2 fade" style="margin-top:16px">Bring your dojo <em class="r">under the banner</em>.</h2>
       <p class="lead fade" style="margin:18px auto 32px">
-        Write to the federation office with your club profile — the technical committee responds
-        to every affiliation enquiry personally.
+        Apply online in a few minutes and pay the first year’s fee. Questions? Write to
+        <a class="text-gold" href={`mailto:${fed.contact.email}?subject=Dojo Affiliation`}>{fed.contact.email}</a>.
       </p>
       <div class="flex flex-wrap gap-3 justify-center fade">
-        <a href={`mailto:${fed.contact.email}?subject=Dojo Affiliation Enquiry`} class="btn btn-primary">Email the federation</a>
-        <a href="mailto:admin@mmakf.in" class="btn btn-ghost">admin@mmakf.in</a>
+        <a href="/affiliate-register" class="btn btn-primary">Apply and pay</a>
+        <a href="/affiliation/renew" class="btn btn-ghost">Renew an affiliation</a>
       </div>
     </div>
   </section>
@@ -260,6 +281,14 @@ const ladder = [
 
 <style>
   .bg2 { background: var(--bg-2); }
+
+  .aff-fees { list-style: none; padding: 0; margin: 0 0 20px; display: grid; grid-template-columns: 1fr; gap: 8px; }
+  @media (min-width: 720px) { .aff-fees { grid-template-columns: 1fr 1fr 1fr; } }
+  .aff-fees a { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 16px; min-height: 52px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); text-decoration: none; color: var(--white); }
+  .aff-fees a:hover { border-color: var(--gold); }
+  .aff-fees strong { color: var(--gold-2); font-size: .9rem; white-space: nowrap; }
+  .aff-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .aff-actions .btn { min-height: 48px; }
 
   .ladder {
     display: grid;

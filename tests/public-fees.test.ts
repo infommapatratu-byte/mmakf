@@ -159,7 +159,9 @@ describe('paying against the real register', () => {
     expect(by.get('course.shotokan.01-taste-the-discipline')!.action).toEqual({ kind: 'course', href: `/courses/${courseSlug}`, title: 'Taste the Discipline' });
     expect(by.get('course.shotokan.03a-shodan-to-nidan')!.action).toEqual({ kind: 'pay', perMonth: false, prepay: true });
     expect(by.get('delivery.online-belt')!.action).toEqual({ kind: 'none' });
-    expect(by.get('affiliation.club-dojo.annual')!.action).toMatchObject({ kind: 'link', href: '/affiliation' });
+    expect(by.get('affiliation.club-dojo.annual')!.action).toMatchObject({ kind: 'link', href: '/affiliate-register?fee=affiliation.club-dojo.annual', label: 'Apply and pay' });
+    // Coaches and referees pay their own annual registration on /fees.
+    expect(by.get('membership.coach-affiliation.annual')!.action).toMatchObject({ kind: 'pay' });
   });
 
   it('a visitor is sent to the one-form registration and back to the same fee', async () => {
