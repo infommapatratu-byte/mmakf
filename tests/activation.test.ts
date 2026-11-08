@@ -21,7 +21,7 @@
 // has not stated is never guessed, and a browser claiming success activates
 // nothing.
 
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -806,10 +806,16 @@ describe('a period that had already elapsed when the money arrived says so', () 
   });
 
   it('does not set the flag on a programme still running', async () => {
-    const programId = await makeProgram({ startsOn: '2026-04-01', endsOn: '2026-09-30' });
-    await payForProgram(programId, 'program.school.term');
-    const ent = await entitlementFor(programId);
-    expect((ent.detail as any).periodElapsedAtPayment).toBe(false);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T12:00:00.000Z'));
+    try {
+      const programId = await makeProgram({ startsOn: '2026-04-01', endsOn: '2026-09-30' });
+      await payForProgram(programId, 'program.school.term');
+      const ent = await entitlementFor(programId);
+      expect((ent.detail as any).periodElapsedAtPayment).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -108,6 +108,7 @@ export const APPLICATION_MUST_NOT_CONFER: readonly Action[] = [
   'safeguarding:read', 'safeguarding:write',
   'finance:write', 'person:read_pii',
   'marketplace:review', 'marketplace:suspend',
+  'shop:read', 'shop:write', 'shop:publish',
 ];
 
 export function isApplicableRole(role: unknown): role is Role {

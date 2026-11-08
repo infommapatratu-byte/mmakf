@@ -339,9 +339,12 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
       if (v.stockQty - v.reservedQty < qty) throw new OrderError('out_of_stock', `Only ${Math.max(0, v.stockQty - v.reservedQty)} left of ${v.label}`);
 
       const product = (await db.select().from(s.products).where(eq(s.products.id, v.productId)).limit(1))[0];
+      if (!product || product.status !== 'active') {
+        throw new OrderError('unavailable', 'That item is not available');
+      }
       unit = v.pricePaise;
-      taxRateBps = product?.taxRateBps ?? 0;
-      description = `${product?.name ?? 'Item'} — ${v.label}`;
+      taxRateBps = product.taxRateBps ?? 0;
+      description = `${product.name} — ${v.label}`;
 
       // ── STANDING IS NOT STOCK ──
       //

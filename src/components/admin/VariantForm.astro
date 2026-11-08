@@ -1,0 +1,28 @@
+---
+// One size or variant of a federation shop product: its price in rupees (stored
+// in paise by the page), its stock, and whether it can be bought.
+import { rupeesFromPaise } from '@/db/federation-shop';
+
+const { p, v } = Astro.props as { p: any; v?: any };
+---
+<form method="post" action="/admin/shop-catalogue" class="sc-variant">
+  <input type="hidden" name="action" value="variant" />
+  <input type="hidden" name="productId" value={p.id} />
+  {v && <input type="hidden" name="variantId" value={v.id} />}
+  <div class="sc-fields">
+    <label>Size or variant<input required name="label" maxlength="160" value={v?.label ?? ''} placeholder="150 cm" /></label>
+    <label>Code (SKU)<input required name="sku" maxlength="80" value={v?.sku ?? ''} placeholder={`${p.sku}-150`} /></label>
+    <label>Price (₹)<input required name="priceRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(v?.pricePaise)} placeholder="1500" /></label>
+    <label>Was price (₹, optional)<input name="comparePriceRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(v?.comparePricePaise)} /></label>
+    <label>In stock<input required type="number" min="0" name="stockQty" value={v?.stockQty ?? 0} /></label>
+    <label>Status
+      <select name="status">
+        <option value="draft" selected={!v || v.status === 'draft'}>Draft</option>
+        <option value="active" selected={v?.status === 'active'}>Available</option>
+        <option value="out_of_stock" selected={v?.status === 'out_of_stock'}>Out of stock</option>
+        <option value="discontinued" selected={v?.status === 'discontinued'}>Discontinued</option>
+      </select>
+    </label>
+  </div>
+  <button class="btn btn-sm btn-primary">{v ? 'Save' : 'Add'}</button>
+</form>

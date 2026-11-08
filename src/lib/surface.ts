@@ -618,6 +618,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // seller applications, verification, held commission, disputes, brand
       // authorisations. Folding them under one label sent everybody looking for
       // a seller's record to a list of unreviewed photographs.
+      // The federation's own shop: products, sizes, prices in rupees, stock, publishing.
+      { href: '/admin/shop-catalogue', label: 'Shop: products and stock', action: 'shop:read' },
       { href: '/admin/marketplace', label: 'Marketplace console', action: 'marketplace:read' },
       { href: '/admin/listings', label: 'Item review', action: 'marketplace:review' },
     ],

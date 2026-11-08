@@ -1,0 +1,162 @@
+/** Federation-owned shop catalogue authoring. Marketplace seller listings use
+ * their own tables and are deliberately outside this module. */
+import { and, asc, eq } from 'drizzle-orm';
+import * as s from './schema';
+import { assertCanAnywhere, type Principal } from '../lib/rbac';
+
+type DB = any;
+type Context = { principal: Principal | null };
+export class FederationShopError extends Error {
+  constructor(readonly code: string, message: string) { super(message); this.name = 'FederationShopError'; }
+}
+function authorize(ctx: Context, publishing = false) {
+  if (!ctx.principal) throw new FederationShopError('forbidden', 'Sign in with federation catalogue authority.');
+  assertCanAnywhere(ctx.principal, publishing ? 'shop:publish' : 'shop:write');
+}
+function required(value: unknown, field: string, max = 240): string {
+  if (typeof value !== 'string') throw new FederationShopError('invalid', `${field} is required.`);
+  const out = value.trim();
+  if (!out || out.length > max) throw new FederationShopError('invalid', `${field} must contain 1 to ${max} characters.`);
+  return out;
+}
+function optional(value: unknown, field: string, max = 2000): string | null {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || value.trim().length > max) throw new FederationShopError('invalid', `${field} must be at most ${max} characters.`);
+  return value.trim() || null;
+}
+function safeImageUrl(value: unknown): string | null {
+  const imageUrl = optional(value, 'Image URL', 2000);
+  if (!imageUrl) return null;
+  let parsed: URL;
+  try { parsed = new URL(imageUrl); } catch { throw new FederationShopError('invalid', 'Image URL must be an absolute HTTPS URL.'); }
+  if (parsed.protocol !== 'https:') throw new FederationShopError('invalid', 'Image URL must use HTTPS.');
+  return parsed.toString();
+}
+function nonnegative(value: unknown, field: string, positive = false): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isSafeInteger(n) || n < (positive ? 1 : 0)) throw new FederationShopError('invalid', `${field} must be a ${positive ? 'positive' : 'non-negative'} whole number.`);
+  return n;
+}
+
+/**
+ * Rupees as the office types them ("1500", "1,500.50", "₹1,500") → paise.
+ * The catalogue stores paise; nobody should have to type them.
+ */
+export function paiseFromRupees(value: unknown, field: string, required = true): number | null {
+  const raw = String(value ?? '').replace(/[₹,\s]/g, '');
+  if (!raw) {
+    if (required) throw new FederationShopError('invalid', `${field} is required.`);
+    return null;
+  }
+  if (!/^\d{1,8}(\.\d{1,2})?$/.test(raw)) throw new FederationShopError('invalid', `${field}: enter rupees, for example 1500 or 1500.50.`);
+  const [whole, frac = ''] = raw.split('.');
+  const paise = Number(whole) * 100 + Number((frac + '00').slice(0, 2));
+  if (paise <= 0) throw new FederationShopError('invalid', `${field} must be more than zero.`);
+  return paise;
+}
+
+/** Paise → the rupees an editor types, by string, without arithmetic on money. */
+export function rupeesFromPaise(paise: number | null | undefined): string {
+  if (paise == null) return '';
+  const d = String(Math.trunc(paise)).padStart(3, '0');
+  const tail = d.slice(-2);
+  return tail === '00' ? d.slice(0, -2) : `${d.slice(0, -2)}.${tail}`;
+}
+
+/** A GST percentage as typed ("18", "2.5", "18%") → basis points; blank is none. */
+export function bpsFromPercent(value: unknown): number | null {
+  const raw = String(value ?? '').replace(/[%\s]/g, '');
+  if (!raw) return null;
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(raw)) throw new FederationShopError('invalid', 'GST: enter a percentage, for example 18 or 2.5.');
+  const [whole, frac = ''] = raw.split('.');
+  const bps = Number(whole) * 100 + Number((frac + '00').slice(0, 2));
+  if (bps > 10000) throw new FederationShopError('invalid', 'GST cannot be more than 100%.');
+  return bps;
+}
+
+/** Basis points → the percentage an editor types. */
+export function percentFromBps(bps: number | null | undefined): string {
+  if (bps == null) return '';
+  const d = String(Math.trunc(bps)).padStart(3, '0');
+  const tail = d.slice(-2);
+  return tail === '00' ? d.slice(0, -2) : `${d.slice(0, -2)}.${tail.replace(/0$/, '')}`;
+}
+
+export async function federationShopCatalogue(db: DB, principal: Principal | null) {
+  if (!principal) throw new FederationShopError('forbidden', 'Sign in with federation catalogue authority.');
+  assertCanAnywhere(principal, 'shop:read');
+  const products = await db.select().from(s.products).orderBy(asc(s.products.name));
+  const allVariants = products.length ? await db.select().from(s.productVariants) : [];
+  return products.map((product: any) => ({ ...product, variants: allVariants.filter((v: any) => v.productId === product.id) }));
+}
+
+export async function createFederationProduct(db: DB, ctx: Context, input: Record<string, unknown>) {
+  authorize(ctx);
+  const values = {
+    sku: required(input.sku, 'Product SKU', 80), name: required(input.name, 'Product name'),
+    summary: optional(input.summary, 'Summary', 500), description: optional(input.description, 'Description', 10000),
+    category: optional(input.category, 'Category', 120), hsnCode: optional(input.hsnCode, 'HSN code', 32),
+    taxRateBps: input.taxRateBps === '' || input.taxRateBps == null ? null : nonnegative(input.taxRateBps, 'Tax rate'),
+    imageUrl: safeImageUrl(input.imageUrl), status: 'draft' as const, updatedAt: new Date(),
+  };
+  if (values.taxRateBps != null && values.taxRateBps > 10000) throw new FederationShopError('invalid', 'Tax rate cannot exceed 10000 basis points.');
+  try { return (await db.insert(s.products).values(values).returning())[0]; }
+  catch (e: any) { if (String(e?.constraint ?? e?.cause?.constraint).includes('products_sku_uk')) throw new FederationShopError('duplicate_sku', 'That product SKU is already in use.'); throw e; }
+}
+
+export async function updateFederationProduct(db: DB, ctx: Context, productId: number, input: Record<string, unknown>) {
+  authorize(ctx);
+  const product = (await db.select().from(s.products).where(eq(s.products.id, productId)).limit(1))[0];
+  if (!product) throw new FederationShopError('not_found', 'Product not found.');
+  const values = {
+    sku: required(input.sku, 'Product SKU', 80), name: required(input.name, 'Product name'),
+    summary: optional(input.summary, 'Summary', 500), description: optional(input.description, 'Description', 10000),
+    category: optional(input.category, 'Category', 120), hsnCode: optional(input.hsnCode, 'HSN code', 32),
+    taxRateBps: input.taxRateBps === '' || input.taxRateBps == null ? null : nonnegative(input.taxRateBps, 'Tax rate'),
+    imageUrl: safeImageUrl(input.imageUrl), updatedAt: new Date(),
+  };
+  if (values.taxRateBps != null && values.taxRateBps > 10000) throw new FederationShopError('invalid', 'Tax rate cannot exceed 10000 basis points.');
+  return (await db.update(s.products).set(values).where(eq(s.products.id, productId)).returning())[0];
+}
+
+export async function saveFederationVariant(db: DB, ctx: Context, input: Record<string, unknown>) {
+  authorize(ctx);
+  const productId = nonnegative(input.productId, 'Product id', true);
+  const product = (await db.select().from(s.products).where(eq(s.products.id, productId)).limit(1))[0];
+  if (!product) throw new FederationShopError('not_found', 'Product not found.');
+  const sku = required(input.sku, 'Variant SKU', 80);
+  const label = required(input.label, 'Variant label', 160);
+  const pricePaise = nonnegative(input.pricePaise, 'Price', true);
+  const comparePricePaise = input.comparePricePaise === '' || input.comparePricePaise == null ? null : nonnegative(input.comparePricePaise, 'Compare price', true);
+  if (comparePricePaise != null && comparePricePaise < pricePaise) throw new FederationShopError('invalid', 'Compare price must be at least the selling price.');
+  const stockQty = nonnegative(input.stockQty, 'Stock quantity');
+  const allowedStatuses = ['draft', 'active', 'out_of_stock', 'discontinued'] as const;
+  if (input.status != null && input.status !== '' && !allowedStatuses.includes(input.status as typeof allowedStatuses[number])) {
+    throw new FederationShopError('invalid', 'Unsupported variant status.');
+  }
+  const status = input.status === 'active' ? 'active' : input.status === 'out_of_stock' || input.status === 'discontinued' ? input.status : 'draft';
+  if (status === 'active') authorize(ctx, true);
+  const variantId = input.variantId == null || input.variantId === '' ? null : nonnegative(input.variantId, 'Variant id', true);
+  try {
+    if (!variantId) return (await db.insert(s.productVariants).values({ productId, sku, label, pricePaise, comparePricePaise, stockQty, status }).returning())[0];
+    const existing = (await db.select().from(s.productVariants).where(and(eq(s.productVariants.id, variantId), eq(s.productVariants.productId, productId))).limit(1))[0];
+    if (!existing) throw new FederationShopError('not_found', 'Variant not found for this product.');
+    if (stockQty < existing.reservedQty) throw new FederationShopError('reserved_stock', 'Stock cannot be lower than stock already reserved for customer orders.');
+    return (await db.update(s.productVariants).set({ sku, label, pricePaise, comparePricePaise, stockQty, status }).where(eq(s.productVariants.id, variantId)).returning())[0];
+  } catch (e: any) { if (String(e?.constraint ?? e?.cause?.constraint).includes('product_variants_sku_uk')) throw new FederationShopError('duplicate_sku', 'That variant SKU is already in use.'); throw e; }
+}
+
+export async function setFederationProductStatus(db: DB, ctx: Context, productId: number, status: 'active' | 'draft' | 'out_of_stock' | 'discontinued') {
+  authorize(ctx, status === 'active');
+  if (!['active', 'draft', 'out_of_stock', 'discontinued'].includes(status)) throw new FederationShopError('invalid', 'Unsupported product status.');
+  return db.transaction(async (tx: DB) => {
+    const product = (await tx.select().from(s.products).where(eq(s.products.id, productId)).limit(1))[0];
+    if (!product) throw new FederationShopError('not_found', 'Product not found.');
+    if (status === 'active') {
+      const variants = await tx.select().from(s.productVariants).where(eq(s.productVariants.productId, productId));
+      if (!product.sku?.trim() || !product.name?.trim() || variants.length === 0) throw new FederationShopError('cannot_publish', 'Add product details and at least one variant before publishing.');
+      if (!variants.some((v: any) => v.status === 'active' && v.pricePaise > 0)) throw new FederationShopError('cannot_publish', 'At least one active, priced variant is required before publishing.');
+    }
+    return (await tx.update(s.products).set({ status, updatedAt: new Date() }).where(eq(s.products.id, productId)).returning())[0];
+  });
+}

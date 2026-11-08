@@ -1,0 +1,211 @@
+---
+// /admin/shop-catalogue — what MMAKF sells in its own shop: products, their
+// sizes or variants, prices and stock. Seller marketplace listings are managed
+// separately (/admin/marketplace).
+//
+// Prices are typed in rupees and GST as a percentage; the catalogue stores paise
+// and basis points (src/db/federation-shop.ts). A product is in the shop once it
+// is published with at least one available, priced variant — the module refuses
+// to publish anything less — and an order for an unpublished product is refused
+// by createOrder().
+
+import AdminShell from '@/components/AdminShell.astro';
+import ProductFields from '@/components/admin/ProductFields.astro';
+import VariantForm from '@/components/admin/VariantForm.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import {
+  FederationShopError, createFederationProduct, updateFederationProduct, saveFederationVariant,
+  setFederationProductStatus, federationShopCatalogue, paiseFromRupees, bpsFromPercent, percentFromBps,
+} from '@/db/federation-shop';
+
+export const prerender = false;
+
+const SELF = '/admin/shop-catalogue';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayRead = Boolean(principal && canAnywhere(principal, 'shop:read'));
+const mayWrite = Boolean(principal && canAnywhere(principal, 'shop:write'));
+const mayPublish = Boolean(principal && canAnywhere(principal, 'shop:publish'));
+
+let message = '';
+let messageOk = false;
+if (Astro.request.method === 'POST' && principal) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) {
+      throw new FederationShopError('forbidden', 'The request came from another site and was refused. Reload the page and try again.');
+    }
+    const limit = await rateLimit(Astro.request, 'federation-shop-author', 30, 60);
+    if (!limit.ok) throw new FederationShopError('rate_limited', `Too many changes at once. Try again in ${limit.retryAfterSeconds} seconds.`);
+    const f = await readSubmission(Astro.request);
+    const get = (k: string) => f.get(k);
+    const action = String(get('action') ?? '');
+    if (action === 'product') {
+      const values: Record<string, unknown> = Object.fromEntries(['sku', 'name', 'summary', 'description', 'category', 'hsnCode', 'imageUrl'].map((k) => [k, get(k)]));
+      values.taxRateBps = bpsFromPercent(get('taxPercent'));
+      const id = String(get('productId') ?? '');
+      if (id) await updateFederationProduct(db(), { principal }, Number(id), values);
+      else await createFederationProduct(db(), { principal }, values);
+      message = id ? 'Product saved.' : 'Product added as a draft. Add a size or variant with its price, then publish it.';
+    } else if (action === 'variant') {
+      await saveFederationVariant(db(), { principal }, {
+        variantId: get('variantId'), productId: get('productId'), sku: get('sku'), label: get('label'),
+        pricePaise: paiseFromRupees(get('priceRupees'), 'Price'),
+        comparePricePaise: paiseFromRupees(get('comparePriceRupees'), 'Was price', false),
+        stockQty: get('stockQty'), status: get('status'),
+      });
+      message = 'Size or variant saved.';
+    } else if (action === 'status') {
+      const status = String(get('status')) as 'active' | 'draft' | 'out_of_stock' | 'discontinued';
+      await setFederationProductStatus(db(), { principal }, Number(get('productId')), status);
+      message = status === 'active' ? 'Published: the product is in the shop.' : 'Status updated.';
+    } else {
+      throw new FederationShopError('invalid', 'Unknown action.');
+    }
+    messageOk = true;
+  } catch (e) {
+    message = e instanceof FederationShopError ? e.message : 'The change could not be saved.';
+    messageOk = false;
+  }
+}
+
+let products: any[] = [];
+let loadFailed = false;
+if (principal && isConfigured() && mayRead) {
+  try { products = await federationShopCatalogue(db(), principal); } catch { loadFailed = true; }
+}
+
+const PRODUCT_STATUS: Record<string, string> = {
+  draft: 'Draft — not in the shop', active: 'Published — in the shop', out_of_stock: 'Out of stock', discontinued: 'Discontinued',
+};
+const VARIANT_STATUS: Record<string, string> = {
+  draft: 'Draft', active: 'Available', out_of_stock: 'Out of stock', discontinued: 'Discontinued',
+};
+const published = products.filter((p) => p.status === 'active').length;
+---
+
+<AdminShell
+  title="Shop: products and stock"
+  requires="shop:read"
+  intro="What MMAKF sells in its own shop — uniforms, belts, equipment and souvenirs. Add a product, add its sizes with prices in rupees and stock, then publish it: it appears in the shop at once, ready to buy online."
+>
+  {!isConfigured() && <p class="msg msg-bad" role="alert">The catalogue is not available on this deployment.</p>}
+  {loadFailed && <p class="msg msg-bad" role="alert">The catalogue could not be read just now. Please try again in a minute.</p>}
+  {message && <p class:list={['msg', messageOk ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <p class="sc-summary"><strong>{products.length}</strong> product{products.length === 1 ? '' : 's'} · <strong>{published}</strong> in the shop · <a href="/shop">See the shop →</a></p>
+
+  {mayWrite && (
+    <section class="sc-card" aria-labelledby="sc-new-h">
+      <h2 id="sc-new-h">Add a product</h2>
+      <form method="post" action={SELF}>
+        <input type="hidden" name="action" value="product" />
+        <ProductFields />
+        <button class="btn btn-primary">Add as draft</button>
+      </form>
+    </section>
+  )}
+
+  <section aria-labelledby="sc-list-h">
+    <h2 id="sc-list-h">Products</h2>
+    {products.length === 0 ? (
+      <p class="sc-meta">No products yet.{mayWrite ? ' Add the first one above.' : ''}</p>
+    ) : products.map((p) => (
+      <article class="sc-card">
+        <header class="sc-head">
+          {p.imageUrl ? <img class="sc-img" src={p.imageUrl} alt="" width="64" height="64" loading="lazy" /> : <span class="sc-img sc-img-none" aria-hidden="true"></span>}
+          <div class="sc-title">
+            <h3>{p.name}</h3>
+            <p class="sc-meta">{[p.sku, p.category, p.taxRateBps != null ? `GST ${percentFromBps(p.taxRateBps)}%` : null].filter(Boolean).join(' · ')}</p>
+          </div>
+          <span class:list={['sc-st', `sc-st-${p.status}`]}>{PRODUCT_STATUS[p.status] ?? p.status}</span>
+        </header>
+
+        {p.variants.length > 0 ? (
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead><tr><th scope="col">Size or variant</th><th scope="col">Price</th><th scope="col">Stock</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                {p.variants.map((v: any) => (
+                  <tr>
+                    <td>{v.label}<span class="sc-meta"> · {v.sku}</span>
+                      {mayWrite && <details class="sc-edit"><summary>Edit</summary><VariantForm p={p} v={v} /></details>}
+                    </td>
+                    <td>{formatINR(v.pricePaise)}{v.comparePricePaise ? <span class="sc-meta"> (was {formatINR(v.comparePricePaise)})</span> : null}</td>
+                    <td>{v.stockQty}{v.reservedQty ? <span class="sc-meta"> · {v.reservedQty} reserved</span> : null}</td>
+                    <td>{VARIANT_STATUS[v.status] ?? v.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p class="sc-meta">No sizes or variants yet. Add one to set the price and stock.</p>
+        )}
+
+        <div class="sc-actions">
+          {mayWrite && <details><summary>Add a size or variant</summary><VariantForm p={p} /></details>}
+          {mayWrite && (
+            <details>
+              <summary>Edit product details</summary>
+              <form method="post" action={SELF}>
+                <input type="hidden" name="action" value="product" />
+                <input type="hidden" name="productId" value={p.id} />
+                <ProductFields p={p} />
+                <button class="btn btn-sm btn-primary">Save product</button>
+              </form>
+            </details>
+          )}
+          {mayPublish && (
+            <form method="post" action={SELF} class="sc-status">
+              <input type="hidden" name="action" value="status" />
+              <input type="hidden" name="productId" value={p.id} />
+              <label>Shop status
+                <select name="status" aria-label={`Shop status for ${p.name}`}>
+                  <option value="draft" selected={p.status === 'draft'}>Draft — not in the shop</option>
+                  <option value="active" selected={p.status === 'active'}>Published — in the shop</option>
+                  <option value="out_of_stock" selected={p.status === 'out_of_stock'}>Out of stock</option>
+                  <option value="discontinued" selected={p.status === 'discontinued'}>Discontinued</option>
+                </select>
+              </label>
+              <button class="btn btn-sm">Update</button>
+            </form>
+          )}
+        </div>
+      </article>
+    ))}
+  </section>
+</AdminShell>
+
+<style is:global>
+  .sc-summary { margin: 0 0 16px; }
+  .sc-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card, #fff); padding: 18px 20px; margin: 0 0 16px; display: grid; gap: 14px; }
+  .sc-card h2, .sc-card h3 { margin: 0; }
+  .sc-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .sc-title { flex: 1; min-width: 180px; }
+  .sc-img { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; background: var(--bg-2); border: 1px solid var(--border); }
+  .sc-img-none { display: inline-block; }
+  .sc-meta { color: var(--muted); font-size: .88rem; margin: 2px 0 0; }
+  .sc-st { font-size: .8rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .sc-st-active { background: #e8f5e9; border-color: #a5d6a7; color: #1b5e20; }
+  .sc-st-draft { background: var(--bg-2); color: var(--muted); }
+  .sc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; margin: 0 0 12px; }
+  .sc-fields label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .sc-fields input, .sc-fields select, .sc-fields textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border-2, var(--border)); border-radius: 8px; background: var(--bg, #fff); min-height: 42px; }
+  .sc-fields .sc-wide { grid-column: 1 / -1; }
+  .sc-table-wrap { overflow-x: auto; }
+  .sc-table { width: 100%; border-collapse: collapse; }
+  .sc-table th, .sc-table td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); vertical-align: top; }
+  .sc-table th { font-size: .8rem; color: var(--muted); font-weight: 600; border-top: 0; }
+  .sc-edit summary, .sc-actions summary { cursor: pointer; font-weight: 600; color: var(--gold-2, var(--gold)); }
+  .sc-actions { display: grid; gap: 10px; }
+  .sc-variant { margin-top: 8px; }
+  .sc-status { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  .sc-status label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .sc-status select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); min-height: 40px; }
+</style>

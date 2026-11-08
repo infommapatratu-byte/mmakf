@@ -181,6 +181,20 @@ describe('stock', () => {
       lines: [{ kind: 'product', description: 'x', variantId: v.id }],
     })).rejects.toThrow(/not available/i);
   });
+
+  it('refuses an active variant when its federation product is unpublished', async () => {
+    const [product] = await db.insert(s.products).values({
+      sku: 'DRAFT-PRODUCT', name: 'Unpublished gi', status: 'draft',
+    }).returning({ id: s.products.id });
+    const [variant] = await db.insert(s.productVariants).values({
+      productId: product.id, sku: 'DRAFT-PRODUCT-ONE', label: 'Standard',
+      pricePaise: 10000, stockQty: 5, status: 'active',
+    }).returning({ id: s.productVariants.id });
+
+    await expect(createOrder(db, null, {
+      lines: [{ kind: 'product', description: 'Unpublished gi', variantId: variant.id }],
+    })).rejects.toThrow(/not available/i);
+  });
 });
 
 describe('an order becomes PAID only on a verified capture', () => {

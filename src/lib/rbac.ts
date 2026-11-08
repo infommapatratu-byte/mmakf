@@ -160,6 +160,9 @@ export type Action =
   // institution users must never reach these. Nor may most federation staff —
   // whoever edits a rule changes every future quote silently.
   | 'feeframework:read' | 'feeframework:write' | 'feeframework:publish'
+  // Federation-owned merchandise catalogue, separate from the seller
+  // marketplace and from fee framework authoring.
+  | 'shop:read' | 'shop:write' | 'shop:publish'
   // Concessions — a reduction granted because of a PERSON'S CIRCUMSTANCES.
   //
   // NOT folded into 'quote:approve', and that is the whole point. A commercial
@@ -387,6 +390,7 @@ const NATIONAL_FULL: Action[] = [
   'program:read', 'program:write', 'program:approve', 'program:publish',
   'quote:read', 'quote:issue', 'quote:approve',
   'feeframework:read', 'feeframework:write', 'feeframework:publish',
+  'shop:read', 'shop:write', 'shop:publish',
   // Held nationally because a concession is a federation-level welfare
   // decision, and because canGrantRole() refuses to confer an action the
   // granter does not hold: without it here, a FEDERATION_ADMIN could not grant

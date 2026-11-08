@@ -1,0 +1,20 @@
+---
+// The fields of one federation shop product. GST is typed as a percentage and
+// stored in basis points by the page; everything else is stored as typed.
+import { percentFromBps } from '@/db/federation-shop';
+
+const { p } = Astro.props as { p?: any };
+const CATEGORIES = ['Uniforms', 'Belts', 'Protective equipment', 'Training equipment', 'Souvenirs', 'Books and media'];
+const listId = `sc-cats-${p?.id ?? 'new'}`;
+---
+<div class="sc-fields">
+  <label>Product name<input required name="name" maxlength="240" value={p?.name ?? ''} placeholder="MMAKF Karate Gi" /></label>
+  <label>Product code (SKU)<input required name="sku" maxlength="80" value={p?.sku ?? ''} placeholder="MMAKF-GI" /></label>
+  <label>Category<input name="category" maxlength="120" value={p?.category ?? ''} list={listId} placeholder="Uniforms" /></label>
+  <datalist id={listId}>{CATEGORIES.map((c) => <option value={c} />)}</datalist>
+  <label class="sc-wide">Short description<input name="summary" maxlength="500" value={p?.summary ?? ''} placeholder="Shown on the shop card" /></label>
+  <label class="sc-wide">Full description<textarea name="description" maxlength="10000" rows="3">{p?.description ?? ''}</textarea></label>
+  <label>Picture (https address)<input name="imageUrl" type="url" maxlength="2000" value={p?.imageUrl ?? ''} placeholder="https://…" /></label>
+  <label>HSN code<input name="hsnCode" maxlength="32" value={p?.hsnCode ?? ''} placeholder="6211" /></label>
+  <label>GST (%)<input name="taxPercent" inputmode="decimal" maxlength="6" value={percentFromBps(p?.taxRateBps)} placeholder="12" /></label>
+</div>
