@@ -1,9 +1,12 @@
 // /api/admin/accounts — the office's account actions.
 //
-//   create      { email, typeKey, scopeType?, scopeId?, memberId? }  → one-time password, shown once
+//   create      { email, typeKey, scopeType?, scopeId?, memberId?, fullName?, phone?, dob?, sendEmail? }
+//                                                                    → one-time password, shown once,
+//                                                                      emailed now when asked, plus WhatsApp and email links
+//   create-many { people: [{ fullName, email, phone }], typeKey, scopeType?, scopeId?, sendEmail? } → one result each
 //   add-role    { userId, typeKey, scopeType?, scopeId? }
 //   remove-role { bindingId, reason }
-//   reset       { userId }                                           → one-time password, shown once
+//   reset       { userId, sendEmail? }                               → one-time password, shown once, and the same links
 //   status      { userId, status: 'active' | 'disabled', reason }
 //
 // Every action needs user:write and a named account; roles go through
@@ -15,12 +18,35 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccountError } from '@/db/accounts';
+import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccountError, credentialMessage } from '@/db/accounts';
+import { sendEmailNow } from '@/lib/notifications';
+import { toWaId } from '@/lib/whatsapp';
 
 export const prerender = false;
 
 function json(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+}
+
+/**
+ * The ways to get someone their sign-in details. Emailed now when asked and the
+ * mailbox is connected (never queued: the password must not sit in a table),
+ * and always a WhatsApp link and an email link for the office to send from
+ * its own phone or mailbox. Returned to the office once, like the password.
+ */
+async function deliver(
+  r: { email: string; oneTimePassword: string; fullName?: string | null; phone?: string | null; federationId?: string | null; role?: string | null },
+  sendEmail: boolean,
+) {
+  const msg = credentialMessage({ fullName: r.fullName, email: r.email, password: r.oneTimePassword, federationId: r.federationId, role: r.role });
+  const emailed = sendEmail ? await sendEmailNow(r.email, msg.subject, msg.text) : { sent: false, reason: null };
+  const wa = toWaId(r.phone ?? null);
+  return {
+    emailed: emailed.sent,
+    emailReason: emailed.reason,
+    whatsappHref: wa ? `https://wa.me/${wa}?text=${encodeURIComponent(msg.text)}` : null,
+    mailtoHref: `mailto:${r.email}?subject=${encodeURIComponent(msg.subject)}&body=${encodeURIComponent(msg.text)}`,
+  };
 }
 
 export const POST: APIRoute = async ({ request }) => {
@@ -35,10 +61,34 @@ export const POST: APIRoute = async ({ request }) => {
   const ctx: AuditContext = { principal: identity.principal, ip: clientIp(request), authority: 'user', reason: String(body?.reason ?? '').slice(0, 500) || null };
   try {
     switch (String(body?.action ?? '')) {
-      case 'create': return json({ ok: true, ...(await createAccount(db(), ctx, body)) }, 200);
+      case 'create': {
+        const r = await createAccount(db(), ctx, body);
+        return json({ ok: true, ...r, ...(await deliver(r, body.sendEmail !== false)) }, 200);
+      }
+      case 'create-many': {
+        const people = (Array.isArray(body.people) ? body.people : []).slice(0, 50);
+        if (!people.length) return json({ error: 'Add at least one person, one per line: full name, email, mobile.' }, 400);
+        const results: any[] = [];
+        for (const p of people) {
+          try {
+            const r = await createAccount(db(), ctx, {
+              typeKey: body.typeKey, scopeType: body.scopeType, scopeId: body.scopeId,
+              email: String(p?.email ?? ''), fullName: String(p?.fullName ?? ''), phone: String(p?.phone ?? ''), memberId: null,
+            });
+            results.push({ ok: true, ...r, ...(await deliver(r, body.sendEmail !== false)) });
+          } catch (err: any) {
+            if (err instanceof ForbiddenError) throw err;
+            results.push({ ok: false, email: String(p?.email ?? ''), fullName: String(p?.fullName ?? ''), error: isAccountError(err) ? err.message : 'This one could not be created.' });
+          }
+        }
+        return json({ ok: true, results }, 200);
+      }
       case 'add-role': return json({ ok: true, ...(await addRole(db(), ctx, { ...body, userId: Number(body.userId) })) }, 200);
       case 'remove-role': await removeRole(db(), ctx, Number(body.bindingId), String(body.reason ?? '')); return json({ ok: true }, 200);
-      case 'reset': return json({ ok: true, ...(await resetPassword(db(), ctx, Number(body.userId))) }, 200);
+      case 'reset': {
+        const r = await resetPassword(db(), ctx, Number(body.userId));
+        return json({ ok: true, ...r, ...(await deliver(r, body.sendEmail === true)) }, 200);
+      }
       case 'status': await setStatus(db(), ctx, Number(body.userId), body.status === 'disabled' ? 'disabled' : 'active', String(body.reason ?? '')); return json({ ok: true }, 200);
       default: return json({ error: 'Unknown action' }, 404);
     }

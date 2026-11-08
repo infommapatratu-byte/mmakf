@@ -1,0 +1,91 @@
+---
+// Course cards, read from the fee register: every course, programme and
+// training batch a person can enrol in, with its price and one button.
+//
+// The price is the register's (priceText); nothing here states a figure of its
+// own. A fee that is payable gets "Pay now" (signed in: the payment opens at
+// once) or "Register and pay" (a visitor registers with this course chosen,
+// then pays). A fee not yet payable still offers registration and says why it
+// cannot be paid today.
+
+import { payLink, priceText, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
+
+interface Props {
+  groups: Array<{ key: string; title: string; fees: PublicFee[] }>;
+  signedIn: boolean;
+  /** Show only these codes, in this order (the home page's featured courses). */
+  only?: string[];
+  /** Show each group's title above its cards. */
+  headings?: boolean;
+}
+const { groups, signedIn, only, headings = true } = Astro.props;
+
+const shortLabel = (label: string) => label
+  .replace(/ \((per (student|participant), )?per month\)$/i, '')
+  .replace(/ \(per participant\)$/i, '')
+  .replace(/^Course (0\d[AB]?) – /, 'Course $1 · ');
+
+function modes(f: PublicFee): string[] {
+  const c = f.code;
+  const out: string[] = [];
+  if (/\.online\./.test(c) || c.startsWith('course.')) out.push('Online');
+  if (/\.onsite\./.test(c)) out.push('At the dojo');
+  if (/one-to-one|\.private$/.test(c)) out.push('One-to-one');
+  else if (/\.(standard|batch)\./.test(c)) out.push('Batch');
+  else if (/\.premium\./.test(c)) out.push('Premium batch');
+  if (f.perMonth) out.push('Monthly');
+  return out;
+}
+
+function status(f: PublicFee): string | null {
+  if (isPayableNow(f)) return null;
+  if (f.state === 'scheduled' && f.from) return `From ${new Date(`${f.from}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`;
+  if (f.state === 'opening') return 'Online payment opens soon';
+  return null;
+}
+
+const shown = only
+  ? [{ key: 'featured', title: '', fees: only.map((code) => groups.flatMap((g) => g.fees).find((f) => f.code === code)).filter((f): f is PublicFee => !!f) }]
+  : groups;
+---
+
+{shown.map((g) => (
+  <div class="crs-group" id={headings && g.title ? `courses-${g.key}` : undefined}>
+    {headings && g.title && <h3 class="crs-h">{g.title}</h3>}
+    <div class="crs-grid">
+      {g.fees.map((f) => {
+        const row = `/fees#${feeAnchor(f.code)}`;
+        const go = isPayableNow(f) ? payLink(f, signedIn)
+          : signedIn ? { href: row, label: 'See the fee' }
+          : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register' };
+        const why = status(f);
+        return (
+          <article class="crs-card">
+            <p class="crs-kicker">{modes(f).join(' · ') || 'Course'}</p>
+            <h4 class="crs-title">{shortLabel(f.label)}</h4>
+            {f.note && <p class="crs-note">{f.note}</p>}
+            <p class:list={['crs-price', { tbc: f.amountPaise == null }]}>{priceText(f)}</p>
+            {why && <p class="crs-why">{why}</p>}
+            <a class="btn btn-primary crs-go" href={go.href}>{go.label}</a>
+          </article>
+        );
+      })}
+    </div>
+  </div>
+))}
+
+<style>
+  .crs-group { margin: 0 0 28px; scroll-margin-top: 90px; }
+  .crs-h { font-family: var(--font-display); font-size: 1.15rem; letter-spacing: .02em; color: var(--white); margin: 0 0 12px; }
+  .crs-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 640px) { .crs-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (min-width: 1024px) { .crs-grid { grid-template-columns: repeat(3, 1fr); } }
+  .crs-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
+  .crs-kicker { font-size: .78rem; color: var(--gold-2, var(--gold)); font-weight: 600; margin: 0 0 6px; }
+  .crs-title { font-family: var(--font-display); font-size: 1.12rem; line-height: 1.25; color: var(--white); margin: 0 0 6px; }
+  .crs-note { font-size: .88rem; color: var(--off-white); margin: 0 0 8px; }
+  .crs-price { font-size: 1.35rem; font-weight: 700; color: var(--white); margin: auto 0 2px; padding-top: 8px; }
+  .crs-price.tbc { font-size: 1rem; font-weight: 600; color: var(--muted); }
+  .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 4px; }
+  .crs-go { margin-top: 12px; width: 100%; min-height: 46px; justify-content: center; text-align: center; }
+</style>

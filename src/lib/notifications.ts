@@ -468,6 +468,38 @@ async function sendVia(channel: string, notification: any, db: DB): Promise<void
 }
 
 /**
+ * Send one email now, without queueing it.
+ *
+ * For a message that must not sit in the notification table — a temporary
+ * password, above all. Sent through the same SMTP mailbox or HTTP provider as
+ * every notification; with neither configured it reports so and sends nothing,
+ * and the caller offers the office another way to send it.
+ */
+export async function sendEmailNow(to: string, subject: string, text: string): Promise<{ sent: boolean; reason: string | null }> {
+  const address = String(to ?? '').trim();
+  if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(address)) return { sent: false, reason: 'That email address cannot be used.' };
+  if (!emailConfigured()) return { sent: false, reason: 'The federation mailbox is not connected yet (SMTP_PASS is not set), so it was not emailed.' };
+  try {
+    if (smtpConfig()) {
+      await sendViaSmtp(address, { title: subject, body: text, linkUrl: null });
+    } else {
+      const res = await fetch(process.env.EMAIL_PROVIDER_URL!, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.NOTIFICATION_PROVIDER_TOKEN ? { Authorization: `Bearer ${process.env.NOTIFICATION_PROVIDER_TOKEN}` } : {}),
+        },
+        body: JSON.stringify({ to: address, from: process.env.EMAIL_FROM, subject, text }),
+      });
+      if (!res.ok) return { sent: false, reason: `The email provider refused it (HTTP ${res.status}).` };
+    }
+    return { sent: true, reason: null };
+  } catch (err: any) {
+    return { sent: false, reason: String(err?.message ?? err).slice(0, 200) };
+  }
+}
+
+/**
  * Send one email through the configured SMTP mailbox. The link, which the HTTP
  * provider receives as a field, is appended to the text so it survives in a
  * plain message. A rejection throws, so deliverQueued() marks the row failed

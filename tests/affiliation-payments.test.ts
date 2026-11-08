@@ -18,7 +18,7 @@ import {
   applyForAffiliation, beginDocumentReview, recordDocumentReview, recordTechnicalReview, grantCharter, affiliationStage,
 } from '../src/db/affiliation';
 import { submitApplication, WIZARD_STEPS } from '../src/db/applications';
-import { importFeeMaster, importFeeAdditions, approveFee } from '../src/db/fee-register';
+import { importFeeMaster, importFeeAdditions, approveFee, proposeFee } from '../src/db/fee-register';
 import { FEE_MASTER } from '../src/data/fee-master-2026';
 import { FEE_ADDITIONS, FEE_AWAITING_FIGURE } from '../src/data/fee-additions-2026-11-08';
 import { beginPayment, confirmPayment } from '../src/db/orders';
@@ -168,7 +168,7 @@ describe('renewal, every year', () => {
   it('finds a unit by the code on its charter, in any case, and nothing by a bad one', async () => {
     const d = await dojo('2027-08-11');
     const found = await findUnitByCode(db, String(d.code).toLowerCase());
-    expect(found).toMatchObject({ kind: 'dojo', id: d.id, stage: 'chartered', validUntil: '2027-08-11', feeCode: 'affiliation.club-dojo.annual' });
+    expect(found).toMatchObject({ kind: 'dojo', id: d.id, stage: 'chartered', validUntil: '2027-08-11', feeCode: 'affiliation.club-dojo.renewal' });
     expect(await findUnitByCode(db, 'MMAKF-DOJO-NOPE-999')).toBeNull();
     expect(await findUnitByCode(db, "x'; drop table dojos; --")).toBeNull();
     await expect(startRenewalPayment(db, { code: 'MMAKF-DOJO-NOPE-999', name: 'Asha', email: 'a@example.com' })).rejects.toMatchObject({ code: 'unknown_unit' });
@@ -186,7 +186,8 @@ describe('renewal, every year', () => {
     const { order, unit } = await startRenewalPayment(db, { code: d.code, name: 'Asha Devi', email: 'asha@example.com' });
     expect(order.totalPaise).toBe(500000);
     const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
-    expect(line).toMatchObject({ kind: 'affiliation', refType: 'charter_renewal:dojo', refId: unit.id });
+    // No renewal fee of its own yet: charged as the annual fee.
+    expect(line).toMatchObject({ kind: 'affiliation', refType: 'charter_renewal:dojo', refId: unit.id, feeCode: 'affiliation.club-dojo.annual' });
 
     // Not paid yet: nothing moves.
     await applyPaidRenewals(db, TODAY);
@@ -227,6 +228,28 @@ describe('renewal, every year', () => {
     await applyPaidRenewals(db, TODAY);
     expect(await expiry(d.id)).toBe('2027-11-30');
     expect((await affiliationStage(db, { kind: 'dojo', id: d.id }) as any).stage).toBe('chartered');
+  });
+
+  it('the renewal fee is the annual fee until the office approves one of its own', async () => {
+    const renewal = async () => (await publicFeeList(db)).groups.flatMap((g) => g.fees).find((f) => f.code === 'affiliation.club-dojo.renewal')!;
+    expect(await renewal()).toMatchObject({ amountPaise: 500000, state: 'payable', sameAs: 'affiliation.club-dojo.annual', action: { href: '/affiliation/renew' } });
+
+    // Proposed, not approved: nothing changes.
+    const row = await proposeFee(db, ctx, { code: 'affiliation.club-dojo.renewal', label: 'Affiliation renewal – Karate Club / Dojo (annual)', kind: 'affiliation', amountRupees: '4000' });
+    expect(await renewal()).toMatchObject({ amountPaise: 500000, sameAs: 'affiliation.club-dojo.annual' });
+
+    // Approved: the renewal has its own fee, and is charged under its own code.
+    await approveFee(db, ctx, row.id);
+    const own = await renewal();
+    expect(own).toMatchObject({ amountPaise: 400000, state: 'payable' });
+    expect(own.sameAs ?? null).toBeNull();
+    const d = await dojo('2027-08-11');
+    const { order } = await startRenewalPayment(db, { code: d.code, name: 'Asha Devi', email: 'asha@example.com' });
+    expect(order.totalPaise).toBe(400000);
+    const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
+    expect(line.feeCode).toBe('affiliation.club-dojo.renewal');
+    // The first year is still the annual fee.
+    expect(await affiliationFee(db, levelByKey('club')!)).toMatchObject({ amountPaise: 500000 });
   });
 });
 

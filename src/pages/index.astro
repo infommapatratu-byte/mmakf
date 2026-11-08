@@ -19,6 +19,9 @@ export const prerender = false;
 // self-defence shelf of /courses, which says plainly what is open.
 import { isConfigured as dbConfigured, db as fedDb } from '@/db';
 import { womensCourse } from '@/db/course-catalogue';
+import CourseCards from '@/components/CourseCards.astro';
+import { publicFeeList, courseOffers } from '@/db/public-fees';
+import { viewerFor } from '@/lib/viewer';
 let womenHref = '/courses?category=self-defence';
 if (dbConfigured()) {
   try {
@@ -43,6 +46,16 @@ const gallery = (data.gallery || []).filter((g: any) => g.img);
 // carried its own copy of these three cards and the two drifted. See that
 // function for what this claims and what it deliberately does not.
 const lineage = lineageSteps(data.leadership, fed.founded);
+
+// The courses most people start with, straight under the hero, from the fee register.
+const FEATURED = [
+  'course.shotokan.01-taste-the-discipline', 'training.online.standard.month', 'training.onsite.standard.student-month',
+  'programme.childrens-karate.month', 'course.shotokan.02-the-black-belt', 'wkf.online.batch.month',
+];
+let offers: ReturnType<typeof courseOffers> = [];
+try { offers = courseOffers(await publicFeeList(dbConfigured() ? fedDb() : null)); } catch { offers = []; }
+const homeViewer = await viewerFor(Astro).catch(() => null);
+const homeSignedIn = homeViewer?.identity?.userId != null;
 ---
 
 {/*
@@ -118,7 +131,7 @@ const lineage = lineageSteps(data.leadership, fed.founded);
         <div class="hero-card">
           <div class="hero-card-h">Next on the Calendar</div>
           {events.length === 0 && (
-            <div class="hero-card-row" style="color:#CFC9BE;font-size:.86rem">
+            <div class="hero-card-row" style="color:var(--muted);font-size:.92rem">
               The next season's calendar is being finalised — announcements follow shortly.
             </div>
           )}
@@ -174,6 +187,52 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   </div>
 
   {/* ═══════ NEWS (federation homepages lead with news — MASTER-SPEC/WKF·AIFF pattern) ═══════ */}
+  {offers.length > 0 && (
+    <section id="courses" class="home-courses">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">Courses</div>
+          <h2 class="display-2">Start <em class="r">training</em>.</h2>
+          <div class="rule"></div>
+          <p class="lead">Online or at the dojo, for children and adults. Register, pay online and begin.</p>
+        </div>
+        <CourseCards groups={offers} signedIn={homeSignedIn} only={FEATURED} headings={false} />
+        <p style="margin-top:6px"><a class="btn btn-ghost" href="/courses#enrol">See every course and fee →</a></p>
+      </div>
+    </section>
+  )}
+
+  <section id="member-services" style="padding:64px 0">
+    <div class="container">
+      <div class="ms-grid fade">
+        <a href="/register" class="ms-card">
+          <div class="ms-eyebrow">Students and parents</div>
+          <div class="ms-title">Register and pay</div>
+          <div class="ms-desc">Create your account and member record, choose your course, and pay online — the one-time admission is added once.</div>
+          <div class="ms-arrow">→</div>
+        </a>
+        <a href="/courses" class="ms-card">
+          <div class="ms-eyebrow">Courses</div>
+          <div class="ms-title">Enrol in a course</div>
+          <div class="ms-desc">Online, at the dojo, or both — every course with its fee. Choose one, pay securely, and start.</div>
+          <div class="ms-arrow">→</div>
+        </a>
+        <a href="/learn/request" class="ms-card">
+          <div class="ms-eyebrow">Schools and companies</div>
+          <div class="ms-title">Training for your institution</div>
+          <div class="ms-desc">Programmes for schools, colleges and companies, quoted for your numbers, line by line.</div>
+          <div class="ms-arrow">→</div>
+        </a>
+        <a href="/registration#verify" class="ms-card">
+          <div class="ms-eyebrow">Bonafide Check</div>
+          <div class="ms-title">Verify a member ID</div>
+          <div class="ms-desc">Check any MMAKF ID against the national register — open to schools, organisers and parents.</div>
+          <div class="ms-arrow">→</div>
+        </a>
+      </div>
+    </div>
+  </section>
+
   <section id="news">
     <div class="container">
       <div class="section-head fade" style="display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px">
@@ -250,37 +309,6 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   </section>
 
   {/* ═══════ MEMBER SERVICES ═══════ */}
-  <section id="member-services" style="padding:64px 0">
-    <div class="container">
-      <div class="ms-grid fade">
-        <a href="/registration" class="ms-card">
-          <div class="ms-eyebrow">Member Services</div>
-          <div class="ms-title">Register with the federation</div>
-          <div class="ms-desc">Athletes, instructors, dojos and officials — apply online, get your application number instantly.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/courses" class="ms-card">
-          <div class="ms-eyebrow">Courses</div>
-          <div class="ms-title">Enrol in a course</div>
-          <div class="ms-desc">Online, at the dojo, or both — choose a course, pay the approved fee securely, and start.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/learn/request" class="ms-card">
-          <div class="ms-eyebrow">Schools and companies</div>
-          <div class="ms-title">Training for your institution</div>
-          <div class="ms-desc">Programmes for schools, colleges and companies, quoted for your numbers, line by line.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/registration#verify" class="ms-card">
-          <div class="ms-eyebrow">Bonafide Check</div>
-          <div class="ms-title">Verify a member ID</div>
-          <div class="ms-desc">Check any MMAKF ID against the national register — open to schools, organisers and parents.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-      </div>
-    </div>
-  </section>
-
   {/* ═══════ ABOUT / EYE OF THE WARRIOR ═══════ */}
   <section id="about">
     <div class="container">
@@ -599,8 +627,8 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   }
   .hero-card-h {
     font-family: var(--font-display);
-    font-size: 0.66rem;
-    letter-spacing: 0.22em;
+    font-size: 0.78rem;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--gold);
     padding-bottom: 14px;
@@ -693,8 +721,8 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   }
   .hero-stat-l {
     font-family: var(--font-display);
-    font-size: 0.62rem;
-    letter-spacing: 0.18em;
+    font-size: 0.76rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: #CFC9BE;
     margin-top: 8px;
@@ -790,8 +818,8 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   .ms-card:hover { border-color: var(--gold-dim); border-left-color: var(--gold); }
   .ms-eyebrow {
     font-family: var(--font-display);
-    font-size: 0.6rem;
-    letter-spacing: 0.26em;
+    font-size: 0.74rem;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--gold);
   }
@@ -965,8 +993,8 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   }
   .women-stat-l {
     font-family: var(--font-display);
-    font-size: 0.62rem;
-    letter-spacing: 0.18em;
+    font-size: 0.76rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--off-white);
     margin-top: 8px;
@@ -1080,8 +1108,8 @@ const lineage = lineageSteps(data.leadership, fed.founded);
   }
   .gstrip-cat {
     font-family: var(--font-display);
-    font-size: 0.56rem;
-    letter-spacing: 0.24em;
+    font-size: 0.72rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: #D9BC66;
   }

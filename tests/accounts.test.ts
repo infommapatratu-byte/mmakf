@@ -140,4 +140,68 @@ describe('the office creates and manages accounts', () => {
     expect(page).toContain('requires="user:read"');
     expect(page).not.toMatch(/\bprompt\(['"`]/);
   });
+
+  it('someone new: a name makes their member record with the account, placed where the role applies', async () => {
+    const ctx = await ctxOf(superId);
+    const r = await createAccount(db, ctx, {
+      email: 'Rahul.Instructor@Example.com', typeKey: 'instructor', scopeType: 'dojo', scopeId: dojoId,
+      fullName: '  Rahul   Kumar ', phone: '+91 98765 43210', dob: '1990-05-14',
+    });
+    expect(r.federationId).toMatch(/^MMAKF-MEM-\d{4}-\d{6}$/);
+    expect(r.fullName).toBe('Rahul Kumar');
+    const [u] = await db.select().from(s.users).where(eq(s.users.id, r.userId));
+    const [p] = await db.select().from(s.persons).where(eq(s.persons.id, u.personId));
+    expect(p).toMatchObject({ fullName: 'Rahul Kumar', federationId: r.federationId, phone: '+919876543210', dojoId });
+    expect(String(p.dob)).toContain('1990-05-14');
+    // A name is not required when a member ID links an existing record, and an account without either has no record.
+    const bare = await createAccount(db, ctx, { email: 'no-record@example.com', typeKey: 'member' });
+    expect(bare.federationId).toBeNull();
+  });
+
+  it('the sign-in message: where to sign in, the temporary password, the ID — and nothing else private', async () => {
+    const { credentialMessage } = await import('../src/db/accounts');
+    const staff = credentialMessage({ fullName: 'Rahul Kumar', email: 'rahul@example.com', password: 'Abc234-Def567-Ghj892', federationId: 'MMAKF-MEM-2026-000123', role: 'INSTRUCTOR' });
+    expect(staff.subject).toBe('Your MMAKF account');
+    expect(staff.text).toContain('https://www.mmakf.in/admin');
+    expect(staff.text).toContain('Temporary password: Abc234-Def567-Ghj892');
+    expect(staff.text).toContain('choose your own password');
+    expect(staff.text).toContain('MMAKF-MEM-2026-000123');
+    const member = credentialMessage({ email: 'asha@example.com', password: 'x', role: null });
+    expect(member.text).toContain('https://www.mmakf.in/my');
+    expect(member.text).not.toMatch(/dob|date of birth|\+91/i);
+  });
+
+  it('a reset says who it is for, so the new password can be sent to them', async () => {
+    const ctx = await ctxOf(superId);
+    const made = await createAccount(db, ctx, { email: 'priya@example.com', typeKey: 'member', fullName: 'Priya Singh', phone: '9123456789' });
+    const r = await resetPassword(db, ctx, made.userId);
+    expect(r).toMatchObject({ email: 'priya@example.com', fullName: 'Priya Singh', phone: '9123456789', federationId: made.federationId });
+  });
+
+  it('an email that cannot go out is reported, not queued', async () => {
+    const { sendEmailNow } = await import('../src/lib/notifications');
+    const saved = { from: process.env.EMAIL_FROM, host: process.env.SMTP_HOST, url: process.env.EMAIL_PROVIDER_URL };
+    delete process.env.EMAIL_FROM; delete process.env.SMTP_HOST; delete process.env.EMAIL_PROVIDER_URL;
+    try {
+      const r = await sendEmailNow('rahul@example.com', 'Your MMAKF account', 'text');
+      expect(r.sent).toBe(false);
+      expect(r.reason).toMatch(/not connected/i);
+      expect((await sendEmailNow('not-an-address', 's', 't')).sent).toBe(false);
+    } finally {
+      if (saved.from) process.env.EMAIL_FROM = saved.from;
+      if (saved.host) process.env.SMTP_HOST = saved.host;
+      if (saved.url) process.env.EMAIL_PROVIDER_URL = saved.url;
+    }
+  });
+
+  it('wired: several at once, and every result carries WhatsApp and email links', () => {
+    const api = readFileSync('src/pages/api/admin/accounts.ts', 'utf8');
+    expect(api).toContain("case 'create-many':");
+    expect(api).toContain('https://wa.me/');
+    expect(api).toContain('mailto:');
+    expect(api).toContain('sendEmailNow(');
+    const page = readFileSync('src/pages/admin/accounts.astro', 'utf8');
+    for (const name of ['fullName', 'phone', 'dob', 'bulk', 'sendEmail']) expect(page).toContain(`name="${name}"`);
+    expect(page).toContain('Send on WhatsApp');
+  });
 });

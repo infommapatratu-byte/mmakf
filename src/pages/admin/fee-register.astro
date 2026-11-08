@@ -17,7 +17,7 @@ import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { feeRegister, type FeeRegisterRow, type FeeState } from '@/db/fee-register';
 import { FEE_GROUPS, FEE_MASTER, FEE_MASTER_EXCLUSIONS, FEE_MASTER_SOURCE } from '@/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION } from '@/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION, RENEWAL_FEES } from '@/data/fee-additions-2026-11-08';
 import { FEE_KINDS } from '@/db/fee-register';
 import { formatINR } from '@/db/fees';
 
@@ -71,7 +71,8 @@ function liveStatus(code: string): { text: string; tone: Tone } {
 const VERDICT: Record<string, string> = {
   register: 'In the register', product: 'Shop product', quotation: 'Quotation', awaiting_figure: 'Awaiting a figure', decision: 'Decision needed',
 };
-const knownCodes = [...new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code)])].sort();
+// The renewal codes are offered too: a renewal costs the annual fee until a fee is set under one of them.
+const knownCodes = [...new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code), ...RENEWAL_FEES.map((r) => r.code)])].sort();
 const today = new Date().toISOString().slice(0, 10);
 
 const STATE_LABEL: Record<FeeState, string> = {

@@ -68,7 +68,6 @@ export const FEE_AWAITING_FIGURE: AwaitingFigure[] = [
   { group: '06 Membership', code: 'licence.judge', label: 'Judge licence', kind: 'other' },
   { group: '07 Affiliation', code: 'affiliation.academy.annual', label: 'Affiliation – Academy (annual)', kind: 'affiliation' },
   { group: '07 Affiliation', code: 'affiliation.institutional.annual', label: 'Affiliation – Institution (annual)', kind: 'affiliation' },
-  { group: '07 Affiliation', code: 'affiliation.renewal.annual', label: 'Affiliation renewal (annual)', kind: 'affiliation' },
   { group: '08 Tournaments & Events', code: 'event.championship-registration', label: 'Championship registration', kind: 'event_entry' },
   { group: '08 Tournaments & Events', code: 'event.accreditation', label: 'Event accreditation', kind: 'event_entry' },
   { group: '08 Tournaments & Events', code: 'event.training-camp', label: 'Training camp', kind: 'event_entry' },
@@ -80,6 +79,21 @@ export const FEE_AWAITING_FIGURE: AwaitingFigure[] = [
 ];
 
 /** Approved fees held back from online sale, by the exact label the question was raised on. */
+/**
+ * Affiliation renewal fees, one per kind of chartered unit.
+ *
+ * The owner's decision of 8 November 2026: a renewal costs the SAME AS THE
+ * ANNUAL FEE until the office sets a renewal fee of its own — by proposing and
+ * approving a fee under one of these codes in /admin/fee-register. Until then
+ * the public list shows each renewal at the annual fee and says so, and the
+ * renewal is charged under the annual fee's code (`sameAs`).
+ */
+export const RENEWAL_FEES = [
+  { code: 'affiliation.club-dojo.renewal', label: 'Affiliation renewal – Karate Club / Dojo (annual)', unitLabel: 'Club or dojo', sameAs: 'affiliation.club-dojo.annual', unitKind: 'dojo' },
+  { code: 'affiliation.district-association.renewal', label: 'Affiliation renewal – District Association (annual)', unitLabel: 'District association', sameAs: 'affiliation.district-association.annual', unitKind: 'district' },
+  { code: 'affiliation.state-association.renewal', label: 'Affiliation renewal – State Association (annual)', unitLabel: 'State association', sameAs: 'affiliation.state-association.annual', unitKind: 'state' },
+] as const;
+
 export const FEE_HOLDS: Array<{ code: string; label: string; question: string }> = [
   {
     code: 'programme.womens-self-defence.12-week',
@@ -132,7 +146,8 @@ export const FEE_RECONCILIATION: ReconciliationLine[] = [
   { item: 'Coach, referee and instructor registration', stated: 'Not approved', codes: ['membership.coach-affiliation.annual', 'membership.referee-registration.annual', 'membership.instructor.annual'], verdict: 'register', note: 'Proposed in the office master.' },
   { item: 'Club, school, college, corporate, district, state affiliation', stated: 'Range ₹5,000–₹30,000 (not approved)', codes: ['affiliation.club-dojo.annual', 'affiliation.school.annual', 'affiliation.college-university.annual', 'affiliation.corporate.annual', 'affiliation.district-association.annual', 'affiliation.state-association.annual'], verdict: 'register', note: 'Each category has its own proposed figure in the office master; none is a universal fee.' },
   { item: 'Judge, examiner, assistant and senior coach registration; licences; renewals', stated: 'No figure', codes: ['membership.judge-registration.annual', 'membership.examiner-registration.annual', 'membership.assistant-coach.annual', 'membership.senior-coach.annual', 'licence.coach', 'licence.referee', 'licence.judge', 'membership.renewal.annual'], verdict: 'awaiting_figure', note: 'Shown as "Fee to be confirmed" until a figure is entered.' },
-  { item: 'Academy and institutional affiliation; affiliation renewal', stated: 'No figure', codes: ['affiliation.academy.annual', 'affiliation.institutional.annual', 'affiliation.renewal.annual'], verdict: 'awaiting_figure', note: 'University affiliation is the office master\'s College / University line.' },
+  { item: 'Academy and institutional affiliation', stated: 'No figure', codes: ['affiliation.academy.annual', 'affiliation.institutional.annual'], verdict: 'awaiting_figure', note: 'University affiliation is the office master\'s College / University line.' },
+  { item: 'Affiliation renewal', stated: 'No figure', codes: ['affiliation.club-dojo.renewal', 'affiliation.district-association.renewal', 'affiliation.state-association.renewal'], verdict: 'decision', note: 'Decided on 8 November 2026: a renewal costs the same as the annual fee until the office sets a renewal fee, per kind of unit, in this register.' },
   { item: 'Tournaments, seminars, team entry', stated: 'Not approved', codes: ['event.tournament.individual-entry', 'event.tournament.team-entry', 'event.kata', 'event.kumite', 'seminar.coaching', 'seminar.technical', 'seminar.referee'], verdict: 'register', note: 'Proposed in the office master.' },
   { item: 'Championship registration, accreditation, camps, workshops, technical development', stated: 'No figure', codes: ['event.championship-registration', 'event.accreditation', 'event.training-camp', 'event.workshop', 'programme.technical-development'], verdict: 'awaiting_figure', note: '' },
   { item: 'Grading re-examination, Dan certification', stated: 'No figure', codes: ['grading.re-examination', 'certification.dan'], verdict: 'awaiting_figure', note: '' },

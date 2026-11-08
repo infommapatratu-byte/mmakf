@@ -10,15 +10,15 @@
 import Base from '@/layouts/Base.astro';
 import { isConfigured, db } from '@/db';
 import { publicFeeList, findFee, priceText } from '@/db/public-fees';
-import { AFFILIATION_LEVELS } from '@/db/affiliation-payments';
+import { RENEWAL_FEES } from '@/data/fee-additions-2026-11-08';
 
 export const prerender = false;
 
 const list = await publicFeeList(isConfigured() ? db() : null).catch(() => null);
-const renewable = AFFILIATION_LEVELS.filter((l) => l.unitKind && l.key !== 'academy');
-const fees = renewable.map((l) => {
-  const f = list ? findFee(list, l.feeCode) : null;
-  return { label: l.label, price: f && f.amountPaise != null ? `${priceText(f)} a year` : 'Fee to be confirmed' };
+// Each renewal fee is the office's own once set; until then it is the annual fee.
+const fees = RENEWAL_FEES.map((r) => {
+  const f = list ? findFee(list, r.code) : null;
+  return { label: r.unitLabel, price: f && f.amountPaise != null ? `${priceText(f)} a year` : 'Fee to be confirmed', same: !!f?.sameAs };
 });
 const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 60);
 ---
@@ -80,7 +80,7 @@ const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace
       <section class="rn-fees" aria-labelledby="rn-fees-h">
         <h2 class="rn-h2" id="rn-fees-h">Annual renewal fees</h2>
         <ul>
-          {fees.map((f) => <li><span>{f.label}</span><strong>{f.price}</strong></li>)}
+          {fees.map((f) => <li><span>{f.label}{f.same && <small class="rn-same">Same as the annual fee</small>}</span><strong>{f.price}</strong></li>)}
         </ul>
         <p class="rn-small">Not affiliated yet? <a class="text-gold" href="/affiliate-register">Apply and pay online</a>. Schools, colleges and companies renew through the federation office.</p>
       </section>
@@ -198,4 +198,5 @@ const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace
   .rn-fees li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--border); }
   .rn-fees li:first-child { border-top: 0; }
   .rn-fees li strong { color: var(--gold-2, var(--gold)); white-space: nowrap; }
+  .rn-same { display: block; font-size: .78rem; color: var(--muted); }
 </style>

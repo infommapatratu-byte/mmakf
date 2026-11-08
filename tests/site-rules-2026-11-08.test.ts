@@ -94,6 +94,49 @@ describe('the grades', () => {
   });
 });
 
+describe('every course is visible, and every path ends at payment', () => {
+  it('/courses lists every course from the fee register first, and the home page features six', async () => {
+    const { publicFeeList, courseOffers, payLink } = await import('../src/db/public-fees');
+    const offers = courseOffers(await publicFeeList(null));
+    expect(offers.flatMap((g) => g.fees).length).toBeGreaterThan(20);
+    const page = readFileSync('src/pages/courses/index.astro', 'utf8');
+    expect(page).toContain('<CourseCards groups={offers}');
+    expect(page.indexOf('id="enrol"')).toBeLessThan(page.indexOf('id="journey"'));
+    expect(readFileSync('src/pages/index.astro', 'utf8')).toContain('only={FEATURED}');
+    const fee = offers[0].fees[0];
+    expect(payLink(fee, true).href).toMatch(/^\/fees\?pay=1#fee-/);
+    expect(payLink(fee, false).href).toMatch(/^\/register\?next=/);
+  });
+  it('the individual intake prices from the register and ends at payment', async () => {
+    const { publicFeeList, individualOffers } = await import('../src/db/public-fees');
+    const list = await publicFeeList(null);
+    expect(individualOffers(list, { mode: 'online', experience: 'none' }).map((f) => f.code).slice(0, 2))
+      .toEqual(['training.online.standard.month', 'course.shotokan.01-taste-the-discipline']);
+    expect(individualOffers(list, { mode: 'at_dojo', participantIs: 'child', ageBand: '7-9' })[0].code).toBe('programme.childrens-karate.month');
+    const page = readFileSync('src/pages/start/individual.astro', 'utf8');
+    expect(page).toContain("'Send and pay'");
+    expect(page).toContain('Astro.redirect(payLink(chosen, signedIn).href, 303)');
+    expect(page).not.toMatch(/has not published a fee framework/i);
+  });
+  it('a renewal costs the annual fee until the office sets its own', async () => {
+    const { RENEWAL_FEES } = await import('../src/data/fee-additions-2026-11-08');
+    expect(RENEWAL_FEES.map((r) => r.sameAs)).toEqual(['affiliation.club-dojo.annual', 'affiliation.district-association.annual', 'affiliation.state-association.annual']);
+    expect(readFileSync('src/pages/admin/fee-register.astro', 'utf8')).toContain('RENEWAL_FEES.map((r) => r.code)');
+  });
+});
+
+describe('readable on a phone', () => {
+  const css = readFileSync('src/styles/global.css', 'utf8');
+  const rule = (sel: string) => css.slice(css.indexOf(`${sel} {`), css.indexOf('}', css.indexOf(`${sel} {`)));
+  const rem = (block: string) => Number(/font-size:\s*([\d.]+)rem/.exec(block)?.[1]);
+  const track = (block: string) => Number(/letter-spacing:\s*([\d.]+)em/.exec(block)?.[1]);
+  it.each(['.btn', '.pill', '.eyebrow', '.card-eyebrow', '.input-label'])('%s is at least 11.5px and not spread out', (sel) => {
+    const block = rule(sel);
+    expect(rem(block) * 16).toBeGreaterThanOrEqual(11.5);
+    expect(track(block)).toBeLessThanOrEqual(0.16);
+  });
+});
+
 describe('courses and the shop come first, and a phone has them one tap away', () => {
   it('the menu opens with Courses and Shop', () => {
     expect(PUBLIC_NAV.slice(0, 2).map((n) => n.href)).toEqual(['/courses', '/shop']);

@@ -62,12 +62,12 @@ import { isConfigured, db } from '@/db';
 import {
   INDIVIDUAL_STEPS, individualStep, relevantIndividualSteps, relevantFields,
   optionsOf, stepAfter, pruneIndividual, validateIndividual, summariseIndividual,
-  individualFeePreview,
   type IndividualAnswers, type IndividualStep, type IndividualField,
-  type IndividualProblem, type IndividualFeePreview,
+  type IndividualProblem,
 } from '@/db/applications';
 import { submitIndividualRequest } from '@/pages/api/start/individual';
-import { formatINR } from '@/lib/training-fee-state';
+import { publicFeeList, individualOffers, payLink, priceText, isPayableNow, findFee, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
+import { viewerFor } from '@/lib/viewer';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
@@ -78,6 +78,16 @@ const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const h = (p: string) => surfaceHref(surface, p);
 
 const FED_EMAIL = 'admin@mmakf.in';
+
+// WHAT AN INDIVIDUAL PAYS. Individual fees are published in the fee register
+// (monthly training, courses, programmes), so the intake prices from there and
+// ends where the payment is taken: the enquiry is recorded for the office, then
+// the person goes straight to paying the fee they chose.
+let feeList: Awaited<ReturnType<typeof publicFeeList>> | null = null;
+try { feeList = await publicFeeList(isConfigured() ? db() : null); } catch { feeList = null; }
+const viewer = await viewerFor(Astro).catch(() => null);
+const signedIn = viewer?.identity?.userId != null;
+let payChoice = '';
 
 let answers: IndividualAnswers = {};
 let stepKey: string | null = null;
@@ -117,6 +127,7 @@ if (Astro.request.method === 'POST') {
   nonce = String(form.get('nonce') || '');
   const submittedKey = String(form.get('stepKey') || '');
   const intent = String(form.get('intent') || 'next');
+  payChoice = String(form.get('payFee') || '');
 
   const merged = readCarried(form);
   const submitted = INDIVIDUAL_STEPS.find((s) => s.key === submittedKey);
@@ -150,6 +161,9 @@ if (Astro.request.method === 'POST') {
     });
 
     if (outcome.kind === 'recorded') {
+      // On file — now the payment, for the fee they chose on the last page.
+      const chosen = individualOffers(feeList, answers).find((f) => f.code === payChoice && isPayableNow(f));
+      if (chosen) return Astro.redirect(payLink(chosen, signedIn).href, 303);
       recorded = {
         ref: outcome.ref,
         summary: outcome.summary,
@@ -213,45 +227,12 @@ const problemFor = (name: string) => problems.find((p) => p.field === name)?.mes
  */
 const outstanding: IndividualProblem[] = isReview && !recorded ? validateIndividual(answers) : [];
 
-/**
- * What the federation would charge, if it has said.
- *
- * Asked only on the last page, only when there is a database, and NEVER
- * computed here — every figure comes back from computeFee() against a published
- * framework. MMAKF has published no fee rules, so today this returns the
- * federation's own sentence about needing a quotation, and that sentence is
- * what is printed.
- */
-let fee: IndividualFeePreview | null = null;
-if (isReview) {
-  if (!isConfigured()) {
-    // THE PATH THAT RENDERS TODAY. Production has no DATABASE_URL, so the fee
-    // framework cannot be read at all — and a review page that then says
-    // NOTHING about cost leaves somebody to assume a price they were never
-    // quoted. It says what is true instead: no figure can be shown, and the
-    // enquiry is a request for a quotation either way.
-    fee = {
-      kind: 'unavailable',
-      message:
-        'No figure can be shown here: the federation’s fee framework cannot be read from this ' +
-        'deployment. Your enquiry is a request for a quotation, and the quotation is what carries ' +
-        'the amount.',
-    };
-  } else {
-    try {
-      fee = await individualFeePreview(db(), answers);
-    } catch {
-      // A fee preview is not worth failing the page over; the enquiry is the
-      // point and the quotation is the answer either way.
-      fee = {
-        kind: 'unavailable',
-        message:
-          'The fee framework could not be read just now, so no figure is shown. Your enquiry is a ' +
-          'request for a quotation either way.',
-      };
-    }
-  }
-}
+/** The fees that fit these answers, from the register; the first payable one is pre-selected. */
+const offers: PublicFee[] = isReview ? individualOffers(feeList, answers) : [];
+const firstPayable = offers.find(isPayableNow)?.code ?? '';
+const chosenPay = offers.some((f) => f.code === payChoice && isPayableNow(f)) ? payChoice : firstPayable;
+const admission = feeList ? findFee(feeList, ADMISSION_CODE) : null;
+const admissionText = admission && admission.amountPaise != null ? priceText(admission) : null;
 
 /** The answers, as hidden fields, minus the ones this page is asking about. */
 const onThisPage = new Set(fields.map((f) => f.name));
@@ -280,9 +261,6 @@ function shown(field: IndividualField, a: IndividualAnswers): string {
 
 const summary = summariseIndividual(answers);
 
-function money(currency: string, minor: number): string {
-  return currency === 'INR' ? formatINR(minor) : `${currency} ${(minor / 100).toFixed(2)}`;
-}
 ---
 
 <Base
@@ -417,27 +395,27 @@ function money(currency: string, minor: number): string {
                 </div>
               ))}
 
-              {fee && (
-                <div class="ind-fee">
-                  <h2 class="ind-h2">Cost</h2>
-                  {fee.kind === 'estimate' ? (
-                    <>
-                      <p class="ind-fee-total">{money(fee.currency, fee.totalMinor)}</p>
-                      <dl class="rev-dl">
-                        {fee.lines.map((l) => (
-                          <div class="rev-row">
-                            <dt>{l.label}{l.because && <span class="rev-because"> — {l.because}</span>}</dt>
-                            <dd>{money(fee.currency, l.amountMinor)}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <p class="ind-note">{fee.message}</p>
-                    </>
-                  ) : (
-                    <p class="ind-note">{fee.message}</p>
-                  )}
-                </div>
-              )}
+              <fieldset class="ind-fee">
+                <legend class="ind-h2">Your fee</legend>
+                {offers.length > 0 ? (
+                  <>
+                    <div class="pay-opts">
+                      {offers.map((f) => (
+                        <label class:list={['pay-opt', { off: !isPayableNow(f) }]}>
+                          <input type="radio" name="payFee" value={f.code} checked={f.code === chosenPay} disabled={!isPayableNow(f)} />
+                          <span class="pay-opt-body">
+                            <span class="pay-opt-name">{f.label}</span>
+                            <span class="pay-opt-price">{priceText(f)}{!isPayableNow(f) && f.amountPaise != null ? ' · payment opens soon' : ''}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    {admissionText && <p class="ind-note">New students add the one-time admission of {admissionText} to the first payment.</p>}
+                  </>
+                ) : (
+                  <p class="ind-note">Every fee is on the <a href={h('/fees')}>fees page</a>.</p>
+                )}
+              </fieldset>
 
               {outstanding.length > 0 && (
                 <div class="ind-banner ind-banner-error" role="alert">
@@ -560,7 +538,7 @@ function money(currency: string, minor: number): string {
           <div class="ind-nav">
             {isReview ? (
               <button class="btn btn-primary" type="submit" name="intent" value="send" disabled={outstanding.length > 0}>
-                Send to MMAKF
+                {firstPayable ? 'Send and pay' : 'Send to MMAKF'}
               </button>
             ) : (
               <button class="btn btn-primary" type="submit" name="intent" value="next">Continue</button>
@@ -585,6 +563,17 @@ function money(currency: string, minor: number): string {
 
 <style>
   .ind { padding: 92px 0 80px; }
+  .ind-fee { border: 0; padding: 0; margin: 28px 0 0; }
+  .pay-opts { display: grid; gap: 8px; margin: 10px 0; }
+  .pay-opt { position: relative; display: block; cursor: pointer; }
+  .pay-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .pay-opt-body { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  .pay-opt input:checked + .pay-opt-body { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
+  .pay-opt input:focus-visible + .pay-opt-body { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+  .pay-opt.off { cursor: default; opacity: .7; }
+  .pay-opt-name { font-weight: 600; color: var(--white); }
+  .pay-opt-price { white-space: nowrap; color: var(--gold-2, var(--gold)); font-weight: 600; }
+  @media (max-width: 520px) { .pay-opt-body { flex-direction: column; } .pay-opt-price { white-space: normal; } }
   .ind-inner { max-width: 46rem; }
 
   .ind-head { margin-bottom: 28px; }

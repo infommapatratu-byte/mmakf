@@ -19,7 +19,9 @@ import { DELIVERY_LABEL } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
 import { itemListGraph, faqGraph } from '@/lib/seo';
 import { academyFacts } from '@/lib/academy';
-import { publicFeeList, findFee, priceText, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import { publicFeeList, findFee, priceText, courseOffers, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import CourseCards from '@/components/CourseCards.astro';
+import { viewerFor } from '@/lib/viewer';
 import {
   ACADEMY_PRINCIPLE, SCHOOLS, PATHWAYS, LIFESTYLE, LIFESTYLE_NOTE, GOVERNANCE_NOTE, pathwayBySlug,
 } from '@/data/academy-catalogue';
@@ -43,6 +45,10 @@ if (isConfigured()) {
 let fees: PublicFeeList | null = null;
 try { fees = await publicFeeList(isConfigured() ? db() : null); } catch { fees = null; }
 const facts = await academyFacts();
+// Every course, programme and training batch in the fee register, as cards.
+const offers = courseOffers(fees);
+const viewer = await viewerFor(Astro).catch(() => null);
+const signedIn = viewer?.identity?.userId != null;
 
 const fee = (code: string): PublicFee | null => (fees ? findFee(fees, code) : null);
 const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
@@ -61,7 +67,7 @@ const faqs = [
   { q: 'How long does it take to reach the highest grade?', a: facts.shodanToJudan ? `Under the federation's published minimum times in grade, Judan comes at least ${facts.shodanToJudan} years after Shodan. Grades are awarded on examination and contribution, never on time alone.` : 'A lifetime. Grades are awarded on examination and contribution, never on time alone.' },
   { q: 'Until when do students pay monthly training fees?', a: 'Through Sandan (III Dan). From Sandan a practitioner teaches, assists and mentors; Dan examinations and optional programmes have their own fees.' },
   { q: 'When can I become a coach, referee or examiner?', a: 'MMAKF\'s coaching, refereeing and judging pathways open from Nidan (II Dan), and the technical examiner pathway from Sandan (III Dan). WKF, national-federation and government licences and posts are granted by those bodies under their own rules.' },
-  { q: 'Does MMAKF award degrees?', a: 'No. MMAKF is a Karate-Do federation: it awards its own grades and certificates, not university degrees.' },
+  { q: 'Does MMAKF award degrees?', a: 'MMAKF awards its own Karate-Do grades and certificates. University degrees are awarded by universities.' },
 ];
 const faqLd = faqGraph(faqs);
 ---
@@ -80,8 +86,68 @@ const faqLd = faqGraph(faqs);
   />
 
   <nav class="ac-jump container" aria-label="On this page">
-    <a href="#journey">The journey</a><a href="#schools">Schools</a><a href="#careers">Careers</a><a href="#enrol">Enrol now</a><a href="#way-of-life">A way of life</a>
+    <a href="#enrol">Courses</a><a href="#journey">The journey</a><a href="#schools">Schools</a><a href="#careers">Careers</a><a href="#way-of-life">A way of life</a>
   </nav>
+
+  {/* ═══════ COURSES FIRST — every course with its fee, from the register ═══════ */}
+  <section id="enrol" class="ac-section bg2">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Courses and fees</div>
+        <h2 class="display-2">Choose your <em class="r">course</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">Every course with its fee. Register, pay online and start — the one-time admission is added to your first payment.</p>
+      </div>
+      {offers.length > 1 && (
+        <nav class="cc-filter" aria-label="Course groups">
+          {offers.map((g) => <a class="pill" href={`#courses-${g.key}`}>{g.title}</a>)}
+        </nav>
+      )}
+      {offers.length > 0
+        ? <CourseCards groups={offers} signedIn={signedIn} />
+        : <div class="card"><div class="card-body">The course list could not be read just now. Please try again in a minute, or see <a class="text-gold" href="/fees">every fee</a>.</div></div>}
+
+      {courses.length > 0 && (
+        <>
+          <h3 class="cc-sub">Online courses with lessons</h3>
+          {categories.length > 1 && (
+            <nav class="cc-filter" aria-label="Filter online courses">
+              <a href="/courses#enrol" class:list={['pill', { 'cc-on': !category }]}>All</a>
+              {categories.map((c) => (
+                <a href={`/courses?category=${encodeURIComponent(c)}#enrol`} class:list={['pill', { 'cc-on': category === c }]}>{CATEGORY_LABEL[c] ?? c}</a>
+              ))}
+            </nav>
+          )}
+          <div class="grid grid-2">
+            {courses.map((c) => (
+              <a class="card hoverable cc-card" href={`/courses/${c.slug}`}>
+                <div class="card-eyebrow">
+                  {[c.category ? CATEGORY_LABEL[c.category] ?? c.category : 'Course', c.level].filter(Boolean).join(' · ')}
+                </div>
+                <div class="card-title" style="margin-top:8px">{c.title}</div>
+                {c.summary && <div class="card-body" style="margin-top:8px">{c.summary}</div>}
+                <div class="cc-pills">
+                  <span class="pill">{DELIVERY_LABEL[c.delivery.mode]}</span>
+                  {c.lessonCount > 0 && <span class="pill">{c.lessonCount} lesson{c.lessonCount === 1 ? '' : 's'}</span>}
+                  {c.hasFreePreview && <span class="pill">Sample lesson</span>}
+                  {c.certificateOnCompletion && <span class="pill">Certificate</span>}
+                </div>
+                {c.delivery.mode !== 'online' && whereWhen(c) && <div class="card-body cc-where">In person: {whereWhen(c)}</div>}
+                <div class="cc-fee">{feeLine(c)}</div>
+                <span class="cc-go">View course →</span>
+              </a>
+            ))}
+          </div>
+        </>
+      )}
+
+      <p class="text-muted" style="margin-top:28px;font-size:.92rem;max-width:72ch">
+        Training for a school, college, company or community:
+        <a class="text-gold" href="/learn/request">ask for a programme</a>. Grading and every other fee:
+        <a class="text-gold" href="/fees">fees and payments</a>.
+      </p>
+    </div>
+  </section>
 
   {/* ═══════ THE JOURNEY ═══════ */}
   <section id="journey" class="ac-section">
@@ -172,76 +238,6 @@ const faqLd = faqGraph(faqs);
   </section>
 
   {/* ═══════ OPEN FOR ENROLMENT ═══════ */}
-  <section id="enrol" class="ac-section bg2">
-    <div class="container">
-      <div class="section-head">
-        <div class="eyebrow">Open for enrolment</div>
-        <h2 class="display-2">Start <em class="r">now</em>.</h2>
-        <div class="rule"></div>
-      </div>
-      {categories.length > 1 && (
-        <nav class="cc-filter" aria-label="Filter courses">
-          <a href="/courses#enrol" class:list={['pill', { 'cc-on': !category }]}>All</a>
-          {categories.map((c) => (
-            <a href={`/courses?category=${encodeURIComponent(c)}#enrol`} class:list={['pill', { 'cc-on': category === c }]}>{CATEGORY_LABEL[c] ?? c}</a>
-          ))}
-        </nav>
-      )}
-
-      {loadError && (
-        <div class="card" role="alert"><div class="card-body">The course list could not be read just now. Nothing has changed — please try again in a minute.</div></div>
-      )}
-
-      {!loadError && courses.length === 0 && (
-        <div class="card">
-          <div class="card-eyebrow">{category ? (CATEGORY_LABEL[category] ?? category) : 'Courses'}</div>
-          <div class="card-title" style="margin-top:8px">
-            {category ? 'No course in this group is open for enrolment yet.' : 'Regular training and the Foundation programmes are open now.'}
-          </div>
-          <div class="card-body" style="margin-top:10px">
-            Monthly training, the Foundation programme and the Complete Black Belt can be paid for today on Programmes and fees;
-            a programme paid now enrols you automatically when its course opens. Schools, colleges and organisations can ask for a programme.
-          </div>
-          <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-            {category && <a class="btn btn-ghost" href="/courses#enrol">See all courses</a>}
-            <a class="btn btn-primary" href="/programs">Programmes and fees</a>
-            <a class="btn btn-ghost" href="/start">Ask for a programme</a>
-            <a class="btn btn-ghost" href="/register">Register with MMAKF</a>
-          </div>
-        </div>
-      )}
-
-      {courses.length > 0 && (
-        <div class="grid grid-2">
-          {courses.map((c) => (
-            <a class="card hoverable cc-card" href={`/courses/${c.slug}`}>
-              <div class="card-eyebrow">
-                {[c.category ? CATEGORY_LABEL[c.category] ?? c.category : 'Course', c.level].filter(Boolean).join(' · ')}
-              </div>
-              <div class="card-title" style="margin-top:8px">{c.title}</div>
-              {c.summary && <div class="card-body" style="margin-top:8px">{c.summary}</div>}
-              <div class="cc-pills">
-                <span class="pill">{DELIVERY_LABEL[c.delivery.mode]}</span>
-                {c.lessonCount > 0 && <span class="pill">{c.lessonCount} lesson{c.lessonCount === 1 ? '' : 's'}</span>}
-                {c.hasFreePreview && <span class="pill">Free preview</span>}
-                {c.certificateOnCompletion && <span class="pill">Certificate</span>}
-              </div>
-              {c.delivery.mode !== 'online' && whereWhen(c) && <div class="card-body cc-where">In person: {whereWhen(c)}</div>}
-              <div class="cc-fee">{feeLine(c)}</div>
-              <span class="cc-go">View course →</span>
-            </a>
-          ))}
-        </div>
-      )}
-
-      <p class="text-muted" style="margin-top:28px;font-size:.86rem;max-width:72ch">
-        Training for a school, college, company or community is arranged with the office:
-        <a class="text-gold" href="/start">begin an engagement</a>. Monthly training, grading and every other fee:
-        <a class="text-gold" href="/fees">fees and payments</a>.
-      </p>
-    </div>
-  </section>
-
   {/* ═══════ A WAY OF LIFE ═══════ */}
   <section id="way-of-life" class="ac-section">
     <div class="container ac-life">
@@ -310,6 +306,7 @@ const faqLd = faqGraph(faqs);
   .ac-careers span { font-size: .82rem; color: var(--muted); }
 
   .cc-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+  .cc-sub { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); margin: 36px 0 12px; }
   .cc-filter a { text-decoration: none; }
   .cc-filter .cc-on { background: var(--red); color: #f5f0ea; border-color: var(--red); }
   .cc-card { display: flex; flex-direction: column; text-decoration: none; color: inherit; }

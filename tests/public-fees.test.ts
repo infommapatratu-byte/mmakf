@@ -18,7 +18,7 @@ import { __setTestClient } from '../src/db';
 import { beginPayment, confirmPayment } from '../src/db/orders';
 import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, studentRefusal } from '../src/db/fee-register';
 import { FEE_MASTER } from '../src/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION } from '../src/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION, RENEWAL_FEES } from '../src/data/fee-additions-2026-11-08';
 import { createUser } from '../src/db/users';
 import { createLearnerProfile } from '../src/db/learner-profile';
 import { enrolPrepaidLearners, startCoursePayment } from '../src/db/course-payments';
@@ -99,7 +99,7 @@ describe('the list before the register is loaded: the office\'s documents, and n
     for (const f of fees(list)) if (f.amountPaise != null) expect(f.amountPaise).toBeGreaterThan(0);
   });
   it('every catalogue line is accounted for, and no code in it is unknown', () => {
-    const known = new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code)]);
+    const known = new Set([...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((a) => a.code), ...FEE_AWAITING_FIGURE.map((a) => a.code), ...RENEWAL_FEES.map((r) => r.code)]);
     for (const line of FEE_RECONCILIATION) for (const c of line.codes) expect(known.has(c), `${line.item}: ${c}`).toBe(true);
     expect(FEE_RECONCILIATION.length).toBeGreaterThan(30);
   });

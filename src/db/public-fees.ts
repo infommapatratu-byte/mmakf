@@ -45,7 +45,7 @@ import * as s from '@/db/schema';
 import { feeRegister, studentRefusal, type FeeRegisterRow } from '@/db/fee-register';
 import { createOrder, federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS } from '@/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 
 type DB = any;
@@ -74,6 +74,11 @@ export interface PublicFee {
   perMonth: boolean;
   note: string | null;
   action: FeeAction;
+  /**
+   * The fee this one is charged as. Set only on an affiliation renewal that has
+   * no approved fee of its own yet: it is priced, and charged, as the annual fee.
+   */
+  sameAs?: string | null;
 }
 
 export interface PublicFeeGroup {
@@ -133,6 +138,7 @@ const HELD_NOTE = 'The federation office is confirming how this is priced.';
 const MASTER_BY_CODE = new Map(FEE_MASTER.map((m) => [m.code, m]));
 const ADDITION_BY_CODE = new Map(FEE_ADDITIONS.map((m) => [m.code, m]));
 const AWAITING_BY_CODE = new Map(FEE_AWAITING_FIGURE.map((m) => [m.code, m]));
+const RENEWAL_BY_CODE = new Map<string, (typeof RENEWAL_FEES)[number]>(RENEWAL_FEES.map((r) => [r.code, r]));
 const ORDER = [...FEE_MASTER.map((m) => m.code), ...FEE_ADDITIONS.map((m) => m.code), ...FEE_AWAITING_FIGURE.map((m) => m.code)];
 
 /** Paid on /fees itself. Every other kind has a page of its own that takes the payment. */
@@ -203,7 +209,7 @@ function actionFor(code: string, kind: string, label: string, courses: Map<strin
   }
   if (DIRECT_KINDS.has(kind) || isAdmission(code) || PROFESSIONAL_CODES.has(code)) return { kind: 'pay', perMonth: isPerMonth(code, label), prepay: false };
   if (kind === 'affiliation') {
-    return code === 'affiliation.renewal.annual'
+    return RENEWAL_BY_CODE.has(code)
       ? { kind: 'link', href: '/affiliation/renew', label: 'Renew online' }
       : { kind: 'link', href: `/affiliate-register?fee=${encodeURIComponent(code)}`, label: 'Apply and pay' };
   }
@@ -262,13 +268,19 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     grouped.set(group, list);
   };
   const groupOf = (code: string) =>
-    MASTER_BY_CODE.get(code)?.group ?? ADDITION_BY_CODE.get(code)?.group ?? AWAITING_BY_CODE.get(code)?.group ?? OTHER_GROUP.key;
+    MASTER_BY_CODE.get(code)?.group ?? ADDITION_BY_CODE.get(code)?.group ?? AWAITING_BY_CODE.get(code)?.group
+    // A renewal fee sits beside the annual fee it renews.
+    ?? (RENEWAL_BY_CODE.has(code) ? MASTER_BY_CODE.get(RENEWAL_BY_CODE.get(code)!.sameAs)?.group : undefined)
+    ?? OTHER_GROUP.key;
   const tbc = (reason: TbcReason, base: Omit<PublicFee, 'amountPaise' | 'state' | 'tbc' | 'from' | 'note'>, note: string | null): PublicFee =>
     ({ ...base, amountPaise: null, state: 'to_be_confirmed', tbc: reason, from: null, note });
 
   for (const [code, rows] of byCode) {
     const row = decisiveRow(rows);
     if (!row) continue;
+    // A renewal fee proposed but not yet approved leaves the renewal at the
+    // annual fee (added below) — never at "to be confirmed".
+    if (RENEWAL_BY_CODE.has(code) && row.state !== 'approved' && row.state !== 'scheduled') continue;
     const base = { code, label: row.label, kind: row.kind, perMonth: isPerMonth(code, row.label), action: actionFor(code, row.kind, row.label, courses) };
     const known = MASTER_BY_CODE.has(code) || ADDITION_BY_CODE.has(code);
     const note = known ? (PUBLIC_NOTES[code] ?? null) : cleanNote(row.notes);
@@ -296,6 +308,21 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
   for (const a of FEE_AWAITING_FIGURE) {
     if (byCode.has(a.code)) continue;
     add(a.group, tbc('no_figure', { code: a.code, label: a.label, kind: a.kind, perMonth: false, action: actionFor(a.code, a.kind, a.label, courses) }, null));
+  }
+  // Affiliation renewals: the office's own renewal fee once approved; until
+  // then the annual fee for that kind of unit, and the list says so.
+  for (const r of RENEWAL_FEES) {
+    const group = groupOf(r.sameAs);
+    const inGroup = grouped.get(group) ?? [];
+    if (inGroup.some((f) => f.code === r.code)) continue;
+    const annual = inGroup.find((f) => f.code === r.sameAs);
+    if (!annual) continue;
+    add(group, {
+      code: r.code, label: r.label, kind: 'affiliation', perMonth: false,
+      action: actionFor(r.code, 'affiliation', r.label, courses),
+      amountPaise: annual.amountPaise, state: annual.state, tbc: annual.tbc, from: annual.from,
+      note: 'The same as the annual fee until a renewal fee is set.', sameAs: r.sameAs,
+    });
   }
 
   const order = (code: string) => {
@@ -364,6 +391,56 @@ export function programmeFees(list: PublicFeeList, name: unknown): { fees: Publi
 /** The anchor of a fee's row on /fees. */
 export function feeAnchor(code: string): string {
   return `fee-${code.replace(/[^a-z0-9-]/gi, '-')}`;
+}
+
+/**
+ * Where a person goes to pay for a fee, and what the button says. A published
+ * course is paid on its own page. Otherwise a signed-in person lands on /fees
+ * with that fee's payment already open (?pay=1), and a visitor registers first
+ * with that course chosen, then lands on the same open payment.
+ */
+export function payLink(f: Pick<PublicFee, 'code' | 'action'>, signedIn: boolean): { href: string; label: string } {
+  if (f.action.kind === 'course') return { href: f.action.href, label: 'Enrol and pay' };
+  const row = `/fees?pay=1#${feeAnchor(f.code)}`;
+  return signedIn ? { href: row, label: 'Pay now' } : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register and pay' };
+}
+
+/**
+ * The register fees that fit what one person asked for on /start/individual:
+ * how they want to train (online, at a centre, one-to-one at home), who for (a
+ * young child or anyone else), whether they have trained before, and what for
+ * (competition, self-defence). Codes only — every price is the register's. The
+ * first fee is the recommendation.
+ */
+export function individualOffers(list: PublicFeeList | null, answers: Record<string, unknown>): PublicFee[] {
+  if (!list) return [];
+  const mode = String(answers.mode ?? '');
+  const youngChild = answers.participantIs === 'child' && ['4-6', '7-9', '10-12'].includes(String(answers.ageBand ?? ''));
+  const beginner = answers.experience === 'none';
+  const raw = answers.objectives;
+  const objectives = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(String);
+  const codes: string[] = [];
+  if (mode === 'online') {
+    codes.push('training.online.standard.month');
+    if (beginner) codes.push('course.shotokan.01-taste-the-discipline');
+    codes.push('training.online.premium.month', 'training.online.one-to-one.month');
+  } else if (mode === 'on_site') {
+    codes.push('training.onsite.one-to-one.month');
+  } else {
+    if (youngChild) codes.push('programme.childrens-karate.month');
+    codes.push('training.onsite.standard.student-month', 'training.onsite.premium.student-month');
+  }
+  if (objectives.includes('competition')) codes.push(mode === 'online' ? 'wkf.online.batch.month' : 'wkf.onsite.batch.student-month');
+  if (objectives.includes('self_defence')) codes.push('programme.advanced-self-defence');
+  if (objectives.includes('womens')) codes.push('programme.womens-self-defence.12-week');
+  return [...new Set(codes)].map((c) => findFee(list, c)).filter((f): f is PublicFee => !!f);
+}
+
+/** Training, courses and programmes a person can enrol in, grouped as the fee list groups them. */
+export function courseOffers(list: PublicFeeList | null): Array<{ key: string; title: string; fees: PublicFee[] }> {
+  return (list?.groups ?? [])
+    .map((g) => ({ key: g.key, title: g.title, fees: g.fees.filter((f) => (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.')) }))
+    .filter((g) => g.fees.length > 0);
 }
 
 // ─── Paying a fee from the list ─────────────────────────────────────────────

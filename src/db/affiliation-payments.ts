@@ -109,8 +109,11 @@ export async function startAffiliationPayment(
 
 const UNIT_TABLE: Record<UnitKind, any> = { dojo: s.dojos, district: s.districtUnits, state: s.stateUnits };
 const EXPIRES: Record<UnitKind, string> = { dojo: 'affiliationExpiresOn', district: 'charterExpiresOn', state: 'charterExpiresOn' };
+// The renewal fee per kind of unit (src/data/fee-additions-2026-11-08.ts). Until
+// the office approves one, the public list prices it as the annual fee and
+// marks it `sameAs`, and the order is charged under that annual code.
 const RENEWAL_FEE: Record<UnitKind, string> = {
-  dojo: 'affiliation.club-dojo.annual', district: 'affiliation.district-association.annual', state: 'affiliation.state-association.annual',
+  dojo: 'affiliation.club-dojo.renewal', district: 'affiliation.district-association.renewal', state: 'affiliation.state-association.renewal',
 };
 
 export interface RenewableUnit {
@@ -170,7 +173,7 @@ export async function startRenewalPayment(db: DB, input: { code: unknown; name: 
   const who = contact(input);
   const order = await createOrder(db, null, {
     buyerName: who.name, email: who.email, phone: who.phone || undefined,
-    lines: [{ kind: 'affiliation', description: `${unit.name} (${unit.code}) — affiliation renewal, one year`, feeCode: unit.feeCode, refType: `charter_renewal:${unit.kind}`, refId: unit.id }],
+    lines: [{ kind: 'affiliation', description: `${unit.name} (${unit.code}) — affiliation renewal, one year`, feeCode: fee.sameAs ?? fee.code, refType: `charter_renewal:${unit.kind}`, refId: unit.id }],
   });
   return { order, unit };
 }

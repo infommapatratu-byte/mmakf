@@ -508,7 +508,8 @@ describe('the intake is the engine, not a copy of it', () => {
     // No rupee figure is written into the template. Every amount it can render
     // comes out of formatINR() applied to something computeFee() returned.
     expect(/₹\s*[\d]/.test(page), 'a rupee figure is hardcoded in the intake').toBe(false);
-    expect(page).toMatch(/formatINR/);
+    // Every price on the page is the fee register's, through priceText().
+    expect(page).toMatch(/priceText\(/);
   });
 });
 

@@ -51,10 +51,15 @@ const scopeOptions = JSON.stringify(names);
   {mayWrite && (
     <section class="acc-card" aria-labelledby="acc-new-h">
       <h2 id="acc-new-h">New account</h2>
-      <form id="acc-new" class="acc-form" data-scopes={scopeOptions}>
+      <form id="acc-new" class="acc-form" data-scopes={scopeOptions} novalidate>
         <div class="acc-grid">
-          <label>Email<input name="email" type="email" required placeholder="name@example.com" autocomplete="off" /></label>
+          <label>Email<input name="email" type="email" placeholder="name@example.com" autocomplete="off" /></label>
           <label>Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
+        </div>
+        <div class="acc-grid">
+          <label>Full name <span class="acc-opt">(someone new: their member record is made too)</span><input name="fullName" maxlength="120" autocomplete="off" placeholder="Rahul Kumar" /></label>
+          <label>Mobile, for WhatsApp<input name="phone" type="tel" inputmode="tel" maxlength="16" autocomplete="off" placeholder="98765 43210" /></label>
+          <label>Date of birth <span class="acc-opt">(optional)</span><input name="dob" type="date" /></label>
         </div>
         <div class="acc-grid">
           <label>Kind of account
@@ -74,7 +79,15 @@ const scopeOptions = JSON.stringify(names);
           </label>
         </div>
         <p class="acc-hint" id="acc-hint"></p>
-        <button type="submit" class="btn btn-primary">Create account</button>
+        <details class="acc-bulk">
+          <summary>Add several people at once</summary>
+          <label>One person per line: full name, email, mobile
+            <textarea name="bulk" rows="6" placeholder={'Rahul Kumar, rahul@example.com, 98765 43210\nPriya Singh, priya@example.com, 91234 56789'}></textarea>
+          </label>
+          <p class="acc-hint">Everyone gets the kind of account chosen above, and their own member record. Up to 50 at a time.</p>
+        </details>
+        <label class="acc-check"><input type="checkbox" name="sendEmail" checked /> Email their sign-in details to them now</label>
+        <button type="submit" class="btn btn-primary">Create and send</button>
       </form>
       <div id="acc-otp" class="acc-otp" hidden></div>
     </section>
@@ -151,6 +164,39 @@ const scopeOptions = JSON.stringify(names);
 <script>
   const msg = document.getElementById('ac-msg') as HTMLElement | null;
   const say = (text: string, ok: boolean) => { if (!msg) return; msg.textContent = text; msg.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+  const escHtml = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+  /** "Name, email, mobile" per line, in any order: the email has an @, the mobile ten or more digits. */
+  function parseBulk(text: string) {
+    return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      const parts = l.split(/[,;\t]/).map((x) => x.trim()).filter(Boolean);
+      const email = parts.find((x) => x.includes('@')) ?? '';
+      const phone = parts.find((x) => !x.includes('@') && x.replace(/\D/g, '').length >= 10) ?? '';
+      const fullName = parts.find((x) => x !== email && x !== phone) ?? '';
+      return { fullName, email, phone };
+    });
+  }
+  /** One person's sign-in details and the ways to send them, shown once. */
+  function resultCard(r: any): string {
+    if (!r.ok) return `<div class="acc-res acc-res-bad"><strong>${escHtml(r.fullName || r.email)}</strong> — ${escHtml(r.error)}</div>`;
+    const status = r.emailed ? `<p class="acc-sent-ok">Emailed to ${escHtml(r.email)}.</p>` : r.emailReason ? `<p class="acc-sent-no">${escHtml(r.emailReason)}</p>` : '';
+    return `<div class="acc-res">
+      <div><strong>${escHtml(r.fullName || r.email)}</strong>${r.federationId ? ` · ${escHtml(r.federationId)}` : ''}<br><span class="acc-hint">${escHtml(r.email)}</span></div>
+      <div class="acc-otp-code">${escHtml(r.oneTimePassword)}</div>
+      <div class="acc-res-acts">
+        ${r.whatsappHref ? `<a class="btn btn-sm acc-wa" href="${escHtml(r.whatsappHref)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '<span class="acc-hint">Add a mobile number to send it on WhatsApp.</span>'}
+        <a class="btn btn-sm" href="${escHtml(r.mailtoHref)}">${r.emailed ? 'Email again from my mail' : 'Send from my email'}</a>
+      </div>
+      ${status}
+    </div>`;
+  }
+  function showResults(list: any[], heading: string) {
+    const box = document.getElementById('acc-otp');
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = `<p>${escHtml(heading)}</p>${list.map(resultCard).join('')}`;
+    box.scrollIntoView({ block: 'nearest' });
+  }
+
   async function post(payload: Record<string, unknown>) {
     const res = await fetch('/api/admin/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
     return { ok: !!res?.ok, body: res ? await res.json().catch(() => null) : null };
@@ -185,17 +231,20 @@ const scopeOptions = JSON.stringify(names);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = new FormData(form);
-      const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), typeKey: f.get('typeKey'), scopeType: f.get('scopeType'), scopeId: f.get('scopeId') });
+      const common = { typeKey: f.get('typeKey'), scopeType: f.get('scopeType'), scopeId: f.get('scopeId'), sendEmail: f.get('sendEmail') === 'on' };
+      const people = parseBulk(String(f.get('bulk') ?? ''));
+      if (people.length) {
+        const { ok, body } = await post({ action: 'create-many', people, ...common });
+        if (!ok) { say(body?.error ?? 'Those accounts could not be created.', false); return; }
+        const made = body.results.filter((r: any) => r.ok).length;
+        showResults(body.results, `${made} of ${body.results.length} created. Each temporary password is shown only now; it must be changed at the first sign-in.`);
+        if (made) form.reset();
+        return;
+      }
+      if (!String(f.get('email') ?? '').includes('@')) { say('Enter their email address, or add several people at once below.', false); return; }
+      const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), fullName: f.get('fullName'), phone: f.get('phone'), dob: f.get('dob'), ...common });
       if (!ok) { say(body?.error ?? 'The account could not be created.', false); return; }
-      const box = document.getElementById('acc-otp')!;
-      box.hidden = false;
-      box.innerHTML = '';
-      const p = document.createElement('p');
-      p.textContent = `Account created for ${body.email}. Give them this one-time password — it is shown only now, and they must change it when they first sign in at mmakf.in/admin (or /my for members):`;
-      const code = document.createElement('div');
-      code.className = 'acc-otp-code';
-      code.textContent = body.oneTimePassword;
-      box.append(p, code);
+      showResults([{ ok: true, ...body }], 'Account created. The temporary password is shown only now; it must be changed at the first sign-in.');
       form.reset();
     });
   }
@@ -217,8 +266,8 @@ const scopeOptions = JSON.stringify(names);
   }));
   document.querySelectorAll<HTMLButtonElement>('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
     if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirm: new password'; return; }
-    const { ok, body } = await post({ action: 'reset', userId: b.dataset.reset });
-    if (ok) { say(`New one-time password (shown once): ${body.oneTimePassword} — every session of that account has been signed out.`, true); b.textContent = 'Done'; }
+    const { ok, body } = await post({ action: 'reset', userId: b.dataset.reset, sendEmail: true });
+    if (ok) { showResults([{ ok: true, ...body }], 'New temporary password, shown only now. Every session of that account has been signed out.'); b.textContent = 'Done'; }
     else say(body?.error ?? 'Not reset.', false);
   }));
   document.querySelectorAll<HTMLFormElement>('form[data-status]').forEach((f) => f.addEventListener('submit', async (e) => {
@@ -242,6 +291,16 @@ const scopeOptions = JSON.stringify(names);
   .acc-hint { font-size: .85rem; color: var(--muted); margin: 0; }
   .acc-otp { border: 1px dashed var(--gold-dim); border-radius: 10px; padding: 14px 16px; background: var(--bg-2); }
   .acc-otp-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.3rem; letter-spacing: .08em; margin-top: 6px; user-select: all; }
+  .acc-opt { font-weight: 400; color: var(--muted); font-size: .82rem; }
+  .acc-bulk summary { cursor: pointer; font-weight: 600; }
+  .acc-bulk textarea { width: 100%; margin-top: 6px; font-family: inherit; }
+  .acc-check { display: flex; gap: 8px; align-items: center; font-size: .92rem; }
+  .acc-res { border-top: 1px solid var(--border); padding: 12px 0; display: grid; gap: 8px; }
+  .acc-res-bad { color: var(--red-2, #a61616); }
+  .acc-res-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .acc-wa { background: #25d366; border-color: #25d366; color: #fff; }
+  .acc-sent-ok { color: #2e7d32; margin: 0; font-size: .88rem; }
+  .acc-sent-no { color: var(--muted); margin: 0; font-size: .88rem; }
   .acc-search { display: flex; gap: 8px; flex-wrap: wrap; }
   .acc-list { list-style: none; margin: 0; padding: 0; display: grid; }
   .acc-item { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }

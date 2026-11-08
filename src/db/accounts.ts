@@ -30,7 +30,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { createUser, grantRole, revokeRole } from '@/db/users';
-import { writeAudit, type AuditContext } from '@/db/federation';
+import { writeAudit, createPerson, type AuditContext } from '@/db/federation';
 import { hashPassword } from '@/lib/password';
 import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
 
@@ -103,6 +103,13 @@ export interface CreateAccountInput {
   scopeType?: string | null;
   scopeId?: number | string | null;
   memberId?: string | null;
+  /**
+   * The person, when they are not in the register yet: with a name and no
+   * member ID, their member record is made with the account and linked to it.
+   */
+  fullName?: string | null;
+  phone?: string | null;
+  dob?: string | null;
 }
 
 /** Create an account of any type. Returns the one-time password exactly once. */
@@ -130,6 +137,23 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
   const existing = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, email)).limit(1))[0];
   if (existing) throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
 
+  // A new person: their member record is made here, placed where the role applies.
+  const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  const phone = String(input.phone ?? '').replace(/[^\d+]/g, '').slice(0, 16) || null;
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dob ?? '')) ? String(input.dob) : null;
+  let federationId: string | null = null;
+  if (!personId && fullName) {
+    if (fullName.length < 2) throw new AccountError('bad_name', 'Enter the person\'s full name.');
+    const place = scope && scope.scopeId != null
+      ? (scope.scopeType === 'dojo' ? { dojoId: Number(scope.scopeId) } : scope.scopeType === 'district' ? { districtUnitId: Number(scope.scopeId) } : scope.scopeType === 'state' ? { stateUnitId: Number(scope.scopeId) } : {})
+      : {};
+    const person = await createPerson(db, ctx, { fullName, email, phone, dob, ...place });
+    personId = person.id;
+    federationId = person.federationId;
+  } else if (personId) {
+    federationId = (await db.select({ f: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, personId)).limit(1))[0]?.f ?? null;
+  }
+
   const password = oneTimePassword();
   const user = await createUser(db, { email, password, personId, mustChangePassword: true } as any);
   await writeAudit(db, ctx, {
@@ -140,7 +164,31 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
   if (type.role) {
     bindingId = (await grantRole(db, ctx, { userId: user.id, role: type.role, scopeType: scope!.scopeType, scopeId: scope!.scopeId })).id;
   }
-  return { userId: user.id, email, oneTimePassword: password, bindingId };
+  return { userId: user.id, email, oneTimePassword: password, bindingId, federationId, fullName: fullName || null, phone, role: type.role };
+}
+
+/**
+ * The message that carries someone's sign-in details, by email and on WhatsApp.
+ * One wording for both. The password is temporary: it must be changed at the
+ * first sign-in, which is why it may travel in a message at all.
+ */
+export function credentialMessage(input: {
+  fullName?: string | null; email: string; password: string; federationId?: string | null; role?: string | null;
+}): { subject: string; text: string } {
+  const staff = !!input.role;
+  const where = staff ? 'https://www.mmakf.in/admin' : 'https://www.mmakf.in/my';
+  const lines = [
+    `Namaste${input.fullName ? ` ${input.fullName}` : ''},`,
+    '',
+    `Your MMAKF account is ready${input.role && ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
+    `Sign in at ${where}`,
+    `Email: ${input.email}`,
+    `Temporary password: ${input.password}`,
+    'You will choose your own password when you first sign in.',
+  ];
+  if (input.federationId) lines.push('', `Your MMAKF ID: ${input.federationId}. Anyone can check it at https://www.mmakf.in/verify`);
+  lines.push('', 'Modern Martial Arts Karate-Do Federation of India');
+  return { subject: 'Your MMAKF account', text: lines.join('\n') };
 }
 
 /** Give an existing account one more role, under the same grant rules. */
@@ -191,7 +239,15 @@ export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
     sessionEpoch: sql`${s.users.sessionEpoch} + 1`, updatedAt: new Date(),
   }).where(eq(s.users.id, userId));
   await writeAudit(db, ctx, { entityType: 'user', entityId: userId, action: 'password_reset', newValue: { sessionsInvalidated: true, mustChangePassword: true } });
-  return { oneTimePassword: password };
+  // Who it is for, so the new password can be sent to them.
+  const person = target.personId
+    ? (await db.select({ fullName: s.persons.fullName, phone: s.persons.phone, federationId: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, target.personId)).limit(1))[0]
+    : null;
+  return {
+    oneTimePassword: password, email: target.email as string,
+    fullName: person?.fullName ?? null, phone: person?.phone ?? null, federationId: person?.federationId ?? null,
+    role: (roles[0]?.role as string) ?? null,
+  };
 }
 
 /** Disable or re-enable an account. Disabling ends every session at once. */
