@@ -294,13 +294,8 @@ const scopeOptions = JSON.stringify(names);
   .acc-opt { font-weight: 400; color: var(--muted); font-size: .82rem; }
   .acc-bulk summary { cursor: pointer; font-weight: 600; }
   .acc-bulk textarea { width: 100%; margin-top: 6px; font-family: inherit; }
-  .acc-check { display: flex; gap: 8px; align-items: center; font-size: .92rem; }
-  .acc-res { border-top: 1px solid var(--border); padding: 12px 0; display: grid; gap: 8px; }
-  .acc-res-bad { color: var(--red-2, #a61616); }
-  .acc-res-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-  .acc-wa { background: #25d366; border-color: #25d366; color: #fff; }
-  .acc-sent-ok { color: #2e7d32; margin: 0; font-size: .88rem; }
-  .acc-sent-no { color: var(--muted); margin: 0; font-size: .88rem; }
+  .acc-form label.acc-check { display: flex; gap: 10px; align-items: center; font-size: .92rem; }
+  .acc-form label.acc-check input { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; flex: none; }
   .acc-search { display: flex; gap: 8px; flex-wrap: wrap; }
   .acc-list { list-style: none; margin: 0; padding: 0; display: grid; }
   .acc-item { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }
@@ -321,4 +316,15 @@ const scopeOptions = JSON.stringify(names);
   .msg-ok { background: #e8f5e9; }
   .msg-bad { background: #fdecea; }
   @media (max-width: 900px) { .acc-item { grid-template-columns: 1fr; } }
+</style>
+
+<style is:global>
+  /* The sign-in details are written into #acc-otp by script: global, but only there. */
+  #acc-otp .acc-otp-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.3rem; letter-spacing: .08em; user-select: all; }
+  #acc-otp .acc-res { border-top: 1px solid var(--border); padding: 12px 0; display: grid; gap: 8px; }
+  #acc-otp .acc-res-bad { color: var(--red-2, #a61616); }
+  #acc-otp .acc-res-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  #acc-otp .acc-wa { background: #25d366; border-color: #25d366; color: #fff; }
+  #acc-otp .acc-sent-ok { color: #2e7d32; margin: 0; font-size: .88rem; }
+  #acc-otp .acc-sent-no { color: var(--muted); margin: 0; font-size: .88rem; }
 </style>
