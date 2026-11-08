@@ -52,7 +52,7 @@ export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'
  * Directories under src/pages whose contents are public. Declaring these is
  * what makes an undeclared directory an error rather than a silent publication.
  */
-export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs'] as const;
+export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses'] as const;
 
 /**
  * Public URLs that exist and are deliberately NOT advertised, with the reason.
@@ -131,6 +131,16 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
   '/shotokan/techniques/[slug]': 'Expanded from TECHNIQUES in src/data/shotokan. These are the technique reference pages — substantive editorial content about public martial-arts knowledge, and exactly the kind of page §45 asks to be indexable. The set is small, fixed and editorial, with no register of real people behind it, which is what makes expanding it safe.',
   '/shotokan/kumite/[slug]': 'Expanded from SYSTEMS and CONCEPTS in src/data/shotokan, for the same reason as the technique pages: fixed, editorial, and about the sport rather than about any person.',
   '/clubs/[slug]': 'Expanded from the affiliation register, and ONLY from clubs that are currently affiliated AND carry a slug an administrator set — see publishableClubs() in src/db/clubs.ts. Both halves matter. Expanding lapsed clubs would put the federation\'s recommendation behind a charter that has expired; minting a slug from a name would publish a URL that moves the next time somebody corrects a spelling, breaking a link a parent had bookmarked. The federation\'s instruction is explicit: "DO NOT generate fake location pages. Only index real verified locations."',
+  '/courses/levels/[slug]':
+    'Expanded from LEVELS in src/data/academy-catalogue.ts: the twenty grades of the lifelong journey, '
+    + 'White Belt to Judan. Fixed, editorial, about the art rather than any person — the same reasoning '
+    + 'as the kata pages.',
+  '/courses/schools/[slug]':
+    'Expanded from SCHOOLS in src/data/academy-catalogue.ts: the academy\'s ten schools. A fixed, '
+    + 'editorial set describing what the federation teaches.',
+  '/courses/careers/[slug]':
+    'Expanded from PATHWAYS in src/data/academy-catalogue.ts: the careers Karate leads to, each with '
+    + 'MMAKF eligibility, external requirements and sourced income. Editorial, about roles, not people.',
   '/courses/[slug]':
     'Expanded from publicCatalogue() in src/db/course-catalogue.ts, which returns PUBLISHED '
     + 'courses only — the same read /courses/[slug] renders from (publicCourse() applies the '

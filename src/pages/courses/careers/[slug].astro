@@ -1,0 +1,120 @@
+---
+// /courses/careers/[slug] — one career Karate leads to.
+//
+// MMAKF's eligibility, what other bodies require (MMAKF grants none of it),
+// the kind of work, and income only from cited sources with their dates. An
+// academy owner's page shows an ILLUSTRATION of gross fees from the federation's
+// own standard fee, plainly labelled as revenue before costs, never earnings.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, findFee, rupees } from '@/db/public-fees';
+import { pathwayBySlug, schoolBySlug, LEVELS, STAGES, SOURCES_CHECKED_ON, GOVERNANCE_NOTE } from '@/data/academy-catalogue';
+
+export const prerender = false;
+
+const slug = String(Astro.params.slug ?? '').toLowerCase();
+const p = pathwayBySlug(slug);
+if (!p) Astro.response.status = 404;
+const school = p ? schoolBySlug(p.school) : null;
+const fromGrade = p ? LEVELS.find((l) => l.opens.includes(p.slug)) ?? null : null;
+const fromStage = p ? STAGES.find((s) => s.opens.includes(p.slug)) ?? null : null;
+const checked = new Date(`${SOURCES_CHECKED_ON}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+// The academy-owner illustration, from the federation's own approved standard fee.
+let illustration: string | null = null;
+if (p?.slug === 'academy-owner') {
+  try {
+    const list = await publicFeeList(isConfigured() ? db() : null);
+    const f = findFee(list, 'training.onsite.standard.student-month') ?? findFee(list, 'training.online.standard.month');
+    if (f?.amountPaise) illustration = `30 students on the federation's standard monthly fee of ${rupees(f.amountPaise)} bring ${rupees(f.amountPaise * 30)} a month in gross fees — before rent, insurance, equipment and assistants' pay. This is arithmetic, not an earnings estimate.`;
+  } catch { illustration = null; }
+}
+const sources = p ? [...new Map([...p.income.map((i) => i.source), ...(p.sources ?? [])].map((s) => [s.url, s])).values()] : [];
+---
+
+<Base
+  title={p ? `${p.title} — Careers in Karate — MMAKF` : 'Career not found — MMAKF'}
+  description={p ? `${p.title}: ${p.summary} MMAKF eligibility, external requirements and sourced income.` : 'A career in Karate.'}
+  breadcrumbs={p ? [{ name: 'Academy', url: '/courses' }, { name: 'Careers in Karate', url: '/courses/careers' }, { name: p.title, url: `/courses/careers/${p.slug}` }] : []}
+>
+  {!p ? (
+    <section><div class="container"><div class="card" style="max-width:720px">
+      <div class="card-eyebrow">Careers in Karate</div>
+      <h1 class="display-2" style="margin-top:12px">No such career page.</h1>
+      <p class="card-body" style="margin-top:12px">See <a class="text-gold" href="/courses/careers">every career</a>.</p>
+    </div></div></section>
+  ) : (
+    <>
+      <PageHero eyebrow="Careers in Karate" title={`${p.title}.`} lead={p.summary} pills={[p.work]} />
+      <section>
+        <div class="container cp-grid">
+          <div>
+            <h2 class="cp-h">What MMAKF asks</h2>
+            <p class="cp-box">{p.mmakf ?? 'MMAKF sets no requirement: this career is qualified for outside the federation.'}
+              {fromGrade && <> Opens at <a class="text-gold" href={`/courses/levels/${fromGrade.slug}`}>{fromGrade.name} · {fromGrade.grade}</a>.</>}
+            </p>
+
+            <h2 class="cp-h">What other bodies require</h2>
+            {p.external.length ? <ul class="cp-list">{p.external.map((x) => <li>{x}</li>)}</ul> : <p class="cp-muted">Nothing outside the federation: this is an MMAKF role.</p>}
+
+            <h2 class="cp-h">Where the work is</h2>
+            <ul class="cp-list">{p.opportunities.map((x) => <li>{x}</li>)}</ul>
+
+            <h2 class="cp-h">Income</h2>
+            {p.income.length > 0 && (
+              <table class="cp-inc">
+                <thead><tr><th scope="col">Role</th><th scope="col">Figure</th><th scope="col">Source</th></tr></thead>
+                <tbody>
+                  {p.income.map((i) => (
+                    <tr><td>{i.label}</td><td class="cp-fig">{i.figure}</td><td><a class="text-gold" href={i.source.url} rel="noopener" target="_blank">{i.source.title}</a>{i.source.published && ` (${i.source.published})`}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {illustration && <p class="cp-box">{illustration}</p>}
+            <p class="cp-muted">{p.incomeNote} Figures are indicative, checked on {checked}, and are not a promise of employment or earnings. No grade entitles anyone to a post or a salary.</p>
+
+            {sources.length > 0 && (
+              <>
+                <h2 class="cp-h">Sources</h2>
+                <ul class="cp-list">{sources.map((s) => <li><a class="text-gold" href={s.url} rel="noopener" target="_blank">{s.title}</a>{s.published && ` — ${s.published}`}</li>)}</ul>
+              </>
+            )}
+          </div>
+          <aside>
+            {school && (
+              <div class="card">
+                <div class="card-eyebrow">Studied in</div>
+                <p class="card-body" style="margin-top:8px"><a class="text-gold" href={`/courses/schools/${school.slug}`}>{school.name}</a></p>
+              </div>
+            )}
+            {fromStage && (
+              <div class="card" style="margin-top:16px">
+                <div class="card-eyebrow">Opens during</div>
+                <p class="card-body" style="margin-top:8px"><a class="text-gold" href={`/courses#stage-${fromStage.key}`}>{fromStage.name}</a> — {fromStage.span}</p>
+              </div>
+            )}
+            <a class="btn btn-ghost" href="/courses/careers" style="margin-top:16px">Every career</a>
+          </aside>
+        </div>
+        <div class="container"><p class="cp-muted" style="margin-top:26px">{GOVERNANCE_NOTE}</p></div>
+      </section>
+    </>
+  )}
+</Base>
+
+<style>
+  .cp-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+  @media (max-width: 900px) { .cp-grid { grid-template-columns: minmax(0, 1fr); } }
+  .cp-h { font-family: var(--font-display); font-size: 1.2rem; margin: 28px 0 10px; }
+  .cp-h:first-child { margin-top: 0; }
+  .cp-box { border-left: 3px solid var(--gold); background: var(--card-2); padding: 12px 16px; border-radius: var(--radius); line-height: 1.6; }
+  .cp-list { margin: 0; padding-left: 18px; line-height: 1.8; color: var(--off-white); }
+  .cp-muted { color: var(--muted); font-size: .86rem; line-height: 1.6; max-width: 78ch; }
+  .cp-inc { width: 100%; border-collapse: collapse; font-size: .88rem; margin-bottom: 12px; }
+  .cp-inc th, .cp-inc td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .cp-inc th { font-family: var(--font-display); font-size: .7rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .cp-fig { font-weight: 600; color: var(--white); }
+  @media (max-width: 640px) { .cp-inc, .cp-inc tbody, .cp-inc tr, .cp-inc td { display: block; } .cp-inc thead { display: none; } .cp-inc td { border: 0; padding: 4px 0; } .cp-inc tr { border-bottom: 1px solid var(--border); padding: 8px 0; } }
+</style>

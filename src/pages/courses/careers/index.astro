@@ -1,0 +1,69 @@
+---
+// /courses/careers — Careers in Karate: every professional pathway the academy leads to.
+//
+// Each pathway keeps three things apart: MMAKF's own eligibility (the grade
+// from which its pathway opens), what other bodies require for their licences
+// and posts, and income — shown only where a cited source publishes it.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { PATHWAYS, SCHOOLS, SOURCES_CHECKED_ON, GOVERNANCE_NOTE } from '@/data/academy-catalogue';
+
+export const prerender = false;
+
+const checked = new Date(`${SOURCES_CHECKED_ON}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const groups = SCHOOLS.map((s) => ({ school: s, pathways: PATHWAYS.filter((p) => p.school === s.slug) })).filter((g) => g.pathways.length);
+---
+
+<Base
+  title="Careers in Karate — MMAKF Academy"
+  description="Careers Karate leads to: instructor, school coach, SAI coach, WKF licensed coach, kata judge, kumite referee, technical examiner, academy owner and federation leadership — with MMAKF eligibility, external requirements and sourced income figures."
+  breadcrumbs={[{ name: 'Academy', url: '/courses' }, { name: 'Careers in Karate', url: '/courses/careers' }]}
+>
+  <PageHero
+    eyebrow="Careers in Karate"
+    title={`Where the path <em>leads</em>.`}
+    lead="A black belt opens doors: teaching, coaching, officiating, examining, leading. Each career below shows what MMAKF asks, what other bodies require, and what it pays — only where a source publishes it."
+    pills={['MMAKF eligibility', 'External licences', 'Sourced income']}
+  />
+  <section>
+    <div class="container">
+      <p class="cr-intro">
+        <strong>Read this first.</strong> MMAKF's coaching, refereeing and judging pathways open from Nidan (II Dan), and the
+        technical examiner pathway from Sandan (III Dan). A grade is never a licence: WKF, national-federation, SAI and school
+        posts are granted by those bodies under their own rules. Income figures are indicative, from the sources shown,
+        checked on {checked}. None is a promise of employment or earnings.
+      </p>
+      {groups.map((g) => (
+        <section class="cr-group">
+          <h2 class="cr-h"><a href={`/courses/schools/${g.school.slug}`}>{g.school.name}</a></h2>
+          <div class="cr-grid">
+            {g.pathways.map((p) => (
+              <a class="cr-card" href={`/courses/careers/${p.slug}`}>
+                <strong>{p.title}</strong>
+                <span class="cr-sum">{p.summary}</span>
+                <span class="cr-elig">{p.mmakf ?? 'Qualifications set outside MMAKF'}</span>
+                <span class="cr-inc">{p.income.length ? `${p.income.length} sourced income figure${p.income.length === 1 ? '' : 's'}` : 'No reliable published income figure'}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
+      <p class="cr-note">{GOVERNANCE_NOTE}</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cr-intro { border-left: 3px solid var(--gold); background: var(--card-2); padding: 14px 18px; border-radius: var(--radius); max-width: 86ch; line-height: 1.7; font-size: .92rem; }
+  .cr-group { margin-top: 36px; }
+  .cr-h { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 14px; }
+  .cr-h a { color: var(--white); text-decoration: none; }
+  .cr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .cr-card { display: flex; flex-direction: column; gap: 6px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-decoration: none; color: inherit; }
+  .cr-card:hover { border-color: var(--gold); }
+  .cr-card strong { font-family: var(--font-display); font-size: 1.02rem; color: var(--white); }
+  .cr-sum { font-size: .88rem; color: var(--off-white); line-height: 1.55; }
+  .cr-elig { font-size: .82rem; color: var(--gold-3); }
+  .cr-inc { font-size: .76rem; color: var(--muted); margin-top: auto; }
+  .cr-note { margin-top: 34px; font-size: .84rem; color: var(--muted); max-width: 80ch; line-height: 1.6; }
+</style>

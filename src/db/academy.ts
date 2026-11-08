@@ -285,6 +285,11 @@ export async function createCourse(db: DB, ctx: AuditContext, input: CreateCours
 
   const slug = input.slug?.trim().toLowerCase();
   if (!slug) throw new AcademyError('slug_required', 'A course needs a slug.');
+  // /courses/levels, /courses/schools and /courses/careers are the academy's own
+  // pages; a course with one of these slugs would be hidden behind them.
+  if (['levels', 'schools', 'careers'].includes(slug)) {
+    throw new AcademyError('slug_reserved', `"${slug}" is reserved for the academy's own pages. Choose another slug.`);
+  }
   if (!input.title?.trim()) throw new AcademyError('title_required', 'A course needs a title.');
   if (input.passMarkPercent != null &&
       (!Number.isInteger(input.passMarkPercent) || input.passMarkPercent < 0 || input.passMarkPercent > 100)) {

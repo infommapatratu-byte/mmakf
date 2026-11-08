@@ -19,6 +19,7 @@ import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { SITE_ORIGIN } from '@/lib/seo';
 import { publicFeeList, rupees, priceText, isPayableNow, type PublicFee } from '@/db/public-fees';
+import { ACADEMY_PRINCIPLE, STAGES, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
 
 export const prerender = false;
 
@@ -85,6 +86,12 @@ export const GET: APIRoute = async ({ site }) => {
     '- A student pays for training. MMAKF does not charge a student a membership fee for being a student.',
     '',
   ];
+
+  out.push('## The MMAKF Academy: a lifelong journey', '');
+  out.push(`${ACADEMY_PRINCIPLE} The academy runs from White Belt to Judan (X Dan) in five stages: ${STAGES.map((st) => `${st.name} (${st.span})`).join('; ')}. Students pay monthly through Sandan; from Sandan they teach and serve, from Godan they lead, from Hachidan they guide. MMAKF's coaching, refereeing and judging pathways open from Nidan, the technical examiner pathway from Sandan; external licences (WKF, national federation, SAI) are granted by those bodies. MMAKF awards its own grades and certificates, not degrees.`, '');
+  out.push(`- [The academy and the journey](${base}/courses)`);
+  for (const sc of SCHOOLS) out.push(`- [${sc.name}](${base}/courses/schools/${sc.slug}): ${sc.mission}`);
+  out.push(`- [Careers in Karate](${base}/courses/careers): ${PATHWAYS.map((p) => p.title).join(', ')}`, '');
 
   if (fees && fees.total) {
     out.push('## Fees (Indian rupees)', '');

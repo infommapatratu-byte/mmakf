@@ -1,0 +1,128 @@
+---
+// /courses/levels/[slug] — one grade of the lifelong journey, White Belt to Judan.
+//
+// The grade's meaning, benefits and responsibilities come from the academy
+// catalogue; its minimum time in grade and its syllabus from the federation's
+// own grading data (src/lib/academy.ts); its examination fee from the fee
+// register by code. A grade that opens a career says so — and says that a
+// grade never grants an external licence.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { academyFacts } from '@/lib/academy';
+import { publicFeeList, findFee, priceText, feeAnchor, isPayableNow } from '@/db/public-fees';
+import { LEVELS, stageOf, pathwayBySlug, GOVERNANCE_NOTE } from '@/data/academy-catalogue';
+
+export const prerender = false;
+
+const slug = String(Astro.params.slug ?? '').toLowerCase();
+const facts = await academyFacts();
+const here = facts.levels.find((f) => f.level.slug === slug) ?? null;
+if (!here) Astro.response.status = 404;
+
+const level = here?.level ?? null;
+const stage = level ? stageOf(level.stage) : null;
+const prev = level ? LEVELS.find((l) => l.order === level.order - 1) ?? null : null;
+const next = level ? LEVELS.find((l) => l.order === level.order + 1) ?? null : null;
+let examFee = null as ReturnType<typeof findFee>;
+if (level?.gradingFeeCode) {
+  try { examFee = findFee(await publicFeeList(isConfigured() ? db() : null), level.gradingFeeCode); } catch { examFee = null; }
+}
+const examText = !level ? '' : level.order === 1
+  ? 'No examination: the first grade. A new student pays the one-time admission.'
+  : examFee ? priceText(examFee)
+    : level.order >= 16 ? 'Conferred by the technical authority; any fee is published by the office.'
+      : 'Fee to be confirmed';
+const opens = (level?.opens ?? []).map(pathwayBySlug).filter(Boolean);
+---
+
+<Base
+  title={level ? `${level.name} (${level.grade}) — MMAKF Academy` : 'Grade not found — MMAKF'}
+  description={level ? `${level.name}, ${level.grade}, in the MMAKF lifelong Karate-Do journey: what the grade means, what it studies, its minimum time, examination fee and what it opens.` : 'An MMAKF grade.'}
+  breadcrumbs={level && stage ? [{ name: 'Academy', url: '/courses' }, { name: stage.name, url: `/courses#stage-${stage.key}` }, { name: `${level.name} · ${level.grade}`, url: `/courses/levels/${level.slug}` }] : []}
+>
+  {!level || !stage || !here ? (
+    <section><div class="container"><div class="card" style="max-width:720px">
+      <div class="card-eyebrow">Academy</div>
+      <h1 class="display-2" style="margin-top:12px">No such grade.</h1>
+      <p class="card-body" style="margin-top:12px">See <a class="text-gold" href="/courses#journey">the whole journey</a>, White Belt to Judan.</p>
+    </div></div></section>
+  ) : (
+    <>
+      <PageHero
+        eyebrow={`${level.grade} · ${stage.name}`}
+        title={`${level.name}${level.kind === 'kyu' ? '' : ` <em>${level.grade}</em>`}.`}
+        lead={level.meaning}
+        pills={[stage.span, stage.role]}
+      />
+      <section>
+        <div class="container lv-grid">
+          <div>
+            <dl class="lv-facts">
+              <div><dt>Stage</dt><dd><a class="text-gold" href={`/courses#stage-${stage.key}`}>{stage.order}. {stage.name}</a></dd></div>
+              <div><dt>Minimum time in grade</dt><dd>{here.timeNote ?? 'Set by the federation\'s grading regulations'}</dd></div>
+              <div><dt>Examination fee</dt><dd>{examText}{examFee && isPayableNow(examFee) && <> · <a class="text-gold" href={`/fees#${feeAnchor(examFee.code)}`}>pay</a></>}</dd></div>
+            </dl>
+
+            <h2 class="lv-h">What this grade studies</h2>
+            {here.syllabus ? (
+              <dl class="lv-syl">
+                <div><dt>Toward</dt><dd>{here.syllabus.grade} · {here.syllabus.belt}</dd></div>
+                <div><dt>Kihon</dt><dd>{here.syllabus.kihon}</dd></div>
+                <div><dt>Kata</dt><dd>{here.syllabus.kata}</dd></div>
+                <div><dt>Kumite</dt><dd>{here.syllabus.kumite}</dd></div>
+              </dl>
+            ) : null}
+            <ul class="lv-list">{level.focus.map((x) => <li>{x}</li>)}</ul>
+
+            <h2 class="lv-h">Benefits and privileges</h2>
+            <ul class="lv-list">{level.benefits.map((x) => <li>{x}</li>)}</ul>
+
+            <h2 class="lv-h">Responsibilities</h2>
+            <ul class="lv-list">{level.responsibilities.map((x) => <li>{x}</li>)}</ul>
+
+            {opens.length > 0 && (
+              <>
+                <h2 class="lv-h">Careers this grade opens</h2>
+                <ul class="lv-list">{opens.map((p) => <li><a class="text-gold" href={`/courses/careers/${p!.slug}`}>{p!.title}</a> — {p!.mmakf ?? ''}</li>)}</ul>
+                <p class="lv-note">These are MMAKF pathways. Licences and posts from the WKF, the national federation, SAI or a school board are granted by those bodies under their own rules.</p>
+              </>
+            )}
+          </div>
+
+          <aside class="lv-aside">
+            <div class="card">
+              <div class="card-eyebrow">The journey</div>
+              {prev && <p class="lv-step">Before: <a class="text-gold" href={`/courses/levels/${prev.slug}`}>{prev.name} · {prev.grade}</a></p>}
+              {next ? <p class="lv-step">Next: <a class="text-gold" href={`/courses/levels/${next.slug}`}>{next.name} · {next.grade}</a></p> : <p class="lv-step">The highest grade. Even here, a student of the art.</p>}
+              <a class="btn btn-ghost" href="/courses#journey" style="margin-top:12px">The whole journey</a>
+            </div>
+            <div class="card" style="margin-top:16px">
+              <div class="card-eyebrow">Train with MMAKF</div>
+              <p class="card-body" style="margin-top:8px">{stage.howYouPay}</p>
+              <a class="btn btn-primary" href="/programs" style="margin-top:12px">Programmes and fees</a>
+            </div>
+          </aside>
+        </div>
+        <div class="container"><p class="lv-note" style="margin-top:28px">{GOVERNANCE_NOTE}</p></div>
+      </section>
+    </>
+  )}
+</Base>
+
+<style>
+  .lv-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+  @media (max-width: 900px) { .lv-grid { grid-template-columns: minmax(0, 1fr); } }
+  .lv-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0 0 8px; }
+  .lv-facts div { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--card); }
+  .lv-facts dt { font-family: var(--font-display); font-size: .66rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  .lv-facts dd { margin: 6px 0 0; font-weight: 600; color: var(--white); }
+  .lv-h { font-family: var(--font-display); font-size: 1.2rem; margin: 30px 0 10px; }
+  .lv-syl { margin: 0 0 10px; }
+  .lv-syl div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .lv-syl dt { color: var(--muted); font-size: .86rem; }
+  .lv-syl dd { margin: 0; }
+  .lv-list { margin: 0; padding-left: 18px; line-height: 1.8; color: var(--off-white); }
+  .lv-note { font-size: .84rem; color: var(--muted); max-width: 75ch; line-height: 1.6; }
+  .lv-step { margin: 10px 0 0; }
+</style>

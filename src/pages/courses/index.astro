@@ -1,17 +1,28 @@
 ---
-// /courses — every course open for enrolment, for anyone to find.
+// /courses — the MMAKF Academy: a lifetime in Karate-Do, not a shop of courses.
 //
-// Read from the academy engine and the fee register (src/db/course-catalogue.ts):
-// only PUBLISHED courses, with how each is taught and the fee in force for each
-// way of attending. Enrolment and payment happen in /my/courses, after sign-in;
-// each card leads to the course's own page, which leads there.
+// The page is the academy's front door: the five stages of the journey from
+// White Belt to Judan, the twenty grades, the ten schools (organised by
+// discipline), the careers Karate leads to, and the courses open for
+// enrolment today. Structure from src/data/academy-catalogue.ts; minimum times
+// and syllabus from the federation's own grading data (src/lib/academy.ts);
+// every fee from the fee register by code (src/db/public-fees.ts), so nothing
+// here can quote a figure checkout would not charge.
+//
+// THE COURSES OPEN FOR ENROLMENT are the academy engine's PUBLISHED courses,
+// unchanged: each card leads to its course page, which enrols and takes payment.
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicCatalogue, catalogueCategories, CATEGORY_LABEL, type CatalogueCourse } from '@/db/course-catalogue';
 import { DELIVERY_LABEL } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
-import { itemListGraph } from '@/lib/seo';
+import { itemListGraph, faqGraph } from '@/lib/seo';
+import { academyFacts } from '@/lib/academy';
+import { publicFeeList, findFee, priceText, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import {
+  ACADEMY_PRINCIPLE, SCHOOLS, PATHWAYS, LIFESTYLE, LIFESTYLE_NOTE, GOVERNANCE_NOTE, pathwayBySlug,
+} from '@/data/academy-catalogue';
 
 export const prerender = false;
 
@@ -29,7 +40,11 @@ if (isConfigured()) {
     loadError = true;
   }
 }
+let fees: PublicFeeList | null = null;
+try { fees = await publicFeeList(isConfigured() ? db() : null); } catch { fees = null; }
+const facts = await academyFacts();
 
+const fee = (code: string): PublicFee | null => (fees ? findFee(fees, code) : null);
 const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
   const mode = c.ways.length > 1 ? (w.attend === 'in_person' ? ' in person' : ' online') : '';
   if (w.feeState === 'free') return `Free${mode}`;
@@ -37,30 +52,138 @@ const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
   return `${formatINR(w.amountPaise!)}${mode}`;
 }).join(' · ');
 const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule].filter(Boolean).join(' · ');
+const short = (label: string) => label.replace(/ \((per student, )?per month\)$/, '').replace(/^Course 0\d[AB]? – /, '');
+
 // The unfiltered list only: a category view is a slice of the same list.
 const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.title, url: `/courses/${c.slug}` })));
+const faqs = [
+  { q: 'Is a black belt the end of Karate training?', a: 'No. Shodan, the first black belt, means "beginning grade": it marks the end of the Foundation stage and the start of deeper study. Karate-Do is a lifelong practice; even a Judan remains a student of the art.' },
+  { q: 'How long does it take to reach the highest grade?', a: facts.shodanToJudan ? `Under the federation's published minimum times in grade, Judan comes at least ${facts.shodanToJudan} years after Shodan. Grades are awarded on examination and contribution, never on time alone.` : 'A lifetime. Grades are awarded on examination and contribution, never on time alone.' },
+  { q: 'Until when do students pay monthly training fees?', a: 'Through Sandan (III Dan). From Sandan a practitioner teaches, assists and mentors; Dan examinations and optional programmes have their own fees.' },
+  { q: 'When can I become a coach, referee or examiner?', a: 'MMAKF\'s coaching, refereeing and judging pathways open from Nidan (II Dan), and the technical examiner pathway from Sandan (III Dan). WKF, national-federation and government licences and posts are granted by those bodies under their own rules.' },
+  { q: 'Does MMAKF award degrees?', a: 'No. MMAKF is a Karate-Do federation: it awards its own grades and certificates, not university degrees.' },
+];
+const faqLd = faqGraph(faqs);
 ---
 
 <Base
-  title="Courses — MMAKF"
-  description="Every MMAKF course open for enrolment — Shotokan grades, self-defence, the women's programme and more — online, in person, or both, with the approved fee for each."
-  breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Courses', url: '/courses' }]}
+  title="MMAKF Academy — programmes, grades and careers"
+  description="The MMAKF Academy: a lifelong Karate-Do journey from White Belt to Judan, ten schools of study, careers in coaching, refereeing and teaching, and the courses open for enrolment, each with its approved fee."
+  breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Academy', url: '/courses' }]}
 >
   <PageHero
     image="https://images.unsplash.com/photo-1591117207239-788bf8de6c3b?auto=format&fit=crop&w=1800&q=70"
-    eyebrow="Courses"
-    title={`Enrol in a <em>course</em>.`}
-    lead="Courses taught online, at a dojo, or both — each with the federation's approved fee. Choose one, sign in, and pay securely; your enrolment starts as soon as the payment is confirmed."
-    pills={['Online · in person · both', 'Approved fees only', 'Receipt by email']}
+    eyebrow="MMAKF Academy"
+    title={`Karate for <em>life</em>.`}
+    lead={`${ACADEMY_PRINCIPLE} From the first white belt to Judan, the academy is one journey: training, teaching, service and guidance.`}
+    pills={['White Belt to Judan', 'Ten schools', 'Careers in Karate']}
   />
 
-  <section>
+  <nav class="ac-jump container" aria-label="On this page">
+    <a href="#journey">The journey</a><a href="#schools">Schools</a><a href="#careers">Careers</a><a href="#enrol">Enrol now</a><a href="#way-of-life">A way of life</a>
+  </nav>
+
+  {/* ═══════ THE JOURNEY ═══════ */}
+  <section id="journey" class="ac-section">
     <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">The lifelong journey</div>
+        <h2 class="display-2">Five stages, <em class="r">one path</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">
+          Students pay monthly through Sandan; from Sandan they teach and serve, from Godan they lead, and from Hachidan they guide.
+          {facts.shodanToJudan != null && <> Under the federation's published minimum times, Judan comes at least <strong>{facts.shodanToJudan} years</strong> after Shodan.</>}
+        </p>
+      </div>
+      <ol class="ac-stages">
+        {facts.stages.map((st) => (
+          <li class="ac-stage" id={`stage-${st.stage.key}`}>
+            <div class="ac-stage-n" aria-hidden="true">{st.stage.order}</div>
+            <div class="ac-stage-body">
+              <div class="ac-stage-head">
+                <h3>{st.stage.name}</h3>
+                <span class="ac-span">{st.stage.span}</span>
+              </div>
+              <p class="ac-role">{st.stage.role}{st.minYears != null && <span> · at least {st.minYears} years under the published minimums</span>}{st.stage.key === 'foundation' && <span> · 54 months on the Complete Black Belt programme</span>}</p>
+              <p class="ac-summary">{st.stage.summary}</p>
+              <div class="ac-grades">
+                {st.levels.map((f) => (
+                  <a class="ac-grade" href={`/courses/levels/${f.level.slug}`}>
+                    <span class="ac-swatch" style={`background:${f.level.belt}`}></span>{f.level.kind === 'kyu' ? `${f.level.name} (${f.level.grade})` : `${f.level.name} · ${f.level.grade}`}
+                  </a>
+                ))}
+              </div>
+              <div class="ac-pay">
+                <strong>How you pay.</strong> {st.stage.howYouPay}
+                {st.stage.feeCodes.length > 0 && (
+                  <ul class="ac-fees">
+                    {st.stage.feeCodes.map(fee).filter((f): f is PublicFee => !!f).map((f) => <li><span>{short(f.label)}</span><b>{priceText(f)}</b></li>)}
+                  </ul>
+                )}
+              </div>
+              {st.stage.opens.length > 0 && (
+                <p class="ac-opens">Opens: {st.stage.opens.map(pathwayBySlug).filter(Boolean).map((p, i) => <>{i > 0 && ' · '}<a href={`/courses/careers/${p!.slug}`}>{p!.title}</a></>)}</p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  {/* ═══════ SCHOOLS ═══════ */}
+  <section id="schools" class="ac-section bg2">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Ten schools</div>
+        <h2 class="display-2">Study by <em class="r">discipline</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">Schools are organised around the disciplines of the art, not around belts. A learner may study in several at once, at any grade.</p>
+      </div>
+      <div class="ac-schools">
+        {SCHOOLS.map((sc) => (
+          <a class="ac-school" href={`/courses/schools/${sc.slug}`}>
+            <span class="ac-school-n">{String(sc.order).padStart(2, '0')}</span>
+            <span class="ac-school-name">{sc.name}</span>
+            <span class="ac-school-m">{sc.mission}</span>
+            <span class="ac-school-f">{sc.programmes.length ? `${sc.programmes.length} programme${sc.programmes.length === 1 ? '' : 's'}` : 'In preparation'} · {sc.departments.length} departments</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  {/* ═══════ CAREERS ═══════ */}
+  <section id="careers" class="ac-section">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Careers in Karate</div>
+        <h2 class="display-2">Where the path <em class="r">leads</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">Instructor, coach, referee, judge, examiner, academy owner, leader. Each career page shows MMAKF's eligibility, what other bodies require, and income only where a source publishes it.</p>
+      </div>
+      <ul class="ac-careers">
+        {PATHWAYS.map((p) => (
+          <li><a href={`/courses/careers/${p.slug}`}><strong>{p.title}</strong><span>{p.mmakf ?? 'Qualifications set outside MMAKF'}</span></a></li>
+        ))}
+      </ul>
+      <a class="btn btn-ghost" href="/courses/careers">All careers, with sources →</a>
+    </div>
+  </section>
+
+  {/* ═══════ OPEN FOR ENROLMENT ═══════ */}
+  <section id="enrol" class="ac-section bg2">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">Open for enrolment</div>
+        <h2 class="display-2">Start <em class="r">now</em>.</h2>
+        <div class="rule"></div>
+      </div>
       {categories.length > 1 && (
         <nav class="cc-filter" aria-label="Filter courses">
-          <a href="/courses" class:list={['pill', { 'cc-on': !category }]}>All</a>
+          <a href="/courses#enrol" class:list={['pill', { 'cc-on': !category }]}>All</a>
           {categories.map((c) => (
-            <a href={`/courses?category=${encodeURIComponent(c)}`} class:list={['pill', { 'cc-on': category === c }]}>{CATEGORY_LABEL[c] ?? c}</a>
+            <a href={`/courses?category=${encodeURIComponent(c)}#enrol`} class:list={['pill', { 'cc-on': category === c }]}>{CATEGORY_LABEL[c] ?? c}</a>
           ))}
         </nav>
       )}
@@ -73,17 +196,16 @@ const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.tit
         <div class="card">
           <div class="card-eyebrow">{category ? (CATEGORY_LABEL[category] ?? category) : 'Courses'}</div>
           <div class="card-title" style="margin-top:8px">
-            {category ? 'No course in this group is open for enrolment yet.' : 'No course is open for enrolment yet.'}
+            {category ? 'No course in this group is open for enrolment yet.' : 'Regular training and the Foundation programmes are open now.'}
           </div>
           <div class="card-body" style="margin-top:10px">
-            The federation office publishes each course here as soon as it is ready. Regular training, the Foundation
-            programme and the Complete Black Belt can already be paid for on Programmes and fees — a programme paid now
-            enrols you automatically when its course opens. Schools, colleges and organisations can ask for a programme.
+            Monthly training, the Foundation programme and the Complete Black Belt can be paid for today on Programmes and fees;
+            a programme paid now enrols you automatically when its course opens. Schools, colleges and organisations can ask for a programme.
           </div>
           <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-            {category && <a class="btn btn-ghost" href="/courses">See all courses</a>}
-            <a class="btn btn-primary" href="/start">Ask for a programme</a>
-            <a class="btn btn-ghost" href="/programs">Programmes and fees</a>
+            {category && <a class="btn btn-ghost" href="/courses#enrol">See all courses</a>}
+            <a class="btn btn-primary" href="/programs">Programmes and fees</a>
+            <a class="btn btn-ghost" href="/start">Ask for a programme</a>
             <a class="btn btn-ghost" href="/register">Register with MMAKF</a>
           </div>
         </div>
@@ -113,17 +235,80 @@ const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.tit
       )}
 
       <p class="text-muted" style="margin-top:28px;font-size:.86rem;max-width:72ch">
-        Looking for training for a school, college, company or community? That is arranged with the office, not
-        bought here: <a class="text-gold" href="/start">begin an engagement</a>. The full Shotokan syllabus is in the
-        <a class="text-gold" href="/academy">Online Academy</a>. Monthly training, grading and every other fee:
+        Training for a school, college, company or community is arranged with the office:
+        <a class="text-gold" href="/start">begin an engagement</a>. Monthly training, grading and every other fee:
         <a class="text-gold" href="/fees">fees and payments</a>.
       </p>
     </div>
   </section>
+
+  {/* ═══════ A WAY OF LIFE ═══════ */}
+  <section id="way-of-life" class="ac-section">
+    <div class="container ac-life">
+      <div>
+        <div class="eyebrow">A way of life</div>
+        <h2 class="display-2">Karate-Do is <em class="r">lived</em>.</h2>
+        <div class="rule"></div>
+        <p class="lead">Every grade trains the whole person: body, mind and character.</p>
+        <p class="text-muted ac-note">{LIFESTYLE_NOTE}</p>
+      </div>
+      <ul class="ac-life-list">{LIFESTYLE.map((x) => <li>{x}</li>)}</ul>
+    </div>
+  </section>
+
+  <section class="ac-section bg2">
+    <div class="container">
+      <div class="section-head"><div class="eyebrow">Questions</div><h2 class="display-2">About the <em class="r">academy</em>.</h2><div class="rule"></div></div>
+      {faqs.map((x) => (
+        <details class="ac-q"><summary>{x.q}</summary><p>{x.a}</p></details>
+      ))}
+      <p class="text-muted ac-note" style="margin-top:22px">{GOVERNANCE_NOTE}</p>
+    </div>
+  </section>
   {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd)} />}
+  {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />}
 </Base>
 
 <style>
+  .bg2 { background: var(--bg-2); }
+  .ac-section { padding-top: 64px; padding-bottom: 64px; scroll-margin-top: 80px; }
+  .ac-jump { display: flex; gap: 22px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 0; font-family: var(--font-display); font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; }
+  .ac-jump a { color: var(--off-white); text-decoration: none; border-bottom: 1px solid transparent; }
+  .ac-jump a:hover { border-bottom-color: var(--gold); }
+
+  .ac-stages { list-style: none; margin: 8px 0 0; padding: 0; position: relative; }
+  .ac-stages::before { content: ''; position: absolute; left: 23px; top: 8px; bottom: 8px; width: 2px; background: linear-gradient(var(--gold-dim), var(--red-3)); }
+  .ac-stage { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 22px; padding: 0 0 36px; position: relative; scroll-margin-top: 90px; }
+  .ac-stage-n { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--white); color: #f5f0ea; font-family: var(--font-display); font-size: 1.1rem; position: relative; z-index: 1; }
+  .ac-stage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  .ac-stage-head h3 { font-family: var(--font-display); font-size: 1.5rem; margin: 0; letter-spacing: .01em; }
+  .ac-span { font-family: var(--font-accent); font-style: italic; font-size: 1.15rem; color: var(--gold-3); }
+  .ac-role { margin: 6px 0 0; font-size: .86rem; color: var(--muted); }
+  .ac-summary { margin: 10px 0 0; max-width: 78ch; line-height: 1.7; color: var(--off-white); }
+  .ac-grades { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .ac-grade { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--border-2); border-radius: var(--radius-pill); font-size: .82rem; color: var(--white); text-decoration: none; background: var(--card); }
+  .ac-grade:hover { border-color: var(--gold); }
+  .ac-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); }
+  .ac-pay { margin-top: 14px; font-size: .9rem; color: var(--off-white); max-width: 78ch; }
+  .ac-fees { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 18px; }
+  .ac-fees li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed var(--border); padding: 4px 0; font-size: .84rem; }
+  .ac-fees b { white-space: nowrap; color: var(--white); }
+  .ac-opens { margin: 12px 0 0; font-size: .86rem; }
+  .ac-opens a { color: var(--gold-3); }
+
+  .ac-schools { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .ac-school { display: flex; flex-direction: column; gap: 8px; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .ac-school:hover { border-color: var(--gold); }
+  .ac-school-n { font-family: var(--font-accent); font-style: italic; font-size: 1.6rem; color: var(--gold); line-height: 1; }
+  .ac-school-name { font-family: var(--font-display); font-size: 1.08rem; color: var(--white); }
+  .ac-school-m { font-size: .86rem; color: var(--off-white); line-height: 1.6; }
+  .ac-school-f { margin-top: auto; font-size: .78rem; color: var(--muted); }
+
+  .ac-careers { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px 22px; }
+  .ac-careers a { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--border); text-decoration: none; color: inherit; }
+  .ac-careers strong { color: var(--white); }
+  .ac-careers span { font-size: .82rem; color: var(--muted); }
+
   .cc-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
   .cc-filter a { text-decoration: none; }
   .cc-filter .cc-on { background: var(--red); color: #f5f0ea; border-color: var(--red); }
@@ -132,4 +317,15 @@ const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.tit
   .cc-where { margin-top: 10px; font-size: .86rem; }
   .cc-fee { margin-top: 14px; font-weight: 600; color: var(--white); }
   .cc-go { margin-top: auto; padding-top: 16px; color: var(--gold-2); font-size: .86rem; }
+
+  .ac-life { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+  @media (max-width: 860px) { .ac-life { grid-template-columns: minmax(0, 1fr); } }
+  .ac-life-list { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 24px; }
+  @media (max-width: 560px) { .ac-life-list { columns: 1; } }
+  .ac-life-list li { padding: 8px 0; border-bottom: 1px solid var(--border); break-inside: avoid; }
+  .ac-note { font-size: .84rem; max-width: 72ch; line-height: 1.6; }
+  .ac-q { border-top: 1px solid var(--border); padding: 12px 0; }
+  .ac-q summary { cursor: pointer; font-weight: 600; }
+  .ac-q p { margin: 8px 0 0; color: var(--off-white); max-width: 78ch; line-height: 1.6; }
+  @media (max-width: 560px) { .ac-stage { grid-template-columns: 36px minmax(0, 1fr); gap: 14px; } .ac-stage-n { width: 36px; height: 36px; font-size: .95rem; } .ac-stages::before { left: 17px; } }
 </style>

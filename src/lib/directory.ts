@@ -109,6 +109,18 @@ export async function directorySearch(db: DB | null, q: string): Promise<Directo
       .map((c: any) => ({ name: c.title, detail: [c.category, c.level].filter(Boolean).join(' · '), href: `/courses/${c.slug}` }))));
   }
 
+  // The academy: grades, schools and careers, from the catalogue itself.
+  const { LEVELS, SCHOOLS, PATHWAYS } = await import('@/data/academy-catalogue');
+  out.push(section('academy', 'Academy: grades and schools', '/courses', [
+    ...LEVELS.filter((l) => matchesQuery(query, [l.name, l.grade, l.meaning, 'grade belt dan kyu academy']))
+      .map((l) => ({ name: `${l.name} · ${l.grade}`, detail: l.meaning.slice(0, 120), href: `/courses/levels/${l.slug}` })),
+    ...SCHOOLS.filter((s) => matchesQuery(query, [s.name, s.mission, ...s.departments, 'school academy programme']))
+      .map((s) => ({ name: s.name, detail: s.departments.join(' · '), href: `/courses/schools/${s.slug}` })),
+  ]));
+  out.push(section('careers', 'Careers in Karate', '/courses/careers',
+    PATHWAYS.filter((p) => matchesQuery(query, [p.title, p.summary, p.mmakf, ...p.external, 'career careers job salary income']))
+      .map((p) => ({ name: p.title, detail: p.mmakf ?? 'Qualifications set outside MMAKF', href: `/courses/careers/${p.slug}` }))));
+
   // Fees: from the same list /fees renders, so a search for "grading" or "fee"
   // lands on the row with the price and the Pay button. Works without a
   // database too — the office's master is the fallback there as on the page.

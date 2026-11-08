@@ -112,7 +112,7 @@ describe('wired so a visitor can find a course', () => {
   });
 
   it('the masthead, the academy page and the sitemap all reach /courses', () => {
-    expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("{ href: '/courses', label: 'Courses — enrol online' }");
+    expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("{ href: '/courses', label: 'Academy — the lifelong journey'");
     expect(readFileSync('src/pages/academy.astro', 'utf8')).toContain('href="/courses"');
     const sitemap = readFileSync('src/pages/sitemap.xml.ts', 'utf8');
     expect(sitemap).toContain("routes.includes('/courses/[slug]')");

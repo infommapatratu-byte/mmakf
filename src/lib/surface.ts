@@ -358,7 +358,8 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/start', label: 'Begin an engagement' },
       // Every published course, with how it is taught and its fee — the way
       // in to enrolling and paying.
-      { href: '/courses', label: 'Courses — enrol online' },
+      { href: '/courses', label: 'Academy — the lifelong journey', note: 'White Belt to Judan, ten schools, courses open now' },
+      { href: '/courses/careers', label: 'Careers in Karate', note: 'Coach, referee, examiner, instructor — with sourced income' },
       // Every approved fee, with a Pay button where it can be paid online.
       { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
       { href: '/training', label: 'Training and engagement' },

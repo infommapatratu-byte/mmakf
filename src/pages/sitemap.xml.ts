@@ -39,6 +39,7 @@ import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
 import { publicVacancies } from '@/db/workforce';
 import { publicCatalogue } from '@/db/course-catalogue';
+import { LEVELS, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
 import {
   publishableListings, publishableStorefronts,
   SITEMAP_LISTING_CAP, SITEMAP_STOREFRONT_CAP,
@@ -307,6 +308,10 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
+  // The academy: grades, schools and careers — fixed editorial sets (src/data/academy-catalogue.ts).
+  if (routes.includes('/courses/levels/[slug]')) paths.push(...LEVELS.map((l) => `/courses/levels/${l.slug}`));
+  if (routes.includes('/courses/schools/[slug]')) paths.push(...SCHOOLS.map((s) => `/courses/schools/${s.slug}`));
+  if (routes.includes('/courses/careers/[slug]')) paths.push(...PATHWAYS.map((p) => `/courses/careers/${p.slug}`));
   if (routes.includes('/shop/product/[ref]')) paths.push(...(await productRoutes()));
   if (routes.includes('/shop/seller/[slug]')) paths.push(...(await storefrontRoutes()));
   if (routes.includes('/shop/category/[...path]')) paths.push(...(await categoryRoutes()));
