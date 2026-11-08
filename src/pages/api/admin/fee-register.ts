@@ -16,7 +16,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, archiveFee, isFeeRegisterError } from '@/db/fee-register';
+import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, archiveFee, approveAllNewProposals, isFeeRegisterError } from '@/db/fee-register';
 
 export const prerender = false;
 
@@ -71,8 +71,10 @@ export const POST: APIRoute = async ({ request }) => {
       case 'archive':
         if (!Number.isInteger(id) || id <= 0) return json({ error: 'Which fee? An id is required.' }, 400);
         return json({ ok: true, fee: await archiveFee(db(), ctx, id) }, 200);
+      case 'approve_all':
+        return json({ ok: true, report: await approveAllNewProposals(db(), ctx) }, 200);
       default:
-        return json({ error: 'Unknown action', actions: ['import', 'import_additions', 'propose', 'approve', 'archive'] }, 404);
+        return json({ error: 'Unknown action', actions: ['import', 'import_additions', 'propose', 'approve', 'archive', 'approve_all'] }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission for this.', code: 'forbidden' }, 403);

@@ -401,7 +401,7 @@ export function feeAnchor(code: string): string {
  */
 export function payLink(f: Pick<PublicFee, 'code' | 'action'>, signedIn: boolean): { href: string; label: string } {
   if (f.action.kind === 'course') return { href: f.action.href, label: 'Enrol and pay' };
-  const row = `/fees?pay=1#${feeAnchor(f.code)}`;
+  const row = `/fees?pay=1&go=1#${feeAnchor(f.code)}`;
   return signedIn ? { href: row, label: 'Pay now' } : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register and pay' };
 }
 

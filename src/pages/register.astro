@@ -69,7 +69,8 @@ const courseGroups = (feeList?.groups ?? [])
 const courseFees = courseGroups.flatMap((g) => g.fees);
 const admissionFee = feeList ? findFee(feeList, ADMISSION_CODE) : null;
 const admissionText = admissionFee && admissionFee.amountPaise != null ? priceText(admissionFee) : null;
-const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1#${feeAnchor(f.code)}`);
+// go=1: the payment window opens by itself on arrival.
+const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1&go=1#${feeAnchor(f.code)}`);
 // Arriving from a fee's "Register to pay" button preselects that fee.
 let chosenCourse = courseFees.find((f) => !!next && (next === payNext(f) || next.endsWith(`#${feeAnchor(f.code)}`)))?.code ?? '';
 let courseMissing = false;
@@ -334,12 +335,35 @@ const today = new Date().toISOString().slice(0, 10);
   dob?.addEventListener('change', update);
   update();
 
+  // STRAIGHT ON TO PAYING. The password typed into the form is kept for this
+  // tab only, for the moment between sending the form and the screen that
+  // follows, and removed as soon as that screen reads it (or any other page
+  // load does). It signs the new account in with the password just chosen —
+  // exactly what the sign-in box below asks the person to type again — so it
+  // tells nobody anything the box would not. A wrong password (an address that
+  // already had an account) simply leaves the box showing.
+  const KEY = 'mmakf.reg.k';
+  const regForm = document.querySelector<HTMLFormElement>('form.acc-form');
+  regForm?.addEventListener('submit', () => {
+    try {
+      const pw = (regForm.querySelector('input[name="password"]') as HTMLInputElement | null)?.value ?? '';
+      if (pw) sessionStorage.setItem(KEY, pw);
+    } catch { /* storage refused: the sign-in box still works */ }
+  });
+  let kept = '';
+  try { kept = sessionStorage.getItem(KEY) ?? ''; sessionStorage.removeItem(KEY); } catch { kept = ''; }
+
   // The success screen's sign-in box: one password, then straight in.
   const qs = document.getElementById('quickSignIn') as HTMLFormElement | null;
   if (qs) {
     qs.hidden = false;
     document.querySelector<HTMLElement>('.qs-fallback')?.setAttribute('hidden', '');
     (document.getElementById('qs-password') as HTMLInputElement | null)?.focus();
+    if (kept) {
+      (document.getElementById('qs-password') as HTMLInputElement).value = kept;
+      kept = '';
+      queueMicrotask(() => qs.requestSubmit());
+    }
     qs.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const err = document.getElementById('qs-error') as HTMLElement;

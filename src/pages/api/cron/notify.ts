@@ -27,6 +27,7 @@ import { deliverPushForNotifications, deliverQueuedPush } from '@/lib/push';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { activatePaidCourseEnrolments, enrolPrepaidLearners } from '@/db/course-payments';
 import { applyPaidRenewals } from '@/db/affiliation-payments';
+import { ensureFeeMaster } from '@/db/fee-register';
 import { enqueueAutomations } from '@/db/whatsapp-automations';
 import { processOutbox } from '@/db/whatsapp-outbox';
 import { whatsappConfig } from '@/lib/whatsapp';
@@ -65,6 +66,10 @@ export const GET: APIRoute = async ({ request }) => {
     reason: 'Scheduled notification pipeline.',
     authority: 'MMAKF cron',
   };
+
+  // The office fee master, loaded once if the register does not hold it yet:
+  // without it nothing on the site can be paid.
+  await step(report, 'feeMaster', () => ensureFeeMaster(db()));
 
   await step(report, 'feed', async () => {
     const drained = await consume(

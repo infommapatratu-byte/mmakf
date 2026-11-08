@@ -60,7 +60,7 @@ const signedInNoRecord = userId != null && personId == null;
 
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
-const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1#${feeAnchor(code)}`)}`;
+const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1&go=1#${feeAnchor(code)}`)}`;
 const signInHref = `/my?next=${encodeURIComponent('/fees')}`;
 
 // Offers: payable fees only. A figure still to be confirmed is never marked up as a price.
@@ -316,11 +316,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   }));
   $('pay-months')?.addEventListener('change', total);
 
-  // Straight from registration: /fees?pay=1#<fee> opens that fee's payment.
-  if (new URLSearchParams(location.search).get('pay') === '1' && location.hash.length > 1) {
-    const row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    row?.querySelector<HTMLButtonElement>('.fee-pay')?.click();
-  }
+
   dialog?.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
 
   function loadRazorpay(): Promise<boolean> {
@@ -386,6 +382,19 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
       submit.textContent = 'Continue to payment';
     }
   });
+
+  // Straight from registration or a course card: /fees?pay=1#<fee> opens that
+  // fee's payment, and with go=1 goes on to the payment window itself when the
+  // student's details are already filled in from their record.
+  const arrival = new URLSearchParams(location.search);
+  if (arrival.get('pay') === '1' && location.hash.length > 1) {
+    const row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const payBtn = row?.querySelector<HTMLButtonElement>('.fee-pay');
+    if (payBtn) {
+      payBtn.click();
+      if (arrival.get('go') === '1' && form && form.checkValidity()) form.requestSubmit();
+    }
+  }
 </script>
 
 <style>

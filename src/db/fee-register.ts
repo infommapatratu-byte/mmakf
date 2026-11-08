@@ -26,7 +26,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { writeAudit, type AuditContext } from '@/db/federation';
-import { assertCanAnywhere } from '@/lib/rbac';
+import { assertCanAnywhere, legacyAdminPrincipal } from '@/lib/rbac';
 import { classifyScheduledFee } from '@/db/student-rule';
 import { federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_MASTER_SOURCE, type FeeMasterRow } from '@/data/fee-master-2026';
@@ -282,6 +282,50 @@ async function loadRow(db: DB, id: number) {
  * Approve a proposed fee: it becomes chargeable from today (or from its own
  * later start date). The approver is recorded on the row and in the audit trail.
  */
+/**
+ * Load the office fee master into the register when it is not there yet.
+ *
+ * Until it is loaded, nothing on the site can be paid: every approved fee reads
+ * "online payment opening soon" and every proposed one "Fee to be confirmed".
+ * Pressing "Load the fee master" in /admin/fee-register was the only way in,
+ * and a fresh deployment waited on it. The five-minute cron now does it: only
+ * codes the register has never held are inserted, each with the status the
+ * master gives it — approved fees become payable, proposed ones still wait
+ * for approval, and the student rule refuses what it always refused.
+ */
+export async function ensureFeeMaster(db: DB, now: Date = new Date()): Promise<{ missing: number; report: ImportReport | null }> {
+  const have = new Set((await db.select({ code: s.feeSchedule.code }).from(s.feeSchedule)).map((r: any) => r.code));
+  const missing = FEE_MASTER.filter((m) => !have.has(m.code));
+  if (!missing.length) return { missing: 0, report: null };
+  const ctx = {
+    principal: legacyAdminPrincipal(),
+    reason: 'The office fee master, loaded automatically so that its approved fees can be paid.',
+    authority: 'MMAKF cron',
+  } as AuditContext;
+  return { missing: missing.length, report: await importFeeMaster(db, ctx, missing, now) };
+}
+
+/**
+ * Approve, in one action, every proposed fee that would be NEW — a code with no
+ * approved price in force. A proposal to CHANGE a price already being charged
+ * is left for its own decision, so one click cannot silently re-price a fee
+ * people are paying today. Refused fees (the student rule) are never approved.
+ */
+export async function approveAllNewProposals(db: DB, ctx: AuditContext, now: Date = new Date()): Promise<{ approved: number; leftForReview: number; failed: string[] }> {
+  assertCanAnywhere(ctx.principal, 'feeframework:publish');
+  const rows = await feeRegister(db, now);
+  const charging = new Set(rows.filter((r) => r.state === 'approved' || r.state === 'scheduled').map((r) => r.code));
+  const proposals = rows.filter((r) => r.state === 'proposed' && !r.refusal);
+  let approved = 0;
+  const failed: string[] = [];
+  for (const r of proposals) {
+    if (charging.has(r.code)) continue;
+    try { await approveFee(db, ctx, r.id, now); approved++; charging.add(r.code); }
+    catch (err: any) { failed.push(`${r.label}: ${String(err?.message ?? err).slice(0, 160)}`); }
+  }
+  return { approved, leftForReview: proposals.filter((r) => charging.has(r.code)).length - approved, failed };
+}
+
 export async function approveFee(db: DB, ctx: AuditContext, id: number, now: Date = new Date()) {
   assertCanAnywhere(ctx.principal, 'feeframework:publish');
   const today = federationToday(now);

@@ -40,6 +40,9 @@ if (isConfigured() && principal && canAnywhere(principal, 'feeframework:read')) 
 
 const masterCodes = new Set(FEE_MASTER.map((r) => r.code));
 const loadedMaster = rows.filter((r) => masterCodes.has(r.code)).length;
+// New fees awaiting approval: proposed, not refused, and no price for the code in force.
+const charging = new Set(rows.filter((r) => r.state === 'approved' || r.state === 'scheduled').map((r) => r.code));
+const newProposals = rows.filter((r) => r.state === 'proposed' && !r.refusal && !charging.has(r.code)).length;
 const groups = [...FEE_GROUPS, 'Other fees'];
 const byGroup = (g: string) => rows.filter((r) => (r.group ?? 'Other fees') === g);
 
@@ -108,6 +111,18 @@ const STATE_LABEL: Record<FeeState, string> = {
         Confirmed fees are loaded as <strong>Approved</strong>; provisional ones as <strong>Proposed</strong> and are not charged until approved here.
       </p>
       <button type="button" class="btn btn-primary" data-action="import">Load the fee master</button>
+    </section>
+  )}
+
+  {mayPublish && newProposals > 0 && (
+    <section class="fr-card">
+      <h2>Make the proposed fees payable</h2>
+      <p>
+        <strong>{newProposals}</strong> proposed fee{newProposals === 1 ? ' is' : 's are'} not charged yet (affiliation, coach and referee registration and others).
+        Approving them puts them on sale at once: members, clubs and institutions can pay them directly.
+        Proposals that would change a price already being charged are left for you to decide one by one.
+      </p>
+      <button type="button" class="btn btn-primary" data-action="approve_all" data-label={`all ${newProposals} new fees`}>Approve all {newProposals} new fees</button>
     </section>
   )}
 
@@ -232,7 +247,7 @@ const STATE_LABEL: Record<FeeState, string> = {
     // Confirmation is part of the page: the viewer refuses window.confirm().
     if (btn.dataset.armed !== '1' && action !== 'import' && action !== 'import_additions') {
       btn.dataset.armed = '1';
-      btn.textContent = action === 'approve' ? `Confirm: charge "${label}"` : `Confirm: stop charging "${label}"`;
+      btn.textContent = action === 'approve' ? `Confirm: charge "${label}"` : action === 'approve_all' ? `Confirm: approve ${label}` : `Confirm: stop charging "${label}"`;
       return;
     }
     btn.disabled = true;
@@ -243,7 +258,10 @@ const STATE_LABEL: Record<FeeState, string> = {
     }).catch(() => null);
     const body = res ? await res.json().catch(() => null) : null;
     if (res && res.ok) {
-      if ((action === 'import' || action === 'import_additions') && body?.report) {
+      if (action === 'approve_all' && body?.report) {
+        const r = body.report;
+        say(`${r.approved} fee${r.approved === 1 ? '' : 's'} approved and payable now.${r.leftForReview ? ` ${r.leftForReview} price change${r.leftForReview === 1 ? '' : 's'} left for you to review.` : ''}${r.failed.length ? ` Not approved: ${r.failed.join('; ')}` : ''} Reloading…`, true);
+      } else if ((action === 'import' || action === 'import_additions') && body?.report) {
         const r = body.report;
         say(`Loaded ${r.inserted}: ${r.approved} approved, ${r.proposed} proposed, ${r.refused} refused by the student rule; ${r.skippedExisting} already present. Reloading…`, true);
       } else {
@@ -253,7 +271,7 @@ const STATE_LABEL: Record<FeeState, string> = {
     } else {
       btn.disabled = false;
       delete btn.dataset.armed;
-      btn.textContent = action === 'approve' ? 'Approve' : action === 'archive' ? 'Archive' : action === 'import_additions' ? 'Load as proposed' : 'Load the fee master';
+      btn.textContent = action === 'approve' ? 'Approve' : action === 'archive' ? 'Archive' : action === 'approve_all' ? 'Approve all new fees' : action === 'import_additions' ? 'Load as proposed' : 'Load the fee master';
       say(body?.error ?? 'The register did not answer. Check your connection and try again.', false);
     }
   });
