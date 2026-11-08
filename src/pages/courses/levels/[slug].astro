@@ -42,11 +42,10 @@ const opens = (level?.opens ?? []).map(pathwayBySlug).filter(Boolean);
   breadcrumbs={level && stage ? [{ name: 'Academy', url: '/courses' }, { name: stage.name, url: `/courses#stage-${stage.key}` }, { name: `${level.name} · ${level.grade}`, url: `/courses/levels/${level.slug}` }] : []}
 >
   {!level || !stage || !here ? (
-    <section><div class="container"><div class="card" style="max-width:720px">
-      <div class="card-eyebrow">Academy</div>
-      <h1 class="display-2" style="margin-top:12px">No such grade.</h1>
-      <p class="card-body" style="margin-top:12px">See <a class="text-gold" href="/courses#journey">the whole journey</a>, White Belt to Judan.</p>
-    </div></div></section>
+    <>
+      <PageHero eyebrow="Academy" title="No such grade." lead="That address does not match a grade of the journey." />
+      <section><div class="container"><p class="card-body">See <a class="text-gold" href="/courses#journey">the whole journey</a>, White Belt to Judan.</p></div></section>
+    </>
   ) : (
     <>
       <PageHero

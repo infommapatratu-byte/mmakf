@@ -9,6 +9,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicFeeList, findFee, rupees } from '@/db/public-fees';
+import { applyFactor } from '@/db/fees';
 import { pathwayBySlug, schoolBySlug, LEVELS, STAGES, SOURCES_CHECKED_ON, GOVERNANCE_NOTE } from '@/data/academy-catalogue';
 
 export const prerender = false;
@@ -27,7 +28,7 @@ if (p?.slug === 'academy-owner') {
   try {
     const list = await publicFeeList(isConfigured() ? db() : null);
     const f = findFee(list, 'training.onsite.standard.student-month') ?? findFee(list, 'training.online.standard.month');
-    if (f?.amountPaise) illustration = `30 students on the federation's standard monthly fee of ${rupees(f.amountPaise)} bring ${rupees(f.amountPaise * 30)} a month in gross fees — before rent, insurance, equipment and assistants' pay. This is arithmetic, not an earnings estimate.`;
+    if (f?.amountPaise) illustration = `30 students on the federation's standard monthly fee of ${rupees(f.amountPaise)} bring ${rupees(applyFactor(f.amountPaise, 30_000_000))} a month in gross fees — before rent, insurance, equipment and assistants' pay. This is arithmetic, not an earnings estimate.`;
   } catch { illustration = null; }
 }
 const sources = p ? [...new Map([...p.income.map((i) => i.source), ...(p.sources ?? [])].map((s) => [s.url, s])).values()] : [];
@@ -39,11 +40,10 @@ const sources = p ? [...new Map([...p.income.map((i) => i.source), ...(p.sources
   breadcrumbs={p ? [{ name: 'Academy', url: '/courses' }, { name: 'Careers in Karate', url: '/courses/careers' }, { name: p.title, url: `/courses/careers/${p.slug}` }] : []}
 >
   {!p ? (
-    <section><div class="container"><div class="card" style="max-width:720px">
-      <div class="card-eyebrow">Careers in Karate</div>
-      <h1 class="display-2" style="margin-top:12px">No such career page.</h1>
-      <p class="card-body" style="margin-top:12px">See <a class="text-gold" href="/courses/careers">every career</a>.</p>
-    </div></div></section>
+    <>
+      <PageHero eyebrow="Careers in Karate" title="No such career page." lead="That address does not match a career in the academy." />
+      <section><div class="container"><p class="card-body">See <a class="text-gold" href="/courses/careers">every career</a>.</p></div></section>
+    </>
   ) : (
     <>
       <PageHero eyebrow="Careers in Karate" title={`${p.title}.`} lead={p.summary} pills={[p.work]} />

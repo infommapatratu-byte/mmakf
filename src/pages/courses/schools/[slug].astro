@@ -40,11 +40,10 @@ const listLd = school ? itemListGraph(school.programmes.map((p) => ({ name: p.na
   breadcrumbs={school ? [{ name: 'Academy', url: '/courses' }, { name: 'Schools', url: '/courses#schools' }, { name: school.name, url: `/courses/schools/${school.slug}` }] : []}
 >
   {!school ? (
-    <section><div class="container"><div class="card" style="max-width:720px">
-      <div class="card-eyebrow">Academy</div>
-      <h1 class="display-2" style="margin-top:12px">No such school.</h1>
-      <p class="card-body" style="margin-top:12px">See <a class="text-gold" href="/courses#schools">all ten schools</a>.</p>
-    </div></div></section>
+    <>
+      <PageHero eyebrow="Academy" title="No such school." lead="That address does not match one of the academy's schools." />
+      <section><div class="container"><p class="card-body">See <a class="text-gold" href="/courses#schools">all ten schools</a>.</p></div></section>
+    </>
   ) : (
     <>
       <PageHero eyebrow={`School ${String(school.order).padStart(2, '0')}`} title={school.name.replace(/^School of /, 'School of <em>') + '</em>.'} lead={school.mission} pills={school.departments.slice(0, 4)} />

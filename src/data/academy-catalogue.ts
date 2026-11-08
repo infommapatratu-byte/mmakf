@@ -421,8 +421,8 @@ export const PATHWAYS: Pathway[] = [
     work: 'Employed by a club, gym or academy, or self-employed.',
     opportunities: ['Clubs and academies', 'Gyms and fitness centres', 'Residential societies', 'Online classes'],
     income: [
-      { label: 'Karate instructors (all of India)', figure: '₹0.1 lakh – ₹35 lakh a year reported (41 salaries)', source: AMBITIONBOX_INSTRUCTOR },
-      { label: 'Karate teachers (all of India)', figure: '₹0.1 lakh – ₹5 lakh a year reported (48 salaries)', source: AMBITIONBOX_TEACHER },
+      { label: 'Karate instructors (all of India)', figure: '₹10,000 – ₹35 lakh a year reported (41 salaries)', source: AMBITIONBOX_INSTRUCTOR },
+      { label: 'Karate teachers (all of India)', figure: '₹10,000 – ₹5 lakh a year reported (48 salaries)', source: AMBITIONBOX_TEACHER },
     ],
     incomeNote: 'The published samples are small and spread very widely, so no reliable median exists. Income depends on city, hours, student numbers and employer.',
   },
