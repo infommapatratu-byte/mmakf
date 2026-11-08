@@ -11,7 +11,7 @@ import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { academyFacts } from '@/lib/academy';
 import { publicFeeList, findFee, priceText, feeAnchor, isPayableNow } from '@/db/public-fees';
-import { LEVELS, stageOf, pathwayBySlug, GOVERNANCE_NOTE } from '@/data/academy-catalogue';
+import { LEVELS, stageOf, pathwayBySlug, GOVERNANCE_NOTE, beltName } from '@/data/academy-catalogue';
 
 export const prerender = false;
 
@@ -58,6 +58,7 @@ const opens = (level?.opens ?? []).map(pathwayBySlug).filter(Boolean);
         <div class="container lv-grid">
           <div>
             <dl class="lv-facts">
+              <div><dt>Belt</dt><dd><span class="lv-swatch" style={`background:${level.belt}`} aria-hidden="true"></span>{beltName(level)}</dd></div>
               <div><dt>Stage</dt><dd><a class="text-gold" href={`/courses#stage-${stage.key}`}>{stage.order}. {stage.name}</a></dd></div>
               <div><dt>Minimum time in grade</dt><dd>{here.timeNote ?? 'Set by the federation\'s grading regulations'}</dd></div>
               <div><dt>Examination fee</dt><dd>{examText}{examFee && isPayableNow(examFee) && <> · <a class="text-gold" href={`/fees#${feeAnchor(examFee.code)}`}>pay</a></>}</dd></div>
@@ -114,6 +115,7 @@ const opens = (level?.opens ?? []).map(pathwayBySlug).filter(Boolean);
   @media (max-width: 900px) { .lv-grid { grid-template-columns: minmax(0, 1fr); } }
   .lv-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0 0 8px; }
   .lv-facts div { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--card); }
+  .lv-swatch { display: inline-block; width: 28px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: middle; border: 1px solid rgba(0,0,0,.18); }
   .lv-facts dt { font-family: var(--font-display); font-size: .66rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
   .lv-facts dd { margin: 6px 0 0; font-weight: 600; color: var(--white); }
   .lv-h { font-family: var(--font-display); font-size: 1.2rem; margin: 30px 0 10px; }

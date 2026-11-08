@@ -28,6 +28,9 @@ const programs = await get<any[]>('programs');
 // The swatch is keyed by POSITION, so it silently mislabels the moment the
 // kyu list changes length; BR-8.1 is the '#888' fallback below.
 const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#2456b0', '#6b4226', '#5c3820', '#4d2f1b', '#3d2515'];
+// The Dan belt moves from black to red: black for I–V Dan, red-and-white for
+// VI–VIII Dan, red for IX and X Dan — the same colours as src/data/academy-catalogue.ts.
+const danBelt = (i: number) => (i < 5 ? '#111' : i < 8 ? 'repeating-linear-gradient(90deg, #c62828 0 10px, #f4f4f4 10px 20px)' : '#c62828');
 ---
 
 <Base
@@ -60,12 +63,12 @@ const beltColors = ['#e8e8e8', '#e6c619', '#e07820', '#2e8b3a', '#2456b0', '#245
           </div>
         </div>
         <div class="belts-col fade">
-          <div class="belts-h">Dan — Black Belts</div>
+          <div class="belts-h">Dan — Black to Red Belts</div>
           <div>
-            {grading.dan.map((d: any) => (
+            {grading.dan.map((d: any, i: number) => (
               <div class="belts-row dan">
                 <div>
-                  <div style="font-weight:600">{d.rank}</div>
+                  <div style="font-weight:600" class="flex items-center"><span class="belt-swatch" style={`background:${danBelt(i)};margin-right:12px`}></span>{d.rank}</div>
                   <div class="text-muted" style="font-size:.78rem;margin-top:2px">{d.note}</div>
                 </div>
                 <span class="pill" style="font-size:.55rem">{d.wkf}</span>

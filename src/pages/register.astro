@@ -30,7 +30,8 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { identify } from '@/lib/session';
-import { isConfigured } from '@/db';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, isPayableNow, priceText, feeAnchor, findFee, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
 import { submitRegistration, statusFor, type RegistrationOutcome } from './api/auth/register';
 import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 import { readSubmission } from '@/lib/form-intake';
@@ -56,6 +57,23 @@ const typed: Record<string, string> = {};
 const FIELDS = ['email', 'displayName', 'phone', 'dob', 'city', 'memberId', 'guardianName', 'guardianPhone', 'guardianRelation', 'guardianConsent'];
 let next = safeNext(Astro.url.searchParams.get('next'));
 
+// NOTHING IS FREE. The learner chooses a course in this form, and signing in on
+// the next screen goes straight to paying for it — the one-time admission is
+// added to that first payment by startFeePayment(). Only fees that can be
+// charged today are offered; with none approved, the question is not asked.
+let feeList: Awaited<ReturnType<typeof publicFeeList>> | null = null;
+try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
+const courseGroups = (feeList?.groups ?? [])
+  .map((g) => ({ title: g.title, fees: g.fees.filter((f) => isPayableNow(f) && (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.')) }))
+  .filter((g) => g.fees.length > 0);
+const courseFees = courseGroups.flatMap((g) => g.fees);
+const admissionFee = feeList ? findFee(feeList, ADMISSION_CODE) : null;
+const admissionText = admissionFee && admissionFee.amountPaise != null ? priceText(admissionFee) : null;
+const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1#${feeAnchor(f.code)}`);
+// Arriving from a fee's "Register to pay" button preselects that fee.
+let chosenCourse = courseFees.find((f) => !!next && (next === payNext(f) || next.endsWith(`#${feeAnchor(f.code)}`)))?.code ?? '';
+let courseMissing = false;
+
 if (Astro.request.method === 'POST') {
   let form: FormData | null = null;
   try {
@@ -69,7 +87,14 @@ if (Astro.request.method === 'POST') {
   } else {
     for (const f of FIELDS) typed[f] = String(form.get(f) ?? '').trim();
     next = safeNext(form.get('next')) || next;
-    outcome = await submitRegistration(Astro.request, {
+    const course = courseFees.find((f) => f.code === String(form!.get('course') ?? ''));
+    chosenCourse = course?.code ?? '';
+    if (course) next = payNext(course);
+    if (courseFees.length > 0 && !course) {
+      // Refused before any account is looked up, like every other invalid answer.
+      courseMissing = true;
+      outcome = { kind: 'invalid', field: null, message: 'Choose your course. Registration is completed by paying for it, with the one-time admission.' };
+    } else outcome = await submitRegistration(Astro.request, {
       email: typed.email,
       password: String(form.get('password') ?? ''),
       confirm: String(form.get('confirm') ?? ''),
@@ -101,6 +126,7 @@ const problem = outcome && outcome.kind !== 'accepted' ? outcome : null;
 const badField = problem?.kind === 'invalid' ? problem.field : null;
 const invalid = (f: string) => (badField === f ? 'true' : undefined);
 const signInHref = next ? `/my?next=${encodeURIComponent(next)}` : '/my';
+const chosenFee = courseFees.find((f) => f.code === chosenCourse) ?? null;
 const today = new Date().toISOString().slice(0, 10);
 ---
 
@@ -130,8 +156,13 @@ const today = new Date().toISOString().slice(0, 10);
         {accepted && outcome?.kind === 'accepted' && (
           <div class="card acc-ok" role="status">
             <div class="card-eyebrow">Done</div>
-            <h2 class="card-title" style="font-size:1.15rem;margin-bottom:10px">Your account is ready. Sign in.</h2>
+            <h2 class="card-title" style="font-size:1.15rem;margin-bottom:10px">{chosenFee ? 'Your account is ready. Sign in to pay.' : 'Your account is ready. Sign in.'}</h2>
             <p class="card-body">{outcome.message}</p>
+            {chosenFee && (
+              <p class="card-body reg-next">
+                Next: pay for <strong>{chosenFee.label}</strong> ({priceText(chosenFee)}){admissionText && <> and the one-time admission ({admissionText})</>}. Your registration is complete once it is paid.
+              </p>
+            )}
 
             <form id="quickSignIn" class="qs-form" data-next={next} hidden>
               <label class="input-label" for="qs-email">Email address</label>
@@ -209,6 +240,24 @@ const today = new Date().toISOString().slice(0, 10);
                 </label>
               </fieldset>
 
+              {courseGroups.length > 0 && (
+                <fieldset class="acc-set">
+                  <legend class="blk-h">Your course</legend>
+                  <div class="acc-field">
+                    <label class="input-label" for="reg-course">What will you train in? <span class="req" aria-hidden="true">*</span></label>
+                    <select class="input" id="reg-course" name="course" required aria-invalid={courseMissing ? 'true' : undefined}>
+                      <option value="">Choose a course</option>
+                      {courseGroups.map((g) => (
+                        <optgroup label={g.title}>
+                          {g.fees.map((f) => <option value={f.code} selected={chosenCourse === f.code}>{f.label} — {priceText(f)}</option>)}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <p class="field-help">You pay for it{admissionText ? `, with the one-time admission of ${admissionText},` : ''} as soon as you sign in on the next screen.</p>
+                  </div>
+                </fieldset>
+              )}
+
               <fieldset class="acc-set">
                 <legend class="blk-h">Sign-in</legend>
                 <div class="acc-field">
@@ -242,9 +291,9 @@ const today = new Date().toISOString().slice(0, 10);
         <div class="card">
           <div class="card-eyebrow">How it works</div>
           <ol class="acc-steps">
-            <li><strong>Fill in this form.</strong> Your account and member record are made together.</li>
+            <li><strong>Fill in this form and choose your course.</strong> Your account and member record are made together.</li>
             <li><strong>Sign in.</strong> Right on the next screen.</li>
-            <li><strong>Start.</strong> Enrol in a course, pay a fee, and see your grades and certificates in My MMAKF.</li>
+            <li><strong>Pay.</strong> The course fee and the one-time admission, online. Your registration is then complete, and your grades and certificates follow in My MMAKF.</li>
           </ol>
         </div>
         <div class="card" style="margin-top:20px">

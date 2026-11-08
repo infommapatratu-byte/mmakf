@@ -1,0 +1,109 @@
+// The owner's rules of 8 November 2026, pinned so they cannot drift back:
+//
+//   · no defensive self-description ("not a dojo with a price list") anywhere a
+//     visitor can read it;
+//   · nothing is free: a learner registers by choosing a course and paying for
+//     it with the admission, and the office cannot create a free course;
+//   · four brown grades (4th, 3rd, 2nd and 1st Kyu), each examined; ten Dan
+//     grades whose belt moves from black to red;
+//   · courses and the shop are the first things offered, and a phone gets them
+//     in a bar at the bottom of every public page.
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { SEED } from '../src/data/seed';
+import { LEVELS, beltName } from '../src/data/academy-catalogue';
+import { FEE_AWAITING_FIGURE } from '../src/data/fee-additions-2026-11-08';
+import { PUBLIC_NAV, PUBLIC_ACTIONS } from '../src/lib/surface';
+
+function files(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) files(p, out);
+    else if (/\.(astro|ts)$/.test(name)) out.push(p);
+  }
+  return out;
+}
+/** The source with comments removed: what a visitor can actually be shown. */
+const visible = (src: string) => src
+  .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+  .replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
+
+describe('no defensive self-description on any public page', () => {
+  const pages = [...files('src/pages').filter((f) => !/[\\/](admin|api)[\\/]/.test(f)), ...files('src/components').filter((f) => !/[\\/]admin[\\/]/.test(f))];
+  it.each([
+    /not a dojo/i,
+    /dojo with a price list/i,
+    /not a price list/i,
+    /no price list/i,
+    /not just a dojo/i,
+  ])('%s appears nowhere a visitor can read', (pattern) => {
+    const hits = pages.filter((f) => pattern.test(visible(readFileSync(f, 'utf8'))));
+    expect(hits).toEqual([]);
+  });
+});
+
+describe('nothing is free', () => {
+  it('registration asks for the course, and sends the learner on to pay for it', () => {
+    const page = readFileSync('src/pages/register.astro', 'utf8');
+    expect(page).toContain('name="course"');
+    expect(page).toContain('/fees?pay=1#');
+    const fees = readFileSync('src/pages/fees.astro', 'utf8');
+    expect(fees).toContain("get('pay') === '1'");
+  });
+  it('the office cannot create a course without a fee', () => {
+    expect(readFileSync('src/pages/admin/academy.astro', 'utf8')).not.toMatch(/free course/i);
+    expect(readFileSync('src/pages/api/admin/academy.ts', 'utf8')).toMatch(/every course is paid for/);
+  });
+  it('no first class is offered free', () => {
+    expect(JSON.stringify(SEED)).not.toMatch(/first class is free/i);
+  });
+});
+
+describe('the grades', () => {
+  const rows = (SEED as any).syllabus as Array<{ grade: string; belt: string }>;
+  it('four brown grades, each with its own examination row', () => {
+    const grades = rows.map((r) => r.grade);
+    for (const g of ['5th → 4th Kyu', '4th → 3rd Kyu', '3rd → 2nd Kyu', '2nd → 1st Kyu', '1st Kyu → Shodan']) expect(grades).toContain(g);
+    expect(grades).not.toContain('4th → 2nd Kyu');
+    expect(rows).toHaveLength(10);
+    const kyu = (SEED as any).beltGrading.kyu.map((k: any) => k.rank);
+    expect(kyu.slice(6)).toEqual(['4th Kyu — Brown', '3rd Kyu — Brown', '2nd Kyu — Brown', '1st Kyu — Brown']);
+  });
+  it('every brown level studies its own row, and the 4th Kyu examination has its fee line', () => {
+    const brown = LEVELS.filter((l) => l.kind === 'kyu' && /Brown/.test(l.name));
+    expect(brown.map((l) => l.syllabusGrade)).toEqual(['4th → 3rd Kyu', '3rd → 2nd Kyu', '2nd → 1st Kyu', '1st Kyu → Shodan']);
+    expect(brown[0].gradingFeeCode).toBe('grading.kyu.brown-4');
+    expect(FEE_AWAITING_FIGURE.some((a) => a.code === 'grading.kyu.brown-4')).toBe(true);
+    for (const l of LEVELS) if (l.syllabusGrade) expect(rows.map((r) => r.grade), l.slug).toContain(l.syllabusGrade);
+  });
+  it('the Dan belt moves from black to red', () => {
+    const dan = LEVELS.filter((l) => l.kind === 'dan');
+    expect(dan).toHaveLength(10);
+    expect(dan.map(beltName)).toEqual([
+      'Black Belt', 'Black Belt', 'Black Belt', 'Black Belt', 'Black Belt',
+      'Red-and-White Belt', 'Red-and-White Belt', 'Red-and-White Belt',
+      'Red Belt', 'Red Belt',
+    ]);
+    expect(dan[0].belt).toBe('#111');
+    expect(dan[9].belt).toBe('#c62828');
+    expect(readFileSync('src/pages/belt-system.astro', 'utf8')).toContain('Black to Red Belts');
+  });
+});
+
+describe('courses and the shop come first, and a phone has them one tap away', () => {
+  it('the menu opens with Courses and Shop', () => {
+    expect(PUBLIC_NAV.slice(0, 2).map((n) => n.href)).toEqual(['/courses', '/shop']);
+    expect(PUBLIC_ACTIONS.map((a) => a.href)).toEqual(['/register', '/courses', '/shop', '/affiliate-register']);
+  });
+  it('every public page carries the bottom bar, and the WhatsApp button reads its number from the environment', () => {
+    const base = readFileSync('src/layouts/Base.astro', 'utf8');
+    expect(base).toContain('class="tabbar"');
+    for (const href of ['/courses', '/shop', '/fees', '/clubs', '/my']) expect(base).toContain(`href="${href}"`);
+    expect(base).toContain('displayNumber()');
+    expect(base).not.toMatch(/wa\.me\/\d/);
+  });
+});

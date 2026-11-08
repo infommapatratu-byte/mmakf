@@ -119,7 +119,7 @@ describe('no menu entry points at a page that does not exist', () => {
   });
 
   it('the careers entry and its detail route exist', () => {
-    const fed = PUBLIC_NAV.find((n) => n.label === 'Federation');
+    const fed = PUBLIC_NAV.find((n) => n.label === 'About');
     const careers = fed?.children?.find((c) => c.href === '/careers');
     expect(careers, '/careers is not in PUBLIC_NAV').toBeTruthy();
     expect(pageFileFor('/careers')).not.toBeNull();

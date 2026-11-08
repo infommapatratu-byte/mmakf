@@ -343,7 +343,7 @@ export const SEED = {
 
   faqs: [
     { q: 'At what age can my child start karate?',            a: 'Our Kids Program accepts students from age 5. Early training focuses on motor skills, balance, focus and discipline through games and structured drills — full-contact elements are introduced only at appropriate ages and belt levels.' },
-    { q: 'Do I need any prior experience to join?',           a: 'None at all. Every MMAKF student starts at white belt, and the Kihon Fundamentals batches are designed for absolute beginners. Your first class is free, so you can simply walk in and try.' },
+    { q: 'Do I need any prior experience to join?',           a: 'None at all. Every MMAKF student starts at white belt, and the Kihon Fundamentals batches are designed for absolute beginners. Register online with the one-time admission and your course fee, and start at your first class.' },
     { q: 'What should I wear to my first class?',             a: 'Comfortable sportswear (t-shirt and track pants) is fine for your first sessions. Once you enrol, you will need a karate-gi — available at the dojo shop, with kids and adult sizes in stock.' },
     { q: 'How many times a week should I train?',             a: 'We recommend a minimum of 2–3 sessions per week for steady progress. Serious grading and competition students typically train 4–6 days a week across dojo and online sessions.' },
     { q: 'How long does it take to earn a black belt?',       a: 'A dedicated student training consistently typically reaches Shodan (1st Dan) in 4–6 years, progressing through the ten kyu grades. There are no shortcuts — every MMAKF black belt is examined personally under the authority of Shihan Pramod Kumar Pathak.' },
@@ -416,9 +416,15 @@ export const SEED = {
     // the federation charges ₹1,000 for an examination that changes nothing.
     // The examination is real and the fee is real; the belt is the same one.
     { grade: '6th → 5th Kyu',  belt: 'Blue (retained)',  kihon: 'Compound combinations · ushiro-geri',                     kata: 'Heian Godan',                    kumite: 'Kihon Ippon Kumite (one-step)' },
-    { grade: '5th → 4th Kyu',  belt: 'Blue → Brown 3',    kihon: 'Advanced combinations at full speed',                     kata: 'Tekki Shodan',                   kumite: 'Kihon Ippon Kumite' },
-    { grade: '4th → 2nd Kyu',  belt: 'Brown 3 → Brown 1', kihon: 'Full syllabus review under pressure',                     kata: 'Bassai Dai + all previous kata', kumite: 'Jiyu Ippon Kumite (semi-free)' },
-    { grade: '1st Kyu → Shodan', belt: 'Brown → Black',   kihon: 'Complete kihon syllabus, both sides, at full intent',     kata: 'Bassai Dai · Kanku Dai · tokui kata', kumite: 'Jiyu Kumite (free sparring)' },
+    { grade: '5th → 4th Kyu',  belt: 'Blue → Brown (4th Kyu)', kihon: 'Advanced combinations at full speed',                kata: 'Tekki Shodan',                   kumite: 'Kihon Ippon Kumite' },
+    // FOUR BROWN BELTS, FOUR GRADES. 4th, 3rd, 2nd and 1st Kyu are each a grade
+    // of their own and each is examined. This was one row ('4th → 2nd Kyu'),
+    // and 2nd → 1st Kyu had no row at all. The brown-belt requirements apply at
+    // every brown step until the federation sets them grade by grade.
+    { grade: '4th → 3rd Kyu',  belt: 'Brown (4th Kyu) → Brown (3rd Kyu)', kihon: 'Full syllabus review under pressure',                     kata: 'Bassai Dai + all previous kata', kumite: 'Jiyu Ippon Kumite (semi-free)' },
+    { grade: '3rd → 2nd Kyu',  belt: 'Brown (3rd Kyu) → Brown (2nd Kyu)', kihon: 'Full syllabus review under pressure',                     kata: 'Bassai Dai + all previous kata', kumite: 'Jiyu Ippon Kumite (semi-free)' },
+    { grade: '2nd → 1st Kyu',  belt: 'Brown (2nd Kyu) → Brown (1st Kyu)', kihon: 'Full syllabus review under pressure',                     kata: 'Bassai Dai + all previous kata', kumite: 'Jiyu Ippon Kumite (semi-free)' },
+    { grade: '1st Kyu → Shodan', belt: 'Brown (1st Kyu) → Black', kihon: 'Complete kihon syllabus, both sides, at full intent', kata: 'Bassai Dai · Kanku Dai · tokui kata', kumite: 'Jiyu Kumite (free sparring)' },
   ],
 
   // National structure: state associations affiliated to the federation.
@@ -561,9 +567,9 @@ export const SEED = {
       { rank: '7th Kyu — Green',   fee: 800 },
       { rank: '6th Kyu — Blue',    fee: 900 },
       { rank: '5th Kyu — Blue',    fee: 1000 },
-      { rank: '4th Kyu — Brown 3', fee: 1200 },
-      { rank: '3rd Kyu — Brown 2', fee: 1400 },
-      { rank: '2nd Kyu — Brown 1', fee: 1600 },
+      { rank: '4th Kyu — Brown',   fee: 1200 },
+      { rank: '3rd Kyu — Brown',   fee: 1400 },
+      { rank: '2nd Kyu — Brown',   fee: 1600 },
       { rank: '1st Kyu — Brown',   fee: 1800 },
     ],
     // THE FULL LADDER, ALL TEN.

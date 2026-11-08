@@ -53,6 +53,9 @@ export interface AwaitingFigure {
 }
 
 export const FEE_AWAITING_FIGURE: AwaitingFigure[] = [
+  // Four brown grades are examined (4th, 3rd, 2nd and 1st Kyu); the office
+  // master has fees for three. Shown as "Fee to be confirmed" until entered.
+  { group: '05 Kyu & Dan Grading', code: 'grading.kyu.brown-4', label: 'Kyu grading – Brown (4th Kyu)', kind: 'grading' },
   { group: '05 Kyu & Dan Grading', code: 'grading.re-examination', label: 'Grading re-examination', kind: 'grading' },
   { group: '05 Kyu & Dan Grading', code: 'certification.dan', label: 'Dan certification', kind: 'certificate' },
   { group: '06 Membership', code: 'membership.renewal.annual', label: 'Membership renewal (annual)', kind: 'membership' },

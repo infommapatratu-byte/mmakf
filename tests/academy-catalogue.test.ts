@@ -83,7 +83,9 @@ describe('honesty: sourced income, no licence by grade, no promise', () => {
   it('external licences are named with their own issuing bodies; MMAKF grants none', () => {
     expect(pathwayBySlug('wkf-coach')!.mmakf).toMatch(/does not issue WKF licences/);
     expect(pathwayBySlug('kumite-referee')!.external.join(' ')).toMatch(/nominated by their national federation/);
-    expect(GOVERNANCE_NOTE).toMatch(/not degrees/);
+    // Its own grades and certificates — and never a claim to award a degree.
+    expect(GOVERNANCE_NOTE).toMatch(/awards its own Karate-Do grades and certificates/);
+    expect(GOVERNANCE_NOTE).not.toMatch(/degree/i);
     expect(GOVERNANCE_NOTE).toMatch(/no MMAKF grade grants them/);
   });
   it('no promise of a promotion, a post, earnings or a cure', () => {

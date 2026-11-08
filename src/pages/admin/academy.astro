@@ -122,8 +122,8 @@ const CLASS_LABEL: Record<string, string> = {
             <label>Estimated hours<input name="estimatedHours" type="number" min="1" max="2000" /></label>
           </div>
           <label>Fee <span class="ac-sub">(for a course taught both ways, this is the online fee)</span>
-            <select name="feeCode">
-              <option value="">No fee (free course)</option>
+            <select name="feeCode" required>
+              <option value="">Choose the course fee</option>
               {fees.map((f) => (
                 <option value={f.code}>{f.label} — {formatINR(f.amountPaise)}{f.state === 'approved' ? '' : ' (proposed — not chargeable until approved)'}</option>
               ))}

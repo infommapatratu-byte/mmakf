@@ -60,7 +60,7 @@ const signedInNoRecord = userId != null && personId == null;
 
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
-const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees#${feeAnchor(code)}`)}`;
+const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1#${feeAnchor(code)}`)}`;
 const signInHref = `/my?next=${encodeURIComponent('/fees')}`;
 
 // Offers: payable fees only. A figure still to be confirmed is never marked up as a price.
@@ -315,6 +315,12 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     ($('pay-email') as HTMLInputElement).focus();
   }));
   $('pay-months')?.addEventListener('change', total);
+
+  // Straight from registration: /fees?pay=1#<fee> opens that fee's payment.
+  if (new URLSearchParams(location.search).get('pay') === '1' && location.hash.length > 1) {
+    const row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    row?.querySelector<HTMLButtonElement>('.fee-pay')?.click();
+  }
   dialog?.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
 
   function loadRazorpay(): Promise<boolean> {

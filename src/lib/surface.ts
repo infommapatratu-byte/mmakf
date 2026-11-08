@@ -278,30 +278,40 @@ export interface NavItem {
  * than a shorter menu — the federation shipped six such links once already.
  */
 export const PUBLIC_NAV: NavItem[] = [
+  // COURSES AND SHOP COME FIRST. People arrive to train and to buy, and both
+  // were hard to find: the courses sat fourth under "Training" and the shop was
+  // only in the footer. Every link that was in the menu is still in it.
   {
-    href: '/about', label: 'Federation', primary: true,
+    href: '/courses', label: 'Courses', primary: true,
     children: [
-      { href: '/about', label: 'About MMAKF' },
-      { href: '/governance', label: 'Governance' },
-      { href: '/people', label: 'People' },
-      // ONE SEARCH ACROSS EVERY PUBLIC REGISTER of people (governance, faculty,
-      // officials, black belts, team, clubs), and the levels from national to club.
-      { href: '/directory', label: 'Directory — find anyone', note: 'Instructors, coaches, officials, black belts, athletes by weight, clubs' },
-      // THREE REGISTERS OF PEOPLE, AND THEY ARE NOT THE SAME REGISTER.
-      // /governance is the constitution — committees and the offices held under
-      // it. /people is the technical leadership as an editorial page. /team is
-      // the OPERATION: the desks that answer the telephone. A content editor is
-      // not a committee member, and listing them under Governance to give them a
-      // public profile would state something false about their standing.
-      { href: '/team', label: 'Federation team', note: 'The departments and officers who run MMAKF day to day' },
-      // Deliberately on the PUBLIC surface and not behind employee.mmakf.in.
-      // A vacancy is an advertisement — the one part of the workforce system
-      // that exists to be found by people who do not yet work for MMAKF, and
-      // the reason isIndexable() can keep the employee surface closed without
-      // costing the federation anything it wanted crawled.
-      { href: '/careers', label: 'Careers', note: 'Working for the federation, and posts currently advertised' },
-      { href: '/network', label: 'Network' },
-      { href: '/documents', label: 'Documents' },
+      { href: '/courses', label: 'Academy — the lifelong journey', note: 'White Belt to Judan, ten schools, courses open now' },
+      { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
+      { href: '/register', label: 'Register', note: 'Your account and member record, in one form' },
+      { href: '/courses/careers', label: 'Careers in Karate', note: 'Coach, referee, examiner, instructor — with sourced income' },
+      { href: '/training/individual', label: 'For individuals' },
+      { href: '/karate-for-schools', label: 'For schools' },
+      { href: '/karate-for-corporates', label: 'For corporates' },
+      { href: '/karate-for-universities', label: 'For universities' },
+      // /start decides which intake runs and hands the visitor to it.
+      { href: '/start', label: 'Begin an engagement' },
+      { href: '/training', label: 'Training and engagement' },
+      // WHO teaches: every rank shown is read from the examination register.
+      { href: '/teachers', label: 'Teaching faculty', note: 'Instructors who teach through MMAKF, with their verified grades' },
+      { href: '/academy', label: 'Education and courses' },
+    ],
+  },
+  { href: '/shop', label: 'Shop', primary: true },
+  {
+    href: '/clubs', label: 'Clubs', primary: true,
+    children: [
+      // /clubs is the SEARCH (affiliated today, with timings); /dojos is the
+      // REGISTER, which also lists lapsed units.
+      { href: '/clubs', label: 'Find a club', note: 'Search by city, PIN code, age group or discipline' },
+      { href: '/affiliate-register', label: 'Affiliate and pay', note: 'Clubs, academies, schools, colleges, companies, associations' },
+      { href: '/affiliation/renew', label: 'Renew an affiliation', note: 'With the code on your charter' },
+      { href: '/affiliation', label: 'How affiliation works' },
+      { href: '/dojos', label: 'Affiliation register', note: 'Is a club affiliated today? Includes lapsed units' },
+      { href: '/facilities', label: 'Headquarters' },
     ],
   },
   {
@@ -346,62 +356,21 @@ export const PUBLIC_NAV: NavItem[] = [
     ],
   },
   {
-    href: '/training', label: 'Training', primary: true,
+    href: '/about', label: 'About', primary: true,
     children: [
-      // /start is the first question of the intake — the page that decides
-      // which process runs and hands the visitor to it. It was built and then
-      // reachable from nowhere: no menu, no call to action, no page linked it,
-      // and the only file that named it was the sitemap section list. A front
-      // door with no handle on it is the same finding as the dead-end form it
-      // replaced, so it is listed first, above the pages that describe the
-      // training rather than begin it.
-      { href: '/start', label: 'Begin an engagement' },
-      // Every published course, with how it is taught and its fee — the way
-      // in to enrolling and paying.
-      { href: '/courses', label: 'Academy — the lifelong journey', note: 'White Belt to Judan, ten schools, courses open now' },
-      { href: '/courses/careers', label: 'Careers in Karate', note: 'Coach, referee, examiner, instructor — with sourced income' },
-      // Every approved fee, with a Pay button where it can be paid online.
-      { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
-      { href: '/training', label: 'Training and engagement' },
-      { href: '/karate-for-schools', label: 'For schools' },
-      { href: '/karate-for-corporates', label: 'For corporates' },
-      { href: '/karate-for-universities', label: 'For universities' },
-      { href: '/training/individual', label: 'For individuals' },
-      // WHO teaches, as against WHAT is taught and WHERE. Under Training rather
-      // than Federation because a visitor looking for an instructor is choosing
-      // training, not reading about the organisation — /team is the office and
-      // this is the mat. Every rank it shows as an MMAKF credential is read from
-      // the examination register, never from what an instructor typed about
-      // themselves, and the page states which is which.
-      { href: '/teachers', label: 'Teaching faculty', note: 'Instructors who teach through MMAKF, with their verified grades' },
-      { href: '/academy', label: 'Education and courses' },
-    ],
-  },
-  {
-    href: '/clubs', label: 'Network', primary: true,
-    children: [
-      // FIRST, because it is the question most visitors arrive with. /clubs is
-      // the SEARCH — currently-affiliated clubs, with their own timings — and
-      // /dojos is the REGISTER, which also lists lapsed units so a parent can
-      // check the club their child already attends. Two different questions,
-      // and the search must not answer the register's by offering a club whose
-      // charter has expired.
-      { href: '/clubs', label: 'Find a club', note: 'Search by city, PIN code, age group or discipline' },
-      { href: '/dojos', label: 'Affiliation register', note: 'Is a club affiliated today? Includes lapsed units' },
-      { href: '/affiliation', label: 'Affiliate a dojo' },
-      { href: '/facilities', label: 'Headquarters' },
-    ],
-  },
-  {
-    href: '/verify', label: 'Verify', primary: true,
-    children: [
+      { href: '/about', label: 'About MMAKF' },
+      { href: '/governance', label: 'Governance' },
+      { href: '/people', label: 'People' },
+      // One search across every public register of people, and the levels from national to club.
+      { href: '/directory', label: 'Directory — find anyone', note: 'Instructors, coaches, officials, black belts, athletes by weight, clubs' },
+      // /governance is the constitution, /people the technical leadership, /team the desks that run the office.
+      { href: '/team', label: 'Federation team', note: 'The departments and officers who run MMAKF day to day' },
+      // A vacancy is an advertisement: public on purpose.
+      { href: '/careers', label: 'Careers', note: 'Working for the federation, and posts currently advertised' },
+      { href: '/network', label: 'Network' },
+      { href: '/documents', label: 'Documents' },
+      // /verify answers "is this certificate real?"; /black-belts "who holds a Dan grade?".
       { href: '/verify', label: 'Verify a credential' },
-      // The register and the lookup answer DIFFERENT questions and are listed
-      // as two entries rather than one. /verify answers "is this certificate
-      // real?" for somebody holding one — and reports a REVOKED credential as
-      // revoked. /black-belts answers "who holds a Dan grade?" and lists only
-      // active ones. Neither is a substitute for the other, and the register
-      // says so in a standing note so that absence is not read as proof.
       { href: '/black-belts', label: 'Black Belt register', note: 'Every active Dan grade, derived from the federation’s own records' },
       { href: '/press', label: 'Media and press' },
       { href: '/contact', label: 'Support' },
@@ -410,17 +379,16 @@ export const PUBLIC_NAV: NavItem[] = [
 ];
 
 /**
- * The actions the federation wants a visitor to be able to take.
- *
- * Note what is NOT here: "Book a free trial", "Explore programs", "Train under
- * Shihan". Those are a dojo's calls to action. A national federation's are
- * register, affiliate, request training, verify.
+ * The actions a visitor comes to take, in the order they are offered: register,
+ * find a course and its fee, buy from the shop, affiliate. MMAKF trains students
+ * and governs the sport, and the buttons serve both. Requesting training for an
+ * institution and verifying a credential stay one tap away in the menu.
  */
 export const PUBLIC_ACTIONS = [
   { href: '/register', label: 'Register' },
-  { href: '/learn/request', label: 'Request training' },
-  { href: '/affiliation', label: 'Affiliate' },
-  { href: '/verify', label: 'Verify a credential' },
+  { href: '/courses', label: 'Courses and fees' },
+  { href: '/shop', label: 'Shop' },
+  { href: '/affiliate-register', label: 'Affiliate' },
 ];
 
 export const LEARN_NAV: NavItem[] = [

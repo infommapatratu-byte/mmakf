@@ -81,6 +81,9 @@ export const POST: APIRoute = async ({ request }) => {
       case 'create-course': {
         const title = text(body.title, 200);
         if (!title) return json({ error: 'A course needs a title.' }, 400);
+        // Nothing is free: every course is enrolled and paid for, so a course
+        // is created with its fee from the register.
+        if (!text(body.feeCode, 120)) return json({ error: 'Choose the course fee: every course is paid for.' }, 400);
         const course = await createCourse(db(), ctx, {
           title,
           slug: text(body.slug, 80) ?? slugify(title),

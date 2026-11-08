@@ -27,6 +27,14 @@
 // MMAKF is not a university and awards no degrees; its certificates are the
 // federation's own.
 
+/**
+ * The Dan belt moves from black to red: black from I to V Dan, red-and-white
+ * (kōhaku) from VI to VIII Dan, and red at IX and X Dan. `belt` is a CSS
+ * background, so the two-colour belt is drawn as alternating panels.
+ */
+const KOHAKU = 'repeating-linear-gradient(90deg, #c62828 0 10px, #f4f4f4 10px 20px)';
+const RED_BELT = '#c62828';
+
 export const ACADEMY_PRINCIPLE = 'A black belt is not the destination. It is the beginning of a deeper journey.';
 export const SOURCES_CHECKED_ON = '2026-11-08';
 
@@ -156,15 +164,15 @@ export const LEVELS: Level[] = [
     meaning: 'The blue belt retained, the standard raised: speed and intent at full commitment, and the first Tekki kata.',
     focus: ['Tekki Shodan', 'Advanced combinations at full speed', 'One-step sparring under pressure'],
     benefits: ['Eligible for the brown-belt examinations'] }),
-  kyu({ slug: 'brown-belt-4th-kyu', order: 7, name: 'Brown Belt', grade: '4th Kyu', rankKey: '4th Kyu', belt: '#6b4226', syllabusGrade: '4th → 2nd Kyu', gradingFeeCode: null,
+  kyu({ slug: 'brown-belt-4th-kyu', order: 7, name: 'Brown Belt', grade: '4th Kyu', rankKey: '4th Kyu', belt: '#6b4226', syllabusGrade: '4th → 3rd Kyu', gradingFeeCode: 'grading.kyu.brown-4',
     meaning: 'The senior student. The brown belt reviews the whole syllabus under pressure and begins Bassai Dai — to storm the fortress.',
     focus: ['Bassai Dai', 'The full syllabus under pressure', 'Semi-free sparring'],
     benefits: ['A senior student of the dojo'], responsibilities: ['Set the example for the junior grades', 'Help the instructor with warm-ups and drills'] }),
-  kyu({ slug: 'brown-belt-3rd-kyu', order: 8, name: 'Brown Belt', grade: '3rd Kyu', rankKey: '3rd Kyu', belt: '#5c3820', syllabusGrade: '4th → 2nd Kyu', gradingFeeCode: 'grading.kyu.brown-3',
+  kyu({ slug: 'brown-belt-3rd-kyu', order: 8, name: 'Brown Belt', grade: '3rd Kyu', rankKey: '3rd Kyu', belt: '#5c3820', syllabusGrade: '3rd → 2nd Kyu', gradingFeeCode: 'grading.kyu.brown-3',
     meaning: 'Control and consistency: every technique, both sides, at full intent, in front of the juniors who are watching.',
     focus: ['All previous kata, polished', 'Semi-free sparring', 'Leading drills'],
     benefits: ['A senior student of the dojo'], responsibilities: ['Set the example for the junior grades', 'Help the instructor with warm-ups and drills'] }),
-  kyu({ slug: 'brown-belt-2nd-kyu', order: 9, name: 'Brown Belt', grade: '2nd Kyu', rankKey: '2nd Kyu', belt: '#4d2f1b', syllabusGrade: '4th → 2nd Kyu', gradingFeeCode: 'grading.kyu.brown-2',
+  kyu({ slug: 'brown-belt-2nd-kyu', order: 9, name: 'Brown Belt', grade: '2nd Kyu', rankKey: '2nd Kyu', belt: '#4d2f1b', syllabusGrade: '2nd → 1st Kyu', gradingFeeCode: 'grading.kyu.brown-2',
     meaning: 'Preparing for the black belt: stamina, spirit and the habit of training when nobody is checking.',
     focus: ['Bassai Dai and every previous kata', 'Free sparring with control', 'Endurance and spirit'],
     benefits: ['A senior student of the dojo'], responsibilities: ['Set the example for the junior grades', 'Help the instructor with warm-ups and drills'] }),
@@ -213,31 +221,31 @@ export const LEVELS: Level[] = [
     opens: ['dan-grading-panel', 'federation-leadership'],
   },
   {
-    slug: 'rokudan', order: 16, kind: 'dan', stage: 'senior', name: 'Rokudan', grade: 'VI Dan', rankKey: 'Rokudan', belt: '#111', syllabusGrade: null, gradingFeeCode: null,
+    slug: 'rokudan', order: 16, kind: 'dan', stage: 'senior', name: 'Rokudan', grade: 'VI Dan', rankKey: 'Rokudan', belt: KOHAKU, syllabusGrade: null, gradingFeeCode: null,
     meaning: 'Shihan — master instructor: a teacher of teachers.',
     focus: ['Shaping how the art is taught', 'Senior mentorship'], benefits: ['The title Shihan, master instructor'],
     responsibilities: ['Lead the federation\'s teaching'], opens: [],
   },
   {
-    slug: 'shichidan', order: 17, kind: 'dan', stage: 'senior', name: 'Shichidan', grade: 'VII Dan', rankKey: 'Shichidan', belt: '#111', syllabusGrade: null, gradingFeeCode: null,
+    slug: 'shichidan', order: 17, kind: 'dan', stage: 'senior', name: 'Shichidan', grade: 'VII Dan', rankKey: 'Shichidan', belt: KOHAKU, syllabusGrade: null, gradingFeeCode: null,
     meaning: 'Senior examiner: entrusted with judging the grades of others at the highest levels.',
     focus: ['Senior examinations', 'Technical committees'], benefits: ['Senior examiner authority'],
     responsibilities: ['Guard the standard of the grades'], opens: [],
   },
   {
-    slug: 'hachidan', order: 18, kind: 'dan', stage: 'legacy', name: 'Hachidan', grade: 'VIII Dan', rankKey: 'Hachidan', belt: '#111', syllabusGrade: null, gradingFeeCode: null,
+    slug: 'hachidan', order: 18, kind: 'dan', stage: 'legacy', name: 'Hachidan', grade: 'VIII Dan', rankKey: 'Hachidan', belt: KOHAKU, syllabusGrade: null, gradingFeeCode: null,
     meaning: 'The technical directorate: the karateka now guides the direction of the art within the federation.',
     focus: ['Technical direction', 'Preserving the system'], benefits: ['A place in the technical directorate'],
     responsibilities: ['Guide the federation\'s masters'], opens: [],
   },
   {
-    slug: 'kudan', order: 19, kind: 'dan', stage: 'legacy', name: 'Kudan', grade: 'IX Dan', rankKey: 'Kudan', belt: '#111', syllabusGrade: null, gradingFeeCode: null,
+    slug: 'kudan', order: 19, kind: 'dan', stage: 'legacy', name: 'Kudan', grade: 'IX Dan', rankKey: 'Kudan', belt: RED_BELT, syllabusGrade: null, gradingFeeCode: null,
     meaning: 'Conferred by the federation in recognition of a lifetime given to the art.',
     focus: ['Lineage and legacy', 'International mentorship'], benefits: ['Conferred by the federation'],
     responsibilities: ['Pass the art on intact'], opens: [],
   },
   {
-    slug: 'judan', order: 20, kind: 'dan', stage: 'legacy', name: 'Judan', grade: 'X Dan', rankKey: 'Judan', belt: '#111', syllabusGrade: null, gradingFeeCode: null,
+    slug: 'judan', order: 20, kind: 'dan', stage: 'legacy', name: 'Judan', grade: 'X Dan', rankKey: 'Judan', belt: RED_BELT, syllabusGrade: null, gradingFeeCode: null,
     meaning: 'The highest grade — conferred, not examined. Even a Judan remains a student of Karate-Do, learning under their own teacher and giving to the next generation.',
     focus: ['The light and guide of the system'], benefits: ['The highest grade of the federation'],
     responsibilities: ['Guide, preserve and inspire'], opens: [],
@@ -574,7 +582,7 @@ export const LIFESTYLE: string[] = [
 
 export const LIFESTYLE_NOTE = 'Karate is a lifelong practice for physical, mental and personal development. It is not a medical or mental-health treatment: anyone with a health condition should talk to a doctor before training.';
 
-export const GOVERNANCE_NOTE = 'MMAKF is a Karate-Do federation, not a university: it awards its own grades and certificates, not degrees. WKF, national-federation, SAI and school-board licences and posts are granted by those bodies under their own rules — no MMAKF grade grants them. Grades are awarded on examination, never on time served alone.';
+export const GOVERNANCE_NOTE = 'MMAKF awards its own Karate-Do grades and certificates. WKF, national-federation, SAI and school-board licences and posts are granted by those bodies under their own rules — no MMAKF grade grants them. Grades are awarded on examination, never on time served alone.';
 
 export function levelBySlug(slug: string): Level | null {
   return LEVELS.find((l) => l.slug === slug) ?? null;
@@ -585,6 +593,14 @@ export function schoolBySlug(slug: string): School | null {
 export function pathwayBySlug(slug: string): Pathway | null {
   return PATHWAYS.find((p) => p.slug === slug) ?? null;
 }
+/** The belt a grade wears, in words. */
+export function beltName(level: Pick<Level, 'kind' | 'name' | 'order'>): string {
+  if (level.kind === 'kyu') return level.name;
+  if (level.order <= 15) return 'Black Belt';
+  if (level.order <= 18) return 'Red-and-White Belt';
+  return 'Red Belt';
+}
+
 export function stageOf(key: StageKey): Stage {
   return STAGES.find((s) => s.key === key)!;
 }

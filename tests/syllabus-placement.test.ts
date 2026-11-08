@@ -56,14 +56,14 @@ describe('kata and kumite', () => {
   it('kata at the examination that names them; unnamed ones are tokui kata', () => {
     expect(kata('heian-shodan').row?.grade).toBe('10th → 9th Kyu');
     expect(kata('tekki-shodan').row?.grade).toBe('5th → 4th Kyu');
-    expect(kata('bassai-dai').row?.grade).toBe('4th → 2nd Kyu');
+    expect(kata('bassai-dai').row?.grade).toBe('4th → 3rd Kyu');
     expect(kata('kanku-dai').row?.grade).toBe('1st Kyu → Shodan');
     expect(kata('jion').status).toBe('tokui-kata');
     expect(kata('empi').status).toBe('tokui-kata');   // the kata, not the elbow strike in the kihon
   });
   it('kumite forms at the examination that names them; principles run through all of them', () => {
     expect(kumite('gohon-kumite').row?.grade).toBe('10th → 9th Kyu');
-    expect(kumite('jiyu-ippon-kumite').row?.grade).toBe('4th → 2nd Kyu');
+    expect(kumite('jiyu-ippon-kumite').row?.grade).toBe('4th → 3rd Kyu');
     expect(kumite('jiyu-kumite').row?.grade).toBe('1st Kyu → Shodan');
     expect(kumite('maai').status).toBe('kumite-principle');
   });
