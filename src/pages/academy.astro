@@ -26,7 +26,7 @@ const onlineDays = [...new Set(
 )];
 
 const lessonsFor = (title: string) => lessons.filter((l: any) => l.course === title);
-const freeCount = lessons.filter((l: any) => l.access === 'Free').length;
+const freeCount = lessons.filter((l: any) => (l.access === 'Free' || l.access === 'Preview')).length;
 const withVideo = lessons.filter((l: any) => l.video).length;
 ---
 
@@ -128,11 +128,11 @@ const withVideo = lessons.filter((l: any) => l.video).length;
                           <td class="l-no">{String(i + 1).padStart(2, '0')}</td>
                           <td class="l-title">{l.title}</td>
                           <td class="l-dur">{l.dur}</td>
-                          <td class="l-access"><span class={`pill ${l.access === 'Free' ? 'live' : ''}`}>{l.access}</span></td>
+                          <td class="l-access"><span class={`pill ${(l.access === 'Free' || l.access === 'Preview') ? 'live' : ''}`}>{l.access}</span></td>
                           <td class="l-watch">
                             {l.video
                               ? <a href={l.video} target="_blank" rel="noopener" class="text-gold">Watch →</a>
-                              : <span class="text-muted" style="font-size:.78rem">{l.access === 'Free' ? 'Coming online' : 'Members library'}</span>}
+                              : <span class="text-muted" style="font-size:.78rem">{(l.access === 'Free' || l.access === 'Preview') ? 'Coming online' : 'Members library'}</span>}
                           </td>
                         </tr>
                       ))}

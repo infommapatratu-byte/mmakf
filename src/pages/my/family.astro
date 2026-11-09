@@ -110,6 +110,9 @@ import * as s from '@/db/schema';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { dependantsOf, guardianCan, type GuardianCapability } from '@/db/identity';
 import { formatINR } from '@/db/fees';
+import { childrenFor, pendingClaims, GUARDIAN_RELATIONS, GUARDIAN_CONSENT_WORDING, type ChildLink } from '@/db/family';
+import { feesDueFor, payNextHref, dueDateText, type FeeDue } from '@/db/fees-due';
+import { priceText } from '@/db/public-fees';
 import { humanise } from '@/lib/status';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
@@ -401,6 +404,24 @@ if (!configured) {
   }
 }
 
+// ── Your children: added here or verified, each with what is due and a Pay button ──
+let myChildren: Array<ChildLink & { fees: FeeDue[] }> = [];
+let claimsWaiting = 0;
+if (gate === 'ok' && identity?.userId != null) {
+  try {
+    for (const c of await childrenFor(db(), identity.userId)) {
+      myChildren.push({ ...c, fees: c.mayPay ? await feesDueFor(db(), c.personId).catch(() => []) : [] });
+    }
+    claimsWaiting = (await pendingClaims(db(), identity.userId)).length;
+  } catch (err) {
+    console.error('[my/family] children', err);
+  }
+}
+const childPayHref = (c: { personId: number }, d: FeeDue) => {
+  const href = payNextHref(d);
+  return href ? href.replace('/fees?', `/fees?student=${c.personId}&`) : null;
+};
+
 const fmtDate = (v: unknown): string => {
   if (v == null || v === '') return '—';
   const d = v instanceof Date ? v : new Date(String(v));
@@ -496,7 +517,7 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
         <>
           <div class="section-head" style="margin-bottom:36px">
             <div class="eyebrow">Family</div>
-            <h1 class="display-2" style="margin-top:14px">Who you may <em class="r">act for</em>.</h1>
+            <h1 class="display-2" style="margin-top:14px">Your <em class="r">family</em>.</h1>
             <div class="rule"></div>
             {/* QUALIFIED. This claimed to show "exactly what you have been
                 granted, and exactly what you have not", while the ledger covers
@@ -506,14 +527,75 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
                 and those last two are the ones gated twice precisely because
                 they are the sensitive ones. */}
             <p class="lead">
-              The federation grants authority over another person’s record one
-              capability at a time, and never as a consequence of being their
-              parent. Each person below shows what you have been granted, and what
-              you have not, of the five this page can display. Consent, medical
-              and safeguarding access are recorded separately and are not shown
-              here — ask the federation office what you hold.
+              Add your children, enrol them and pay for each of them. Every child keeps their own
+              student record, receipts and one-time admission. The office confirms you as their guardian.
             </p>
           </div>
+
+          {/* ── Your children ─────────────────────────────────────────────── */}
+          <section class="fy" aria-labelledby="fy-h">
+            <h2 id="fy-h" class="fy-h">Your children</h2>
+            {myChildren.length === 0 ? (
+              <p class="fy-empty">No child is linked to your account yet. Add one below.</p>
+            ) : (
+              <ul class="fy-list">
+                {myChildren.map((c) => (
+                  <li class="fy-child">
+                    <div class="fy-who">
+                      <strong>{c.fullName}</strong>
+                      <span>{c.federationId}{c.status === 'verified' ? ' · guardian confirmed' : ' · awaiting the office’s confirmation'}</span>
+                    </div>
+                    {c.mayPay && (
+                      <>
+                        {c.fees.length > 0 && (
+                          <ul class="fy-fees">
+                            {c.fees.map((d) => (
+                              <li class:list={[`fy-${d.status}`]}>
+                                <span>{d.label} — {d.status === 'overdue' ? `due since ${dueDateText(d.dueOn)}` : d.status === 'due_soon' ? `due ${dueDateText(d.dueOn)}` : `paid until ${dueDateText(d.dueOn)}`}</span>
+                                {d.fee && childPayHref(c, d) && <a class="btn btn-sm btn-primary" href={childPayHref(c, d)!}>Pay {priceText(d.fee)}</a>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div class="fy-acts">
+                          <a class="btn btn-sm btn-primary" href={`/fees?student=${c.personId}#training`}>Enrol and pay for {c.fullName.split(' ')[0]}</a>
+                          <a class="btn btn-sm btn-ghost" href="/courses#enrol">See the courses</a>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {claimsWaiting > 0 && <p class="fy-note">{claimsWaiting} request{claimsWaiting === 1 ? '' : 's'} to link an existing record {claimsWaiting === 1 ? 'is' : 'are'} with the office.</p>}
+
+            <details class="fy-add" open={myChildren.length === 0}>
+              <summary>Add a child</summary>
+              <form id="fy-add-form" class="fy-form" novalidate>
+                <label>Child’s full name<input name="fullName" required maxlength="120" autocomplete="off" /></label>
+                <label>Date of birth<input name="dob" type="date" required /></label>
+                <label>You are their
+                  <select name="relation">{GUARDIAN_RELATIONS.map((r) => <option value={r}>{r}</option>)}</select>
+                </label>
+                <label>Child’s mobile <span class="fy-opt">(optional — yours is used otherwise)</span><input name="phone" type="tel" inputmode="tel" maxlength="16" /></label>
+                <label>City <span class="fy-opt">(optional)</span><input name="city" maxlength="80" /></label>
+                <label class="fy-check"><input type="checkbox" name="consent" /> <span>{GUARDIAN_CONSENT_WORDING}</span></label>
+                <button class="btn btn-primary" type="submit">Add my child</button>
+              </form>
+            </details>
+            <details class="fy-add">
+              <summary>My child already has an MMAKF ID</summary>
+              <form id="fy-link-form" class="fy-form" novalidate>
+                <label>MMAKF ID<input name="memberId" required maxlength="40" placeholder="MMAKF-MEM-2026-000123" autocomplete="off" /></label>
+                <label>Date of birth<input name="dob" type="date" required /></label>
+                <label>You are their
+                  <select name="relation">{GUARDIAN_RELATIONS.map((r) => <option value={r}>{r}</option>)}</select>
+                </label>
+                <button class="btn btn-primary" type="submit">Send to the office</button>
+              </form>
+            </details>
+            <p id="fy-msg" class="fy-msg" role="status" hidden></p>
+          </section>
 
           {loadError ? (
             <ErrorState
@@ -1015,4 +1097,51 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
     .fm-dl > div { grid-template-columns: 1fr; gap: var(--space-1); }
     .fm-card { padding: var(--space-5) var(--space-4); }
   }
+</style>
+
+<script>
+  // Add or link a child; the page reloads to show them with their fees.
+  const msg = document.getElementById('fy-msg');
+  function say(text: string, ok: boolean) { if (!msg) return; msg.textContent = text; msg.className = `fy-msg ${ok ? "fy-ok" : "fy-bad"}`; msg.hidden = false; }
+  for (const [id, action] of [['fy-add-form', 'add_child'], ['fy-link-form', 'link_child']] as const) {
+    const form = document.getElementById(id) as HTMLFormElement | null;
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      const btn = form.querySelector("button[type=submit]") as HTMLButtonElement;
+      btn.disabled = true;
+      const res = await fetch("/api/my/family", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ action, ...data, consent: data.consent === "on" }) }).catch(() => null);
+      const body = res ? await res.json().catch(() => null) : null;
+      btn.disabled = false;
+      if (res && res.ok) { say(body?.message ?? "Saved.", true); setTimeout(() => location.reload(), 900); }
+      else say(body?.error ?? "That could not be saved. Please try again.", false);
+    });
+  }
+</script>
+
+<style>
+  .fy { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 20px; margin: 0 0 32px; display: grid; gap: 12px; }
+  .fy-h { font-family: var(--font-display); font-size: 1.3rem; margin: 0; color: var(--white); }
+  .fy-empty, .fy-note { margin: 0; color: var(--off-white); }
+  .fy-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .fy-child { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px; min-width: 0; }
+  .fy-who { display: grid; gap: 2px; }
+  .fy-who span { font-size: .88rem; color: var(--muted); overflow-wrap: anywhere; }
+  .fy-fees { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .fy-fees li { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .92rem; }
+  .fy-due_soon span { color: var(--gold-2, var(--gold)); font-weight: 600; }
+  .fy-overdue span { color: var(--red, #8e1212); font-weight: 600; }
+  .fy-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .fy-acts .btn { white-space: normal; }
+  .fy-add summary { cursor: pointer; font-weight: 600; color: var(--gold-2, var(--gold)); }
+  .fy-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; margin-top: 10px; }
+  .fy-form label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; min-width: 0; }
+  .fy-form input, .fy-form select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 44px; background: var(--bg, #fff); }
+  .fy-form .fy-check { grid-column: 1 / -1; display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
+  .fy-form .fy-check input { width: 20px; height: 20px; min-height: 0; flex: none; margin-top: 2px; }
+  .fy-form button { grid-column: 1 / -1; justify-self: start; }
+  .fy-opt { font-weight: 400; color: var(--muted); }
+  .fy-msg { margin: 0; padding: 10px 12px; border-radius: 8px; }
+  .fy-ok { background: #e8f5e9; color: #1b5e20; }
+  .fy-bad { background: #fbecea; color: var(--red, #8e1212); }
 </style>

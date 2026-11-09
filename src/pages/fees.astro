@@ -24,6 +24,7 @@ import {
 import { feeCatalogGraph, faqGraph } from '@/lib/seo';
 import { activeProvider } from '@/lib/payments';
 import { viewerFor } from '@/lib/viewer';
+import { childrenFor } from '@/db/family';
 
 export const prerender = false;
 
@@ -57,6 +58,21 @@ if (userId != null && isConfigured()) {
   } catch { payer = null; }
 }
 const signedInNoRecord = userId != null && personId == null;
+
+// The students this account may pay for: itself, and each child it added or was
+// verified to pay for (src/db/family.ts). Each keeps its own ledger and its own
+// one-time admission; the receipt goes to whoever pays.
+let students: Array<{ id: number; name: string; admission: number }> = [];
+if (payer && personId != null && userId != null && isConfigured()) {
+  students = [{ id: personId, name: payer.name, admission: admissionDue }];
+  try {
+    for (const c of await childrenFor(db(), userId)) {
+      if (c.mayPay) students.push({ id: c.personId, name: c.fullName, admission: await admissionDueFor(db(), c.personId) });
+    }
+  } catch { /* paying for oneself still works */ }
+}
+const wantStudent = Number(Astro.url.searchParams.get('student')) || null;
+const chosenStudent = students.find((x) => x.id === wantStudent)?.id ?? students[0]?.id ?? null;
 
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
@@ -170,7 +186,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && payer && (
                       <button type="button" class="btn btn-primary btn-sm fee-pay"
                         data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}
-                        data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-prepay={f.action.prepay ? '1' : ''}>
+                        data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-admits={admissionApplies(f) ? '1' : ''} data-prepay={f.action.prepay ? '1' : ''}>
                         {f.action.prepay ? 'Pay and reserve your place' : 'Pay online'}
                       </button>
                     )}
@@ -230,10 +246,22 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
         </select>
       </div>
 
-      <div class="pay-row">
-        <label class="input-label" for="pay-name">Student</label>
-        <input class="input" id="pay-name" name="name" autocomplete="name" required maxlength="120" value={payer?.name ?? ''} readonly />
-      </div>
+      {students.length > 1 ? (
+        <div class="pay-row">
+          <label class="input-label" for="pay-student">Student</label>
+          <select class="input" id="pay-student" name="studentId">
+            {students.map((st) => (
+              <option value={String(st.id)} data-admission={String(st.admission)} selected={st.id === chosenStudent}>{st.name}{st.id === personId ? ' (you)' : ''}</option>
+            ))}
+          </select>
+          <input type="hidden" name="name" value={payer?.name ?? ''} />
+        </div>
+      ) : (
+        <div class="pay-row">
+          <label class="input-label" for="pay-name">Student</label>
+          <input class="input" id="pay-name" name="name" autocomplete="name" required maxlength="120" value={payer?.name ?? ''} readonly />
+        </div>
+      )}
       <div class="pay-row pay-two">
         <div>
           <label class="input-label" for="pay-email">Email (for the receipt)</label>
@@ -267,7 +295,16 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   const form = document.getElementById('pay-form') as HTMLFormElement | null;
   const $ = (id: string) => document.getElementById(id);
   const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
-  let current: { code: string; label: string; paise: number; monthly: boolean; admission: number; prepay: boolean } | null = null;
+  let current: { code: string; label: string; paise: number; monthly: boolean; admission: number; prepay: boolean; admits: boolean } | null = null;
+  // The admission belongs to the student chosen, not to whoever pays.
+  const studentSel = document.getElementById('pay-student') as HTMLSelectElement | null;
+  const studentAdmission = (fallback: number) => studentSel ? Number(studentSel.selectedOptions[0]?.dataset.admission || 0) : fallback;
+  function showAdmission() {
+    if (!current) return;
+    const adm = $('pay-admission') as HTMLElement;
+    adm.hidden = !current.admission;
+    adm.textContent = current.admission ? `+ ${money(current.admission)} one-time admission, as a new student. It is never charged again.` : '';
+  }
 
   function say(text: string) {
     const el = $('fee-msg');
@@ -296,13 +333,12 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
 
   document.querySelectorAll<HTMLButtonElement>('.fee-pay').forEach((b) => b.addEventListener('click', () => {
     if (!dialog || !form) return;
+    const admits = b.dataset.admits === '1';
     current = {
       code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1',
-      admission: Number(b.dataset.admission || 0), prepay: b.dataset.prepay === '1',
+      admission: admits ? studentAdmission(Number(b.dataset.admission || 0)) : 0, prepay: b.dataset.prepay === '1', admits,
     };
-    const adm = $('pay-admission') as HTMLElement;
-    adm.hidden = !current.admission;
-    adm.textContent = current.admission ? `+ ${money(current.admission)} one-time admission, as a new student. It is never charged again.` : '';
+    showAdmission();
     ($('pay-prepay') as HTMLElement).hidden = !current.prepay;
     ($('pay-code') as HTMLInputElement).value = current.code;
     ($('pay-fee-label') as HTMLElement).textContent = current.label;
@@ -315,6 +351,12 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     ($('pay-email') as HTMLInputElement).focus();
   }));
   $('pay-months')?.addEventListener('change', total);
+  studentSel?.addEventListener('change', () => {
+    if (!current) return;
+    current.admission = current.admits ? studentAdmission(0) : 0;
+    showAdmission();
+    total();
+  });
 
 
   dialog?.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));

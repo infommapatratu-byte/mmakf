@@ -24,6 +24,7 @@ import { startFeePayment, isFeePaymentError } from '@/db/public-fees';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { identify, clientIp } from '@/lib/session';
+import { mayPayFor } from '@/db/family';
 
 export const prerender = false;
 
@@ -58,12 +59,14 @@ export const POST: APIRoute = async ({ request }) => {
 
   // The payer is the signed-in account's own member record.
   let personId: number | null = null;
+  let payerUserId: number | null = null;
   let defaults: { name: string; email: string; phone: string } = { name: '', email: '', phone: '' };
   let signedIn = false;
   try {
     const identity = await identify(request.headers.get('cookie'));
     if (identity?.userId != null) {
       signedIn = true;
+      payerUserId = identity.userId;
       const [u] = await db().select({ personId: s.users.personId, email: s.users.email }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1);
       personId = u?.personId ?? null;
       if (personId != null) {
@@ -76,6 +79,19 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Your account has no member record yet. Finish it on My MMAKF (one short form), then pay.', code: 'no_record', href: '/my' }, 403);
   }
 
+  // PAYING FOR SOMEONE ELSE — a parent for a child. The order, the ledger and
+  // the one-time admission belong to the STUDENT; the receipt goes to the payer.
+  // Only a child this account added, or one the office verified with the "pay"
+  // grant (src/db/family.ts mayPayFor). Anything else is refused outright.
+  let studentId = personId;
+  if (body.studentId != null && body.studentId !== '' && Number(body.studentId) !== personId) {
+    const wanted = Number(body.studentId);
+    const allowed = Number.isInteger(wanted) && wanted > 0 && personId != null && payerUserId != null
+      && await mayPayFor(db(), { payerUserId, payerPersonId: personId, studentPersonId: wanted }).catch(() => false);
+    if (!allowed) return json({ error: 'You can pay only for yourself and for the children linked to your account.', code: 'not_your_student' }, 403);
+    studentId = wanted;
+  }
+
   try {
     const started = await startFeePayment(db(), {
       feeCode: body.feeCode,
@@ -84,7 +100,7 @@ export const POST: APIRoute = async ({ request }) => {
       name: typeof body.name === 'string' && body.name.trim() ? body.name : defaults.name,
       email: typeof body.email === 'string' && body.email.trim() ? body.email : defaults.email,
       phone: typeof body.phone === 'string' && body.phone.trim() ? body.phone : defaults.phone,
-      personId,
+      personId: studentId,
     });
 
     const idempotencyKey = crypto.randomUUID();

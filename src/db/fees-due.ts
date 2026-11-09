@@ -145,6 +145,24 @@ export async function remindFeesDue(db: DB, now: Date = new Date()): Promise<{ c
     for (const channel of ['in_app', 'email'] as const) {
       await queue(db, { personId: d.personId, userId: user?.id ?? null, channel, title, body, linkUrl });
     }
+    // A child's fee is also the parent's to pay: tell each parent who pays for them.
+    const { payingGuardians } = await import('@/db/family');
+    const guardians = await payingGuardians(db, d.personId, now).catch(() => []);
+    if (guardians.length) {
+      const child = (await db.select({ n: s.persons.fullName }).from(s.persons).where(eq(s.persons.id, d.personId)).limit(1))[0];
+      const first = String(child?.n ?? 'Your child').split(' ')[0];
+      for (const g of guardians) {
+        const gLink = `/my/family?due=${encodeURIComponent(d.feeCode)}&student=${d.personId}&on=${d.dueOn}`;
+        const seen = await db.select({ id: s.notifications.id }).from(s.notifications)
+          .where(and(eq(s.notifications.personId, g.personId), eq(s.notifications.linkUrl, gLink))).limit(1);
+        if (seen.length) continue;
+        const gTitle = `${first}'s ${d.label} fee is due on ${fmt(d.dueOn)}`;
+        const gBody = `The next month of ${d.label} for ${child?.n ?? 'your child'} is ${priceText(d.fee!)}, due on ${fmt(d.dueOn)}. Pay from your Family page.`;
+        for (const channel of ['in_app', 'email'] as const) {
+          await queue(db, { personId: g.personId, userId: g.userId, channel, title: gTitle, body: gBody, linkUrl: gLink });
+        }
+      }
+    }
     reminded++;
   }
   return { considered: due.length, reminded };
