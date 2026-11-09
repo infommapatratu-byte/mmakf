@@ -306,6 +306,34 @@ export async function ensureFeeMaster(db: DB, now: Date = new Date()): Promise<{
 }
 
 /**
+ * Every fee in the office's documents on sale, with no approval step.
+ *
+ * The owner's decision of 9 November 2026: "there is no button needed to
+ * approve — they should be able to pay directly." Run by the five-minute cron:
+ * the fee master and the 8 November additions are loaded if the register lacks
+ * them, then every NEW fee is approved (a code with no price being charged).
+ * What still waits, on purpose:
+ *   · a proposal that would CHANGE a price already being charged — one cron
+ *     run must never re-price what people are paying today;
+ *   · a fee the student rule refuses, which can never be charged;
+ *   · a fee with no figure at all (src/data/fee-additions FEE_AWAITING_FIGURE),
+ *     which has nothing to charge until the office enters one.
+ */
+export async function ensureFeesOnSale(db: DB, now: Date = new Date()) {
+  const master = await ensureFeeMaster(db, now);
+  const held = await db.select({ code: s.feeSchedule.code, amountPaise: s.feeSchedule.amountPaise }).from(s.feeSchedule);
+  const pairs = new Set(held.map((r: any) => `${r.code}|${Number(r.amountPaise)}`));
+  const ctx = {
+    principal: legacyAdminPrincipal(),
+    reason: 'Fees in the office documents put on sale automatically (owner\'s decision, 9 November 2026).',
+    authority: 'MMAKF cron',
+  } as AuditContext;
+  const additions = FEE_ADDITIONS.some((a) => !pairs.has(`${a.code}|${a.amountPaise}`)) ? await importFeeAdditions(db, ctx, now) : null;
+  const onSale = await approveAllNewProposals(db, ctx, now);
+  return { masterLoaded: master.missing, additionsLoaded: additions?.inserted ?? 0, approved: onSale.approved, priceChangesWaiting: onSale.leftForReview, failed: onSale.failed };
+}
+
+/**
  * Approve, in one action, every proposed fee that would be NEW — a code with no
  * approved price in force. A proposal to CHANGE a price already being charged
  * is left for its own decision, so one click cannot silently re-price a fee

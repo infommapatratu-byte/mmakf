@@ -1,0 +1,149 @@
+---
+// /courses/programmes/[code] — one programme, fully described, then enrolment.
+//
+// Every course card used to be a price and a pay button. This page says what
+// the programme is before asking for money: who it is for, how it is taught,
+// what is learned (from the academy catalogue's own words), the school and
+// stage it belongs to, the fee from the register, and how enrolment works.
+// Nothing here is written for the page: a programme the catalogue does not
+// describe shows only what the register says about it.
+
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { publicFeeList, findFee, priceText, payLink, isPayableNow, feeAnchor, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
+import { programmesForFee } from '@/data/academy-catalogue';
+import { viewerFor } from '@/lib/viewer';
+import { schemaPrice } from '@/lib/seo';
+
+export const prerender = false;
+
+const code = String(Astro.params.code ?? '').toLowerCase();
+let list: Awaited<ReturnType<typeof publicFeeList>> | null = null;
+try { list = await publicFeeList(isConfigured() ? db() : null); } catch { list = null; }
+const fee: PublicFee | null = list && /^[a-z0-9][a-z0-9.-]{2,79}$/.test(code) ? findFee(list, code) : null;
+const known = fee && (fee.kind === 'training' || fee.kind === 'course' || programmesForFee(code).programmes.length > 0);
+if (!known) Astro.response.status = 404;
+
+const group = list?.groups.find((g) => g.fees.some((f) => f.code === code)) ?? null;
+const { programmes, stages } = programmesForFee(code);
+const outcomes = [...new Set(programmes.flatMap((p) => p.outcomes))];
+const viewer = await viewerFor(Astro).catch(() => null);
+const signedIn = viewer?.identity?.userId != null;
+const payable = !!fee && isPayableNow(fee);
+const go = fee ? (payable ? payLink(fee, signedIn) : { href: signedIn ? `/fees#${feeAnchor(fee.code)}` : `/register?next=${encodeURIComponent(`/fees#${feeAnchor(fee.code)}`)}`, label: signedIn ? 'See the fee' : 'Register' }) : null;
+const admission = list ? findFee(list, ADMISSION_CODE) : null;
+const admissionText = admission && admission.amountPaise != null ? priceText(admission) : null;
+const addsAdmission = !!fee && (fee.kind === 'training' || fee.kind === 'course');
+const title = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '').replace(/^Course (0\d[AB]?) – /, 'Course $1 · ') : 'Programme not found';
+const related = (group?.fees ?? []).filter((f) => f.code !== code).slice(0, 6);
+const modes = programmes.map((p) => p.mode).filter((m, i, a) => a.indexOf(m) === i);
+const levels = programmes.map((p) => p.levels).filter((m, i, a) => a.indexOf(m) === i);
+
+const ld = fee && fee.amountPaise != null ? {
+  '@context': 'https://schema.org',
+  '@type': 'Course',
+  name: title,
+  description: outcomes.slice(0, 3).join(' ') || fee.note || `${title} with the Modern Martial Arts Karate-Do Federation of India.`,
+  provider: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', sameAs: 'https://www.mmakf.in' },
+  offers: { '@type': 'Offer', price: schemaPrice(fee.amountPaise), priceCurrency: 'INR', availability: payable ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder', url: `https://www.mmakf.in/courses/programmes/${code}` },
+} : null;
+---
+
+<Base
+  title={known ? `${title} — MMAKF course and fee` : 'Programme not found — MMAKF'}
+  description={known ? `${title}: ${fee!.amountPaise != null ? priceText(fee!) : 'fee to be confirmed'}. ${outcomes.slice(0, 2).join(' ') || 'Shotokan karate with MMAKF.'}`.slice(0, 300) : 'This programme is not in the MMAKF course list.'}
+  breadcrumbs={[{ name: 'Courses', url: '/courses' }, { name: title, url: `/courses/programmes/${code}` }]}
+>
+  <section class="pg">
+    <div class="container pg-wrap">
+      {!known ? (
+        <>
+          <p class="eyebrow">Courses</p>
+          <h1 class="pg-h1">This programme is not in the course list.</h1>
+          <p><a class="btn btn-primary" href="/courses#enrol">See every course</a></p>
+        </>
+      ) : (
+        <div class="pg-grid">
+          <div class="pg-main">
+            <p class="eyebrow">{group?.title ?? 'Course'}</p>
+            <h1 class="pg-h1">{title}</h1>
+            {fee!.note && <p class="pg-lead">{fee!.note}</p>}
+
+            <dl class="pg-facts">
+              <div><dt>Who it is for</dt><dd>{levels.length ? levels.join(' · ') : 'Every grade'}</dd></div>
+              <div><dt>How it is taught</dt><dd>{modes.length ? modes.join(' · ') : (/\.online\./.test(code) ? 'Online' : /\.onsite\./.test(code) ? 'At the dojo or on-site' : 'Online or at the dojo')}</dd></div>
+              <div><dt>Billing</dt><dd>{fee!.perMonth ? 'Monthly — pay one to twelve months at a time' : 'One payment for the programme'}</dd></div>
+              {programmes[0] && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${programmes[0].school.slug}`}>{programmes[0].school.name}</a></dd></div>}
+              {stages[0] && <div><dt>Stage of the journey</dt><dd><a class="text-gold" href={`/courses#stage-${stages[0].key}`}>{stages[0].order}. {stages[0].name}</a></dd></div>}
+            </dl>
+
+            {outcomes.length > 0 && (
+              <section class="pg-sec" aria-labelledby="pg-out">
+                <h2 class="pg-h2" id="pg-out">What you will learn</h2>
+                <ul class="pg-list">{outcomes.map((o) => <li>{o}</li>)}</ul>
+              </section>
+            )}
+
+            <section class="pg-sec" aria-labelledby="pg-how">
+              <h2 class="pg-h2" id="pg-how">How enrolment works</h2>
+              <ol class="pg-steps">
+                <li><strong>Register</strong> — one form: your account and member record, with this course chosen. A parent registers a child the same way.</li>
+                <li><strong>Pay online</strong> — {fee!.amountPaise != null ? priceText(fee!) : 'the fee'}{addsAdmission && admissionText ? `, plus the one-time admission of ${admissionText} for a new student` : ''}. UPI, card or net banking; the receipt is emailed.</li>
+                <li><strong>Start</strong> — the office confirms your batch and timetable. {fee!.perMonth ? 'Your page shows when the next month is due, and you are reminded three days before.' : ''}</li>
+              </ol>
+            </section>
+          </div>
+
+          <aside class="pg-buy" aria-label="Fee and enrolment">
+            <p class="pg-price">{priceText(fee!)}</p>
+            {fee!.state === 'opening' && <p class="pg-why">Online payment opens soon.</p>}
+            {fee!.state === 'scheduled' && fee!.from && <p class="pg-why">From {fee!.from}.</p>}
+            {addsAdmission && admissionText && <p class="pg-why">+ {admissionText} one-time admission for a new student.</p>}
+            {go && <a class="btn btn-primary pg-go" href={go.href}>{go.label}</a>}
+            <a class="pg-alt" href="/contact">Questions? Contact the office</a>
+          </aside>
+        </div>
+      )}
+
+      {known && related.length > 0 && (
+        <section class="pg-sec" aria-labelledby="pg-rel">
+          <h2 class="pg-h2" id="pg-rel">Also in {group?.title}</h2>
+          <ul class="pg-rel">
+            {related.map((f) => (
+              <li><a href={`/courses/programmes/${f.code}`}><span>{f.label}</span><strong>{priceText(f)}</strong></a></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  </section>
+  {ld && <script type="application/ld+json" set:html={JSON.stringify(ld)} />}
+</Base>
+
+<style>
+  .pg { padding: 32px 0 64px; }
+  .pg-wrap { max-width: 1100px; }
+  .pg-grid { display: grid; grid-template-columns: 1fr; gap: 24px; }
+  @media (min-width: 900px) { .pg-grid { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } }
+  .pg-main { min-width: 0; }
+  .pg-h1 { font-family: var(--font-display); font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; margin: 6px 0 10px; color: var(--white); overflow-wrap: anywhere; }
+  .pg-lead { color: var(--off-white); font-size: 1.05rem; margin: 0 0 16px; }
+  .pg-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0 0 8px; }
+  .pg-facts div { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 12px 14px; }
+  .pg-facts dt { font-size: .78rem; color: var(--muted); font-weight: 600; }
+  .pg-facts dd { margin: 4px 0 0; color: var(--white); }
+  .pg-sec { margin-top: 28px; }
+  .pg-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
+  .pg-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
+  .pg-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--off-white); }
+  .pg-buy { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 20px; display: grid; gap: 8px; }
+  @media (min-width: 900px) { .pg-buy { position: sticky; top: 96px; } }
+  .pg-price { font-size: 1.7rem; font-weight: 700; color: var(--white); margin: 0; }
+  .pg-why { color: var(--muted); font-size: .9rem; margin: 0; }
+  .pg-go { width: 100%; min-height: 50px; justify-content: center; margin-top: 6px; }
+  .pg-alt { font-size: .9rem; color: var(--gold-2, var(--gold)); text-align: center; }
+  .pg-rel { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr; gap: 8px; }
+  @media (min-width: 640px) { .pg-rel { grid-template-columns: 1fr 1fr; } }
+  .pg-rel a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); text-decoration: none; color: var(--white); }
+  .pg-rel strong { color: var(--gold-2, var(--gold)); white-space: nowrap; }
+</style>

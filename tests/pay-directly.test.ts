@@ -18,6 +18,13 @@ import { ensureFeeMaster, approveAllNewProposals, proposeFee, feeRegister } from
 import { FEE_MASTER } from '../src/data/fee-master-2026';
 import { publicFeeList, findFee, payLink } from '../src/db/public-fees';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
+import crypto from 'node:crypto';
+import { createPerson } from '../src/db/federation';
+import { beginPayment, confirmPayment } from '../src/db/orders';
+import { startFeePayment } from '../src/db/public-fees';
+import { addMonths, coverEnds, feesDueFor, remindFeesDue, upcomingFeesDue } from '../src/db/fees-due';
+import { ensureFeesOnSale } from '../src/db/fee-register';
+import { ensureShopCatalogue, OPENING_STOCK } from '../src/db/federation-shop';
 
 process.env.DATABASE_URL = 'postgresql://pay-directly-test/pglite';
 const ctx = { principal: legacyAdminPrincipal(), reason: 'test', authority: 'test' } as any;
@@ -58,7 +65,7 @@ describe('the fee register loads itself', () => {
 
   it('the five-minute cron runs it before anything else', () => {
     const cron = readFileSync('src/pages/api/cron/notify.ts', 'utf8');
-    expect(cron).toContain("step(report, 'feeMaster', () => ensureFeeMaster(db()))");
+    expect(cron).toContain("step(report, 'feeMaster', () => ensureFeesOnSale(db()))");
     expect(cron.indexOf("'feeMaster'")).toBeLessThan(cron.indexOf("'feed'"));
   });
 });
@@ -90,9 +97,9 @@ describe('the owner puts every new proposed fee on sale in one action', () => {
     await expect(approveAllNewProposals(db, nobody)).rejects.toThrow();
   });
 
-  it('the fee register page offers it, with the confirmation in the page', () => {
+  it('needs no button: the page says new fees go on sale by themselves (the API action stays for scripts)', () => {
     const page = readFileSync('src/pages/admin/fee-register.astro', 'utf8');
-    expect(page).toContain('data-action="approve_all"');
+    expect(page).toContain('Fees go on sale by themselves');
     expect(readFileSync('src/pages/api/admin/fee-register.ts', 'utf8')).toContain("case 'approve_all':");
   });
 });
@@ -116,5 +123,86 @@ describe('every payment path opens the payment window directly', () => {
     expect(page).toContain("sessionStorage.setItem(KEY, pw)");
     expect(page).toContain('sessionStorage.removeItem(KEY)');
     expect(page).toContain('qs.requestSubmit()');
+  });
+});
+
+describe('no approval step: every new fee goes on sale by itself', () => {
+  it('the cron loads the 8 November additions and puts every new fee on sale, leaving price changes alone', async () => {
+    const r = await ensureFeesOnSale(db);
+    expect(r.failed).toEqual([]);
+    const list = await publicFeeList(db);
+    expect(findFee(list, 'programme.white-belt')).toMatchObject({ state: 'payable', amountPaise: 650000 });
+    // A change to a price being charged still waits.
+    expect(findFee(list, 'training.online.one-to-one.month')).toMatchObject({ amountPaise: 700000 });
+    expect(r.priceChangesWaiting).toBeGreaterThan(0);
+    const again = await ensureFeesOnSale(db);
+    expect(again.approved).toBe(0);
+    expect(readFileSync('src/pages/api/cron/notify.ts', 'utf8')).toContain('ensureFeesOnSale(db())');
+    expect(readFileSync('src/pages/admin/fee-register.astro', 'utf8')).not.toContain('data-action="approve_all"');
+  });
+});
+
+describe('the published shop catalogue becomes orderable, once', () => {
+  it('imports each published item as a product with its price, only while there are no products', async () => {
+    const catalogue = [
+      { id: 1, n: 'Karate-Gi Premium — MMAKF', cat: 'uniform', p: 1800, m: 2600 },
+      { id: 4, n: 'MMAKF Belt Set (White–Brown)', cat: 'accessories', p: 650, m: 1000 },
+      { id: 99, n: '', p: 100 },
+    ];
+    expect(await ensureShopCatalogue(db, catalogue)).toEqual({ imported: 2 });
+    const [gi] = await db.select().from(s.products).where(eq(s.products.sku, 'MMAKF-SHOP-001'));
+    expect(gi).toMatchObject({ name: 'Karate-Gi Premium — MMAKF', status: 'active', category: 'uniform' });
+    const [v] = await db.select().from(s.productVariants).where(eq(s.productVariants.productId, gi.id));
+    expect(v).toMatchObject({ label: 'Standard', pricePaise: 180000, comparePricePaise: 260000, stockQty: OPENING_STOCK, status: 'active' });
+    // Never a second time, never over what the office entered.
+    expect(await ensureShopCatalogue(db, catalogue)).toEqual({ imported: 0 });
+    expect(readFileSync('src/pages/api/cron/notify.ts', 'utf8')).toContain("ensureShopCatalogue(db(), (await get<any[]>('products')) ?? [])");
+  });
+});
+
+describe('the student sees what is due, and is reminded before', () => {
+  it('months add up the way a calendar does', () => {
+    expect(addMonths('2026-11-09', 1)).toBe('2026-12-09');
+    expect(addMonths('2026-01-31', 1)).toBe('2026-02-28');
+    expect(addMonths('2026-11-30', 3)).toBe('2027-02-28');
+    // Paying early extends from the end of the paid months, not from the payment.
+    expect(coverEnds([{ paidOn: '2026-11-09', months: 1 }, { paidOn: '2026-11-20', months: 2 }])).toBe('2027-02-09');
+    // A lapse restarts from the day of the next payment.
+    expect(coverEnds([{ paidOn: '2026-01-05', months: 1 }, { paidOn: '2026-04-10', months: 1 }])).toBe('2026-05-10');
+  });
+
+  it('a paid month shows "paid until", turns due, is reminded once, and links straight to paying', async () => {
+    const person = await createPerson(db, ctx, { fullName: 'Monthly Student', phone: '9876500001', email: 'monthly@example.com' } as any);
+    const started = await startFeePayment(db, { feeCode: 'training.onsite.standard.student-month', months: 2, name: 'Monthly Student', email: 'monthly@example.com', phone: '9876500001', personId: person.id });
+    const payment = await beginPayment(db, started.orderId, { provider: 'razorpay', providerOrderId: `order_${crypto.randomBytes(5).toString('hex')}`, amountPaise: started.totalPaise, idempotencyKey: crypto.randomUUID() });
+    await confirmPayment(db, null, { providerPaymentId: `pay_${crypto.randomBytes(6).toString('hex')}`, providerOrderId: payment.providerOrderId, amountPaise: started.totalPaise, currency: 'INR', status: 'captured', method: 'upi' } as any);
+
+    const [now] = await feesDueFor(db, person.id);
+    expect(now).toMatchObject({ feeCode: 'training.onsite.standard.student-month', status: 'paid' });
+    expect(now.fee).toMatchObject({ amountPaise: 150000 });
+
+    const twoDaysBefore = new Date(`${addMonths(now.dueOn, 0)}T06:00:00Z`);
+    twoDaysBefore.setUTCDate(twoDaysBefore.getUTCDate() - 2);
+    const [soon] = await feesDueFor(db, person.id, twoDaysBefore);
+    expect(soon).toMatchObject({ status: 'due_soon', daysLeft: 2 });
+    expect((await upcomingFeesDue(db, twoDaysBefore)).some((d) => d.personId === person.id)).toBe(true);
+
+    const first = await remindFeesDue(db, twoDaysBefore);
+    expect(first.reminded).toBeGreaterThanOrEqual(1);
+    const notes = await db.select().from(s.notifications).where(eq(s.notifications.personId, person.id));
+    expect(notes.map((n: any) => n.channel).sort()).toEqual(['email', 'in_app']);
+    expect(notes[0].title).toContain('due');
+    expect((await remindFeesDue(db, twoDaysBefore)).reminded).toBe(0);
+
+    const after = new Date(twoDaysBefore); after.setUTCDate(after.getUTCDate() + 5);
+    expect((await feesDueFor(db, person.id, after))[0]).toMatchObject({ status: 'overdue' });
+  });
+
+  it('the student page shows the panel, and the daily scheduler sends the reminders', () => {
+    const page = readFileSync('src/pages/my/index.astro', 'utf8');
+    expect(page).toContain('feesDueFor(db(), person.id)');
+    expect(page).toContain('payNextHref(d)');
+    expect(readFileSync('src/pages/api/cron/reconcile.ts', 'utf8')).toContain('report.feesDue = await remindFeesDue(db())');
+    expect(readFileSync('src/db/whatsapp-automations.ts', 'utf8')).toContain("key: 'fee_due_soon'");
   });
 });

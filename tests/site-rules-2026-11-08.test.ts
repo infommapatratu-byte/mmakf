@@ -150,3 +150,18 @@ describe('courses and the shop come first, and a phone has them one tap away', (
     expect(base).not.toMatch(/wa\.me\/\d/);
   });
 });
+
+describe('a course is described before it is sold', () => {
+  it('every course card links to its programme page, which reads the academy catalogue', async () => {
+    const { programmesForFee } = await import('../src/data/academy-catalogue');
+    const bb = programmesForFee('course.shotokan.02-the-black-belt');
+    expect(bb.programmes.map((p) => p.name)).toContain('Complete Black Belt: White Belt to Shodan');
+    expect(bb.programmes[0].outcomes.length).toBeGreaterThan(0);
+    expect(programmesForFee('no.such.fee')).toEqual({ programmes: [], stages: [] });
+    expect(readFileSync('src/components/CourseCards.astro', 'utf8')).toContain('/courses/programmes/${f.code}');
+    const page = readFileSync('src/pages/courses/programmes/[code].astro', 'utf8');
+    for (const part of ['What you will learn', 'How enrolment works', 'Who it is for', 'How it is taught', 'schemaPrice(']) expect(page).toContain(part);
+    expect(readFileSync('src/pages/sitemap.xml.ts', 'utf8')).toContain('/courses/programmes/${f.code}');
+    expect(readFileSync('src/db/academy.ts', 'utf8')).toContain("'programmes'");
+  });
+});

@@ -90,7 +90,7 @@ const STATE_LABEL: Record<FeeState, string> = {
 <AdminShell
   title="Fee register"
   requires="feeframework:read"
-  intro="The prices checkout charges. Approved fees are charged; Proposed fees are recorded but never charged until an authorised administrator approves them; Archived fees are kept as history."
+  intro="The prices checkout charges. New fees go on sale automatically within five minutes; a change to a price already being charged waits for your approval; archived fees are kept as history."
 >
   {!isConfigured() && <p class="msg msg-bad" role="alert">The register is not available on this deployment.</p>}
   {loadError && <p class="msg msg-bad" role="alert">The register could not be read: {loadError}</p>}
@@ -114,17 +114,14 @@ const STATE_LABEL: Record<FeeState, string> = {
     </section>
   )}
 
-  {mayPublish && newProposals > 0 && (
-    <section class="fr-card">
-      <h2>Make the proposed fees payable</h2>
-      <p>
-        <strong>{newProposals}</strong> proposed fee{newProposals === 1 ? ' is' : 's are'} not charged yet (affiliation, coach and referee registration and others).
-        Approving them puts them on sale at once: members, clubs and institutions can pay them directly.
-        Proposals that would change a price already being charged are left for you to decide one by one.
-      </p>
-      <button type="button" class="btn btn-primary" data-action="approve_all" data-label={`all ${newProposals} new fees`}>Approve all {newProposals} new fees</button>
-    </section>
-  )}
+  <section class="fr-card">
+    <h2>Fees go on sale by themselves</h2>
+    <p>
+      Every new fee — from the office's fee documents or added below — is put on sale automatically within five minutes,
+      and members, clubs and institutions pay it directly.{newProposals > 0 ? ` ${newProposals} new fee${newProposals === 1 ? ' is' : 's are'} about to go on sale.` : ''}
+      Only a change to a price already being charged waits for your decision in its group below.
+    </p>
+  </section>
 
   {mayWrite && additionsMissing.length > 0 && (
     <section class="fr-card">

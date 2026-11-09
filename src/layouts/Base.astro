@@ -367,6 +367,11 @@ const orgSchema = {
               : actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-enroll">{actions[0].label}</a>}
           </div>
 
+          {surface === 'public' && (
+            <a class="nav-search-m" href="/search" aria-label="Search MMAKF">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+            </a>
+          )}
           <button class="nav-hamburger" id="navHamburger" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
             <span></span><span></span><span></span>
           </button>
@@ -643,6 +648,10 @@ const orgSchema = {
       .nav-links .nav-enroll:hover { background: var(--red-2); color: #fff; }
       .nav-links .nav-enroll.active::after { display: none; }
 
+      /* Search on the phone header itself, beside the menu (hidden on desktop, where the bar shows it). */
+      .nav-search-m { display: none; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--white); margin-left: auto; }
+      .nav-search-m svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+      @media (max-width: 1080px) { .nav-search-m { display: inline-flex; } }
       .nav-hamburger {
         display: none;
         flex-direction: column; gap: 5px;

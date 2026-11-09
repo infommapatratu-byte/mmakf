@@ -66,7 +66,10 @@ const shown = only
             {f.note && <p class="crs-note">{f.note}</p>}
             <p class:list={['crs-price', { tbc: f.amountPaise == null }]}>{priceText(f)}</p>
             {why && <p class="crs-why">{why}</p>}
-            <a class="btn btn-primary crs-go" href={go.href}>{go.label}</a>
+            <div class="crs-acts">
+              <a class="btn btn-ghost crs-view" href={`/courses/programmes/${f.code}`}>View programme</a>
+              <a class="btn btn-primary crs-go" href={go.href}>{go.label}</a>
+            </div>
           </article>
         );
       })}
@@ -87,5 +90,6 @@ const shown = only
   .crs-price { font-size: 1.35rem; font-weight: 700; color: var(--white); margin: auto 0 2px; padding-top: 8px; }
   .crs-price.tbc { font-size: 1rem; font-weight: 600; color: var(--muted); }
   .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 4px; }
-  .crs-go { margin-top: 12px; width: 100%; min-height: 46px; justify-content: center; text-align: center; }
+  .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .crs-acts .btn { width: 100%; min-height: 46px; justify-content: center; text-align: center; padding-left: 10px; padding-right: 10px; white-space: normal; }
 </style>

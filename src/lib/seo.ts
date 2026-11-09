@@ -131,6 +131,10 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
   '/shotokan/techniques/[slug]': 'Expanded from TECHNIQUES in src/data/shotokan. These are the technique reference pages — substantive editorial content about public martial-arts knowledge, and exactly the kind of page §45 asks to be indexable. The set is small, fixed and editorial, with no register of real people behind it, which is what makes expanding it safe.',
   '/shotokan/kumite/[slug]': 'Expanded from SYSTEMS and CONCEPTS in src/data/shotokan, for the same reason as the technique pages: fixed, editorial, and about the sport rather than about any person.',
   '/clubs/[slug]': 'Expanded from the affiliation register, and ONLY from clubs that are currently affiliated AND carry a slug an administrator set — see publishableClubs() in src/db/clubs.ts. Both halves matter. Expanding lapsed clubs would put the federation\'s recommendation behind a charter that has expired; minting a slug from a name would publish a URL that moves the next time somebody corrects a spelling, breaking a link a parent had bookmarked. The federation\'s instruction is explicit: "DO NOT generate fake location pages. Only index real verified locations."',
+  '/courses/programmes/[code]':
+    'Expanded from the fee register\'s training and course fees (courseOffers in src/db/public-fees.ts): '
+    + 'one page per programme with its fee, how it is taught and what it covers. Programme facts only — '
+    + 'no person.',
   '/courses/levels/[slug]':
     'Expanded from LEVELS in src/data/academy-catalogue.ts: the twenty grades of the lifelong journey, '
     + 'White Belt to Judan. Fixed, editorial, about the art rather than any person — the same reasoning '

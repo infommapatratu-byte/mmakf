@@ -69,8 +69,9 @@ async function safely<T>(what: string, fn: () => Promise<T>, fallback: T): Promi
 
 if (configured && principal) {
   if (may('marketplace:read')) {
-    sellers = await safely('sellers', () => sellerQueue(db(), principal, { status: 'applied' }), []);
-    listings = await safely('listings', () => listingQueue(db(), principal, { status: 'submitted' }), []);
+    // Both queues return { rows, truncated }, and take a list of statuses.
+    sellers = (await safely('sellers', () => sellerQueue(db(), principal, { statuses: ['applied'] }), { rows: [] } as any)).rows ?? [];
+    listings = (await safely('listings', () => listingQueue(db(), principal, { statuses: ['submitted'] }), { rows: [] } as any)).rows ?? [];
     disputes = await safely('disputes', () => disputeQueue(db(), principal, 50), []);
     flags = await safely('flags', () => openFlags(db(), principal, 50), []);
     expiring = await safely('verifications', () => expiringVerifications(db(), principal, 45), []);

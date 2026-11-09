@@ -39,6 +39,7 @@ export interface AutomationDef { key: string; label: string; template: string; g
 export const AUTOMATION_EVENTS: AutomationDef[] = [
   { key: 'fee_reminder', label: 'Fee due: an order still unpaid after 2 days (weekly)', template: 'mmakf_fee_reminder', group: 'Finance' },
   { key: 'payment_receipt', label: 'Payment received (verified by Razorpay)', template: 'mmakf_payment_received', group: 'Finance' },
+  { key: 'fee_due_soon', label: 'Monthly fee due in the next three days', template: 'mmakf_fee_due', group: 'Finance' },
   ...Object.entries(NOTIFIABLE).map(([key, v]: [string, any]) => ({
     key,
     label: String(v.title),
@@ -118,7 +119,7 @@ export async function enqueueAutomations(db: DB, opts: { now?: Date; lookbackHou
   const rule = new Map(rules.map((r) => [r.eventKey, r]));
 
   // ── Domain events, through the in-app notifications the platform created ──
-  const eventKeys = rules.map((r) => r.eventKey).filter((k) => k !== 'fee_reminder' && k !== 'payment_receipt');
+  const eventKeys = rules.map((r) => r.eventKey).filter((k) => k !== 'fee_reminder' && k !== 'payment_receipt' && k !== 'fee_due_soon');
   if (eventKeys.length) {
     const notes = await db.select({
       id: s.notifications.id, personId: s.notifications.personId, title: s.notifications.title, body: s.notifications.body,
@@ -170,6 +171,27 @@ export async function enqueueAutomations(db: DB, opts: { now?: Date; lookbackHou
           variables: [firstName(person?.n), formatINR(Number(order.totalPaise)), clip(String(line?.d ?? 'your order'), 200), String(order.orderNo)],
           dedupeKey: `receipt:${orderId}:${wa}`, notificationId: n.id, personIds: [Number(n.personId)],
           notBefore: new Date(new Date(n.createdAt).getTime() + (r.delayMinutes ?? 0) * 60_000),
+        });
+        if (ok) report.queued++;
+      }
+    }
+  }
+
+  // ── Monthly fees falling due: once per fee per due date ──
+  if (rule.has('fee_due_soon')) {
+    const r = rule.get('fee_due_soon');
+    const { upcomingFeesDue, dueDateText } = await import('@/db/fees-due');
+    const { priceText } = await import('@/db/public-fees');
+    const due = await upcomingFeesDue(db, now);
+    const numbers = await numbersFor(db, [...new Set<number>(due.map((d) => d.personId))]);
+    for (const d of due) {
+      report.considered++;
+      const person = (await db.select({ n: s.persons.fullName }).from(s.persons).where(eq(s.persons.id, d.personId)).limit(1))[0];
+      for (const wa of numbers.get(d.personId) ?? []) {
+        const ok = await enqueue(db, {
+          kind: 'reminder', waId: wa, templateName: r.templateName, language: r.language,
+          variables: [firstName(person?.n), priceText(d.fee!), clip(d.label, 200), dueDateText(d.dueOn), `${SITE}/my`],
+          dedupeKey: `due:${d.personId}:${d.feeCode}:${d.dueOn}:${wa}`, personIds: [d.personId],
         });
         if (ok) report.queued++;
       }

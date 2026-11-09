@@ -590,6 +590,18 @@ export function levelBySlug(slug: string): Level | null {
 export function schoolBySlug(slug: string): School | null {
   return SCHOOLS.find((s) => s.slug === slug) ?? null;
 }
+/**
+ * What the academy says about the programme a fee pays for: every school
+ * programme that names the fee, and every stage whose fees include it. The
+ * programme page (/courses/programmes/[code]) shows exactly this, and nothing
+ * the catalogue does not say.
+ */
+export function programmesForFee(code: string): { programmes: Array<SchoolProgramme & { school: School }>; stages: Stage[] } {
+  const programmes = SCHOOLS.flatMap((school) => school.programmes
+    .filter((pr) => pr.feeCodes.includes(code))
+    .map((pr) => ({ ...pr, school })));
+  return { programmes, stages: STAGES.filter((st) => st.feeCodes.includes(code)) };
+}
 export function pathwayBySlug(slug: string): Pathway | null {
   return PATHWAYS.find((p) => p.slug === slug) ?? null;
 }

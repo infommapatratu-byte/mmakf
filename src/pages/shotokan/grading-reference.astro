@@ -292,7 +292,7 @@ const jsonLd = {
 
   .grades {
     display: grid; gap: 20px; margin-top: 24px;
-    grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
   }
   .grade {
     border: 1px solid var(--c-border, #d4d4d8);

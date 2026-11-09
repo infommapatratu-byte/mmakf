@@ -310,6 +310,10 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
   // The academy: grades, schools and careers — fixed editorial sets (src/data/academy-catalogue.ts).
   if (routes.includes('/courses/levels/[slug]')) paths.push(...LEVELS.map((l) => `/courses/levels/${l.slug}`));
+  if (routes.includes('/courses/programmes/[code]')) {
+    const { publicFeeList, courseOffers } = await import('@/db/public-fees');
+    paths.push(...courseOffers(await publicFeeList(null)).flatMap((g) => g.fees).map((f) => `/courses/programmes/${f.code}`));
+  }
   if (routes.includes('/courses/schools/[slug]')) paths.push(...SCHOOLS.map((s) => `/courses/schools/${s.slug}`));
   if (routes.includes('/courses/careers/[slug]')) paths.push(...PATHWAYS.map((p) => `/courses/careers/${p.slug}`));
   if (routes.includes('/shop/product/[ref]')) paths.push(...(await productRoutes()));

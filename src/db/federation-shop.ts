@@ -82,6 +82,52 @@ export function percentFromBps(bps: number | null | undefined): string {
   return tail === '00' ? d.slice(0, -2) : `${d.slice(0, -2)}.${tail.replace(/0$/, '')}`;
 }
 
+/** The opening stock given to each imported item; the office corrects it in Shop: products and stock. */
+export const OPENING_STOCK = 20;
+
+/**
+ * The federation's published catalogue, put on sale — once.
+ *
+ * /shop showed the catalogue the federation publishes (Karate-Gi Premium at
+ * ₹1,800 and the rest) and said it could not be ordered, because the orderable
+ * catalogue was empty. When the products table holds NO product at all, each
+ * published item becomes a published product with one "Standard" variant at
+ * its published price (and its published "was" price), with OPENING_STOCK in
+ * stock. Once any product exists this does nothing, so it can never overwrite
+ * or duplicate what the office has entered. Run by the five-minute cron.
+ */
+export async function ensureShopCatalogue(
+  db: DB,
+  catalogue: Array<{ id?: unknown; n?: unknown; cat?: unknown; p?: unknown; m?: unknown; img?: unknown }>,
+): Promise<{ imported: number }> {
+  if (!Array.isArray(catalogue) || catalogue.length === 0) return { imported: 0 };
+  const existing = await db.select({ id: s.products.id }).from(s.products).limit(1);
+  if (existing.length) return { imported: 0 };
+  return db.transaction(async (tx: DB) => {
+    let imported = 0;
+    for (const item of catalogue) {
+      const name = String(item?.n ?? '').trim();
+      const pricePaise = (() => { try { return paiseFromRupees(String(item?.p ?? ''), 'Price'); } catch { return null; } })();
+      if (!name || !pricePaise) continue;
+      const wasPaise = (() => { try { return paiseFromRupees(String(item?.m ?? ''), 'Was price', false); } catch { return null; } })();
+      const sku = `MMAKF-SHOP-${String(item?.id ?? imported + 1).replace(/[^A-Za-z0-9]/g, '').padStart(3, '0')}`;
+      let imageUrl: string | null = null;
+      try { imageUrl = safeImageUrl(item?.img); } catch { imageUrl = null; }
+      const [product] = await tx.insert(s.products).values({
+        sku, name: name.slice(0, 240), category: item?.cat ? String(item.cat).slice(0, 120) : null,
+        imageUrl, status: 'active' as const, updatedAt: new Date(),
+      }).returning();
+      await tx.insert(s.productVariants).values({
+        productId: product.id, sku: `${sku}-STD`, label: 'Standard', pricePaise,
+        comparePricePaise: wasPaise && wasPaise > pricePaise ? wasPaise : null,
+        stockQty: OPENING_STOCK, status: 'active' as const,
+      });
+      imported++;
+    }
+    return { imported };
+  });
+}
+
 export async function federationShopCatalogue(db: DB, principal: Principal | null) {
   if (!principal) throw new FederationShopError('forbidden', 'Sign in with federation catalogue authority.');
   assertCanAnywhere(principal, 'shop:read');

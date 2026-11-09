@@ -58,7 +58,7 @@ const groups = SCHOOLS.map((s) => ({ school: s, pathways: PATHWAYS.filter((p) =>
   .cr-group { margin-top: 36px; }
   .cr-h { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 14px; }
   .cr-h a { color: var(--white); text-decoration: none; }
-  .cr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .cr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; }
   .cr-card { display: flex; flex-direction: column; gap: 6px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-decoration: none; color: inherit; }
   .cr-card:hover { border-color: var(--gold); }
   .cr-card strong { font-family: var(--font-display); font-size: 1.02rem; color: var(--white); }

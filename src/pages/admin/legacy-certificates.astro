@@ -51,6 +51,10 @@ const SAMPLE = [
 </AdminShell>
 
 <script>
+  // The form is rendered only for an account that may issue certificates; on a
+  // refused page there is nothing to wire, and wiring it would throw.
+  if (document.getElementById('lc-csv')) initLegacyImport();
+  function initLegacyImport() {
   const $ = (id: string) => document.getElementById(id)!;
   const csvBox = $('lc-csv') as HTMLTextAreaElement;
   const importBtn = $('lc-import') as HTMLButtonElement;
@@ -117,6 +121,7 @@ const SAMPLE = [
     say(`Imported ${r.imported} certificate(s): ${r.matchedRecords} linked to existing members, ${r.newRecords} new member record(s). ${r.existing} were already in the register; ${r.errors} skipped.`, true);
     render(r.rows, '3. Result');
   });
+  }
 </script>
 
 <style>

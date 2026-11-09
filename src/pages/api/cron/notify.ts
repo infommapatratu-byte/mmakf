@@ -27,7 +27,9 @@ import { deliverPushForNotifications, deliverQueuedPush } from '@/lib/push';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { activatePaidCourseEnrolments, enrolPrepaidLearners } from '@/db/course-payments';
 import { applyPaidRenewals } from '@/db/affiliation-payments';
-import { ensureFeeMaster } from '@/db/fee-register';
+import { ensureFeesOnSale } from '@/db/fee-register';
+import { ensureShopCatalogue } from '@/db/federation-shop';
+import { get } from '@/lib/storage';
 import { enqueueAutomations } from '@/db/whatsapp-automations';
 import { processOutbox } from '@/db/whatsapp-outbox';
 import { whatsappConfig } from '@/lib/whatsapp';
@@ -67,9 +69,11 @@ export const GET: APIRoute = async ({ request }) => {
     authority: 'MMAKF cron',
   };
 
-  // The office fee master, loaded once if the register does not hold it yet:
-  // without it nothing on the site can be paid.
-  await step(report, 'feeMaster', () => ensureFeeMaster(db()));
+  // Every fee in the office's documents on sale, with no approval step: the
+  // register is loaded if it lacks them and every new fee is approved.
+  await step(report, 'feeMaster', () => ensureFeesOnSale(db()));
+  // The published shop catalogue, made orderable once (only while no product exists).
+  await step(report, 'shopCatalogue', async () => ensureShopCatalogue(db(), (await get<any[]>('products')) ?? []));
 
   await step(report, 'feed', async () => {
     const drained = await consume(

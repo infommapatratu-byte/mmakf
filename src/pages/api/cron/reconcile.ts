@@ -39,6 +39,7 @@ import { releaseExpiredReservations } from '@/db/inventory';
 import { runDailySweeps } from '@/db/automations';
 import { detectReviewPatterns, computeAllPerformance } from '@/db/marketplace-trust';
 import { remindRenewals } from '@/db/affiliation-payments';
+import { remindFeesDue } from '@/db/fees-due';
 import { consume } from '@/lib/domain-events';
 import { notifyForEvent, deliverQueued } from '@/lib/notifications';
 import { deliverQueuedPush } from '@/lib/push';
@@ -89,6 +90,7 @@ export const STEPS: ReadonlyArray<{ errorKey: string; name: string }> = [
   { errorKey: 'reviewPatternsError', name: 'detect-review-patterns' },
   { errorKey: 'performanceError', name: 'seller-performance' },
   { errorKey: 'renewalsDueError', name: 'affiliation-renewals-due' },
+  { errorKey: 'feesDueError', name: 'monthly-fee-reminders' },
 ];
 
 /**
@@ -367,6 +369,16 @@ export const GET: APIRoute = async ({ request }) => {
     report.renewalsDue = await remindRenewals(db());
   } catch (err: any) {
     report.renewalsDueError = String(err?.message ?? err).slice(0, 300);
+  }
+
+  // ── 10. Monthly fees falling due ──────────────────────────────────────────
+  //
+  // A student whose paid months run out within three days is reminded once, in
+  // the app and by email, with the link to pay the next month.
+  try {
+    report.feesDue = await remindFeesDue(db());
+  } catch (err: any) {
+    report.feesDueError = String(err?.message ?? err).slice(0, 300);
   }
 
   const { ok, failedSteps, stepsTotal, everyStepFailed } = outcome(report);

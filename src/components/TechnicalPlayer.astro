@@ -299,6 +299,11 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
   .tp-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
   .tp-frame { width: 100%; height: 100%; }
   .tp-frame :global(iframe) { width: 100%; height: 100%; border: 0; }
+  /* The YouTube API REPLACES the placeholder with its own 640px iframe, which
+     carries none of this component's scoped styles: pin any frame in the
+     stage to the stage, or a phone gets a page 660px wide. */
+  .tp-stage :global(iframe) { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+  .tp { max-width: 100%; min-width: 0; }
   .tp-noscript { color: #fff; padding: 16px; }
 
   .tp-bar {

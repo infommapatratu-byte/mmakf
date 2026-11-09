@@ -395,7 +395,7 @@ const otherEvents = events.filter((e) => !['live', 'check_in', 'results_pending'
   }
   .sb-mat-link.on { border-color: var(--gold-dim); color: var(--gold-2); background: rgba(160,124,30,.06); }
 
-  .sb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-top: 20px; }
+  .sb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; margin-top: 20px; }
   @media (max-width: 520px) { .sb-grid { grid-template-columns: 1fr; } }
 
   .sb-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 18px; }
@@ -435,7 +435,7 @@ const otherEvents = events.filter((e) => !['live', 'check_in', 'results_pending'
   .sb-empty { margin-top: 40px; max-width: 720px; }
   .sb-empty h2 { font-family: var(--font-display); font-size: 1.4rem; }
   .sb-empty p { color: var(--muted); line-height: 1.8; margin-top: 10px; font-size: .92rem; }
-  .sb-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin-top: 18px; }
+  .sb-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 10px; margin-top: 18px; }
   .sb-pick {
     display: block; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius);
     background: var(--card); min-height: 44px;
@@ -451,7 +451,7 @@ const otherEvents = events.filter((e) => !['live', 'check_in', 'results_pending'
   /* A venue display is watched from across a hall: the numbers grow with the
      viewport rather than being pinned to a size that suits a laptop. */
   @media (min-width: 1500px) {
-    .sb-grid { grid-template-columns: repeat(auto-fit, minmax(600px, 1fr)); }
+    .sb-grid { grid-template-columns: repeat(auto-fit, minmax(min(600px, 100%), 1fr)); }
     .sb-num { font-size: clamp(5rem, 9vw, 9rem); }
     .sb-name { font-size: clamp(1.4rem, 2.2vw, 2.4rem); }
   }

@@ -210,6 +210,7 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
   }
 
   .ad-side { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow-y: auto; padding-right: 6px; }
+  .ad-side, .ad-main { min-width: 0; }
   .ad-side-h {
     font-family: var(--font-display); font-size: .78rem;
     letter-spacing: .18em; text-transform: uppercase;
@@ -279,7 +280,9 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
   @media (max-width: 900px) {
     .ad { padding: 76px 0 56px; }
     .ad.ad-solo { padding-top: 16px; }
-    .ad-grid { grid-template-columns: 1fr; gap: 24px; }
+    /* minmax(0, 1fr), not 1fr: a plain 1fr column grows to its widest table or
+       word and pushes the workspace past the edge of a phone. */
+    .ad-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
     .ad-side {
       position: static;
       max-height: none;
