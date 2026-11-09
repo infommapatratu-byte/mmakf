@@ -425,11 +425,23 @@ section + section { border-top: 1px solid var(--border); }
 
 /* ─── Grid ─── */
 .grid { display: grid; gap: 16px; }
-.grid-2 { grid-template-columns: repeat(2, 1fr); }
-.grid-3 { grid-template-columns: repeat(3, 1fr); }
-.grid-4 { grid-template-columns: repeat(4, 1fr); }
-@media (max-width: 900px) { .grid-3, .grid-4 { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 600px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+/* minmax(0, 1fr), never a bare 1fr: a bare 1fr column grows to its longest
+   word or widest label and pushes a phone page past the edge of the screen. */
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); } }
+.grid > * { min-width: 0; overflow-wrap: anywhere; }
+
+/* A horizontal scroller contains its absolutely positioned descendants (the
+   screen-reader-only labels in table headers). Otherwise they are laid out
+   against an ancestor OUTSIDE the scroller and widen the whole page. */
+.tbl-scroll, .table-wrap, .tablewrap, .dtx-scroll, .lc-scroll, [class*="-scroll"] { position: relative; }
+
+/* A select is as wide as its longest option unless told otherwise; one long fee
+   name made a whole form 734px wide on a 320px phone. */
+select, input, textarea { max-width: 100%; }
 
 /* ─── Animation: scroll reveal ─── */
 /* Scroll reveal (P1-15).

@@ -286,9 +286,10 @@ const faqLd = faqGraph(faqs);
   .ac-grade:hover { border-color: var(--gold); }
   .ac-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); }
   .ac-pay { margin-top: 14px; font-size: .9rem; color: var(--off-white); max-width: 78ch; }
-  .ac-fees { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 18px; }
+  .ac-fees { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 4px 18px; }
   .ac-fees li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed var(--border); padding: 4px 0; font-size: .84rem; }
   .ac-fees b { white-space: nowrap; color: var(--white); }
+  .ac-fees li { min-width: 0; overflow-wrap: anywhere; }
   .ac-opens { margin: 12px 0 0; font-size: .86rem; }
   .ac-opens a { color: var(--gold-3); }
 

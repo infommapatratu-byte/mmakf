@@ -446,10 +446,12 @@ const CLASS_LABEL: Record<string, string> = {
   .ac-card h3 { font-size: 1rem; margin: 0 0 8px; }
   .ac-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
   .ac-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .ac-form { display: grid; gap: 12px; }
+  .ac-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .ac-form label, .ac-form select { min-width: 0; }
   .ac-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
   .ac-form input:not([type=checkbox]), .ac-form select, .ac-form textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; }
-  .ac-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; }
+  .ac-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; align-items: end; }
+  .ac-row > * { min-width: 0; }
   .ac-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; }
   .ac-delivery { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; display: grid; gap: 12px; }
   .ac-starter-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }

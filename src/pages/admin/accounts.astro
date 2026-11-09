@@ -307,9 +307,10 @@ const scopeOptions = JSON.stringify(names);
   .acc-roles { display: flex; flex-wrap: wrap; gap: 6px; }
   .acc-chip { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; padding: 4px 10px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); }
   .acc-chip-plain { opacity: .7; }
-  .acc-inline input { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; min-width: 160px; flex: 1; }
+  .acc-inline input { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; min-width: min(160px, 100%); flex: 1; }
+  .acc-inline select { max-width: 100%; min-width: 0; }
   .acc-more summary { cursor: pointer; font-size: .84rem; color: var(--gold-2); }
-  .acc-more-body { display: grid; gap: 8px; margin-top: 8px; min-width: 260px; }
+  .acc-more-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; min-width: 0; max-width: 100%; }
   .acc-inline { display: flex; gap: 6px; flex-wrap: wrap; }
   .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
   .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); margin: 0 0 12px; }

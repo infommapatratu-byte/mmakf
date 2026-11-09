@@ -400,14 +400,16 @@ const orgLevels = [
 
   .feat-grid {
     display: grid;
-    grid-template-columns: 280px 1fr;
+    grid-template-columns: 280px minmax(0, 1fr);
     gap: 40px;
     align-items: start;
     background: var(--card);
     border: 1px solid var(--border);
     padding: 36px;
   }
-  @media (max-width: 760px) { .feat-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { .feat-grid { grid-template-columns: minmax(0, 1fr); } }
+  .feat-grid > * { min-width: 0; }
+  .feat-grid .btn { white-space: normal; text-align: center; }
   .feat-visual {
     aspect-ratio: 4 / 5;
     background: var(--bg-2);
