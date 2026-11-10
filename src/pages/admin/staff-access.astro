@@ -1,0 +1,250 @@
+---
+// /admin/staff-access — the staff ladder, intern to C-level, and who holds what.
+//
+// Built for a workforce of thousands: one form gives a person their function
+// and grade; the directory is searched and paged, never listed whole. The
+// ladder itself is src/lib/staff-ladder.ts and the narrowing is in rbac.ts.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { ROLE_LABEL } from '@/db/accounts';
+import { asc } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import { STAFF_GRADES, STAFF_FUNCTIONS, roleFor } from '@/lib/staff-ladder';
+import { staffDirectory } from '@/db/staff-access';
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const p = identity?.principal ?? null;
+const q = (Astro.url.searchParams.get('q') ?? '').slice(0, 80);
+const gradeFilter = Number(Astro.url.searchParams.get('grade') ?? '') || null;
+const fnFilter = Astro.url.searchParams.get('fn') || null;
+const page = Math.max(1, Number(Astro.url.searchParams.get('page') ?? '1') || 1);
+const PER = 100;
+let dir: Awaited<ReturnType<typeof staffDirectory>> = { rows: [], total: 0, byGrade: {} };
+let states: any[] = [];
+let districts: any[] = [];
+let loadError: string | null = null;
+const mayGrant = !!p && !identity?.shared && canAnywhere(p, 'role:grant');
+if (isConfigured() && p && canAnywhere(p, 'user:read')) {
+  try {
+    dir = await staffDirectory(db(), p, { q, grade: gradeFilter, functionKey: fnFilter, limit: PER, offset: (page - 1) * PER });
+    states = await db().select({ id: s.stateUnits.id, name: s.stateUnits.name }).from(s.stateUnits).orderBy(asc(s.stateUnits.name)).limit(100);
+    districts = await db().select({ id: s.districtUnits.id, name: s.districtUnits.name }).from(s.districtUnits).orderBy(asc(s.districtUnits.name)).limit(1000);
+  } catch (err: any) {
+    loadError = /binding_grades/.test(String(err?.message)) ? 'The staff grade table is not in the database yet: run the database migration (npm run db:migrate), then reload.' : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const fnLabel = (k: string | null) => STAFF_FUNCTIONS.find((f) => f.key === k)?.label ?? k ?? '—';
+const gradeLabel = (r: number) => STAFF_GRADES.find((g) => g.rank === r)?.label ?? `Grade ${r}`;
+const placeName = (t: string, id: number | null) => t === 'national' ? 'Whole federation' : (t === 'state' ? states : districts).find((x: any) => x.id === id)?.name ?? `${t} #${id}`;
+const pages = Math.max(1, Math.ceil(dir.total / PER));
+const qs = (over: Record<string, string | number | null>) => {
+  const u = new URLSearchParams();
+  const v = { q, grade: gradeFilter, fn: fnFilter, page, ...over };
+  for (const [k, x] of Object.entries(v)) if (x != null && x !== '' && !(k === 'page' && x === 1)) u.set(k, String(x));
+  const t = u.toString();
+  return t ? `?${t}` : '';
+};
+const roleName = (r: string) => ROLE_LABEL[r] ?? r.replace(/_/g, ' ').toLowerCase();
+---
+
+<AdminShell
+  title="Staff access ladder"
+  requires="user:read"
+  intro="Every employee gets the access their work and level call for — from intern to C-level. Choose the work (finance, help desk, competitions…) and the grade; the grade decides how much of that work's authority they hold. Approving, publishing, issuing and paying out start at Manager."
+>
+  {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
+
+  <section class="sl-card" aria-labelledby="sl-ladder-h">
+    <h2 id="sl-ladder-h">The ladder</h2>
+    <div class="sl-scroll">
+      <table class="sl-table">
+        <thead><tr><th scope="col">Band</th><th scope="col">Grade</th><th scope="col">For example</th><th scope="col">May</th><th scope="col">Staff</th></tr></thead>
+        <tbody>
+          {[...STAFF_GRADES].reverse().map((g) => (
+            <tr>
+              <td><span class={`sl-band sl-b${g.rank}`}>{g.band}</span></td>
+              <td><strong>{g.label}</strong></td>
+              <td class="sl-sub">{g.examples}</td>
+              <td>{g.may}</td>
+              <td><a href={`/admin/staff-access${qs({ grade: g.rank, page: 1 })}`}>{dir.byGrade[g.rank] ?? 0}</a></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <details class="sl-more">
+      <summary>Which role each kind of work uses</summary>
+      <ul class="sl-fns">
+        {STAFF_FUNCTIONS.map((f) => (
+          <li><strong>{f.label}</strong> — {roleName(f.role)}{f.seniorRole ? `; from ${gradeLabel(f.seniorRole.fromGrade)}: ${roleName(roleFor(f, f.seniorRole.fromGrade))}` : ''} · held at {f.scopes.join(', ')} level</li>
+        ))}
+      </ul>
+      <p class="sl-sub">Not on the ladder: safeguarding and medical officers, examiners, referees and judges, and elected offices. Those are appointments of a named person, made one by one on the Accounts page.</p>
+    </details>
+  </section>
+
+  {mayGrant && (
+    <section class="sl-card" aria-labelledby="sl-give-h">
+      <h2 id="sl-give-h">Give or change a person's access</h2>
+      <p class="sl-sub">The person needs an account first — <a href="/admin/accounts">create it on Accounts</a> (the sign-in goes by WhatsApp and email). Giving a new grade for the same work replaces the old one.</p>
+      <form id="sl-form" class="sl-grid">
+        <label>Account email<input name="email" type="email" required maxlength="254" /></label>
+        <label>Job title <span class="sl-sub">(as you write it)</span><input name="title" maxlength="120" placeholder="e.g. Accounts executive" /></label>
+        <label>Work
+          <select name="functionKey" required>
+            {STAFF_FUNCTIONS.map((f) => <option value={f.key} data-scopes={f.scopes.join(',')}>{f.label}</option>)}
+          </select>
+        </label>
+        <label>Grade
+          <select name="grade" required>
+            {STAFF_GRADES.map((g) => <option value={g.rank}>{g.band} · {g.label}</option>)}
+          </select>
+        </label>
+        <label>Where
+          <select name="scopeType">
+            <option value="national">Whole federation</option>
+            <option value="state">One state</option>
+            <option value="district">One district</option>
+          </select>
+        </label>
+        <label class="sl-state" hidden>State
+          <select name="stateId">{states.map((x) => <option value={x.id}>{x.name}</option>)}</select>
+        </label>
+        <label class="sl-district" hidden>District
+          <select name="districtId">{districts.map((x) => <option value={x.id}>{x.name}</option>)}</select>
+        </label>
+        <label>Access ends <span class="sl-sub">(interns, contracts)</span><input name="expiresOn" type="date" /></label>
+        <div class="sl-full"><button type="submit" class="btn btn-primary">Save access</button></div>
+      </form>
+      <p id="sl-msg" class="msg" role="status" hidden></p>
+    </section>
+  )}
+
+  <section class="sl-card" aria-labelledby="sl-dir-h">
+    <h2 id="sl-dir-h">Staff with graded access <span class="sl-sub">({dir.total})</span></h2>
+    <form class="sl-filter" method="get">
+      <label class="sr-only" for="sl-q">Search</label>
+      <input id="sl-q" name="q" value={q} placeholder="Name, email or title" maxlength="80" />
+      <select name="grade" aria-label="Grade">
+        <option value="">Every grade</option>
+        {STAFF_GRADES.map((g) => <option value={g.rank} selected={gradeFilter === g.rank}>{g.label}</option>)}
+      </select>
+      <select name="fn" aria-label="Work">
+        <option value="">All work</option>
+        {STAFF_FUNCTIONS.map((f) => <option value={f.key} selected={fnFilter === f.key}>{f.label}</option>)}
+      </select>
+      <button class="btn btn-sm" type="submit">Show</button>
+    </form>
+    {dir.rows.length === 0 ? <p class="sl-sub">No one matches.</p> : (
+      <ul class="sl-list">
+        {dir.rows.map((r) => (
+          <li class="sl-row">
+            <div class="sl-who">
+              <strong>{r.name ?? r.email}</strong>
+              <span class="sl-sub">{r.email}{r.federationId ? ` · ${r.federationId}` : ''}</span>
+            </div>
+            <div class="sl-what">
+              <span class={`sl-band sl-b${r.grade}`}>{gradeLabel(r.grade)}</span>
+              <span>{r.title ? `${r.title} · ` : ''}{fnLabel(r.functionKey)}</span>
+              <span class="sl-sub">{roleName(r.role)} · {placeName(r.scopeType, r.scopeId)}{r.expiresAt ? ` · until ${new Date(r.expiresAt).toLocaleDateString('en-IN')}` : ''}</span>
+            </div>
+            {mayGrant && (
+              <form class="sl-remove" data-binding={r.bindingId}>
+                <input name="reason" required minlength="3" maxlength="200" placeholder="Reason" aria-label={`Reason to withdraw access for ${r.email}`} />
+                <button type="submit" class="btn btn-sm">Withdraw</button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+    {pages > 1 && (
+      <nav class="sl-pages" aria-label="Pages">
+        {page > 1 && <a class="btn btn-sm" href={`/admin/staff-access${qs({ page: page - 1 })}`}>Previous</a>}
+        <span class="sl-sub">Page {page} of {pages}</span>
+        {page < pages && <a class="btn btn-sm" href={`/admin/staff-access${qs({ page: page + 1 })}`}>Next</a>}
+      </nav>
+    )}
+  </section>
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('sl-msg');
+  const post = async (payload: unknown) => {
+    const res = await fetch('/api/admin/staff-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    return { ok: !!res && res.ok, body: res ? await res.json().catch(() => null) : null };
+  };
+  const say = (text: string, ok: boolean) => { if (!msg) { alert(text); return; } msg.textContent = text; msg.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; msg.hidden = false; };
+  const form = document.getElementById('sl-form') as HTMLFormElement | null;
+  if (form) {
+    const el = (n: string) => form.elements.namedItem(n) as HTMLSelectElement;
+    const sync = () => {
+      const scopes = (el('functionKey').selectedOptions[0]?.dataset.scopes ?? 'national').split(',');
+      for (const o of [...el('scopeType').options]) o.disabled = !scopes.includes(o.value);
+      if (el('scopeType').selectedOptions[0]?.disabled) el('scopeType').value = scopes[0];
+      (form.querySelector('.sl-state') as HTMLElement).hidden = el('scopeType').value !== 'state';
+      (form.querySelector('.sl-district') as HTMLElement).hidden = el('scopeType').value !== 'district';
+    };
+    el('functionKey').addEventListener('change', sync);
+    el('scopeType').addEventListener('change', sync);
+    sync();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = (n: string) => (form.elements.namedItem(n) as HTMLInputElement).value;
+      const scopeType = v('scopeType');
+      const { ok, body } = await post({
+        action: 'grade', email: v('email'), title: v('title'), functionKey: v('functionKey'), grade: Number(v('grade')),
+        scopeType, scopeId: scopeType === 'state' ? Number(v('stateId')) : scopeType === 'district' ? Number(v('districtId')) : null,
+        expiresOn: v('expiresOn') || null,
+      });
+      if (!ok) { say(body?.error ?? 'That could not be saved.', false); return; }
+      try { sessionStorage.setItem('sl-done', body.message); } catch { /* shown on reload anyway */ }
+      location.reload();
+    });
+  }
+  try { const m = sessionStorage.getItem('sl-done'); if (m) { sessionStorage.removeItem('sl-done'); say(m, true); } } catch { /* no storage */ }
+  document.querySelectorAll<HTMLFormElement>('.sl-remove').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const reason = (f.elements.namedItem('reason') as HTMLInputElement).value.trim();
+    const { ok, body } = await post({ action: 'remove', bindingId: Number(f.dataset.binding), reason });
+    if (!ok) { say(body?.error ?? 'That did not work.', false); return; }
+    try { sessionStorage.setItem('sl-done', body.message); } catch { /* reload shows it */ }
+    location.reload();
+  }));
+</script>
+
+<style>
+  .sl-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .sl-grid label { grid-template-columns: minmax(0, 1fr); }
+  .sl-grid select { width: 100%; }
+  .sl-filter select { flex: 1 1 160px; width: 100%; }
+  .sl-card h2 { font-size: 1.05rem; margin: 0; }
+  .sl-sub { font-size: .85rem; opacity: .8; font-weight: 400; }
+  .sl-scroll { overflow-x: auto; position: relative; }
+  .sl-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .sl-table th, .sl-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .sl-band { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .76rem; font-weight: 700; background: #eef1f6; color: #23324d; white-space: nowrap; }
+  .sl-b6, .sl-b7 { background: #e8f5e9; color: #1b5e20; }
+  .sl-b8, .sl-b9 { background: #fff3d6; color: #6b4d00; }
+  .sl-b10 { background: #fbe4e4; color: #7a1414; }
+  .sl-more summary { cursor: pointer; font-weight: 600; }
+  .sl-fns { margin: 8px 0; padding-left: 18px; display: grid; gap: 4px; font-size: .88rem; }
+  .sl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; }
+  .sl-grid label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .sl-full { grid-column: 1 / -1; }
+  .sl-card input, .sl-card select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; max-width: 100%; min-width: 0; }
+  .sl-filter { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sl-filter input { flex: 1 1 200px; }
+  .sl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .sl-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; align-items: start; }
+  .sl-who, .sl-what { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+  .sl-remove { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sl-remove input { flex: 1 1 140px; }
+  .sl-pages { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .msg { padding: 10px 12px; border-radius: 6px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+</style>

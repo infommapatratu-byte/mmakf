@@ -335,6 +335,12 @@ export interface Binding {
   scopeId: number | null;   // null == national
   status?: string;          // 'active' unless stated
   expiresAt?: Date | string | null;
+  /**
+   * The staff grade the role is held at, 1 (intern) to 10 (C-level) — see
+   * src/lib/staff-ladder.ts and gradeAllows() below. Absent or null: the role in
+   * full, exactly as every binding was before the ladder existed.
+   */
+  grade?: number | null;
 }
 
 export interface Principal {
@@ -957,6 +963,47 @@ const GRANTS: Record<Role, Action[]> = {
   ],
 };
 
+// ─── The staff grade (src/lib/staff-ladder.ts) ──────────────────────────────
+//
+// A role says WHICH work; the grade says HOW MUCH of its authority. Kept in this
+// file, beside can(), so the whole authorisation decision stays in one module
+// with no imports (scripts load it with Node's type-stripping).
+
+/** Verbs that DECIDE — approve, publish, issue, pay out, revoke. Grade 6 (manager) and above. */
+const DECIDING_VERBS = new Set([
+  'approve', 'publish', 'issue', 'decide', 'revoke', 'grant', 'sanction', 'finalize', 'award',
+  'settle', 'suspend', 'commission', 'verify', 'charter', 'brand',
+]);
+const INTERN_WRITES = new Set<string>(['task:write']);
+const ASSISTANT_WRITES = new Set<string>(['task:write', 'support:write', 'support:escalate']);
+
+/**
+ * Does a role held at this grade confer this action?
+ *   1 intern: reads (not personal details) and their own tasks;
+ *   2 assistant: also answers help-desk tickets;
+ *   3–5 executive to assistant manager: the work, not the decisions, no bulk export;
+ *   6+ manager and above: the role in full.
+ */
+export function gradeAllows(grade: number | null | undefined, action: Action | string): boolean {
+  if (grade == null) return true;
+  const g = Number(grade);
+  if (!Number.isFinite(g)) return false;
+  if (g >= 6) return true;
+  const verb = String(action).split(':')[1] ?? '';
+  if (g <= 2) {
+    if (verb === 'read') return true;
+    return (g <= 1 ? INTERN_WRITES : ASSISTANT_WRITES).has(String(action));
+  }
+  if (DECIDING_VERBS.has(verb)) return false;
+  if (action === 'export:run') return false;
+  return true;
+}
+
+/** Does this binding confer this action — its role, narrowed by its grade? */
+function bindingHolds(b: Binding, action: Action): boolean {
+  return !!GRANTS[b.role]?.includes(action) && gradeAllows(b.grade, action);
+}
+
 // ─── Scope logic ────────────────────────────────────────────────────────────
 
 function bindingActive(b: Binding): boolean {
@@ -1008,8 +1055,7 @@ export function can(
   for (const b of principal.bindings) {
     if (!ROLES.includes(b.role)) continue;          // unknown role → ignore
     if (!bindingActive(b)) continue;
-    const grants = GRANTS[b.role];
-    if (!grants || !grants.includes(action)) continue;
+    if (!bindingHolds(b, action)) continue;
     if (!scopeContains(b, resource)) continue;
     return true;
   }
@@ -1030,7 +1076,7 @@ export function canAnywhere(
 ): boolean {
   if (!principal || !Array.isArray(principal.bindings)) return false;
   return principal.bindings.some(
-    (b) => ROLES.includes(b.role) && bindingActive(b) && GRANTS[b.role]?.includes(action)
+    (b) => ROLES.includes(b.role) && bindingActive(b) && bindingHolds(b, action)
   );
 }
 
@@ -1105,13 +1151,15 @@ function bindingScopeCovers(b: Binding, target: { scopeType: ScopeType; scopeId:
 export function canGrantRole(
   principal: Principal | null | undefined,
   role: Role,
-  target: { scopeType: ScopeType; scopeId: number | null }
+  target: { scopeType: ScopeType; scopeId: number | null },
+  /** The staff grade the role would be held at; omitted = in full. */
+  grade?: number | null
 ): boolean {
   if (!principal || !Array.isArray(principal.bindings)) return false;
   if (!ROLES.includes(role)) return false;
 
   const granting = principal.bindings.filter(
-    (b) => ROLES.includes(b.role) && bindingActive(b) && GRANTS[b.role]?.includes('role:grant')
+    (b) => ROLES.includes(b.role) && bindingActive(b) && bindingHolds(b, 'role:grant')
   );
   if (!granting.length) return false;
   if (!granting.some((b) => bindingScopeCovers(b, target))) return false;
@@ -1126,9 +1174,9 @@ export function canGrantRole(
   const held = new Set<Action>();
   for (const b of principal.bindings) {
     if (!ROLES.includes(b.role) || !bindingActive(b)) continue;
-    for (const a of GRANTS[b.role] ?? []) held.add(a);
+    for (const a of GRANTS[b.role] ?? []) if (gradeAllows(b.grade, a)) held.add(a);
   }
-  return (GRANTS[role] ?? []).every((a) => held.has(a));
+  return (GRANTS[role] ?? []).filter((a) => gradeAllows(grade, a)).every((a) => held.has(a));
 }
 
 /** The action set a role confers — exported for grant-time review screens. */
@@ -1152,7 +1200,7 @@ export function visibleScopes(
 
   for (const b of principal.bindings) {
     if (!ROLES.includes(b.role) || !bindingActive(b)) continue;
-    if (!GRANTS[b.role]?.includes(action)) continue;
+    if (!bindingHolds(b, action)) continue;
     if (b.scopeType === 'national') national = true;
     else if (b.scopeType === 'state' && b.scopeId != null) states.push(b.scopeId);
     else if (b.scopeType === 'district' && b.scopeId != null) districts.push(b.scopeId);

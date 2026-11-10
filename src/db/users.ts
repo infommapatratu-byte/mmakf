@@ -12,8 +12,9 @@
 // effect for up to a week. For a federation, revocation has to be immediate, so
 // the cost of one indexed read per request is the right trade.
 
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import * as s from './schema';
+import { bindingGrades } from './staff-grades.schema';
 import * as o from './operations.schema';
 import * as e from './engagement.schema';
 import { hashPassword, verifyPassword, needsRehash, equalizeTiming, passwordProblem } from '@/lib/password';
@@ -152,6 +153,27 @@ export async function resolvePrincipal(
       status: b.status,
       expiresAt: b.expiresAt ?? null,
     }));
+
+  // The staff grade each role is held at (migration 0068). Read separately so an
+  // unmigrated database cannot break sign-in: a grade is only ever written in
+  // the same transaction as its binding (src/db/staff-access.ts), so where the
+  // table cannot be read, no binding has a grade and every role is held in full.
+  const ids = rows.filter((b: any) => ROLES.includes(b.role as Role)).map((b: any) => Number(b.id)).filter((x: number) => Number.isFinite(x));
+  if (ids.length) {
+    try {
+      const grades = await db.select({ bindingId: bindingGrades.bindingId, grade: bindingGrades.grade })
+        .from(bindingGrades).where(inArray(bindingGrades.bindingId, ids));
+      const byId = new Map<number, number>();
+      for (const g of Array.isArray(grades) ? grades : []) {
+        if (g && Number.isFinite(Number(g.bindingId)) && Number.isFinite(Number(g.grade))) byId.set(Number(g.bindingId), Number(g.grade));
+      }
+      const known = rows.filter((b: any) => ROLES.includes(b.role as Role));
+      known.forEach((b: any, i: number) => {
+        const grade = byId.get(Number(b.id));
+        if (grade != null) bindings[i].grade = grade;
+      });
+    } catch { /* table not migrated yet: no grades exist */ }
+  }
 
   return { userId: row.id, label: row.email, bindings };
 }
@@ -341,6 +363,8 @@ export async function grantRole(
   input: { userId: number; role: Role; scopeType: ScopeType; scopeId: number | null; expiresAt?: Date | null }
 ): Promise<{ id: number }> {
   if (!ROLES.includes(input.role)) throw new Error(`Unknown role: ${input.role}`);
+  // Granted from the Accounts page (no grade): any grade an earlier staff grant
+  // recorded on this same binding stays — src/db/staff-access.ts changes it.
   if (input.scopeType !== 'national' && input.scopeId == null) {
     throw new Error('A scoped role binding requires a scope id');
   }
