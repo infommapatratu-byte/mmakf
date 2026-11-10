@@ -89,6 +89,7 @@ const DICTIONARY: Record<string, StatusMeaning> = {
   draft:              { label: 'Draft', tone: 'neutral', meaning: 'Not yet submitted. Only visible to whoever is writing it.' },
   submitted:          { label: 'Submitted', tone: 'waiting', meaning: 'Received and waiting to be picked up.', actionable: true },
   under_review:       { label: 'Under review', tone: 'progress', meaning: 'Someone is looking at it now.' },
+  in_review:          { label: 'Waiting for review', tone: 'waiting', meaning: 'Sent for review and waiting for a second person to check it.', actionable: true },
   changes_requested:  { label: 'Changes requested', tone: 'warn', meaning: 'Sent back with a reason. The applicant can correct it and resubmit.', actionable: true },
   approved:           { label: 'Approved', tone: 'good', meaning: 'Accepted. Not necessarily visible to the public yet.' },
   rejected:           { label: 'Rejected', tone: 'bad', meaning: 'Refused, with a recorded reason.', terminal: true },
@@ -232,6 +233,9 @@ const DICTIONARY: Record<string, StatusMeaning> = {
 
   // ── Account and invitation ───────────────────────────────────────────────
   invited: { label: 'Invited', tone: 'waiting', meaning: 'Invitation sent and not yet accepted.', actionable: true },
+  // Shop purchasing (migration 0070): an order placed with a supplier.
+  ordered: { label: 'Ordered', tone: 'waiting', meaning: 'Placed with the supplier; nothing has arrived yet.', actionable: true },
+  part_received: { label: 'Part received', tone: 'progress', meaning: 'Some of the order is in stock; the rest is still due.', actionable: true },
 
   // ─────────────────────────────────────────────────────────────────────────
   // The 94 below were found by tests/status-dictionary.test.ts, which reads the
@@ -1052,6 +1056,17 @@ const DICTIONARY: Record<string, StatusMeaning> = {
  * `live` instead and do not appear here.
  */
 const BY_DOMAIN: Record<string, Record<string, Partial<StatusMeaning>>> = {
+  // A purchase order that has fully arrived is finished, not waiting to be assessed.
+  purchase_order: {
+    received: { tone: 'good', meaning: 'Everything ordered has arrived and is in stock.', actionable: false, terminal: true },
+  },
+  // A coach's answer to a request to teach (migration 0066).
+  teaching_response: {
+    invited: { meaning: 'Asked to teach and has not answered yet.' },
+    declined: { meaning: 'The coach said no; ask another.' },
+    withdrawn: { meaning: 'The request was withdrawn because another coach accepted.' },
+  },
+
   membership: {
     active: { label: 'Current', meaning: 'Paid up and in good standing.' },
   },
@@ -1661,6 +1676,12 @@ export const LIFECYCLES: Record<string, readonly string[]> = {
   application_quote: ['quoted', 'awaiting_approval', 'manual_quote_required'],
   lead: ['new', 'qualifying', 'qualified', 'quoted', 'proposed', 'won', 'lost', 'dormant', 'disqualified'],
   task: ['open', 'in_progress', 'blocked', 'done', 'cancelled'],
+  // Belt and certificate records sent for approval (migration 0066).
+  certificate_claim: ['submitted', 'approved', 'rejected'],
+  // Knowledge Centre articles (migration 0072): the working copy's state.
+  knowledge_article: ['draft', 'in_review', 'published', 'withdrawn'],
+  teaching_response: ['invited', 'accepted', 'declined', 'withdrawn'],
+  purchase_order: ['ordered', 'part_received', 'received', 'cancelled'],
   ticket: ['open', 'assigned', 'in_progress', 'waiting_user', 'waiting_internal', 'escalated', 'resolved', 'closed'],
   coach: [
     'candidate', 'screening', 'interview', 'technical_review', 'document_check',

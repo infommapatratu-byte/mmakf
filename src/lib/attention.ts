@@ -49,6 +49,9 @@
 import { and, gte, inArray, or, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import * as o from '@/db/operations.schema';
+import { certificateClaims, teachingResponses } from '@/db/claims.schema';
+import { knowledgeArticles } from '@/db/knowledge.schema';
+import { shopPurchaseOrders } from '@/db/purchasing.schema';
 import { needsAction, statusOf } from '@/lib/status';
 import { visibleScopes, type Action, type Principal } from '@/lib/rbac';
 import type { ScopeRef } from '@/db/analytics';
@@ -479,6 +482,73 @@ const SPECS: Spec[] = [
     page: '/admin/tasks',
     filterable: false,
     populatedBy: 'The workflow engine raising work from an application, a ticket or a coach application.',
+  },
+  {
+    key: 'belt_records',
+    group: 'People',
+    requires: 'certificate:issue',
+    domain: 'certificate_claim',
+    values: ['submitted', 'approved', 'rejected'],
+    table: certificateClaims,
+    statusCol: certificateClaims.status,
+    // A visitor's record names no member until it is approved, so only the
+    // records of existing members can be placed in a unit.
+    cols: { person: certificateClaims.personId },
+    tableName: 'certificate_claims',
+    columnName: 'status',
+    label: 'Belt and certificate records sent for approval',
+    page: '/admin/legacy-certificates',
+    filterable: false,
+    populatedBy: 'A member or visitor sending their belts and certificates at /belt-record.',
+  },
+  {
+    key: 'teaching_requests',
+    group: 'Training and engagement',
+    requires: 'coach:assign',
+    domain: 'teaching_response',
+    values: ['invited', 'accepted', 'declined', 'withdrawn'],
+    table: teachingResponses,
+    statusCol: teachingResponses.status,
+    cols: { person: teachingResponses.coachPersonId },
+    tableName: 'teaching_responses',
+    columnName: 'status',
+    label: 'Coaches asked to teach who have not answered',
+    page: '/admin/teaching',
+    filterable: false,
+    populatedBy: 'The office asking a coach to teach a class, on the web or by WhatsApp.',
+  },
+  {
+    key: 'articles',
+    group: 'Operations',
+    requires: 'content:publish',
+    domain: 'knowledge_article',
+    values: ['draft', 'in_review', 'published', 'withdrawn'],
+    table: knowledgeArticles,
+    statusCol: knowledgeArticles.status,
+    // The Knowledge Centre is national: an article belongs to no unit.
+    cols: {},
+    tableName: 'knowledge_articles',
+    columnName: 'status',
+    label: 'Knowledge Centre articles waiting for review',
+    page: '/admin/knowledge',
+    filterable: false,
+    populatedBy: 'An author sending an article for review. It is counted here even when it is your own; you cannot review that one.',
+  },
+  {
+    key: 'purchase_orders',
+    group: 'Operations',
+    requires: 'shop:write',
+    domain: 'purchase_order',
+    values: ['ordered', 'part_received', 'received', 'cancelled'],
+    table: shopPurchaseOrders,
+    statusCol: shopPurchaseOrders.status,
+    cols: {},
+    tableName: 'shop_purchase_orders',
+    columnName: 'status',
+    label: 'Shop orders waiting to arrive',
+    page: '/admin/shop-purchasing',
+    filterable: false,
+    populatedBy: 'The office placing a purchase order with a supplier.',
   },
   {
     key: 'quotes',
