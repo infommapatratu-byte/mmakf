@@ -37,6 +37,11 @@ const addsAdmission = !!fee && (fee.kind === 'training' || fee.kind === 'course'
 const title = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '').replace(/^Course (0\d[AB]?) – /, 'Course $1 · ') : 'Programme not found';
 const related = (group?.fees ?? []).filter((f) => f.code !== code).slice(0, 6);
 const modes = programmes.map((p) => p.mode).filter((m, i, a) => a.indexOf(m) === i);
+// The fuller description: the stage of the journey this course belongs to, and
+// the school that teaches it — the catalogue's own words, as on /courses.
+const stage = stages[0] ?? null;
+const school = programmes[0]?.school ?? null;
+const programmeNames = [...new Set(programmes.map((p) => p.name))];
 const levels = programmes.map((p) => p.levels).filter((m, i, a) => a.indexOf(m) === i);
 
 const ld = fee && fee.amountPaise != null ? {
@@ -76,6 +81,22 @@ const ld = fee && fee.amountPaise != null ? {
               {programmes[0] && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${programmes[0].school.slug}`}>{programmes[0].school.name}</a></dd></div>}
               {stages[0] && <div><dt>Stage of the journey</dt><dd><a class="text-gold" href={`/courses#stage-${stages[0].key}`}>{stages[0].order}. {stages[0].name}</a></dd></div>}
             </dl>
+
+            {(stage || school) && (
+              <section class="pg-sec" aria-labelledby="pg-about">
+                <h2 class="pg-h2" id="pg-about">About this course</h2>
+                {programmeNames.length > 0 && <p class="pg-p"><strong>{programmeNames.join(' · ')}</strong>{school ? ` — taught by the ${school.name}.` : '.'}</p>}
+                {school?.mission && <p class="pg-p">{school.mission}</p>}
+                {stage && <p class="pg-p"><strong>{stage.name} stage ({stage.span}).</strong> {stage.summary}</p>}
+                {stage && stage.focus.length > 0 && (
+                  <>
+                    <h3 class="pg-h3">What you train</h3>
+                    <ul class="pg-list">{stage.focus.map((x) => <li>{x}</li>)}</ul>
+                  </>
+                )}
+                {stage?.howYouPay && <p class="pg-p pg-muted">{stage.howYouPay}</p>}
+              </section>
+            )}
 
             {outcomes.length > 0 && (
               <section class="pg-sec" aria-labelledby="pg-out">
@@ -135,6 +156,9 @@ const ld = fee && fee.amountPaise != null ? {
   .pg-sec { margin-top: 28px; }
   .pg-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
   .pg-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
+  .pg-p { color: var(--off-white); margin: 0 0 10px; }
+  .pg-muted { color: var(--muted); font-size: .92rem; }
+  .pg-h3 { font-size: 1rem; color: var(--white); margin: 14px 0 8px; }
   .pg-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--off-white); }
   .pg-buy { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 20px; display: grid; gap: 8px; }
   @media (min-width: 900px) { .pg-buy { position: sticky; top: 96px; } }

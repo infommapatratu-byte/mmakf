@@ -1,14 +1,16 @@
 ---
 // Course cards, read from the fee register: every course, programme and
-// training batch a person can enrol in, with its price and one button.
+// training batch a person can enrol in — described first, priced inside.
 //
-// The price is the register's (priceText); nothing here states a figure of its
-// own. A fee that is payable gets "Pay now" (signed in: the payment opens at
-// once) or "Register and pay" (a visitor registers with this course chosen,
-// then pays). A fee not yet payable still offers registration and says why it
-// cannot be paid today.
+// The owner, 10 November 2026: "the fees should be inside; tell more about the
+// course in full detail." So a card says what the course IS — who it is for,
+// how it is taught, how it is billed, what you learn (the academy catalogue's
+// own words) — and the fee sits on the course's own page with the pay button,
+// one tap away. A visitor still enrols straight from the card: the payment
+// window states the amount before anything is paid.
 
-import { payLink, priceText, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
+import { payLink, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
+import { programmesForFee } from '@/data/academy-catalogue';
 
 interface Props {
   groups: Array<{ key: string; title: string; fees: PublicFee[] }>;
@@ -37,6 +39,21 @@ function modes(f: PublicFee): string[] {
   return out;
 }
 
+/** What the catalogue says about the course, for the card. Nothing is written here. */
+function about(f: PublicFee) {
+  const { programmes, stages } = programmesForFee(f.code);
+  const pr = programmes[0] ?? null;
+  const learn = [...new Set([...programmes.flatMap((x) => x.outcomes), ...(stages[0]?.focus ?? [])])].slice(0, 3);
+  const how = pr?.mode ?? (/\.online\./.test(f.code) ? 'Online' : /\.onsite\./.test(f.code) ? 'At the dojo or on-site' : null);
+  return {
+    who: pr?.levels ?? null,
+    how,
+    billing: f.perMonth ? 'Monthly' : 'One payment',
+    learn,
+    school: pr?.school.name ?? null,
+  };
+}
+
 function status(f: PublicFee): string | null {
   if (isPayableNow(f)) return null;
   if (f.state === 'scheduled' && f.from) return `From ${new Date(`${f.from}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`;
@@ -59,16 +76,26 @@ const shown = only
           : signedIn ? { href: row, label: 'See the fee' }
           : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register' };
         const why = status(f);
+        const a = about(f);
+        const page = `/courses/programmes/${f.code}`;
         return (
           <article class="crs-card">
             <p class="crs-kicker">{modes(f).join(' · ') || 'Course'}</p>
-            <h4 class="crs-title">{shortLabel(f.label)}</h4>
+            <h4 class="crs-title"><a href={page}>{shortLabel(f.label)}</a></h4>
             {f.note && <p class="crs-note">{f.note}</p>}
-            <p class:list={['crs-price', { tbc: f.amountPaise == null }]}>{priceText(f)}</p>
+            <dl class="crs-facts">
+              {a.who && <div><dt>For</dt><dd>{a.who}</dd></div>}
+              {a.how && <div><dt>How</dt><dd>{a.how}</dd></div>}
+              <div><dt>Billing</dt><dd>{a.billing}</dd></div>
+              {a.school && <div><dt>School</dt><dd>{a.school}</dd></div>}
+            </dl>
+            {a.learn.length > 0 && (
+              <ul class="crs-learn" aria-label="What you learn">{a.learn.map((x) => <li>{x}</li>)}</ul>
+            )}
             {why && <p class="crs-why">{why}</p>}
             <div class="crs-acts">
-              <a class="btn btn-ghost crs-view" href={`/courses/programmes/${f.code}`}>View programme</a>
-              <a class="btn btn-primary crs-go" href={go.href}>{go.label}</a>
+              <a class="btn btn-primary crs-view" href={page}>Full details &amp; fee</a>
+              <a class="btn btn-ghost crs-go" href={go.href}>{go.label === 'Pay now' ? 'Enrol now' : go.label}</a>
             </div>
           </article>
         );
@@ -86,10 +113,15 @@ const shown = only
   .crs-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
   .crs-kicker { font-size: .78rem; color: var(--gold-2, var(--gold)); font-weight: 600; margin: 0 0 6px; }
   .crs-title { font-family: var(--font-display); font-size: 1.12rem; line-height: 1.25; color: var(--white); margin: 0 0 6px; }
+  .crs-title a { color: inherit; text-decoration: none; }
+  .crs-title a:hover { text-decoration: underline; }
   .crs-note { font-size: .88rem; color: var(--off-white); margin: 0 0 8px; }
-  .crs-price { font-size: 1.35rem; font-weight: 700; color: var(--white); margin: auto 0 2px; padding-top: 8px; }
-  .crs-price.tbc { font-size: 1rem; font-weight: 600; color: var(--muted); }
+  .crs-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 2px 0 8px; font-size: .86rem; }
+  .crs-facts div { display: contents; }
+  .crs-facts dt { color: var(--muted); font-weight: 600; }
+  .crs-facts dd { margin: 0; color: var(--off-white); min-width: 0; overflow-wrap: anywhere; }
+  .crs-learn { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 3px; font-size: .86rem; color: var(--off-white); }
   .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 4px; }
-  .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 12px; }
   .crs-acts .btn { width: 100%; min-height: 46px; justify-content: center; text-align: center; padding-left: 10px; padding-right: 10px; white-space: normal; }
 </style>
