@@ -27,6 +27,11 @@ export const certificateClaims = pgTable('certificate_claims', {
   dojo: text('dojo'),
   notes: text('notes'),
   evidenceUrl: text('evidence_url'),
+  // A photo of the certificate, held only until the record is decided (migration 0074).
+  evidenceImage: text('evidence_image'),
+  evidenceImageType: text('evidence_image_type'),
+  evidenceImageSha256: text('evidence_image_sha256'),
+  evidenceImagePurgedAt: timestamp('evidence_image_purged_at', { withTimezone: true }),
   /** submitted | approved | rejected */
   status: text('status').notNull().default('submitted'),
   decidedByUserId: integer('decided_by_user_id').references(() => users.id),

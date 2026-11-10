@@ -71,7 +71,8 @@ const today = new Date().toISOString().slice(0, 10);
         <div id="br-entries"></div>
         <button type="button" class="btn btn-ghost btn-sm" id="br-more">+ Add another belt or certificate</button>
 
-        <label class="br-full">Link to a photo or scan of the certificates <span class="br-opt">(optional — Google Drive, Dropbox or similar, shared so the office can open it)</span>
+        <p class="br-note">A photo you add is used only to check the certificate and is deleted once the office decides.</p>
+        <label class="br-full">Or a link to a scan of the certificates <span class="br-opt">(optional — Google Drive, Dropbox or similar, shared so the office can open it)</span>
           <input name="evidenceUrl" type="url" inputmode="url" maxlength="500" placeholder="https://" />
         </label>
         <label class="br-check"><input type="checkbox" name="consent" required /> <span>These details are true. I understand the office checks them against its records before anything is added, and may ask to see the original certificate.</span></label>
@@ -120,6 +121,11 @@ const today = new Date().toISOString().slice(0, 10);
         <label>Issued by<input name="issuingAuthority" maxlength="160" placeholder="e.g. MMAKF, or the association named" /></label>
         <label>Examiner <span class="br-opt">(optional)</span><input name="examiner" maxlength="120" /></label>
         <label>Dojo or club <span class="br-opt">(optional)</span><input name="dojo" maxlength="160" /></label>
+        <label class="br-full">Photo of the certificate <span class="br-opt">(optional, but it is checked faster)</span>
+          <input name="photoFile" type="file" accept="image/jpeg,image/png,image/webp" />
+        </label>
+        <p class="br-photo-note" hidden></p>
+        <input type="hidden" name="photo" />
       </div>
       <button type="button" class="btn btn-ghost btn-sm br-remove">Remove</button>
     </fieldset>
@@ -142,6 +148,35 @@ const today = new Date().toISOString().slice(0, 10);
       const what = node.querySelector('select[name=what]') as HTMLSelectElement;
       const title = node.querySelector('.br-title') as HTMLElement;
       what.addEventListener('change', () => { title.hidden = !what.value.startsWith('kind:'); });
+      // The photo is shrunk on the phone (longest side 1600px, JPEG) before it is sent.
+      const file = node.querySelector('input[name=photoFile]') as HTMLInputElement;
+      const hidden = node.querySelector('input[name=photo]') as HTMLInputElement;
+      const note = node.querySelector('.br-photo-note') as HTMLElement;
+      file.addEventListener('change', async () => {
+        hidden.value = '';
+        const f = file.files?.[0];
+        if (!f) { note.hidden = true; return; }
+        note.hidden = false;
+        note.textContent = 'Preparing the photo…';
+        try {
+          const url = URL.createObjectURL(f);
+          const img = new Image();
+          await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+          const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.naturalWidth * scale);
+          c.height = Math.round(img.naturalHeight * scale);
+          c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url);
+          let q = 0.82;
+          let data = c.toDataURL('image/jpeg', q);
+          while (data.length > 900_000 && q > 0.4) { q -= 0.12; data = c.toDataURL('image/jpeg', q); }
+          hidden.value = data;
+          note.textContent = `Photo ready (${Math.round(data.length * 0.75 / 1024)} KB).`;
+        } catch {
+          note.textContent = 'That file could not be read as a picture.';
+        }
+      });
       node.querySelector('.br-remove')!.addEventListener('click', () => { node.remove(); renumber(); });
       list.appendChild(node);
       renumber();
@@ -162,6 +197,7 @@ const today = new Date().toISOString().slice(0, 10);
           kind: what.startsWith('kind:') ? what.slice(5) : '',
           title: f('title'), issuedOn: f('issuedOn'), certificateNo: f('certificateNo'),
           issuingAuthority: f('issuingAuthority'), examiner: f('examiner'), dojo: f('dojo'),
+          photo: f('photo'),
         };
       });
       if (entries.some((x) => !x.level && !x.kind)) { say('Choose what each belt or certificate is.', false); return; }
@@ -192,6 +228,8 @@ const today = new Date().toISOString().slice(0, 10);
   .br-who { margin: 0; overflow-wrap: anywhere; }
   .br-who span { color: var(--muted); }
   .br-note { margin: 0; color: var(--off-white); }
+  .br-grid .br-full { grid-column: 1 / -1; }
+  .br-photo-note { grid-column: 1 / -1; margin: 0; font-size: .85rem; color: var(--muted); }
   .br-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 10px 14px; }
   .br-card label { display: grid; gap: 4px; font-size: .88rem; font-weight: 600; min-width: 0; }
   .br-card input, .br-card select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 44px; background: var(--bg, #fff); color: inherit; width: 100%; max-width: 100%; }

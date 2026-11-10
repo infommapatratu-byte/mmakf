@@ -201,6 +201,8 @@ const SAMPLE = [
             ${c.evidenceUrl ? `<div><dt>Photo</dt><dd><a href="${esc(c.evidenceUrl)}" target="_blank" rel="noopener noreferrer">Open the certificate photo</a></dd></div>` : ''}
             <div><dt>Reference</dt><dd>${esc(c.ref)}</dd></div>
           </dl>
+          ${c.hasPhoto ? `<div class="cq-photo"><button type="button" class="btn btn-sm" data-photo>View the certificate photo</button><p class="cq-sub">Deleted when you approve or decline; only its fingerprint is kept.</p></div>`
+            : c.evidenceImagePurgedAt ? `<p class="cq-sub">The photo was checked and deleted on decision (fingerprint ${esc(String(c.evidenceImageSha256 ?? '').slice(0, 12))}…).</p>` : ''}
           ${c.decisionReason ? `<p class="cq-why">${esc(c.decisionReason)}</p>` : ''}
           ${c.status === 'submitted' ? `<div class="cq-acts">
             <button type="button" class="btn btn-primary btn-sm" data-act="approved">Approve</button>
@@ -210,6 +212,22 @@ const SAMPLE = [
         </li>`).join('');
     }
     list.addEventListener('click', async (e) => {
+      const photoBtn = (e.target as HTMLElement).closest('button[data-photo]') as HTMLButtonElement | null;
+      if (photoBtn) {
+        const item = photoBtn.closest('.cq-item') as HTMLElement;
+        photoBtn.disabled = true;
+        const { ok, body } = await post({ action: 'photo', id: Number(item.dataset.id) });
+        photoBtn.disabled = false;
+        if (!ok) { say(msg, body?.error ?? 'The photo could not be opened.', false); return; }
+        const box = photoBtn.closest('.cq-photo') as HTMLElement;
+        const img = document.createElement('img');
+        img.src = body.dataUrl;
+        img.alt = 'The certificate as photographed by the sender';
+        img.className = 'cq-img';
+        photoBtn.replaceWith(img);
+        box.prepend(img);
+        return;
+      }
       const btn = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
       if (!btn) return;
       const item = btn.closest('.cq-item') as HTMLElement;
@@ -274,6 +292,9 @@ const SAMPLE = [
   .cq-facts dd { margin: 0; font-size: .9rem; overflow-wrap: anywhere; }
   .cq-why { margin: 0; font-size: .88rem; padding: 8px 10px; border-radius: 6px; background: #f6f3ee; }
   .cq-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .cq-photo { display: grid; gap: 6px; }
+  .cq-img { width: 100%; max-width: 640px; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  .cq-sub { margin: 0; font-size: .82rem; opacity: .75; }
   .cq-reason { flex: 1 1 220px; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; }
 </style>
 

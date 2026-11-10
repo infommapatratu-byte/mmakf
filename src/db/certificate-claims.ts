@@ -20,7 +20,7 @@
 // decision is always a person's: nothing here approves by itself.
 
 import crypto from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import * as cl from '@/db/claims.schema';
 import type { AuditContext } from '@/db/federation';
@@ -80,6 +80,27 @@ export interface ClaimEntry {
   examiner?: unknown;
   dojo?: unknown;
   notes?: unknown;
+  /** A photo of the certificate as a data: URL (JPEG, PNG or WebP), checked and then deleted on decision. */
+  photo?: unknown;
+}
+
+/** The largest photo kept for checking, after the browser has shrunk it. */
+export const MAX_PHOTO_BYTES = 700 * 1024;
+
+/** A certificate photo: the bytes must really be a JPEG, PNG or WebP image, whatever the label says. */
+export function readPhoto(raw: unknown, n = ''): { type: string; base64: string; sha256: string } | null {
+  if (raw == null || raw === '') return null;
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(raw));
+  if (!m) throw new ClaimError('bad_photo', `${n}the photo must be a JPEG, PNG or WebP picture.`);
+  const bytes = Buffer.from(m[2], 'base64');
+  if (!bytes.length) throw new ClaimError('bad_photo', `${n}the photo is empty.`);
+  if (bytes.length > MAX_PHOTO_BYTES) throw new ClaimError('photo_too_large', `${n}the photo is too large; take it again a little further away.`);
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const webp = bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP';
+  const real = jpeg ? 'image/jpeg' : png ? 'image/png' : webp ? 'image/webp' : null;
+  if (!real) throw new ClaimError('bad_photo', `${n}that file is not a picture.`);
+  return { type: real, base64: bytes.toString('base64'), sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
 }
 
 /**
@@ -169,6 +190,7 @@ export async function submitClaims(
       title = clean(e.title, 160) ?? '';
       if (title.length < 3) throw new ClaimError('bad_title', `${n}give the certificate's title as printed.`);
     }
+    const photo = readPhoto(e.photo, n);
     const certificateNo = clean(e.certificateNo, 80);
     if (certificateNo) {
       if (numbers.has(certificateNo.toUpperCase())) throw new ClaimError('duplicate_number', `${n}certificate ${certificateNo} is listed twice.`);
@@ -186,23 +208,46 @@ export async function submitClaims(
       kind, title, gradeOrdinal: ordinal, certificateNo, issuedOn,
       issuingAuthority: clean(e.issuingAuthority, 160), examiner: clean(e.examiner, 120), dojo: clean(e.dojo, 160),
       notes: clean(e.notes, 1000), evidenceUrl, status: 'submitted', createdAt: now,
+      ...(photo ? { evidenceImage: photo.base64, evidenceImageType: photo.type, evidenceImageSha256: photo.sha256 } : {}),
     });
   }
   const inserted = await db.insert(cl.certificateClaims).values(rows).returning({ id: cl.certificateClaims.id, ref: cl.certificateClaims.ref });
   return { ids: inserted.map((r: any) => r.id), refs: inserted.map((r: any) => r.ref) };
 }
 
+/** A decided record keeps no picture: only the fingerprint of the one that was checked. */
+function purgePhoto(now: Date) {
+  return {
+    evidenceImage: null,
+    evidenceImageType: null,
+    evidenceImagePurgedAt: sql`case when ${cl.certificateClaims.evidenceImage} is not null then ${now.toISOString()}::timestamptz else ${cl.certificateClaims.evidenceImagePurgedAt} end`,
+  };
+}
+
 /** Claims for the office, newest first. */
 export async function claimQueue(db: DB, principal: Principal, status: 'submitted' | 'approved' | 'rejected' = 'submitted', limit = 100) {
   assertCanAnywhere(principal, 'certificate:issue');
+  // The photo itself is never part of the list: it is fetched one at a time
+  // by claimPhoto(), so a long queue does not carry every picture with it.
+  const { evidenceImage, ...columns } = getTableColumns(cl.certificateClaims);
   const rows = await db.select({
-    claim: cl.certificateClaims,
+    claim: columns,
+    hasPhoto: sql<boolean>`${evidenceImage} is not null`,
     federationId: s.persons.federationId,
   }).from(cl.certificateClaims)
     .leftJoin(s.persons, eq(s.persons.id, cl.certificateClaims.personId))
     .where(eq(cl.certificateClaims.status, status))
     .orderBy(desc(cl.certificateClaims.createdAt)).limit(Math.min(500, Math.max(1, limit)));
-  return rows.map((r: any) => ({ ...r.claim, federationId: r.federationId ?? null }));
+  return rows.map((r: any) => ({ ...r.claim, hasPhoto: Boolean(r.hasPhoto), federationId: r.federationId ?? null }));
+}
+
+/** One record's certificate photo, for the office checking it; null once the record is decided. */
+export async function claimPhoto(db: DB, principal: Principal, claimId: number): Promise<{ dataUrl: string; sha256: string | null } | null> {
+  assertCanAnywhere(principal, 'certificate:issue');
+  const [r] = await db.select({ image: cl.certificateClaims.evidenceImage, type: cl.certificateClaims.evidenceImageType, sha: cl.certificateClaims.evidenceImageSha256 })
+    .from(cl.certificateClaims).where(eq(cl.certificateClaims.id, Number(claimId))).limit(1);
+  if (!r?.image || !r.type) return null;
+  return { dataUrl: `data:${r.type};base64,${r.image}`, sha256: r.sha ?? null };
 }
 
 /** How many wait for a decision (for the admin menu and the dashboard). */
@@ -240,7 +285,7 @@ export async function decideClaim(
 
   if (input.decision === 'rejected') {
     if (!reason) throw new ClaimError('reason_required', 'Say why it is not approved: the holder is told.');
-    await db.update(cl.certificateClaims).set({ status: 'rejected', decisionReason: reason, decidedByUserId: deciderUserId, decidedAt: now })
+    await db.update(cl.certificateClaims).set({ status: 'rejected', decisionReason: reason, decidedByUserId: deciderUserId, decidedAt: now, ...purgePhoto(now) })
       .where(and(eq(cl.certificateClaims.id, claim.id), eq(cl.certificateClaims.status, 'submitted')));
     await tellHolder(db, claim, `Your ${claim.title} record was not approved`,
       `The MMAKF office could not approve your ${claim.title} record (${claim.ref}): ${reason}\nReply to this message or send it again with the correction.`);
@@ -308,7 +353,7 @@ export async function decideClaim(
 
   await db.update(cl.certificateClaims).set({
     status: 'approved', decisionReason: reason, decidedByUserId: deciderUserId, decidedAt: now,
-    certificateId: cert?.id ?? null, personId: claim.personId ?? person?.id ?? null,
+    certificateId: cert?.id ?? null, personId: claim.personId ?? person?.id ?? null, ...purgePhoto(now),
   }).where(and(eq(cl.certificateClaims.id, claim.id), eq(cl.certificateClaims.status, 'submitted')));
   await tellHolder(db, { ...claim, personId: claim.personId ?? person?.id ?? null }, `Your ${claim.title} record is approved`,
     `The MMAKF office approved your ${claim.title} record (${claim.ref}). It is on your MMAKF member record${federationId ? ` ${federationId}` : ''}, and anyone can check certificate ${certificateNo} at https://www.mmakf.in/verify.`);

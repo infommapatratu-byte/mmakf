@@ -13,7 +13,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { claimQueue, decideClaim, submitClaims, isClaimError } from '@/db/certificate-claims';
+import { claimQueue, claimPhoto, decideClaim, submitClaims, isClaimError } from '@/db/certificate-claims';
 
 export const prerender = false;
 
@@ -35,6 +35,11 @@ export const POST: APIRoute = async ({ request }) => {
     if (body?.action === 'list') {
       const status = ['submitted', 'approved', 'rejected'].includes(body.status) ? body.status : 'submitted';
       return json({ ok: true, rows: await claimQueue(db(), identity.principal, status) }, 200);
+    }
+    if (body?.action === 'photo') {
+      const photo = await claimPhoto(db(), identity.principal, Number(body.id));
+      if (!photo) return json({ error: 'There is no photo: none was sent, or the record has been decided and the photo deleted.' }, 404);
+      return json({ ok: true, ...photo }, 200);
     }
     if (body?.action === 'decide') {
       const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : null;

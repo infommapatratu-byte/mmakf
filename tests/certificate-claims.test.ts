@@ -16,7 +16,7 @@ import * as cl from '../src/db/claims.schema';
 import { __setTestClient } from '../src/db';
 import { createUser } from '../src/db/users';
 import { createLearnerProfile } from '../src/db/learner-profile';
-import { submitClaims, decideClaim, claimQueue, myClaims, ordinalFor, ladderStep, isClaimError } from '../src/db/certificate-claims';
+import { submitClaims, decideClaim, claimQueue, claimPhoto, readPhoto, myClaims, ordinalFor, ladderStep, isClaimError } from '../src/db/certificate-claims';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 
 process.env.DATABASE_URL = 'postgresql://claims-test/pglite';
@@ -185,5 +185,44 @@ describe('the office decides, and only with the authority to', () => {
     expect(claim.personId).toBe(m.personId);
     await expect(submitClaims(db, { office: true, claimant: { memberId: 'MMAKF-MEM-1900-000000' }, entries: [{ level: 'orange-belt', issuedOn: '2022-04-04' }] }, NOW))
       .rejects.toSatisfy((e: unknown) => isClaimError(e) && (e as any).code === 'no_member');
+  });
+});
+
+
+// The owner, 10 November 2026: "take its image and authenticate it, and no need
+// to save". A photo is held only until the record is decided.
+describe('a photo of the certificate: checked, then deleted', () => {
+  // The smallest real JPEG and PNG headers, and a file that only claims to be one.
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString('base64');
+  const png = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).toString('base64');
+  const fake = 'data:image/jpeg;base64,' + Buffer.from('<script>alert(1)</script>').toString('base64');
+
+  it('accepts real pictures only, whatever the label says', () => {
+    expect(readPhoto(jpeg)?.type).toBe('image/jpeg');
+    expect(readPhoto(png)?.type).toBe('image/png');
+    expect(readPhoto('')).toBeNull();
+    expect(() => readPhoto(fake)).toThrow(/not a picture/);
+    expect(() => readPhoto('data:text/html;base64,PGI+')).toThrow(/JPEG, PNG or WebP/);
+    expect(() => readPhoto('data:image/jpeg;base64,' + Buffer.alloc(800 * 1024, 0xff).toString('base64'))).toThrow(/too large/);
+  });
+
+  it('is kept while waiting, never sent in the list, opened one at a time, and deleted on decision', async () => {
+    const r = await submitClaims(db, { claimant: { name: 'Photo Sender', dob: '1990-02-02', phone: '9876511111' }, entries: [{ level: 'green-belt', issuedOn: '2015-05-05', photo: jpeg }] }, NOW);
+    const id = r.ids[0];
+    const queued = (await claimQueue(db, office)).find((c: any) => c.id === id)!;
+    expect(queued.hasPhoto).toBe(true);
+    expect('evidenceImage' in queued).toBe(false);
+    const photo = await claimPhoto(db, office, id);
+    expect(photo?.dataUrl).toBe(jpeg);
+    expect(photo?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const aMember: Principal = { userId: 4242, label: 'member', bindings: [{ role: 'MEMBER', scopeType: 'national', scopeId: null }] };
+    await expect(claimPhoto(db, aMember, id)).rejects.toBeInstanceOf(ForbiddenError);
+
+    await decideClaim(db, ctx(office), { claimId: id, decision: 'rejected', reason: 'The certificate number is not legible.' }, NOW);
+    expect(await claimPhoto(db, office, id)).toBeNull();
+    const [row] = await db.select().from(cl.certificateClaims).where(eq(cl.certificateClaims.id, id));
+    expect(row.evidenceImage).toBeNull();
+    expect(row.evidenceImageSha256).toBe(photo!.sha256);
+    expect(row.evidenceImagePurgedAt).not.toBeNull();
   });
 });
