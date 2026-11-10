@@ -7,6 +7,7 @@
 // seen), and is marked as a legacy record wherever it is verified.
 import AdminShell from '@/components/AdminShell.astro';
 import { isConfigured } from '@/db';
+import { GRADE_OPTIONS, OTHER_KINDS } from '@/db/certificate-claims';
 export const prerender = false;
 const SAMPLE = [
   'certificate_no,holder_name,date_of_birth,member_id,kind,title,issued_on,issuing_authority',
@@ -16,14 +17,54 @@ const SAMPLE = [
 ---
 
 <AdminShell
-  title="Historical certificates"
+  title="Belt and certificate records"
   requires="certificate:issue"
-  intro="Import certificates issued before this system, with their original numbers. Each is linked to the right member, appears in that member's area once they link their account, and can be checked at /verify — where it is shown honestly as a legacy record, not as an examination result held in this system."
+  intro="Approve the belts and certificates members send from /belt-record, add one yourself, or import a spreadsheet. Certificates issued before this system keep their original numbers. Each is linked to the right member, appears in that member's area once they link their account, and can be checked at /verify — where it is shown honestly as a legacy record, not as an examination result held in this system."
 >
   {!isConfigured() && <p class="msg msg-bad" role="alert">The register is not available on this deployment.</p>}
 
+  <section class="lc-card" aria-labelledby="cq-h">
+    <h2 id="cq-h">Sent by members for approval</h2>
+    <p class="lc-sub">Members and former students send these from <a href="/belt-record">/belt-record</a>. Approving puts the certificate in the register and the grade on the member's record (a record is created if the person has none). A grade lower than the one already recorded is kept as history and does not replace it. Not approving needs a reason: the sender is told.</p>
+    <div class="cq-tabs" role="group" aria-label="Show">
+      <button type="button" class="btn btn-sm cq-tab" data-status="submitted" aria-pressed="true">Waiting</button>
+      <button type="button" class="btn btn-sm cq-tab" data-status="approved" aria-pressed="false">Approved</button>
+      <button type="button" class="btn btn-sm cq-tab" data-status="rejected" aria-pressed="false">Not approved</button>
+    </div>
+    <p id="cq-msg" class="msg" role="status" hidden></p>
+    <ul id="cq-list" class="cq-list"><li class="lc-sub">Loading…</li></ul>
+  </section>
+
+  <section class="lc-card" aria-labelledby="ca-h">
+    <h2 id="ca-h">Add one record</h2>
+    <p class="lc-sub">For a certificate the office has in hand. Give the member ID, or the name and date of birth of someone not registered yet. It is approved as you save it.</p>
+    <form id="ca-form" class="ca-grid" novalidate>
+      <label class="lc-label">Member ID <span class="lc-sub">(if registered)</span><input name="memberId" placeholder="MMAKF-MEM-…" maxlength="40" /></label>
+      <label class="lc-label">Full name<input name="name" maxlength="120" /></label>
+      <label class="lc-label">Date of birth<input name="dob" type="date" /></label>
+      <label class="lc-label">Mobile <span class="lc-sub">(optional)</span><input name="phone" type="tel" maxlength="16" /></label>
+      <label class="lc-label">Email <span class="lc-sub">(optional)</span><input name="email" type="email" maxlength="254" /></label>
+      <label class="lc-label">What is it?
+        <select name="what" required>
+          <option value="">Choose…</option>
+          <optgroup label="Kyu grades">{GRADE_OPTIONS.filter((g) => g.kind === 'kyu').map((g) => <option value={`level:${g.slug}`}>{g.label}</option>)}</optgroup>
+          <optgroup label="Dan grades">{GRADE_OPTIONS.filter((g) => g.kind === 'dan').map((g) => <option value={`level:${g.slug}`}>{g.label}</option>)}</optgroup>
+          <optgroup label="Other certificates">{OTHER_KINDS.map((k) => <option value={`kind:${k.key}`}>{k.label}</option>)}</optgroup>
+        </select>
+      </label>
+      <label class="lc-label">Title <span class="lc-sub">(other certificates)</span><input name="title" maxlength="160" /></label>
+      <label class="lc-label">Date awarded<input name="issuedOn" type="date" required /></label>
+      <label class="lc-label">Certificate number<input name="certificateNo" maxlength="80" /></label>
+      <label class="lc-label">Issued by<input name="issuingAuthority" maxlength="160" value="MMAKF" /></label>
+      <label class="lc-label">Examiner<input name="examiner" maxlength="120" /></label>
+      <label class="lc-label">Dojo or club<input name="dojo" maxlength="160" /></label>
+      <div class="lc-actions ca-full"><button type="submit" class="btn btn-primary">Save and approve</button></div>
+      <p id="ca-msg" class="msg ca-full" role="status" hidden></p>
+    </form>
+  </section>
+
   <section class="lc-card">
-    <h2>1. The spreadsheet</h2>
+    <h2>Import a spreadsheet · 1. The sheet</h2>
     <p class="lc-sub">
       Save the sheet as CSV (Excel: File → Save As → CSV UTF-8) and choose it, or paste it below. Required columns:
       <code>certificate_no</code>, <code>holder_name</code>, <code>title</code>, <code>issued_on</code>.
@@ -124,7 +165,122 @@ const SAMPLE = [
   }
 </script>
 
+<script>
+  // Approval queue and single entry. Results are inserted by script, so their
+  // styles are global (prefixed cq-), not scoped.
+  if (document.getElementById('cq-list')) initClaims();
+  function initClaims() {
+    const list = document.getElementById('cq-list')!;
+    const msg = document.getElementById('cq-msg')!;
+    let status = 'submitted';
+    const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const say = (el: HTMLElement, text: string, ok: boolean) => { el.textContent = text; el.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; el.hidden = false; };
+    const post = async (payload: unknown) => {
+      const res = await fetch('/api/admin/certificate-claims', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+      return { ok: !!res && res.ok, body: res ? await res.json().catch(() => null) : null };
+    };
+    const KIND: Record<string, string> = { kyu: 'Kyu grade', dan: 'Dan grade', instructor: 'Instructor', referee: 'Referee/judge', course: 'Course', event: 'Event' };
+    async function load() {
+      list.innerHTML = '<li class="cq-empty">Loading…</li>';
+      const { ok, body } = await post({ action: 'list', status });
+      if (!ok) { list.innerHTML = `<li class="cq-empty">${esc(body?.error ?? 'Could not load the list.')}</li>`; return; }
+      const rows = body.rows as any[];
+      if (!rows.length) { list.innerHTML = `<li class="cq-empty">${status === 'submitted' ? 'Nothing is waiting.' : 'None yet.'}</li>`; return; }
+      list.innerHTML = rows.map((c) => `
+        <li class="cq-item" data-id="${esc(c.id)}">
+          <div class="cq-head"><strong>${esc(c.title)}</strong><span class="cq-kind">${esc(KIND[c.kind] ?? c.kind)}</span></div>
+          <dl class="cq-facts">
+            <div><dt>Holder</dt><dd>${esc(c.claimantName)}${c.federationId ? ` · ${esc(c.federationId)}` : ' · not registered yet'}</dd></div>
+            <div><dt>Born</dt><dd>${esc(c.claimantDob ?? '—')}</dd></div>
+            <div><dt>Awarded</dt><dd>${esc(String(c.issuedOn).slice(0, 10))}</dd></div>
+            <div><dt>Number</dt><dd>${esc(c.certificateNo ?? '— (none printed)')}</dd></div>
+            <div><dt>Issued by</dt><dd>${esc(c.issuingAuthority ?? '—')}</dd></div>
+            ${c.examiner ? `<div><dt>Examiner</dt><dd>${esc(c.examiner)}</dd></div>` : ''}
+            ${c.dojo ? `<div><dt>Dojo</dt><dd>${esc(c.dojo)}</dd></div>` : ''}
+            <div><dt>Contact</dt><dd>${esc([c.claimantPhone, c.claimantEmail].filter(Boolean).join(' · ') || '—')}</dd></div>
+            ${c.evidenceUrl ? `<div><dt>Photo</dt><dd><a href="${esc(c.evidenceUrl)}" target="_blank" rel="noopener noreferrer">Open the certificate photo</a></dd></div>` : ''}
+            <div><dt>Reference</dt><dd>${esc(c.ref)}</dd></div>
+          </dl>
+          ${c.decisionReason ? `<p class="cq-why">${esc(c.decisionReason)}</p>` : ''}
+          ${c.status === 'submitted' ? `<div class="cq-acts">
+            <button type="button" class="btn btn-primary btn-sm" data-act="approved">Approve</button>
+            <input class="cq-reason" maxlength="500" placeholder="Reason, if not approving" aria-label="Reason for not approving" />
+            <button type="button" class="btn btn-sm" data-act="rejected">Not approve</button>
+          </div>` : ''}
+        </li>`).join('');
+    }
+    list.addEventListener('click', async (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const item = btn.closest('.cq-item') as HTMLElement;
+      const reason = (item.querySelector('.cq-reason') as HTMLInputElement).value;
+      btn.disabled = true;
+      const { ok, body } = await post({ action: 'decide', claimId: Number(item.dataset.id), decision: btn.dataset.act, reason });
+      btn.disabled = false;
+      if (!ok) { say(msg, body?.error ?? 'That did not work.', false); return; }
+      const r = body.result;
+      say(msg, r.status === 'approved'
+        ? `Approved: certificate ${r.certificateNo} is in the register${r.federationId ? ` for ${r.federationId}` : ''}${r.gradeRecorded ? ', and the grade is on the record' : ''}.`
+        : 'Not approved. The sender is told why.', true);
+      load();
+    });
+    document.querySelectorAll<HTMLButtonElement>('.cq-tab').forEach((t) => t.addEventListener('click', () => {
+      status = t.dataset.status!;
+      document.querySelectorAll('.cq-tab').forEach((x) => x.setAttribute('aria-pressed', String(x === t)));
+      msg.hidden = true;
+      load();
+    }));
+    load();
+
+    const form = document.getElementById('ca-form') as HTMLFormElement;
+    const caMsg = document.getElementById('ca-msg')!;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = (n: string) => (form.elements.namedItem(n) as HTMLInputElement).value;
+      const what = v('what');
+      if (!what) { say(caMsg, 'Choose what the certificate is.', false); return; }
+      const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+      btn.disabled = true;
+      const { ok, body } = await post({
+        action: 'add',
+        claimant: { memberId: v('memberId'), name: v('name'), dob: v('dob'), phone: v('phone'), email: v('email') },
+        entry: {
+          level: what.startsWith('level:') ? what.slice(6) : '', kind: what.startsWith('kind:') ? what.slice(5) : '',
+          title: v('title'), issuedOn: v('issuedOn'), certificateNo: v('certificateNo'),
+          issuingAuthority: v('issuingAuthority'), examiner: v('examiner'), dojo: v('dojo'),
+        },
+      });
+      btn.disabled = false;
+      if (!ok) { say(caMsg, body?.error ?? 'That could not be saved.', false); if (body?.queued) load(); return; }
+      if (body.queued) { say(caMsg, body.message, true); load(); return; }
+      const r = body.result;
+      say(caMsg, `Saved and approved: certificate ${r.certificateNo}${r.federationId ? ` for ${r.federationId}` : ''}${r.gradeRecorded ? '; the grade is on the record' : ''}.`, true);
+      form.reset();
+    });
+  }
+</script>
+
+<style is:global>
+  .cq-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .cq-tab[aria-pressed="true"] { background: var(--ink, #1a1a1a); color: #fff; }
+  .cq-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .cq-empty { opacity: .8; font-size: .9rem; }
+  .cq-item { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
+  .cq-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
+  .cq-kind { font-size: .78rem; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: #eeeeee; }
+  .cq-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 6px 14px; margin: 0; }
+  .cq-facts div { min-width: 0; }
+  .cq-facts dt { font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+  .cq-facts dd { margin: 0; font-size: .9rem; overflow-wrap: anywhere; }
+  .cq-why { margin: 0; font-size: .88rem; padding: 8px 10px; border-radius: 6px; background: #f6f3ee; }
+  .cq-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .cq-reason { flex: 1 1 220px; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; }
+</style>
+
 <style>
+  .ca-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; }
+  .ca-full { grid-column: 1 / -1; }
+  .lc-label select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; max-width: 100%; }
   .lc-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; gap: 12px; }
   .lc-card h2 { font-size: 1.05rem; margin: 0; }
   .lc-sub { font-size: .85rem; opacity: .8; }

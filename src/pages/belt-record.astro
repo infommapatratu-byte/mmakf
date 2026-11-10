@@ -1,0 +1,216 @@
+---
+// /belt-record — add the belts and certificates you already hold.
+//
+// A member signed in to their own account adds to their own record; anyone else
+// gives their name, date of birth and a way to be reached. Nothing goes on a
+// record until the office approves it (src/db/certificate-claims.ts): then the
+// certificate is in the register, the grade is on the profile, and a person the
+// register has never seen gets a member record of their own.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { identify } from '@/lib/session';
+import { isConfigured, db } from '@/db';
+import { eq } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import { GRADE_OPTIONS, OTHER_KINDS, myClaims } from '@/db/certificate-claims';
+export const prerender = false;
+
+let me: { name: string; federationId: string } | null = null;
+let mine: any[] = [];
+let signedIn = false;
+if (isConfigured()) {
+  try {
+    const identity = await identify(Astro.request.headers.get('cookie'));
+    if (identity && !identity.shared && identity.userId != null) {
+      signedIn = true;
+      const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1);
+      if (u?.personId) {
+        const [p] = await db().select({ name: s.persons.fullName, federationId: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, u.personId)).limit(1);
+        if (p) { me = p; mine = await myClaims(db(), Number(u.personId)); }
+      }
+    }
+  } catch { /* the form still works for a visitor */ }
+}
+const kyu = GRADE_OPTIONS.filter((g) => g.kind === 'kyu');
+const dan = GRADE_OPTIONS.filter((g) => g.kind === 'dan');
+const STATUS: Record<string, string> = { submitted: 'With the office', approved: 'Approved — on your record', rejected: 'Not approved' };
+const today = new Date().toISOString().slice(0, 10);
+---
+
+<Base
+  title="Add your belt record — MMAKF"
+  description="Already hold an MMAKF or karate grade? Send your belt and certificate details. Once the office checks and approves them, they are on your member record and verifiable."
+>
+  <PageHero
+    eyebrow="Belts and certificates"
+    title="Add your <em>belt record</em>"
+    lead="Send the grades and certificates you already hold. The office checks each one; once approved it is on your member record, your profile shows your grade, and anyone can verify the certificate."
+  />
+
+  <section class="section">
+    <div class="container br-wrap">
+      <form id="br-form" class="br-card" novalidate>
+        {me ? (
+          <p class="br-who">Adding to your record: <strong>{me.name}</strong> · <span>{me.federationId}</span></p>
+        ) : (
+          <>
+            <h2 class="br-h">About you</h2>
+            {!signedIn && (
+              <p class="br-note">Already registered? <a href="/register?next=%2Fbelt-record">Sign in first</a> so it goes straight onto your record. Not registered yet? Fill this in: your member record is created when the office approves it.</p>
+            )}
+            <div class="br-grid">
+              <label>Full name, as on the certificates<input name="name" autocomplete="name" required maxlength="120" /></label>
+              <label>Date of birth<input name="dob" type="date" max={today} required /></label>
+              <label>Mobile number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="16" placeholder="10 digits" /></label>
+              <label>Email <span class="br-opt">(mobile or email)</span><input name="email" type="email" autocomplete="email" maxlength="254" /></label>
+            </div>
+          </>
+        )}
+
+        <h2 class="br-h">Your belts and certificates</h2>
+        <div id="br-entries"></div>
+        <button type="button" class="btn btn-ghost btn-sm" id="br-more">+ Add another belt or certificate</button>
+
+        <label class="br-full">Link to a photo or scan of the certificates <span class="br-opt">(optional — Google Drive, Dropbox or similar, shared so the office can open it)</span>
+          <input name="evidenceUrl" type="url" inputmode="url" maxlength="500" placeholder="https://" />
+        </label>
+        <label class="br-check"><input type="checkbox" name="consent" required /> <span>These details are true. I understand the office checks them against its records before anything is added, and may ask to see the original certificate.</span></label>
+        <button type="submit" class="btn btn-primary">Send for approval</button>
+        <p id="br-msg" class="br-msg" role="status" hidden></p>
+      </form>
+
+      {me && mine.length > 0 && (
+        <section class="br-card" aria-labelledby="br-mine-h">
+          <h2 class="br-h" id="br-mine-h">What you have sent</h2>
+          <ul class="br-mine">
+            {mine.map((c) => (
+              <li>
+                <div><strong>{c.title}</strong><span>Awarded {String(c.issuedOn).slice(0, 10)}{c.certificateNo ? ` · No. ${c.certificateNo}` : ''} · {c.ref}</span></div>
+                <span class={`br-st br-${c.status}`}>{STATUS[c.status] ?? c.status}</span>
+                {c.status === 'rejected' && c.decisionReason && <p class="br-why">{c.decisionReason}</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  </section>
+
+  <template id="br-entry">
+    <fieldset class="br-entry">
+      <legend>Belt or certificate <span class="br-n"></span></legend>
+      <div class="br-grid">
+        <label>What is it?
+          <select name="what" required>
+            <option value="">Choose…</option>
+            <optgroup label="Kyu grades (coloured belts)">
+              {kyu.map((g) => <option value={`level:${g.slug}`}>{g.label}</option>)}
+            </optgroup>
+            <optgroup label="Dan grades (black belt and above)">
+              {dan.map((g) => <option value={`level:${g.slug}`}>{g.label}</option>)}
+            </optgroup>
+            <optgroup label="Other certificates">
+              {OTHER_KINDS.map((k) => <option value={`kind:${k.key}`}>{k.label}</option>)}
+            </optgroup>
+          </select>
+        </label>
+        <label class="br-title" hidden>Title, as printed<input name="title" maxlength="160" /></label>
+        <label>Date awarded<input name="issuedOn" type="date" max={today} required /></label>
+        <label>Certificate number <span class="br-opt">(if printed)</span><input name="certificateNo" maxlength="80" /></label>
+        <label>Issued by<input name="issuingAuthority" maxlength="160" placeholder="e.g. MMAKF, or the association named" /></label>
+        <label>Examiner <span class="br-opt">(optional)</span><input name="examiner" maxlength="120" /></label>
+        <label>Dojo or club <span class="br-opt">(optional)</span><input name="dojo" maxlength="160" /></label>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm br-remove">Remove</button>
+    </fieldset>
+  </template>
+</Base>
+
+<script>
+  const form = document.getElementById('br-form') as HTMLFormElement | null;
+  if (form) initBeltRecord(form);
+  function initBeltRecord(form: HTMLFormElement) {
+    const list = document.getElementById('br-entries')!;
+    const tpl = document.getElementById('br-entry') as HTMLTemplateElement;
+    const msg = document.getElementById('br-msg')!;
+    const renumber = () => list.querySelectorAll('.br-entry').forEach((el, i, all) => {
+      (el.querySelector('.br-n') as HTMLElement).textContent = all.length > 1 ? String(i + 1) : '';
+      (el.querySelector('.br-remove') as HTMLElement).hidden = all.length < 2;
+    });
+    const add = () => {
+      const node = tpl.content.firstElementChild!.cloneNode(true) as HTMLElement;
+      const what = node.querySelector('select[name=what]') as HTMLSelectElement;
+      const title = node.querySelector('.br-title') as HTMLElement;
+      what.addEventListener('change', () => { title.hidden = !what.value.startsWith('kind:'); });
+      node.querySelector('.br-remove')!.addEventListener('click', () => { node.remove(); renumber(); });
+      list.appendChild(node);
+      renumber();
+    };
+    add();
+    document.getElementById('br-more')!.addEventListener('click', add);
+    const say = (text: string, ok: boolean) => { msg.textContent = text; msg.className = `br-msg ${ok ? 'br-ok' : 'br-bad'}`; msg.hidden = false; };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? '';
+      if (!(form.elements.namedItem('consent') as HTMLInputElement).checked) { say('Tick the box to confirm the details are true.', false); return; }
+      const entries = [...list.querySelectorAll('.br-entry')].map((el) => {
+        const f = (n: string) => (el.querySelector(`[name=${n}]`) as HTMLInputElement).value;
+        const what = f('what');
+        return {
+          level: what.startsWith('level:') ? what.slice(6) : '',
+          kind: what.startsWith('kind:') ? what.slice(5) : '',
+          title: f('title'), issuedOn: f('issuedOn'), certificateNo: f('certificateNo'),
+          issuingAuthority: f('issuingAuthority'), examiner: f('examiner'), dojo: f('dojo'),
+        };
+      });
+      if (entries.some((x) => !x.level && !x.kind)) { say('Choose what each belt or certificate is.', false); return; }
+      const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+      btn.disabled = true;
+      const res = await fetch('/api/belt-record', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          claimant: { name: v('name'), dob: v('dob'), email: v('email'), phone: v('phone') },
+          entries, evidenceUrl: v('evidenceUrl'), consent: true,
+        }),
+      }).catch(() => null);
+      const body = res ? await res.json().catch(() => null) : null;
+      btn.disabled = false;
+      if (!res || !res.ok) { say(body?.error ?? 'That could not be sent. Please try again.', false); return; }
+      say(body.message, true);
+      form.reset();
+      list.innerHTML = '';
+      add();
+    });
+  }
+</script>
+
+<style>
+  .br-wrap { display: grid; gap: 22px; max-width: 880px; }
+  .br-card { border: 1px solid var(--border); border-radius: 12px; padding: 20px; display: grid; gap: 14px; background: var(--card, transparent); min-width: 0; }
+  .br-h { font-family: var(--font-display); font-size: 1.3rem; margin: 0; }
+  .br-who { margin: 0; overflow-wrap: anywhere; }
+  .br-who span { color: var(--muted); }
+  .br-note { margin: 0; color: var(--off-white); }
+  .br-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 10px 14px; }
+  .br-card label { display: grid; gap: 4px; font-size: .88rem; font-weight: 600; min-width: 0; }
+  .br-card input, .br-card select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 44px; background: var(--bg, #fff); color: inherit; width: 100%; max-width: 100%; }
+  .br-opt { font-weight: 400; color: var(--muted); }
+  .br-entry { border: 1px dashed var(--border); border-radius: 10px; padding: 12px 14px 14px; margin: 0 0 12px; display: grid; gap: 10px; min-width: 0; }
+  .br-entry legend { font-weight: 700; padding: 0 6px; }
+  .br-entry .br-remove { justify-self: start; }
+  .br-card .br-check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
+  .br-card .br-check input { width: 20px; height: 20px; min-height: 0; flex: none; margin-top: 2px; }
+  .br-card button[type=submit], #br-more { justify-self: start; }
+  .br-msg { margin: 0; padding: 10px 12px; border-radius: 8px; }
+  .br-ok { background: #e8f5e9; color: #1b5e20; }
+  .br-bad { background: #fbecea; color: var(--red, #8e1212); }
+  .br-mine { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .br-mine li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  .br-mine li div { display: grid; gap: 2px; min-width: 0; }
+  .br-mine li div span { font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .br-st { font-size: .8rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; align-self: start; background: #eee; color: #333; }
+  .br-approved { background: #e8f5e9; color: #1b5e20; }
+  .br-rejected { background: #fbecea; color: #8e1212; }
+  .br-why { flex-basis: 100%; margin: 0; font-size: .88rem; color: var(--off-white); }
+</style>

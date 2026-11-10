@@ -483,7 +483,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // Courses, lessons and their videos (the academy engine's authoring door).
       { href: '/admin/academy', label: 'Academy courses', action: 'content:write' },
       // Certificates issued before this system: imported with their original numbers.
-      { href: '/admin/legacy-certificates', label: 'Historical certificates', action: 'certificate:issue' },
+      { href: '/admin/legacy-certificates', label: 'Belt & certificate records', action: 'certificate:issue' },
       { href: '/admin/programs', label: 'Programmes', action: 'program:read' },
       // Reading the pricing RULES, which is a different authority from reading
       // a quotation computed under them — and a different one again from
