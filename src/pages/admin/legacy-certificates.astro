@@ -72,7 +72,7 @@ const SAMPLE = [
       Optional: <code>kind</code> (kyu, dan, instructor, referee, course, event), <code>issuing_authority</code>, <code>notes</code>.
       Dates as DD-MM-YYYY or YYYY-MM-DD.
     </p>
-    <input type="file" id="lc-file" accept=".csv,text/csv" />
+    <label class="lc-label">Choose the spreadsheet (saved as CSV)<input type="file" id="lc-file" accept=".csv,text/csv" /></label>
     <textarea id="lc-csv" rows="10" spellcheck="false" placeholder={SAMPLE}></textarea>
     <label class="lc-label">Where these came from<input id="lc-source" maxlength="120" placeholder="e.g. Dan register 2005–2020 (office spreadsheet)" /></label>
     <div class="lc-actions">

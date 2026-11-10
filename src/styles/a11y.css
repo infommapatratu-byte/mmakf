@@ -69,3 +69,17 @@
 /* `main` carries tabindex="-1" so the skip link can move focus into it. The
    focus ring that lands there is deliberately NOT suppressed: it is the only
    confirmation the user gets that the jump worked. */
+
+/* WCAG 1.4.1 (use of colour). A link inside a sentence must not differ from
+   the words around it by colour alone: the site's gold and its body grey are
+   almost the same lightness, so a link in a paragraph was invisible to anyone
+   who cannot tell the two hues apart. Text links are underlined; buttons,
+   which are visibly buttons, are not. */
+p a:not(.btn):not([class*="btn-"]),
+dd a:not(.btn):not([class*="btn-"]),
+figcaption a:not(.btn),
+a.text-gold:not(.btn) {
+  text-decoration-line: underline !important;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}

@@ -168,7 +168,7 @@ const etiquette = [
           <strong>This week, live.</strong> Updated the moment the office changes a class or a coach accepts one.
         </div>
       )}
-      <div class="schedule-wrap tbl-scroll fade">
+      <div class="schedule-wrap tbl-scroll fade" tabindex="0" role="region" aria-label="The class timetable (scrolls sideways on a small screen)">
         {live.length > 0 ? (
           <table class="schedule-tbl">
             <caption class="sr-only">This week's classes at the headquarters</caption>
