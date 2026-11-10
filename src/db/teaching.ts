@@ -18,7 +18,7 @@
 //   decline → the office is told, with the coach's reason.
 // A coach may answer only for themselves. Nothing here picks a coach on its own.
 
-import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import * as sch from '@/db/scheduling.schema';
 import * as o from '@/db/operations.schema';
@@ -119,22 +119,33 @@ export async function addWeeklyClass(db: DB, ctx: AuditContext, input: WeeklyCla
   if (onlineUrl && !/^https:\/\/\S+$/.test(onlineUrl)) throw new TeachingError('bad_url', 'The online class link must start with https://');
 
   const owner = { scope: 'dojo' as const, id: dojo.id };
-  const klass = await createClass(db, ctx, {
-    name, slug: `${slugify(name)}-${Date.now().toString(36)}`, owner, venueId, mode,
-    level: input.level ?? null, audience: input.audience ?? null, discipline: input.discipline ?? null,
-    onlineUrl: onlineUrl || null, onlinePlatform: onlineUrl ? 'link' : null,
-    requiresBooking: false, publicVisible: true, activate: true,
-  });
-  const schedule = await createSchedule(db, ctx, { name: `${name} — weekly`, purpose: 'class', owner, classId: klass.id });
-  const from = todayIso();
-  const version = await draftVersion(db, ctx, schedule.id, {
-    effectiveFrom: from,
-    reason: 'Added from the teaching timetable',
-    rules: days.map((d) => ({ dayOfWeek: d, opensAt: input.startsAt, closesAt: input.endsAt, kind: 'open' as const, label: name })),
-  });
-  await publishVersion(db, ctx, version.id, 'Added from the teaching timetable');
-  const generated = await generateSessions(db, ctx, klass.id, from, addDays(from, WEEKS_AHEAD * 7 - 1));
-  return { classId: klass.id, code: klass.code as string, generated };
+  // All or nothing: a class whose sessions could not be placed must not be left
+  // on the timetable half-made.
+  try {
+    return await db.transaction(async (tx: DB) => {
+      const klass = await createClass(tx, ctx, {
+        name, slug: `${slugify(name)}-${Date.now().toString(36)}`, owner, venueId, mode,
+        level: input.level ?? null, audience: input.audience ?? null, discipline: input.discipline ?? null,
+        onlineUrl: onlineUrl || null, onlinePlatform: onlineUrl ? 'link' : null,
+        requiresBooking: false, publicVisible: true, activate: true,
+      });
+      const schedule = await createSchedule(tx, ctx, { name: `${name} — weekly`, purpose: 'class', owner, classId: klass.id });
+      const from = todayIso();
+      const version = await draftVersion(tx, ctx, schedule.id, {
+        effectiveFrom: from,
+        reason: 'Added from the teaching timetable',
+        rules: days.map((d) => ({ dayOfWeek: d, opensAt: input.startsAt, closesAt: input.endsAt, kind: 'open' as const, label: name })),
+      });
+      await publishVersion(tx, ctx, version.id, 'Added from the teaching timetable');
+      const generated = await generateSessions(tx, ctx, klass.id, from, addDays(from, WEEKS_AHEAD * 7 - 1));
+      return { classId: klass.id as number, code: klass.code as string, generated };
+    });
+  } catch (err: any) {
+    if (err?.code === 'facility_unscheduled') {
+      throw new TeachingError('no_hours', `${dojo.name} has no opening hours on record for its training room, and a class cannot be placed in a building whose hours nobody has recorded. Publish the hours at /admin/schedules/start (or make this class online), then add it.`);
+    }
+    throw err;
+  }
 }
 
 /** Keep every active weekly class filled WEEKS_AHEAD weeks ahead (the nightly run). Idempotent. */
@@ -260,7 +271,7 @@ export async function respondToInvite(
         join class_sessions b on b.coach_person_id = ${row.coachPersonId} and b.class_id <> a.class_id
              and b.status in ('scheduled', 'rescheduled') and b.starts_at < a.ends_at and b.ends_at > a.starts_at
         join dojo_classes c2 on c2.id = b.class_id
-       where a.class_id = ${row.classId} and a.status in ('scheduled', 'rescheduled') and a.starts_at > ${now}
+       where a.class_id = ${row.classId} and a.status in ('scheduled', 'rescheduled') and a.starts_at > ${now.toISOString()}::timestamptz
        order by a.starts_at limit 1`));
     if (clash.length) {
       const c = clash[0];
@@ -273,7 +284,7 @@ export async function respondToInvite(
       .where(and(eq(cl.teachingResponses.classId, row.classId), sql`${cl.teachingResponses.id} <> ${row.id}`, inArray(cl.teachingResponses.status, ['invited', 'accepted'])));
     await db.update(sch.dojoClasses).set({ defaultCoachPersonId: row.coachPersonId }).where(eq(sch.dojoClasses.id, row.classId));
     await db.update(sch.classSessions).set({ coachPersonId: row.coachPersonId })
-      .where(and(eq(sch.classSessions.classId, row.classId), sql`${sch.classSessions.startsAt} > ${now}`, inArray(sch.classSessions.status, ['scheduled', 'rescheduled'])));
+      .where(and(eq(sch.classSessions.classId, row.classId), gt(sch.classSessions.startsAt, now), inArray(sch.classSessions.status, ['scheduled', 'rescheduled'])));
   } else {
     await db.update(cl.teachingResponses).set({ status: 'declined', respondedAt: now, channel: input.channel, note })
       .where(and(eq(cl.teachingResponses.id, row.id), eq(cl.teachingResponses.status, 'invited')));

@@ -281,7 +281,7 @@ const SAMPLE = [
   .ca-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; }
   .ca-full { grid-column: 1 / -1; }
   .lc-label select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; max-width: 100%; }
-  .lc-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; gap: 12px; }
+  .lc-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
   .lc-card h2 { font-size: 1.05rem; margin: 0; }
   .lc-sub { font-size: .85rem; opacity: .8; }
   #lc-csv { width: 100%; font: .85rem/1.5 ui-monospace, Consolas, monospace; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }

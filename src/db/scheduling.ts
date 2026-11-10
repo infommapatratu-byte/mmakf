@@ -80,7 +80,7 @@
 // was withheld rather than rendering an empty field that reads as "no reason
 // given". The same rule src/db/booking.ts applies to a coach's availability.
 
-import { and, asc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import * as ops from '@/db/operations.schema';
 import * as sch from '@/db/scheduling.schema';
@@ -2151,7 +2151,7 @@ export async function detectConflicts(db: DB, q: ConflictQuery): Promise<Conflic
 
   const overlapsSession = (table: any) => and(
     lt(table.startsAt, endsAt),
-    sql`${table.endsAt} > ${startsAt}`
+    gt(table.endsAt, startsAt)
   );
 
   if (q.coachPersonId) {
@@ -2196,7 +2196,7 @@ export async function detectConflicts(db: DB, q: ConflictQuery): Promise<Conflic
         eq(s.coachAvailability.personId, q.coachPersonId),
         inArray(s.coachAvailability.kind, ['unavailable', 'leave', 'travel']),
         lt(s.coachAvailability.startsAt, endsAt),
-        sql`${s.coachAvailability.endsAt} > ${startsAt}`
+        gt(s.coachAvailability.endsAt, startsAt)
       ));
     for (const a of away) {
       out.push({
@@ -2228,7 +2228,7 @@ export async function detectConflicts(db: DB, q: ConflictQuery): Promise<Conflic
       .from(ops.venueBlackouts).where(and(
         eq(ops.venueBlackouts.venueId, q.venueId),
         lt(ops.venueBlackouts.startsAt, endsAt),
-        sql`${ops.venueBlackouts.endsAt} > ${startsAt}`
+        gt(ops.venueBlackouts.endsAt, startsAt)
       ));
     for (const b of blackouts) {
       out.push({

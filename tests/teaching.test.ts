@@ -70,6 +70,10 @@ describe('adding a weekly class', () => {
 
   it('an at-dojo class is created in the room, within its published hours', async () => {
     const [venue] = await db.insert(ops.venues).values({ code: 'V-HQ', name: 'HQ main hall', kind: 'dojo', dojoId: DOJO, stateUnitId: null, timezone: 'Asia/Kolkata', slug: 'hq-hall' } as any).returning();
+    // A room with no published hours: refused, and nothing is left half-made.
+    await expect(addWeeklyClass(db, ctx(), { dojoId: DOJO, name: 'Too early', days: [2], startsAt: '17:00', endsAt: '18:00', mode: 'at_dojo' }))
+      .rejects.toMatchObject({ code: 'no_hours' });
+    expect(await db.select().from(sch.dojoClasses)).toEqual([]);
     const hall = await createSchedule(db, ctx(), { name: 'HQ hall hours', purpose: 'training', owner: { scope: 'dojo', id: DOJO }, venueId: venue.id });
     const v = await draftVersion(db, ctx(), hall.id, { effectiveFrom: '2026-01-01', rules: [1, 2, 3, 4, 5, 6, 7].map((d) => ({ dayOfWeek: d, opensAt: '05:00', closesAt: '21:00' })) });
     await publishVersion(db, ctx(), v.id, 'Hall hours');

@@ -25,7 +25,7 @@
 //    "we have no record so it is probably fine", is how the wrong person ends up
 //    in a room with children.
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import * as o from './operations.schema';
 import * as e from './engagement.schema';
 import * as s from './schema';
@@ -484,8 +484,8 @@ export async function coachConflicts(
     .where(and(
       eq(e.bookings.coachPersonId, personId),
       inArray(e.bookings.status, ['proposed', 'confirmed', 'rescheduled']),
-      sql`${e.bookings.startsAt} < ${endsAt}`,
-      sql`${e.bookings.endsAt} > ${startsAt}`,
+      lt(e.bookings.startsAt, endsAt),
+      gt(e.bookings.endsAt, startsAt),
       ignoreBookingId ? sql`${e.bookings.id} <> ${ignoreBookingId}` : sql`true`
     ));
   for (const b of bookingRows) {
@@ -500,8 +500,8 @@ export async function coachConflicts(
     .where(and(
       eq(o.programSessions.coachPersonId, personId),
       inArray(o.programSessions.status, ['scheduled', 'rescheduled']),
-      sql`${o.programSessions.startsAt} < ${endsAt}`,
-      sql`${o.programSessions.endsAt} > ${startsAt}`
+      lt(o.programSessions.startsAt, endsAt),
+      gt(o.programSessions.endsAt, startsAt)
     ));
   for (const r of sessionRows) {
     conflicts.push({
@@ -515,8 +515,8 @@ export async function coachConflicts(
     .where(and(
       eq(e.coachAvailability.personId, personId),
       inArray(e.coachAvailability.kind, ['unavailable', 'leave', 'travel']),
-      sql`${e.coachAvailability.startsAt} < ${endsAt}`,
-      sql`${e.coachAvailability.endsAt} > ${startsAt}`
+      lt(e.coachAvailability.startsAt, endsAt),
+      gt(e.coachAvailability.endsAt, startsAt)
     ));
   for (const b of blocks) {
     conflicts.push({
@@ -541,8 +541,8 @@ export async function venueConflicts(
     .where(and(
       eq(o.programSessions.venueId, venueId),
       inArray(o.programSessions.status, ['scheduled', 'rescheduled']),
-      sql`${o.programSessions.startsAt} < ${endsAt}`,
-      sql`${o.programSessions.endsAt} > ${startsAt}`
+      lt(o.programSessions.startsAt, endsAt),
+      gt(o.programSessions.endsAt, startsAt)
     ));
   for (const r of sessions) {
     conflicts.push({
@@ -555,8 +555,8 @@ export async function venueConflicts(
   const blackouts = await db.select().from(o.venueBlackouts)
     .where(and(
       eq(o.venueBlackouts.venueId, venueId),
-      sql`${o.venueBlackouts.startsAt} < ${endsAt}`,
-      sql`${o.venueBlackouts.endsAt} > ${startsAt}`
+      lt(o.venueBlackouts.startsAt, endsAt),
+      gt(o.venueBlackouts.endsAt, startsAt)
     ));
   for (const b of blackouts) {
     conflicts.push({
@@ -900,8 +900,8 @@ export async function coachCalendar(
   const bookingRows = await db.select().from(e.bookings)
     .where(and(
       eq(e.bookings.coachPersonId, personId),
-      sql`${e.bookings.startsAt} < ${to}`,
-      sql`${e.bookings.endsAt} > ${from}`,
+      lt(e.bookings.startsAt, to),
+      gt(e.bookings.endsAt, from),
       inArray(e.bookings.status, ['proposed', 'confirmed', 'rescheduled', 'completed'])
     ));
   for (const b of bookingRows) {
@@ -923,8 +923,8 @@ export async function coachCalendar(
     .leftJoin(o.venues, eq(o.venues.id, o.programSessions.venueId))
     .where(and(
       eq(o.programSessions.coachPersonId, personId),
-      sql`${o.programSessions.startsAt} < ${to}`,
-      sql`${o.programSessions.endsAt} > ${from}`
+      lt(o.programSessions.startsAt, to),
+      gt(o.programSessions.endsAt, from)
     ));
   for (const r of sessions) {
     entries.push({
@@ -938,8 +938,8 @@ export async function coachCalendar(
   const availability = await db.select().from(e.coachAvailability)
     .where(and(
       eq(e.coachAvailability.personId, personId),
-      sql`${e.coachAvailability.startsAt} < ${to}`,
-      sql`${e.coachAvailability.endsAt} > ${from}`
+      lt(e.coachAvailability.startsAt, to),
+      gt(e.coachAvailability.endsAt, from)
     ));
   for (const a of availability) {
     if (a.kind === 'available') continue;   // the default; nothing to draw
