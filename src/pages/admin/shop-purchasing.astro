@@ -1,0 +1,272 @@
+---
+// /admin/shop-purchasing — the shop's suppliers, purchase orders, and goods received.
+//
+// Receiving an order adds what arrived to each item's stock (src/db/shop-purchasing.ts),
+// so stock on the shelf can be traced to the order it came in on. Whether an
+// item is on sale is still decided in Shop: products and stock.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { listSuppliers, purchaseOrders, itemChoices, type OrderView } from '@/db/shop-purchasing';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayRead = !!principal && canAnywhere(principal, 'shop:read');
+const mayWrite = !!principal && !identity?.shared && canAnywhere(principal, 'shop:write');
+
+let suppliers: any[] = [];
+let orders: OrderView[] = [];
+let items: Array<{ id: number; name: string; sku: string; stockQty: number; status: string }> = [];
+let loadError: string | null = null;
+if (isConfigured() && mayRead) {
+  try {
+    [suppliers, orders, items] = await Promise.all([listSuppliers(db(), principal), purchaseOrders(db(), principal), itemChoices(db(), principal)]);
+  } catch (err: any) {
+    loadError = /relation .*shop_/i.test(String(err?.message)) ? 'Purchasing is not set up on this database yet: run the database migration (npm run db:migrate).' : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const rupees = (p: number | null) => p == null ? '—' : `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: p % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const day = (d: Date | string | null) => d ? new Date(typeof d === 'string' && d.length === 10 ? `${d}T00:00:00+05:30` : d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
+const STATUS: Record<string, string> = { ordered: 'Ordered', part_received: 'Part received', received: 'Received', cancelled: 'Cancelled' };
+const open = orders.filter((o) => o.status === 'ordered' || o.status === 'part_received');
+const closed = orders.filter((o) => !open.includes(o));
+const LINE_ROWS = 4;
+---
+
+<AdminShell
+  title="Shop: suppliers and purchase orders"
+  requires="shop:read"
+  intro="Who supplies the shop, what has been ordered, and what has arrived. Receiving an order adds what arrived to the item's stock; putting an item on sale is still done in Shop: products and stock."
+>
+  {!isConfigured() && <p class="sp-msg sp-bad" role="alert">The shop is not available on this deployment.</p>}
+  {loadError && <p class="sp-msg sp-bad" role="alert">{loadError}</p>}
+  <div id="sp-msg" class="sp-msg" role="status" hidden></div>
+
+  {mayRead && !loadError && (
+    <>
+      <section class="sp-card" aria-labelledby="sp-open-h">
+        <h2 id="sp-open-h">Waiting to arrive</h2>
+        {open.length === 0 ? <p class="sp-sub">No order is waiting.</p> : (
+          <ul class="sp-orders">
+            {open.map((o) => (
+              <li class="sp-order">
+                <div class="sp-order-head">
+                  <div>
+                    <strong>{o.ref}</strong> · {o.supplier}
+                    <div class="sp-sub">{STATUS[o.status]} · ordered {day(o.orderedAt)}{o.expectedOn ? ` · expected ${day(o.expectedOn)}` : ''}{o.totalCostPaise != null ? ` · cost ${rupees(o.totalCostPaise)}` : ''}</div>
+                    {o.notes && <div class="sp-sub">{o.notes}</div>}
+                  </div>
+                </div>
+                <form class="sp-form" data-action="receive" data-order={o.id}>
+                  <div class="sp-scroll">
+                    <table class="sp-table">
+                      <thead><tr><th scope="col">Item</th><th scope="col">Ordered</th><th scope="col">Arrived</th><th scope="col">Arriving now</th></tr></thead>
+                      <tbody>
+                        {o.lines.map((l) => (
+                          <tr>
+                            <td>{l.item}<div class="sp-sub">{l.sku}{l.unitCostPaise != null ? ` · ${rupees(l.unitCostPaise)} each` : ''}</div></td>
+                            <td>{l.qtyOrdered}</td>
+                            <td>{l.qtyReceived}</td>
+                            <td>{l.qtyReceived < l.qtyOrdered
+                              ? <input class="sp-qty" type="number" min="0" max={l.qtyOrdered - l.qtyReceived} value={l.qtyOrdered - l.qtyReceived} data-line={l.id} aria-label={`Arriving now: ${l.item}`} disabled={!mayWrite} />
+                              : <span class="sp-sub">all in</span>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {mayWrite && (
+                    <div class="sp-actions">
+                      <button type="submit" class="btn btn-primary">Receive into stock</button>
+                      {o.status === 'ordered' && (
+                        <span class="sp-cancel">
+                          <input name="reason" maxlength="500" placeholder="Reason for cancelling" aria-label={`Reason for cancelling ${o.ref}`} />
+                          <button type="button" class="btn btn-ghost" data-cancel={o.id}>Cancel order</button>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </form>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {mayWrite && (
+        <section class="sp-card" aria-labelledby="sp-new-h">
+          <h2 id="sp-new-h">New purchase order</h2>
+          {suppliers.filter((x) => x.active).length === 0 ? <p class="sp-sub">Add a supplier first (below).</p> : items.length === 0 ? <p class="sp-sub">The shop catalogue has no items yet.</p> : (
+            <form class="sp-form" data-action="create-order" id="sp-new">
+              <div class="sp-row">
+                <label>Supplier
+                  <select name="supplierId" required>
+                    <option value="">Choose…</option>
+                    {suppliers.filter((x) => x.active).map((x) => <option value={x.id}>{x.name}</option>)}
+                  </select>
+                </label>
+                <label>Expected on<input name="expectedOn" type="date" /></label>
+              </div>
+              <fieldset class="sp-lines">
+                <legend>Items</legend>
+                {Array.from({ length: LINE_ROWS }, (_, i) => (
+                  <div class="sp-line" data-line-row>
+                    <label>Item {i + 1}
+                      <select data-f="variantId">
+                        <option value="">—</option>
+                        {items.map((it) => <option value={it.id}>{it.name} ({it.sku}) · {it.stockQty} in stock</option>)}
+                      </select>
+                    </label>
+                    <label>Quantity<input data-f="qty" type="number" min="1" max="100000" /></label>
+                    <label>Unit cost ₹ (optional)<input data-f="unitCost" inputmode="decimal" placeholder="in rupees" /></label>
+                  </div>
+                ))}
+              </fieldset>
+              <label>Notes<input name="notes" maxlength="1000" placeholder="Supplier's quote number, terms…" /></label>
+              <button type="submit" class="btn btn-primary">Place order</button>
+            </form>
+          )}
+        </section>
+      )}
+
+      <section class="sp-card" aria-labelledby="sp-sup-h">
+        <h2 id="sp-sup-h">Suppliers</h2>
+        {suppliers.length === 0 ? <p class="sp-sub">No supplier yet.</p> : (
+          <div class="sp-scroll">
+            <table class="sp-table">
+              <thead><tr><th scope="col">Supplier</th><th scope="col">Contact</th><th scope="col">GSTIN</th></tr></thead>
+              <tbody>
+                {suppliers.map((x) => (
+                  <tr>
+                    <td><strong>{x.name}</strong>{!x.active && <span class="sp-sub"> · inactive</span>}{x.notes && <div class="sp-sub">{x.notes}</div>}</td>
+                    <td>{[x.contactName, x.phone, x.email].filter(Boolean).join(' · ') || '—'}</td>
+                    <td>{x.gstin ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {mayWrite && (
+          <details class="sp-add">
+            <summary>Add a supplier</summary>
+            <form class="sp-form" data-action="add-supplier">
+              <label>Name<input name="name" required maxlength="160" /></label>
+              <div class="sp-row">
+                <label>Contact person<input name="contactName" maxlength="160" /></label>
+                <label>Phone<input name="phone" inputmode="tel" maxlength="20" /></label>
+              </div>
+              <div class="sp-row">
+                <label>Email<input name="email" type="email" maxlength="200" /></label>
+                <label>GSTIN (optional)<input name="gstin" maxlength="20" placeholder="20ABCDE1234F1Z5" /></label>
+              </div>
+              <label>Notes<input name="notes" maxlength="1000" /></label>
+              <button type="submit" class="btn btn-primary">Add supplier</button>
+            </form>
+          </details>
+        )}
+      </section>
+
+      {closed.length > 0 && (
+        <section class="sp-card" aria-labelledby="sp-done-h">
+          <h2 id="sp-done-h">Received and cancelled</h2>
+          <ul class="sp-done">
+            {closed.map((o) => (
+              <li>
+                <strong>{o.ref}</strong> · {o.supplier} · {STATUS[o.status]} {o.status === 'received' ? day(o.receivedAt) : ''}
+                <div class="sp-sub">{o.lines.map((l) => `${l.item} × ${l.qtyReceived}/${l.qtyOrdered}`).join(' · ')}{o.cancelledReason ? ` · ${o.cancelledReason}` : ''}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )}
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('sp-msg') as HTMLElement | null;
+  function say(text: string, ok: boolean) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.className = `sp-msg ${ok ? 'sp-ok' : 'sp-bad'}`;
+    msg.hidden = false;
+    msg.scrollIntoView({ block: 'nearest' });
+  }
+  async function send(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/shop-purchasing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res && res.ok, body };
+  }
+  document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const action = form.dataset.action!;
+      const payload: Record<string, unknown> = { action };
+      if (action === 'receive') {
+        payload.orderId = Number(form.dataset.order);
+        const q: Record<string, string> = {};
+        form.querySelectorAll<HTMLInputElement>('input[data-line]').forEach((i) => { q[i.dataset.line!] = i.value; });
+        payload.quantities = q;
+      } else {
+        for (const [k, v] of new FormData(form).entries()) payload[k] = typeof v === 'string' ? v : '';
+        if (action === 'create-order') {
+          payload.lines = [...form.querySelectorAll<HTMLElement>('[data-line-row]')].map((row) => ({
+            variantId: row.querySelector<HTMLSelectElement>('[data-f=variantId]')!.value,
+            qty: row.querySelector<HTMLInputElement>('[data-f=qty]')!.value,
+            unitCost: row.querySelector<HTMLInputElement>('[data-f=unitCost]')!.value,
+          })).filter((l) => l.variantId || l.qty);
+        }
+      }
+      const btn = form.querySelector<HTMLButtonElement>('button[type=submit]');
+      if (btn) btn.disabled = true;
+      const { ok, body } = await send(payload);
+      if (btn) btn.disabled = false;
+      if (!ok) { say(body?.error ?? 'That did not go through. Check your connection and try again.', false); return; }
+      say(action === 'create-order' ? `Order ${body.ref} placed. Reloading…`
+        : action === 'receive' ? `${body.units} received into stock on ${body.ref}${body.status === 'received' ? '; the order is complete' : '; the rest is still due'}. Reloading…`
+        : 'Saved. Reloading…', true);
+      setTimeout(() => location.reload(), 1200);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('button[data-cancel]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const reason = (btn.parentElement?.querySelector('input[name=reason]') as HTMLInputElement | null)?.value ?? '';
+      if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm: cancel order'; return; }
+      btn.disabled = true;
+      const { ok, body } = await send({ action: 'cancel', orderId: Number(btn.dataset.cancel), reason });
+      btn.disabled = false; delete btn.dataset.armed; btn.textContent = 'Cancel order';
+      if (ok) { say('Order cancelled. Reloading…', true); setTimeout(() => location.reload(), 900); } else say(body?.error ?? 'It could not be cancelled.', false);
+    });
+  });
+</script>
+
+<style>
+  .sp-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .sp-card h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .sp-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sp-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .sp-form input, .sp-form select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; width: 100%; box-sizing: border-box; }
+  .sp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+  .sp-lines { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; display: grid; gap: 12px; min-width: 0; }
+  .sp-lines legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
+  .sp-line { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .sp-line { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; border-bottom: 1px dashed var(--border); } }
+  .sp-sub { font-size: .82rem; opacity: .75; }
+  .sp-scroll { overflow-x: auto; }
+  .sp-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .sp-table th, .sp-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .sp-qty { width: 90px !important; }
+  .sp-orders, .sp-done { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+  .sp-order { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; min-width: 0; display: grid; gap: 10px; }
+  .sp-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .sp-cancel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sp-cancel input { width: auto; min-width: 200px; flex: 1; }
+  .sp-add summary { cursor: pointer; font-weight: 600; font-size: .9rem; padding: 10px 0 6px; }
+  .sp-msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
+  .sp-ok { background: #e8f5e9; }
+  .sp-bad { background: #fdecea; }
+</style>

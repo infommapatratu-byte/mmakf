@@ -624,6 +624,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // a seller's record to a list of unreviewed photographs.
       // The federation's own shop: products, sizes, prices in rupees, stock, publishing.
       { href: '/admin/shop-catalogue', label: 'Shop: products and stock', action: 'shop:read' },
+      { href: '/admin/shop-purchasing', label: 'Shop: suppliers and purchase orders', action: 'shop:read' },
       { href: '/admin/marketplace', label: 'Marketplace console', action: 'marketplace:read' },
       { href: '/admin/listings', label: 'Item review', action: 'marketplace:review' },
     ],
