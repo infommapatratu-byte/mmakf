@@ -33,6 +33,8 @@ import Base from '@/layouts/Base.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { publicAthleteProfile, type PublicAthleteProfile, type Provenance } from '@/db/athletes';
 import { eq } from 'drizzle-orm';
+import ShareButton from '@/components/ShareButton.astro';
+import { LEVELS } from '@/data/academy-catalogue';
 
 export const prerender = false;
 
@@ -125,6 +127,20 @@ const ordinal = (n: number): string => {
 };
 
 const medalTotal = profile ? profile.medals.gold + profile.medals.silver + profile.medals.bronze : 0;
+
+// The profile's colours: the belt the person holds, from the federation's own
+// belt table. Text on it is dark or light by the belt's brightness, so a white
+// or yellow belt stays readable.
+const gradeLabel = profile?.currentGrade?.label ?? null;
+const gl = (gradeLabel ?? '').toLowerCase();
+const levelOf = gl ? (LEVELS.find((l) => gl === l.rankKey.toLowerCase() || gl.includes(`(${l.rankKey.toLowerCase()})`) || gl.includes(l.rankKey.toLowerCase())) ?? LEVELS.find((l) => gl.startsWith(l.name.toLowerCase())) ?? null) : null;
+const beltColour = levelOf?.belt ?? (profile?.currentGrade?.kind === 'dan' ? '#111111' : '#d9d4c7');
+const hex = beltColour.replace('#', '');
+const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex;
+const [r8, g8, b8] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) || 0);
+const lightBelt = (0.2126 * r8 + 0.7152 * g8 + 0.0722 * b8) / 255 > 0.55;
+const beltInk = lightBelt ? '#1d1a16' : '#ffffff';
+const initials = profile ? profile.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') : '';
 const where = profile
   ? [profile.city, stateName].filter(Boolean).join(', ')
   : '';
@@ -141,49 +157,43 @@ const pageTitle =
 >
   {state === 'found' && profile && (
     <Fragment>
-      {/* ═══════ IDENTITY ═══════ */}
-      <section class="ath-head">
-        <div class="container">
-          <a href="/athletes" class="ath-back">← Athlete register</a>
-          <div class="eyebrow">Public register entry</div>
-          <h1 class="display-1 ath-name">{profile.fullName}</h1>
-          <div class="rule"></div>
-
-          <dl class="ath-ident">
-            <div class="ath-ident-row">
-              <dt>Federation ID</dt>
-              <dd class="ath-fid">{profile.federationId}</dd>
+      {/* ═══════ PROFILE ═══════ */}
+      <section class="pf" aria-labelledby="pf-name">
+        <div class="pf-cover" style={`--belt:${beltColour}`} aria-hidden="true"></div>
+        <div class="container pf-wrap">
+          <div class="pf-top">
+            <div class="pf-avatar" aria-hidden="true" style={`--belt:${beltColour};--ink:${beltInk}`}>{initials}</div>
+            <div class="pf-id">
+              <h1 class="pf-name" id="pf-name">{profile.fullName}</h1>
+              <p class="pf-line">{[gradeLabel ?? 'Grade not recorded', dojoName, where].filter(Boolean).join(' · ')}</p>
+              <p class="pf-fid"><span class="ath-fid">{profile.federationId}</span>{profile.birthYear ? <span class="ath-sub"> · born {profile.birthYear} (the year only is published)</span> : null}</p>
             </div>
-            <div class="ath-ident-row">
-              <dt>Based</dt>
-              <dd>{where || 'Not recorded'}</dd>
+            <div class="pf-actions">
+              <a href="/registration#verify" class="btn btn-gold">Verify this ID</a>
+              <ShareButton title={`${profile.fullName} — MMAKF register`} text="Public register entry" />
             </div>
-            <div class="ath-ident-row">
-              <dt>Dojo</dt>
-              <dd>
-                {dojoName ? (
-                  <Fragment>
-                    {dojoName}
-                    {dojoCode && <span class="ath-sub"> · {dojoCode}</span>}
-                  </Fragment>
-                ) : (
-                  'Not recorded'
-                )}
-              </dd>
-            </div>
-            <div class="ath-ident-row">
-              <dt>Year of birth</dt>
-              <dd>
-                {profile.birthYear ?? 'Not recorded'}
-                <span class="ath-sub"> — the federation publishes the year only, never a full date of birth.</span>
-              </dd>
-            </div>
-          </dl>
+          </div>
+          <ul class="pf-stats" aria-label="At a glance">
+            <li><strong>{gradeLabel ?? '—'}</strong><span>Grade</span></li>
+            <li><strong>{medalTotal}</strong><span>{medalTotal === 1 ? 'Medal' : 'Medals'}</span></li>
+            <li><strong>{profile.results.length}</strong><span>{profile.results.length === 1 ? 'Result' : 'Results'}</span></li>
+            <li><strong>{profile.certificates.length}</strong><span>{profile.certificates.length === 1 ? 'Certificate' : 'Certificates'}</span></li>
+          </ul>
         </div>
+        <nav class="pf-tabs" aria-label="Sections of this entry">
+          <div class="container pf-tabs-row">
+            <a href="#grade">Grade</a>
+            <a href="#results">Results</a>
+            <a href="#certificates">Certificates</a>
+            {profile.squads.length > 0 && <a href="#squads">Squads</a>}
+            <a href="#about-entry">About this entry</a>
+            <a href="/athletes" class="pf-back">All athletes</a>
+          </div>
+        </nav>
       </section>
 
       {/* ═══════ GRADE ═══════ */}
-      <section>
+      <section id="grade" class="pf-sec">
         <div class="container">
           <div class="section-head fade">
             <div class="eyebrow">Grade</div>
@@ -237,7 +247,7 @@ const pageTitle =
       </section>
 
       {/* ═══════ COMPETITION RECORD ═══════ */}
-      <section class="bg2">
+      <section id="results" class="pf-sec bg2">
         <div class="container">
           <div class="section-head fade">
             <div class="eyebrow">Competition record</div>
@@ -337,7 +347,7 @@ const pageTitle =
       </section>
 
       {/* ═══════ CERTIFICATES ═══════ */}
-      <section>
+      <section id="certificates" class="pf-sec">
         <div class="container">
           <div class="section-head fade">
             <div class="eyebrow">Certificates</div>
@@ -391,7 +401,7 @@ const pageTitle =
 
       {/* ═══════ SQUADS ═══════ */}
       {profile.squads.length > 0 && (
-        <section class="bg2">
+        <section id="squads" class="pf-sec bg2">
           <div class="container">
             <div class="section-head fade">
               <div class="eyebrow">Selection</div>
@@ -415,7 +425,7 @@ const pageTitle =
       )}
 
       {/* ═══════ WHAT THIS PAGE DOES NOT PUBLISH ═══════ */}
-      <section>
+      <section id="about-entry" class="pf-sec">
         <div class="container">
           <div class="ath-privacy fade" role="note">
             <div class="eyebrow">Privacy</div>
@@ -526,6 +536,34 @@ const pageTitle =
 </Base>
 
 <style>
+  /* ── Profile header: cover in the belt's colour, initials, stats, tabs ── */
+  .pf { padding: 0 0 4px; background: var(--bg); }
+  .pf-cover { height: 132px; background: var(--belt); background: linear-gradient(135deg, var(--belt) 0%, color-mix(in srgb, var(--belt) 72%, #000) 100%); }
+  @media (min-width: 900px) { .pf-cover { height: 190px; } }
+  .pf-wrap { position: relative; }
+  .pf-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; align-items: start; }
+  @media (min-width: 900px) { .pf-top { grid-template-columns: auto minmax(0, 1fr) auto; } }
+  .pf-avatar { margin-top: -48px; width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; background: var(--belt); color: var(--ink); font-family: var(--font-display); font-size: 2.1rem; letter-spacing: .02em; border: 4px solid var(--bg); box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+  @media (min-width: 900px) { .pf-avatar { margin-top: -68px; width: 136px; height: 136px; font-size: 3rem; } }
+  .pf-id { min-width: 0; padding-top: 12px; }
+  .pf-name { font-family: var(--font-display); font-size: clamp(1.6rem, 4.6vw, 2.6rem); line-height: 1.12; margin: 0; color: var(--white); overflow-wrap: anywhere; }
+  .pf-line { margin: 4px 0 0; color: var(--off-white); font-size: .98rem; overflow-wrap: anywhere; }
+  .pf-fid { margin: 4px 0 0; font-size: .86rem; }
+  .pf-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  @media (min-width: 900px) { .pf-actions { grid-column: auto; margin-top: 0; padding-top: 16px; } }
+  .pf-stats { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .pf-stats li { padding: 12px 6px; text-align: center; display: grid; gap: 2px; min-width: 0; }
+  .pf-stats li + li { border-left: 1px solid var(--border); }
+  .pf-stats strong { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); overflow-wrap: anywhere; }
+  .pf-stats span { font-size: .74rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .pf-tabs { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .pf-tabs-row { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .pf-tabs-row::-webkit-scrollbar { display: none; }
+  .pf-tabs a { flex: 0 0 auto; padding: 14px 14px; font-size: .9rem; font-weight: 600; color: var(--off-white); text-decoration: none; border-bottom: 3px solid transparent; min-height: 44px; box-sizing: border-box; }
+  .pf-tabs a:hover, .pf-tabs a:focus-visible { color: var(--white); border-bottom-color: var(--gold-2, currentColor); }
+  .pf-tabs .pf-back { margin-left: auto; color: var(--muted); font-weight: 500; }
+  .pf-sec { scroll-margin-top: 64px; }
+
   .bg2 { background: var(--bg-2); }
   .nowrap { white-space: nowrap; }
   .ath-block { display: block; }
