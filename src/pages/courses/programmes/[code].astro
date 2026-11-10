@@ -14,15 +14,24 @@ import { publicFeeList, findFee, priceText, payLink, isPayableNow, feeAnchor, AD
 import { programmesForFee } from '@/data/academy-catalogue';
 import { viewerFor } from '@/lib/viewer';
 import { schemaPrice } from '@/lib/seo';
+import CourseFamily from '@/components/CourseFamily.astro';
+import ShareButton from '@/components/ShareButton.astro';
+import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
 
 export const prerender = false;
 
 const code = String(Astro.params.code ?? '').toLowerCase();
+// A tier (online batch, premium batch, one-to-one…) is shown on its course's page.
+const tierRef = tierOf(code);
+if (tierRef && FAMILIES[tierRef.family]) return Astro.redirect(programmeHref(code), 301);
+const family = familyBySlug(code);
 let list: Awaited<ReturnType<typeof publicFeeList>> | null = null;
 try { list = await publicFeeList(isConfigured() ? db() : null); } catch { list = null; }
 const fee: PublicFee | null = list && /^[a-z0-9][a-z0-9.-]{2,79}$/.test(code) ? findFee(list, code) : null;
 const known = fee && (fee.kind === 'training' || fee.kind === 'course' || programmesForFee(code).programmes.length > 0);
-if (!known) Astro.response.status = 404;
+const allFees = list?.groups.flatMap((g) => g.fees) ?? [];
+const familyView = family ? familyOffer(family, allFees) : null;
+if (!known && !(familyView && familyView.modes.length)) Astro.response.status = 404;
 
 const group = list?.groups.find((g) => g.fees.some((f) => f.code === code)) ?? null;
 const { programmes, stages } = programmesForFee(code);
@@ -52,8 +61,30 @@ const ld = fee && fee.amountPaise != null ? {
   provider: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', sameAs: 'https://www.mmakf.in' },
   offers: { '@type': 'Offer', price: schemaPrice(fee.amountPaise), priceCurrency: 'INR', availability: payable ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder', url: `https://www.mmakf.in/courses/programmes/${code}` },
 } : null;
+const familyLd = familyView && familyView.fees.length ? {
+  '@context': 'https://schema.org',
+  '@type': 'Course',
+  name: familyView.family.title,
+  description: familyView.family.summary,
+  provider: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', sameAs: 'https://www.mmakf.in' },
+  offers: familyView.fees.filter((f) => f.amountPaise != null).map((f) => ({ '@type': 'Offer', name: f.label, price: schemaPrice(f.amountPaise!), priceCurrency: 'INR', url: `https://www.mmakf.in${programmeHref(f.code)}` })),
+} : null;
 ---
 
+{familyView && familyView.modes.length ? (
+<Base
+  title={`${familyView.family.title} — MMAKF course, options and fees`}
+  description={`${familyView.family.summary}`.slice(0, 300)}
+  breadcrumbs={[{ name: 'Courses', url: '/courses' }, { name: familyView.family.title, url: `/courses/programmes/${familyView.family.slug}` }]}
+>
+  <section class="pg">
+    <div class="container pg-wrap">
+      <CourseFamily offer={familyView} signedIn={signedIn} admissionText={admissionText} />
+    </div>
+  </section>
+  {familyLd && <script type="application/ld+json" set:html={JSON.stringify(familyLd)} />}
+</Base>
+) : (
 <Base
   title={known ? `${title} — MMAKF course and fee` : 'Programme not found — MMAKF'}
   description={known ? `${title}: ${fee!.amountPaise != null ? priceText(fee!) : 'fee to be confirmed'}. ${outcomes.slice(0, 2).join(' ') || 'Shotokan karate with MMAKF.'}`.slice(0, 300) : 'This programme is not in the MMAKF course list.'}
@@ -122,6 +153,7 @@ const ld = fee && fee.amountPaise != null ? {
             {addsAdmission && admissionText && <p class="pg-why">+ {admissionText} one-time admission for a new student.</p>}
             {go && <a class="btn btn-primary pg-go" href={go.href}>{go.label}</a>}
             <a class="pg-alt" href="/contact">Questions? Contact the office</a>
+            <ShareButton title={`${title} — MMAKF`} />
           </aside>
         </div>
       )}
@@ -131,7 +163,7 @@ const ld = fee && fee.amountPaise != null ? {
           <h2 class="pg-h2" id="pg-rel">Also in {group?.title}</h2>
           <ul class="pg-rel">
             {related.map((f) => (
-              <li><a href={`/courses/programmes/${f.code}`}><span>{f.label}</span><strong>{priceText(f)}</strong></a></li>
+              <li><a href={programmeHref(f.code)}><span>{f.label}</span><strong>{priceText(f)}</strong></a></li>
             ))}
           </ul>
         </section>
@@ -140,6 +172,7 @@ const ld = fee && fee.amountPaise != null ? {
   </section>
   {ld && <script type="application/ld+json" set:html={JSON.stringify(ld)} />}
 </Base>
+)}
 
 <style>
   .pg { padding: 32px 0 64px; }

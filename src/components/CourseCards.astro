@@ -11,6 +11,7 @@
 
 import { payLink, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
+import { foldTiers, MODE_LABEL, TIER_LABEL } from '@/lib/course-tiers';
 
 interface Props {
   groups: Array<{ key: string; title: string; fees: PublicFee[] }>;
@@ -61,6 +62,8 @@ function status(f: PublicFee): string | null {
   return null;
 }
 
+// Every fee on the list, so a tiered course can find all its tiers whichever group shows it.
+const allFees = groups.flatMap((g) => g.fees);
 const shown = only
   ? [{ key: 'featured', title: '', fees: only.map((code) => groups.flatMap((g) => g.fees).find((f) => f.code === code)).filter((f): f is PublicFee => !!f) }]
   : groups;
@@ -70,7 +73,29 @@ const shown = only
   <div class="crs-group" id={headings && g.title ? `courses-${g.key}` : undefined}>
     {headings && g.title && <h3 class="crs-h">{g.title}</h3>}
     <div class="crs-grid">
-      {g.fees.map((f) => {
+      {foldTiers(g.fees, allFees).map((item) => {
+        if (item.kind === 'family') {
+          // One course with its tiers: the options are listed, the fees are inside.
+          const o = item.offer;
+          const page = `/courses/programmes/${o.family.slug}`;
+          return (
+            <article class="crs-card crs-fam">
+              <p class="crs-kicker">{o.modes.map((m) => MODE_LABEL[m.mode]).join(' and ')} · Monthly</p>
+              <h4 class="crs-title"><a href={page}>{o.family.title}</a></h4>
+              <p class="crs-note">{o.family.summary}</p>
+              <dl class="crs-facts">
+                <div><dt>For</dt><dd>{o.family.forWhom}</dd></div>
+                {o.modes.map((m) => <div><dt>{MODE_LABEL[m.mode]}</dt><dd>{m.options.map((x) => TIER_LABEL[x.tier]).join(' · ')}</dd></div>)}
+              </dl>
+              <ul class="crs-learn" aria-label="What the course covers">{o.family.covers.slice(0, 3).map((x) => <li>{x}</li>)}</ul>
+              <div class="crs-acts">
+                <a class="btn btn-primary crs-view" href={page}>Options &amp; fees</a>
+                <a class="btn btn-ghost crs-go" href={`${page}#choose`}>Choose and enrol</a>
+              </div>
+            </article>
+          );
+        }
+        const f = item.fee;
         const row = `/fees#${feeAnchor(f.code)}`;
         const go = isPayableNow(f) ? payLink(f, signedIn)
           : signedIn ? { href: row, label: 'See the fee' }

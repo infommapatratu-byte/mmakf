@@ -161,7 +161,11 @@ describe('a course is described before it is sold', () => {
     expect(readFileSync('src/components/CourseCards.astro', 'utf8')).toContain('/courses/programmes/${f.code}');
     const page = readFileSync('src/pages/courses/programmes/[code].astro', 'utf8');
     for (const part of ['What you will learn', 'How enrolment works', 'Who it is for', 'How it is taught', 'schemaPrice(']) expect(page).toContain(part);
-    expect(readFileSync('src/pages/sitemap.xml.ts', 'utf8')).toContain('/courses/programmes/${f.code}');
+    // One address per tiered course (the owner, 10 November: batch, premium and
+    // one-to-one live inside their course); one per fee for every other course.
+    expect(readFileSync('src/pages/sitemap.xml.ts', 'utf8')).toContain('programmePaths(');
+    const { programmePaths } = await import('../src/lib/course-tiers');
+    expect(programmePaths(['wkf.online.batch.month', 'course.shotokan.02-the-black-belt'])).toEqual(['/courses/programmes/wkf-performance', '/courses/programmes/course.shotokan.02-the-black-belt']);
     expect(readFileSync('src/db/academy.ts', 'utf8')).toContain("'programmes'");
   });
 });

@@ -40,13 +40,14 @@
 // line as blocked rather than issuing a term; the office places the learner in
 // the batch.
 
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { feeRegister, studentRefusal, type FeeRegisterRow } from '@/db/fee-register';
 import { createOrder, federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
 import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
+import { isOfferedTier, tierOf, FAMILIES } from '@/lib/course-tiers';
 
 type DB = any;
 
@@ -124,9 +125,9 @@ const ON_SITE_NOTE = 'On-site batches run where at least 50 paid students train 
 /** What the public is told about a fee: the useful facts, none of the governance wording. */
 const PUBLIC_NOTES: Record<string, string> = {
   'training.onsite.standard.student-month': ON_SITE_NOTE,
-  'training.onsite.premium.student-month': ON_SITE_NOTE,
+  'training.onsite.premium.student-month': 'For students already enrolled on it. In person, new students choose the batch or one-to-one; premium batches are taught online.',
   'wkf.onsite.batch.student-month': ON_SITE_NOTE,
-  'wkf.onsite.premium.student-month': ON_SITE_NOTE,
+  'wkf.onsite.premium.student-month': 'For students already enrolled on it. In person, new students choose the batch or one-to-one; premium batches are taught online.',
   'admission.academy': 'Once per student, with the first training or course payment. Existing members do not pay it.',
   'course.shotokan.02-the-black-belt': '54 months, white belt to Shodan. Includes the ₹45,000 online student kit.',
   'course.shotokan.advanced-black-belt': 'Courses 03A and 03B together.',
@@ -433,13 +434,13 @@ export function individualOffers(list: PublicFeeList | null, answers: Record<str
   if (objectives.includes('competition')) codes.push(mode === 'online' ? 'wkf.online.batch.month' : 'wkf.onsite.batch.student-month');
   if (objectives.includes('self_defence')) codes.push('programme.advanced-self-defence');
   if (objectives.includes('womens')) codes.push('programme.womens-self-defence.12-week');
-  return [...new Set(codes)].map((c) => findFee(list, c)).filter((f): f is PublicFee => !!f);
+  return [...new Set(codes)].filter(isOfferedTier).map((c) => findFee(list, c)).filter((f): f is PublicFee => !!f);
 }
 
 /** Training, courses and programmes a person can enrol in, grouped as the fee list groups them. */
 export function courseOffers(list: PublicFeeList | null): Array<{ key: string; title: string; fees: PublicFee[] }> {
   return (list?.groups ?? [])
-    .map((g) => ({ key: g.key, title: g.title, fees: g.fees.filter((f) => (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.')) }))
+    .map((g) => ({ key: g.key, title: g.title, fees: g.fees.filter((f) => (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.') && isOfferedTier(f.code)) }))
     .filter((g) => g.fees.length > 0);
 }
 
@@ -544,6 +545,20 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     throw new FeePaymentError('pay_elsewhere', fee.action.kind === 'link'
       ? `This fee is paid through its own application: ${fee.action.label.toLowerCase()}.`
       : 'This fee is not paid on its own. Nothing has been charged.', fee.action.kind === 'link' ? fee.action.href : null);
+  }
+
+  // ── A tier no longer sold to new students (an in-person premium batch) ──
+  // Only a student who has paid for it before may go on paying for it, so a
+  // subscription already running is never broken and never re-priced.
+  if (!isOfferedTier(code)) {
+    const prior = await db.select({ id: s.orderLines.id }).from(s.orderLines)
+      .innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+      .where(and(eq(s.orders.personId, personId), eq(s.orderLines.feeCode, code), isNotNull(s.orders.paidAt), inArray(s.orders.status, ['paid', 'fulfilled'])))
+      .limit(1);
+    if (!prior.length) {
+      const fam = FAMILIES[tierOf(code)?.family ?? ''];
+      throw new FeePaymentError('not_offered', 'Premium batches are taught online. In person, choose the batch or one-to-one. Nothing has been charged.', fam ? `/courses/programmes/${fam.slug}` : '/courses');
+    }
   }
 
   // ── The one-time admission ──

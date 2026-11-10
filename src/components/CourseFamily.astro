@@ -1,0 +1,108 @@
+---
+// One course with its tiers: Online (batch, premium batch, one-to-one) and In
+// person (batch, one-to-one), each with what it includes and its fee from the
+// register. A tier with no approved fee says how it is priced instead; nothing
+// here borrows another fee's figure. (src/lib/course-tiers.ts)
+import { payLink, isPayableNow, priceText, type PublicFee } from '@/db/public-fees';
+import { programmesForFee } from '@/data/academy-catalogue';
+import { MODE_LABEL, MODE_NOTE, TIER_LABEL, type FamilyOffer, type TierOption } from '@/lib/course-tiers';
+import ShareButton from '@/components/ShareButton.astro';
+
+interface Props { offer: FamilyOffer; signedIn: boolean; admissionText: string | null }
+const { offer, signedIn, admissionText } = Astro.props;
+const fam = offer.family;
+const outcomes = [...new Set(offer.fees.flatMap((f) => programmesForFee(f.code).programmes.flatMap((p) => p.outcomes)))].slice(0, 6);
+const schoolOf = offer.fees.map((f) => programmesForFee(f.code).programmes[0]?.school).find(Boolean) ?? null;
+
+function action(o: TierOption): { href: string; label: string; note: string | null } {
+  if (!o.fee) return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask for a price', note: o.quoteNote };
+  const f: PublicFee = o.fee;
+  if (isPayableNow(f)) {
+    const go = payLink(f, signedIn);
+    return { href: go.href, label: go.label === 'Pay now' ? 'Enrol and pay' : go.label, note: null };
+  }
+  const note = f.state === 'scheduled' && f.from ? `Opens on ${f.from}.` : f.state === 'opening' ? 'Online payment opens soon.' : 'The fee is being confirmed by the federation office.';
+  return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask the office', note };
+}
+const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
+---
+
+<div class="cf">
+  <header class="cf-head">
+    <p class="eyebrow">Course</p>
+    <h1 class="cf-h1">{fam.title}</h1>
+    <p class="cf-lead">{fam.summary}</p>
+    <dl class="cf-facts">
+      <div><dt>Who it is for</dt><dd>{fam.forWhom}</dd></div>
+      <div><dt>How it is taught</dt><dd>{modeNames.join(' or ').replace(/^./, (c) => c.toUpperCase())}</dd></div>
+      <div><dt>Billing</dt><dd>Monthly: pay one to twelve months at a time</dd></div>
+      {schoolOf && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${schoolOf.slug}`}>{schoolOf.name}</a></dd></div>}
+    </dl>
+    <div class="cf-share"><ShareButton title={`${fam.title} — MMAKF`} text={fam.summary} /></div>
+  </header>
+
+  <section class="cf-sec" aria-labelledby="cf-covers">
+    <h2 class="cf-h2" id="cf-covers">What the course covers</h2>
+    <ul class="cf-list">{[...new Set([...fam.covers, ...outcomes])].slice(0, 9).map((x) => <li>{x}</li>)}</ul>
+  </section>
+
+  <section class="cf-sec" id="choose" aria-labelledby="cf-choose">
+    <h2 class="cf-h2" id="cf-choose">Choose how you train</h2>
+    {admissionText && <p class="cf-muted">A new student also pays the one-time admission of {admissionText} with the first payment. It is never charged twice.</p>}
+    {offer.modes.map((m) => (
+      <div class="cf-mode" aria-labelledby={`cf-mode-${m.mode}`}>
+        <h3 class="cf-h3" id={`cf-mode-${m.mode}`}>{MODE_LABEL[m.mode]} <span>{MODE_NOTE[m.mode]}</span></h3>
+        <div class="cf-tiers">
+          {m.options.map((o) => {
+            const a = action(o);
+            return (
+              <article class="cf-tier" id={o.anchor}>
+                <h4 class="cf-tier-name">{TIER_LABEL[o.tier]}</h4>
+                <p class="cf-price">{o.fee ? priceText(o.fee) : 'Fee on request'}</p>
+                <ul class="cf-inc">{o.includes.map((x) => <li>{x}</li>)}</ul>
+                {a.note && <p class="cf-note">{a.note}</p>}
+                <a class={`btn ${o.fee && isPayableNow(o.fee) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    ))}
+  </section>
+
+  <section class="cf-sec" aria-labelledby="cf-how">
+    <h2 class="cf-h2" id="cf-how">How enrolment works</h2>
+    <ol class="cf-steps">
+      <li><strong>Choose</strong> online or in person, and the batch, premium batch or one-to-one that suits you.</li>
+      <li><strong>Register and pay</strong> online: UPI, card or net banking. The amount is shown before you pay and the receipt is emailed.</li>
+      <li><strong>Start</strong>: the office confirms your batch and timetable. Your page shows when the next month is due, and you are reminded three days before.</li>
+    </ol>
+  </section>
+</div>
+
+<style>
+  .cf { display: grid; gap: 8px; }
+  .cf-h1 { font-family: var(--font-display); font-size: clamp(1.9rem, 5vw, 2.8rem); line-height: 1.12; margin: 6px 0 10px; color: var(--white); }
+  .cf-lead { color: var(--off-white); font-size: 1.06rem; line-height: 1.65; margin: 0 0 16px; max-width: 70ch; }
+  .cf-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 10px; margin: 0; }
+  .cf-facts div { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 12px 14px; min-width: 0; }
+  .cf-facts dt { font-size: .78rem; color: var(--muted); font-weight: 600; }
+  .cf-facts dd { margin: 4px 0 0; color: var(--white); overflow-wrap: anywhere; }
+  .cf-share { margin-top: 14px; }
+  .cf-sec { margin-top: 30px; scroll-margin-top: 90px; }
+  .cf-h2 { font-family: var(--font-display); font-size: 1.35rem; color: var(--white); margin: 0 0 12px; }
+  .cf-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
+  .cf-muted { color: var(--muted); font-size: .92rem; margin: 0 0 14px; }
+  .cf-mode { margin: 0 0 22px; }
+  .cf-h3 { font-size: 1.08rem; color: var(--white); margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .cf-h3 span { font-size: .86rem; font-weight: 400; color: var(--muted); }
+  .cf-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
+  .cf-tier { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; scroll-margin-top: 100px; min-width: 0; }
+  .cf-tier:target { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 2px var(--gold-dim, rgba(160,124,30,.3)); }
+  .cf-tier-name { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); margin: 0; }
+  .cf-price { font-size: 1.45rem; font-weight: 700; color: var(--white); margin: 0; }
+  .cf-inc { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--off-white); font-size: .92rem; flex: 1; }
+  .cf-note { margin: 0; color: var(--muted); font-size: .86rem; }
+  .cf-go { width: 100%; min-height: 48px; justify-content: center; text-align: center; margin-top: 4px; }
+  .cf-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--off-white); }
+</style>

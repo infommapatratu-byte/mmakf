@@ -1,0 +1,83 @@
+---
+// Share this page. On a phone the system share sheet opens (WhatsApp, Instagram,
+// Telegram, anything installed); elsewhere a short list of the usual places and
+// "Copy link". Built on <details>, so it works by keyboard and with no
+// JavaScript, and it always shares the public www.mmakf.in address — never a
+// preview or internal host.
+import { SITE_ORIGIN } from '@/lib/seo';
+
+interface Props {
+  title: string;
+  text?: string;
+  /** A site path; defaults to the page being viewed. */
+  path?: string;
+  label?: string;
+}
+const { title, text = '', path, label = 'Share' } = Astro.props;
+const url = `${SITE_ORIGIN.replace(/\/$/, '')}${path ?? Astro.url.pathname}`;
+const enc = encodeURIComponent;
+const message = text ? `${title} — ${text}` : title;
+const links = [
+  { name: 'WhatsApp', href: `https://wa.me/?text=${enc(`${message} ${url}`)}` },
+  { name: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${enc(url)}` },
+  { name: 'X', href: `https://twitter.com/intent/tweet?text=${enc(title)}&url=${enc(url)}` },
+  { name: 'LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${enc(url)}` },
+  { name: 'Telegram', href: `https://t.me/share/url?url=${enc(url)}&text=${enc(title)}` },
+  { name: 'Email', href: `mailto:?subject=${enc(title)}&body=${enc(`${message}\n\n${url}`)}` },
+];
+---
+
+<details class="shr" data-share data-url={url} data-title={title} data-text={text}>
+  <summary class="btn btn-ghost shr-btn">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"></path></svg>
+    <span>{label}</span>
+  </summary>
+  <div class="shr-menu">
+    <ul>
+      {links.map((l) => <li><a href={l.href} target="_blank" rel="noopener noreferrer">{l.name}</a></li>)}
+      <li><button type="button" class="shr-copy" data-share-copy>Copy link</button></li>
+    </ul>
+    <p class="shr-done" role="status" aria-live="polite"></p>
+  </div>
+</details>
+
+<script>
+  document.querySelectorAll<HTMLDetailsElement>('details[data-share]').forEach((box) => {
+    const summary = box.querySelector('summary')!;
+    const done = box.querySelector<HTMLElement>('.shr-done');
+    const data = { title: box.dataset.title ?? document.title, text: box.dataset.text || undefined, url: box.dataset.url ?? location.href };
+    // On a device with a share sheet, use it; the list stays as the fallback.
+    summary.addEventListener('click', async (e) => {
+      const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void>; canShare?: (d: ShareData) => boolean };
+      if (box.open || typeof nav.share !== 'function' || !matchMedia('(pointer: coarse)').matches) return;
+      e.preventDefault();
+      try { await nav.share(data); } catch { /* cancelled: nothing to do */ }
+    });
+    box.querySelector('[data-share-copy]')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(data.url);
+        if (done) done.textContent = 'Link copied.';
+      } catch {
+        if (done) done.textContent = data.url;
+      }
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && box.open) { box.open = false; summary.focus(); }
+    });
+    document.addEventListener('click', (e) => {
+      if (box.open && !box.contains(e.target as Node)) box.open = false;
+    });
+  });
+</script>
+
+<style>
+  .shr { position: relative; display: inline-block; }
+  .shr-btn { list-style: none; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 44px; }
+  .shr-btn::-webkit-details-marker { display: none; }
+  .shr-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 200px; background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .12); padding: 6px; }
+  .shr-menu ul { list-style: none; margin: 0; padding: 0; display: grid; }
+  .shr-menu a, .shr-copy { display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 8px; color: var(--white, inherit); text-decoration: none; font: inherit; background: none; border: 0; cursor: pointer; min-height: 44px; box-sizing: border-box; }
+  .shr-menu a:hover, .shr-menu a:focus-visible, .shr-copy:hover, .shr-copy:focus-visible { background: var(--bg-2, rgba(0, 0, 0, .05)); }
+  .shr-done { margin: 4px 8px 6px; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+  .shr-done:empty { display: none; }
+</style>
