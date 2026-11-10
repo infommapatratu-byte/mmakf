@@ -132,7 +132,9 @@ describe('the office asks, the coach answers', () => {
     const [req] = await db.select().from(cl.teachingResponses).where(eq(cl.teachingResponses.coachPersonId, coachA.personId));
     const r = await respondToInvite(db, { responseId: req.id, coachPersonIds: [coachA.personId], decision: 'accepted', channel: 'web' });
     expect(r.status).toBe('accepted');
-    const week = await timetableFor(db, { dojoId: DOJO, days: 28 });
+    // From tomorrow: accepting changes only sessions that have not started, so a
+    // class earlier today (the suite may run after it began) keeps its coach.
+    const week = await timetableFor(db, { dojoId: DOJO, fromIso: addDays(todayIso(), 1), days: 27 });
     const kidsRows = week.filter((w) => w.className === 'Kids beginners');
     expect(kidsRows.length).toBeGreaterThan(0);
     expect(kidsRows.every((w) => w.coach === 'Sensei Arjun Mehta')).toBe(true);
