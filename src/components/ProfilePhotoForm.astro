@@ -1,0 +1,105 @@
+---
+// Add or remove a profile photo, with the consent wording the person agrees
+// to (src/db/profile-photos.ts). For a child, the parent or guardian's
+// wording; a member under 18 sees who can add it instead.
+import { PHOTO_CONSENT_SELF, photoConsentGuardian } from '@/db/profile-photos';
+
+interface Props {
+  personId: number;
+  name: string;
+  photoUrl: string | null;
+  /** Shown on a parent's page, for their child. */
+  forChild?: boolean;
+  /** The member is under 18 and looking at their own page. */
+  minorSelf?: boolean;
+}
+const { personId, name, photoUrl, forChild = false, minorSelf = false } = Astro.props;
+const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+const wording = forChild ? photoConsentGuardian(name) : PHOTO_CONSENT_SELF;
+const uid = `pp-${personId}`;
+---
+
+<div class="pp" data-photo-form data-person={personId}>
+  <div class="pp-face" aria-hidden="true">{photoUrl ? <img src={photoUrl} alt="" width="72" height="72" loading="lazy" /> : <span>{initials}</span>}</div>
+  <div class="pp-body">
+    <p class="pp-title">{photoUrl ? 'Profile photo' : 'Add a profile photo'}</p>
+    {minorSelf ? (
+      <p class="pp-sub">A member under 18 cannot agree to a public photo. Your parent or guardian can add it from their own account, under My children.</p>
+    ) : (
+      <>
+        <label class="pp-file" for={`${uid}-file`}>Choose a photo</label>
+        <input id={`${uid}-file`} type="file" accept="image/jpeg,image/png,image/webp" data-pp-file />
+        <label class="pp-consent"><input type="checkbox" data-pp-consent /> <span>{wording}</span></label>
+        <div class="pp-acts">
+          <button type="button" class="btn btn-primary btn-sm" data-pp-save>Save photo</button>
+          {photoUrl && <button type="button" class="btn btn-ghost btn-sm" data-pp-remove>Remove photo</button>}
+        </div>
+      </>
+    )}
+    <p class="pp-msg" role="status" data-pp-msg></p>
+  </div>
+</div>
+
+<script>
+  async function shrink(file: File): Promise<string> {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const size = Math.min(800, side);
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      // A centred square: the profile shows a circle.
+      c.getContext('2d')!.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      return c.toDataURL('image/jpeg', 0.85);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  document.querySelectorAll<HTMLElement>('[data-photo-form]').forEach((box) => {
+    const personId = Number(box.dataset.person);
+    const msg = box.querySelector<HTMLElement>('[data-pp-msg]')!;
+    const file = box.querySelector<HTMLInputElement>('[data-pp-file]');
+    const consent = box.querySelector<HTMLInputElement>('[data-pp-consent]');
+    const send = async (payload: Record<string, unknown>) => {
+      const res = await fetch('/api/my/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+      const body = res ? await res.json().catch(() => null) : null;
+      return { ok: !!res && res.ok, body };
+    };
+    box.querySelector<HTMLButtonElement>('[data-pp-save]')?.addEventListener('click', async () => {
+      const f = file?.files?.[0];
+      if (!f) { msg.textContent = 'Choose a photo first.'; return; }
+      if (!consent?.checked) { msg.textContent = 'Tick the box to agree to the photo being shown publicly.'; return; }
+      msg.textContent = 'Saving…';
+      let image = '';
+      try { image = await shrink(f); } catch { msg.textContent = 'That file could not be read as a picture.'; return; }
+      const { ok, body } = await send({ action: 'set', personId, image, consent: true });
+      msg.textContent = ok ? `${body.message} Reloading…` : (body?.error ?? 'The photo could not be saved.');
+      if (ok) setTimeout(() => location.reload(), 900);
+    });
+    box.querySelector<HTMLButtonElement>('[data-pp-remove]')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm: remove the photo'; return; }
+      const { ok, body } = await send({ action: 'remove', personId });
+      msg.textContent = ok ? `${body.message} Reloading…` : (body?.error ?? 'The photo could not be removed.');
+      if (ok) setTimeout(() => location.reload(), 900);
+    });
+  });
+</script>
+
+<style>
+  .pp { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--card, transparent); }
+  .pp-face { width: 72px; height: 72px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--bg-2); font-family: var(--font-display); font-size: 1.5rem; color: var(--off-white); }
+  .pp-face img { width: 100%; height: 100%; object-fit: cover; }
+  .pp-body { display: grid; gap: 8px; min-width: 0; }
+  .pp-title { margin: 0; font-weight: 600; }
+  .pp-sub { margin: 0; font-size: .88rem; color: var(--muted); }
+  .pp-file { font-size: .86rem; font-weight: 600; }
+  .pp input[type=file] { font: inherit; font-size: .88rem; max-width: 100%; }
+  .pp-consent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; font-size: .86rem; line-height: 1.5; }
+  .pp-consent input { margin-top: 3px; width: 18px; height: 18px; }
+  .pp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pp-msg { margin: 0; font-size: .86rem; }
+  .pp-msg:empty { display: none; }
+</style>

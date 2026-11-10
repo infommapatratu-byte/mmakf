@@ -53,6 +53,8 @@ export interface PublicAthleteProfile {
   currentGrade: { label: string; kind: string; awardedOn: string; provenance: Provenance } | null;
   /** Year only. A full date of birth is personal data; an age category is not. */
   birthYear: number | null;
+  /** A consented public photo, or null. */
+  photoUrl: string | null;
   medals: { gold: number; silver: number; bronze: number };
   results: Array<{
     eventCode: string; eventTitle: string; category: string;
@@ -152,6 +154,8 @@ export async function publicAthleteProfile(db: DB, federationId: string): Promis
         }
       : null,
     birthYear: person.dob ? Number(String(person.dob).slice(0, 4)) : null,
+    // Set only while consent to a public photo stands (src/db/profile-photos.ts).
+    photoUrl: person.photoUrl ?? null,
     medals,
     results: results.map((r: any) => ({
       eventCode: r.eventCode,
@@ -242,6 +246,7 @@ export async function athletePassport(
     dojoId: person.dojoId ?? null,
     currentGrade: null,
     birthYear: person.dob ? Number(String(person.dob).slice(0, 4)) : null,
+    photoUrl: person.photoUrl ?? null,
     medals: { gold: 0, silver: 0, bronze: 0 },
     results: [],
     certificates: [],

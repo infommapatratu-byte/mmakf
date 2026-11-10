@@ -111,3 +111,20 @@ export async function putUpload(input: {
     size: input.bytes.byteLength,
   };
 }
+
+/**
+ * Delete a stored object, when consent to show it is withdrawn. Only our own
+ * blob URLs are deleted; anything else (or no storage configured) is a no-op
+ * that reports false. Never throws: a failed delete must not stop the
+ * withdrawal being recorded, and the URL is unlinked from the record anyway.
+ */
+export async function deleteUpload(url: string | null | undefined): Promise<boolean> {
+  if (!url || !isBlobUrl(url) || !blobConfigured()) return false;
+  try {
+    const { del } = await import('@vercel/blob');
+    await del(url);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -46,7 +46,13 @@ export type UploadPurpose =
   // Filing it under a purpose classified 'official' would have made a trader's
   // PAN card as widely readable as a dojo's insurance certificate.
   | 'seller_verification'
-  | 'media_photograph';      // event photography
+  | 'media_photograph'       // event photography
+  // A member's own profile photo, stored ONLY after the member (or, for a
+  // child, their parent or guardian) consented to its public display
+  // (src/db/profile-photos.ts), and deleted when that consent is withdrawn.
+  // Its own purpose, and public, unlike 'person_photograph': that one is an
+  // identity photo held for the office, and must never reach the public store.
+  | 'profile_photograph';
 
 interface PurposeRule {
   /** Accepted types, by SNIFFED type — never by the declared header. */
@@ -71,6 +77,7 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
   case_evidence:        { accept: ['application/pdf', 'image/jpeg', 'image/png'], maxBytes: 25 * 1024 * 1024, classification: 'highly_restricted' },
   governance_document:  { accept: ['application/pdf'],                            maxBytes: 25 * 1024 * 1024, classification: 'public' },
   media_photograph:     { accept: ['image/jpeg', 'image/png', 'image/webp'],      maxBytes: 15 * 1024 * 1024, classification: 'public' },
+  profile_photograph:   { accept: ['image/jpeg', 'image/png', 'image/webp'],      maxBytes: 3 * 1024 * 1024,  classification: 'public' },
 };
 
 // ─── Content sniffing ───────────────────────────────────────────────────────

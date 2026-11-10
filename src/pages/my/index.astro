@@ -35,6 +35,8 @@ import { dependantsOf } from '@/db/identity';
 import { feesDueFor, payNextHref, dueDateText, type FeeDue } from '@/db/fees-due';
 import { priceText } from '@/db/public-fees';
 import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
+import ProfilePhotoForm from '@/components/ProfilePhotoForm.astro';
+import { ageOn } from '@/db/profile-photos';
 
 export const prerender = false;
 
@@ -457,6 +459,11 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               Member ID <strong>{person.federationId}</strong>. Everything below is read from the federation's system of
               record at the moment you loaded this page.
             </p>
+          </div>
+
+          {/* ── Profile photo: shown publicly only with consent ───── */}
+          <div style="margin:0 0 28px">
+            <ProfilePhotoForm personId={person.id} name={person.fullName} photoUrl={person.photoUrl ?? null} minorSelf={(ageOn(person.dob, new Date()) ?? 99) < 18} />
           </div>
 
           {/* ── Your fees: what is paid, what is due, one tap to pay ───── */}

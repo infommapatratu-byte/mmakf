@@ -113,6 +113,8 @@ import { formatINR } from '@/db/fees';
 import { childrenFor, pendingClaims, GUARDIAN_RELATIONS, GUARDIAN_CONSENT_WORDING, type ChildLink } from '@/db/family';
 import { feesDueFor, payNextHref, dueDateText, type FeeDue } from '@/db/fees-due';
 import { priceText } from '@/db/public-fees';
+import ProfilePhotoForm from '@/components/ProfilePhotoForm.astro';
+import { inArray as inArrayPhotos } from 'drizzle-orm';
 import { humanise } from '@/lib/status';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
@@ -407,12 +409,19 @@ if (!configured) {
 // ── Your children: added here or verified, each with what is due and a Pay button ──
 let myChildren: Array<ChildLink & { fees: FeeDue[] }> = [];
 let claimsWaiting = 0;
+const childPhotos = new Map<number, string | null>();
 if (gate === 'ok' && identity?.userId != null) {
   try {
     for (const c of await childrenFor(db(), identity.userId)) {
       myChildren.push({ ...c, fees: c.mayPay ? await feesDueFor(db(), c.personId).catch(() => []) : [] });
     }
     claimsWaiting = (await pendingClaims(db(), identity.userId)).length;
+    const ids = myChildren.map((c) => c.personId);
+    if (ids.length) {
+      for (const r of await db().select({ id: s.persons.id, photoUrl: s.persons.photoUrl }).from(s.persons).where(inArrayPhotos(s.persons.id, ids))) {
+        childPhotos.set(r.id, r.photoUrl ?? null);
+      }
+    }
   } catch (err) {
     console.error('[my/family] children', err);
   }
@@ -545,6 +554,9 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
                       <strong>{c.fullName}</strong>
                       <span>{c.federationId}{c.status === 'verified' ? ' · guardian confirmed' : ' · awaiting the office’s confirmation'}</span>
                     </div>
+                    {c.mayPay && (
+                      <div class="fy-photo"><ProfilePhotoForm personId={c.personId} name={c.fullName} photoUrl={childPhotos.get(c.personId) ?? null} forChild /></div>
+                    )}
                     {c.mayPay && (
                       <>
                         {c.fees.length > 0 && (
