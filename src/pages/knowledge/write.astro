@@ -1,0 +1,210 @@
+---
+// /knowledge/write — any member writes for the Knowledge Centre.
+//
+// The owner, 10 November 2026: "others may also post". A member starts an
+// article, edits their own, and sends it for review; it is published only when
+// a second person with publishing rights approves it at /admin/knowledge. The
+// byline is always the member's own name. Rules: src/db/knowledge.ts.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { renderMarkdownLite } from '@/lib/markdown-lite';
+import { memberArticles, memberArticle, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
+const userId = identity && !identity.shared ? identity.userId : null;
+const articleId = Number(Astro.url.searchParams.get('article')) || null;
+let list: any[] = [];
+let view: Awaited<ReturnType<typeof memberArticle>> = null;
+let loadError: string | null = null;
+if (userId && isConfigured()) {
+  try {
+    if (articleId) view = await memberArticle(db(), userId, articleId);
+    else list = await memberArticles(db(), userId);
+  } catch (err: any) {
+    loadError = /relation .*knowledge_/i.test(String(err?.message)) ? 'The Knowledge Centre is being set up. Please try again later.' : 'Your articles could not be read just now.';
+  }
+}
+const STATUS: Record<string, string> = { draft: 'Draft', in_review: 'Waiting for review', published: 'Published', withdrawn: 'Withdrawn' };
+const a: any = view?.article ?? null;
+const refs = view?.references ?? [];
+const preview = a ? renderMarkdownLite(a.bodyMarkdown, { embeds: true }) : '';
+const next = encodeURIComponent('/knowledge/write');
+---
+
+<Base
+  title="Write for the Knowledge Centre — MMAKF"
+  description="Members write for the MMAKF Knowledge Centre. Every article is reviewed by a second person and published with its references."
+  breadcrumbs={[{ name: 'Knowledge Centre', url: '/knowledge' }, { name: 'Write', url: '/knowledge/write' }]}
+>
+  <PageHero eyebrow="Knowledge Centre" title="Write for the <em>Knowledge Centre</em>" lead="Share what you know about karate. Every article is checked by a second person against its references before it is published, under your own name." />
+
+  <div class="container kw">
+    {!userId ? (
+      <section class="kw-card">
+        <h2>Sign in to write</h2>
+        <p>Articles are published under the writer's member name, so writing needs a member account.</p>
+        <p class="kw-actions"><a class="btn btn-primary" href={`/my?next=${next}`}>Sign in</a> <a class="btn btn-ghost" href={`/register?next=${next}`}>Register</a></p>
+      </section>
+    ) : loadError ? (
+      <p class="kw-msg kw-bad" role="alert">{loadError}</p>
+    ) : a ? (
+      <>
+        <p><a href="/knowledge/write">← Your articles</a></p>
+        <section class="kw-card">
+          <p class="kw-status"><span class={`kw-badge kw-${a.status}`}>{STATUS[a.status] ?? a.status}</span>{view!.live && <a href={`/knowledge/${a.slug}`}> On the site ↗</a>}</p>
+          {a.status === 'draft' && a.reviewNotes && <div class="kw-notes"><strong>The reviewer's notes</strong><p>{a.reviewNotes}</p></div>}
+          {a.status === 'in_review' && <p class="kw-sub">Waiting for a reviewer. Saving a change takes it back from review; send it again when ready.</p>}
+          <form class="kw-form" id="kw-edit">
+            <label>Title<input name="title" required maxlength="200" value={a.title} /></label>
+            <label>Category
+              <select name="category">{KNOWLEDGE_CATEGORIES.map((c) => <option value={c.key} selected={c.key === a.category}>{c.label}</option>)}</select>
+            </label>
+            <label>One-line summary<input name="summary" maxlength="400" value={a.summary ?? ''} /></label>
+            <label>Your karate credentials <span class="kw-opt">(optional, e.g. "2nd Dan, instructor at …"; the reviewer checks them)</span><input name="authorCredentials" maxlength="200" value={a.authorCredentials ?? ''} /></label>
+            <label>Text<textarea name="bodyMarkdown" rows="16" maxlength="60000">{a.bodyMarkdown}</textarea></label>
+            <p class="kw-sub">A line starting <code>#</code> is a heading, <code>-</code> a bullet; <code>**bold**</code>, <code>[words](https://link)</code>. A YouTube link on a line of its own shows the video: use only your own videos or ones you have permission to use.</p>
+            <fieldset class="kw-refs">
+              <legend>References</legend>
+              <p class="kw-sub">At least one: the book, article, rule or page each point comes from.</p>
+              <div id="kw-ref-rows">
+                {(refs.length ? refs : [{ title: '', url: '', publisher: '', note: '' }]).map((r: any) => (
+                  <div class="kw-ref" data-ref>
+                    <input data-f="title" placeholder="Title" maxlength="300" value={r.title ?? ''} aria-label="Reference title" />
+                    <input data-f="publisher" placeholder="Author or publisher" maxlength="200" value={r.publisher ?? ''} aria-label="Reference author or publisher" />
+                    <input data-f="url" placeholder="https://… (optional)" maxlength="1000" value={r.url ?? ''} aria-label="Reference link" />
+                    <input data-f="note" placeholder="Page or chapter (optional)" maxlength="500" value={r.note ?? ''} aria-label="Reference note" />
+                  </div>
+                ))}
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="kw-add-ref">Add another reference</button>
+            </fieldset>
+            <div class="kw-actions">
+              <button type="submit" class="btn btn-primary">Save</button>
+              {(a.status === 'draft' || a.status === 'withdrawn') && <button type="button" class="btn btn-ghost" id="kw-submit">Send for review</button>}
+            </div>
+          </form>
+          <details class="kw-check">
+            <summary>What the reviewer checks</summary>
+            <ul>{REVIEW_CHECKLIST.map((c) => <li>{c}</li>)}</ul>
+          </details>
+        </section>
+        <section class="kw-card">
+          <h2>Preview</h2>
+          {preview ? <div class="kw-preview" set:html={preview} /> : <p class="kw-sub">Nothing written yet.</p>}
+        </section>
+        <input type="hidden" id="kw-id" value={a.id} />
+      </>
+    ) : articleId ? (
+      <p class="kw-msg kw-bad" role="alert">That is not one of your articles. <a href="/knowledge/write">Your articles</a></p>
+    ) : (
+      <>
+        <section class="kw-card">
+          <h2>Start an article</h2>
+          <form class="kw-form" id="kw-new">
+            <label>Title<input name="title" required maxlength="200" /></label>
+            <label>Category
+              <select name="category">{KNOWLEDGE_CATEGORIES.map((c) => <option value={c.key}>{c.label}</option>)}</select>
+            </label>
+            <div class="kw-actions"><button type="submit" class="btn btn-primary">Start</button></div>
+          </form>
+        </section>
+        <section class="kw-card">
+          <h2>Your articles</h2>
+          {list.length === 0 ? <p class="kw-sub">None yet.</p> : (
+            <ul class="kw-list">
+              {list.map((r) => (
+                <li><a href={`/knowledge/write?article=${r.id}`}>{r.title}</a> <span class={`kw-badge kw-${r.status}`}>{STATUS[r.status] ?? r.status}</span> <span class="kw-sub">{categoryLabel(r.category)}{r.status === 'draft' && r.reviewNotes ? ' · returned with notes' : ''}</span></li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </>
+    )}
+    <p id="kw-msg" class="kw-msg" role="status" hidden></p>
+  </div>
+</Base>
+
+<script>
+  const msg = document.getElementById('kw-msg') as HTMLElement | null;
+  const id = Number((document.getElementById('kw-id') as HTMLInputElement | null)?.value || 0);
+  const say = (text: string, ok: boolean) => { if (!msg) return; msg.textContent = text; msg.className = `kw-msg ${ok ? 'kw-ok' : 'kw-bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+  async function send(payload: Record<string, unknown>) {
+    const res = await fetch('/api/knowledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res && res.ok, body };
+  }
+  document.getElementById('kw-new')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget as HTMLFormElement;
+    const data = Object.fromEntries(new FormData(f).entries());
+    const { ok, body } = await send({ action: 'create', ...data });
+    if (ok) location.href = `/knowledge/write?article=${body.id}`;
+    else say(body?.error ?? 'The article could not be started.', false);
+  });
+  document.getElementById('kw-add-ref')?.addEventListener('click', () => {
+    const rows = document.getElementById('kw-ref-rows');
+    const first = rows?.querySelector('[data-ref]');
+    if (!rows || !first) return;
+    const copy = first.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('input').forEach((i) => { (i as HTMLInputElement).value = ''; });
+    rows.appendChild(copy);
+    copy.querySelector('input')?.focus();
+  });
+  const edit = document.getElementById('kw-edit') as HTMLFormElement | null;
+  edit?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload: Record<string, unknown> = { action: 'update', id, ...Object.fromEntries(new FormData(edit).entries()) };
+    payload.references = [...edit.querySelectorAll<HTMLElement>('[data-ref]')].map((row) => {
+      const v = (f: string) => (row.querySelector(`[data-f=${f}]`) as HTMLInputElement).value;
+      return { title: v('title'), publisher: v('publisher'), url: v('url'), note: v('note') };
+    });
+    const { ok, body } = await send(payload);
+    if (ok) { say('Saved. Reloading…', true); setTimeout(() => location.reload(), 700); }
+    else say(body?.error ?? 'That did not save.', false);
+  });
+  document.getElementById('kw-submit')?.addEventListener('click', async () => {
+    const { ok, body } = await send({ action: 'submit', id });
+    if (ok) { say('Sent for review. You will see the decision here.', true); setTimeout(() => location.reload(), 1200); }
+    else say(body?.error ?? 'It could not be sent.', false);
+  });
+</script>
+
+<style>
+  .kw { padding-bottom: 88px; display: grid; gap: 20px; max-width: 900px; }
+  .kw-card { border: 1px solid var(--border); border-radius: var(--radius, 12px); padding: 20px 22px; display: grid; gap: 12px; min-width: 0; background: var(--card, transparent); }
+  .kw-card h2 { font-family: var(--font-display); font-size: 1.25rem; margin: 0; }
+  .kw-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .kw-form label { display: grid; gap: 4px; font-size: .88rem; font-weight: 600; min-width: 0; }
+  .kw-form input, .kw-form select, .kw-form textarea, .kw-ref input { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg, #fff); color: inherit; min-height: 44px; width: 100%; box-sizing: border-box; }
+  .kw-form textarea { font-family: var(--font-accent, ui-monospace, monospace); font-size: .92rem; line-height: 1.55; }
+  .kw-opt { font-weight: 400; color: var(--muted); }
+  .kw-sub { margin: 0; font-size: .86rem; color: var(--muted); }
+  .kw-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+  .kw-refs { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; min-width: 0; }
+  .kw-refs legend { font-weight: 600; font-size: .88rem; padding: 0 4px; }
+  #kw-ref-rows { display: grid; gap: 10px; }
+  .kw-ref { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 640px) { .kw-ref { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; border-bottom: 1px dashed var(--border); } }
+  .kw-list { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; }
+  .kw-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .76rem; font-weight: 600; }
+  .kw-draft { background: #fff3e0; color: #8a5200; }
+  .kw-in_review { background: #e3f2fd; color: #0d47a1; }
+  .kw-published { background: #e8f5e9; color: #1b5e20; }
+  .kw-withdrawn { background: #eeeeee; color: #424242; }
+  .kw-status { margin: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .kw-notes { border-left: 3px solid var(--gold-2, #b08d3c); padding: 6px 12px; }
+  .kw-notes p { margin: 4px 0 0; white-space: pre-wrap; }
+  .kw-check summary { cursor: pointer; font-weight: 600; }
+  .kw-check ul { margin: 8px 0 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: .9rem; }
+  .kw-preview { line-height: 1.7; overflow-wrap: anywhere; }
+  .kw-preview :global(.md-video-frame) { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; }
+  .kw-preview :global(.md-video-frame iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .kw-msg { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bg-2, #f6f6f6); }
+  .kw-ok { background: #e8f5e9; }
+  .kw-bad { background: #fdecea; }
+  .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 36px; }
+</style>

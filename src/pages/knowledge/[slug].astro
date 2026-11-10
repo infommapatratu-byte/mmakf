@@ -7,6 +7,7 @@ import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicArticle, publicArticles, categoryLabel, type PublicArticle } from '@/db/knowledge';
 import { renderMarkdownLite, escapeHtml, safeHref } from '@/lib/markdown-lite';
+import ShareButton from '@/components/ShareButton.astro';
 
 export const prerender = false;
 
@@ -22,7 +23,7 @@ try {
 }
 if (!article) Astro.response.status = 404;
 const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;
-const html = article ? renderMarkdownLite(article.bodyMarkdown) : '';
+const html = article ? renderMarkdownLite(article.bodyMarkdown, { embeds: true }) : '';
 const revisedLater = article?.revisedAt && article.firstPublishedAt && article.revisedAt.getTime() - article.firstPublishedAt.getTime() > 60_000;
 const jsonLd = article ? {
   '@context': 'https://schema.org',
@@ -42,6 +43,8 @@ const jsonLd = article ? {
 <Base
   title={article ? `${article.title} — MMAKF Knowledge Centre` : 'Article not found — MMAKF'}
   description={article ? (article.summary || `${article.title}, by ${article.authorName}.`).slice(0, 160) : 'This article is not in the Knowledge Centre.'}
+  ogType={article ? 'article' : 'website'}
+  feed={{ title: 'MMAKF Knowledge Centre', href: '/knowledge/feed.xml' }}
   breadcrumbs={article
     ? [{ name: 'Knowledge Centre', url: '/knowledge' }, { name: categoryLabel(article.category), url: `/knowledge?category=${article.category}` }, { name: article.title, url: `/knowledge/${article.slug}` }]
     : [{ name: 'Knowledge Centre', url: '/knowledge' }]}
@@ -63,6 +66,7 @@ const jsonLd = article ? {
           {revisedLater && <div><dt>Last revised</dt><dd>{day(article.revisedAt)}</dd></div>}
         </dl>
 
+        <div class="ka-share"><ShareButton title={article.title} text={article.summary ?? ''} /></div>
         <div class="ka-body" set:html={html} />
 
         {article.references.length > 0 && (
@@ -110,6 +114,10 @@ const jsonLd = article ? {
   .ka-body :global(blockquote) { margin: 1.4em 0; padding: .2em 1.1em; border-left: 3px solid var(--gold-2, currentColor); color: var(--muted); }
   .ka-body :global(a) { color: var(--gold-2, inherit); text-decoration: underline; }
   .ka-body :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
+  .ka-share { margin: -8px 0 24px; }
+  .ka-body :global(.md-video) { margin: 1.6em 0; }
+  .ka-body :global(.md-video-frame) { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; }
+  .ka-body :global(.md-video-frame iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .ka-refs { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); }
   .ka-refs h2, .ka-rel h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 10px; }
   .ka-refs ol { padding-left: 1.4em; display: grid; gap: 6px; line-height: 1.6; }

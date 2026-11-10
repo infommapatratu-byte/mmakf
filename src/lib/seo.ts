@@ -113,6 +113,12 @@ export const EXCLUSIONS: Record<string, string> = {
     'A plain-text summary of the federation for AI answer engines (the llms.txt convention). Answer '
     + 'engines fetch it at this fixed address and robots.txt names it; as a search result it would '
     + 'compete with the pages it summarises.',
+  '/knowledge/write':
+    'Where a signed-in member writes an article. To a signed-out visitor or a crawler it shows only a sign-in '
+    + 'prompt; the articles themselves are in the sitemap once reviewed and published.',
+  '/knowledge/feed.xml':
+    'The Knowledge Centre RSS feed. Feed readers find it from the link in each page head; it is a list of '
+    + 'articles, not a page, and every article it lists is in the sitemap in its own right.',
   '/indexnow-key.txt':
     'The IndexNow ownership key. Search engines fetch it to confirm that a list of changed URLs '
     + 'really came from mmakf.in; it is a credential check, not content.',

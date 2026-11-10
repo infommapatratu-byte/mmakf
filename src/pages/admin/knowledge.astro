@@ -7,7 +7,7 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { renderMarkdownLite } from '@/lib/markdown-lite';
-import { editorList, articleForEditor, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
+import { editorList, articleForEditor, startersMissing, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
 
 export const prerender = false;
 
@@ -19,12 +19,13 @@ const me = principal?.userId ?? null;
 const articleId = Number(Astro.url.searchParams.get('article')) || null;
 
 let list: any[] = [];
+let missingStarters = 0;
 let view: Awaited<ReturnType<typeof articleForEditor>> = null;
 let loadError: string | null = null;
 if (isConfigured() && mayWrite) {
   try {
     if (articleId) view = await articleForEditor(db(), principal, articleId);
-    else list = await editorList(db(), principal);
+    else { list = await editorList(db(), principal); missingStarters = await startersMissing(db()); }
   } catch (err: any) {
     loadError = /relation .*knowledge_/i.test(String(err?.message)) ? 'The Knowledge Centre is not set up on this database yet: run the database migration (npm run db:migrate).' : String(err?.message ?? err).slice(0, 300);
   }
@@ -33,7 +34,7 @@ const STATUS: Record<string, string> = { draft: 'Draft', in_review: 'Waiting for
 const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
 const a: any = view?.article ?? null;
 const reviewable = !!a && mayPublish && a.status === 'in_review' && me != null && me !== a.authorUserId && me !== a.submittedByUserId;
-const preview = a ? renderMarkdownLite(a.bodyMarkdown) : '';
+const preview = a ? renderMarkdownLite(a.bodyMarkdown, { embeds: true }) : '';
 const refs = view?.references ?? [];
 const waiting = list.filter((r) => r.reviewableByMe);
 ---
@@ -79,6 +80,14 @@ const waiting = list.filter((r) => r.reviewableByMe);
           </div>
         )}
       </section>
+
+      {missingStarters > 0 && (
+        <section class="kn-card" aria-labelledby="kn-start-h">
+          <h2 id="kn-start-h">Starting drafts</h2>
+          <p class="kn-sub">{missingStarters} researched first drafts are ready to load: the lineage of Shotokan, the major styles, India's martial traditions, the Japanese of the dojo, and how competition karate is organised. They load as drafts by the MMAKF Editorial Team; check each against its references, then a colleague reviews and publishes it.</p>
+          <div class="kn-actions"><button type="button" class="btn btn-ghost" data-act="load-starters">Load the starting drafts</button></div>
+        </section>
+      )}
 
       <section class="kn-card" aria-labelledby="kn-new-h">
         <h2 id="kn-new-h">New article</h2>
@@ -159,7 +168,7 @@ const waiting = list.filter((r) => r.reviewableByMe);
             <label>Author's credentials<input name="authorCredentials" maxlength="200" value={a.authorCredentials ?? ''} /></label>
           </div>
           <label>Text<textarea name="bodyMarkdown" rows="18" maxlength="60000">{a.bodyMarkdown}</textarea></label>
-          <p class="kn-sub">Formatting: a line starting <code>#</code> is a heading, <code>-</code> a bullet, <code>1.</code> a numbered step; <code>**bold**</code>, <code>*italic*</code>, <code>[words](https://link)</code>. Web addresses and emails become links.</p>
+          <p class="kn-sub">Formatting: a line starting <code>#</code> is a heading, <code>-</code> a bullet, <code>1.</code> a numbered step; <code>**bold**</code>, <code>*italic*</code>, <code>[words](https://link)</code>. Web addresses and emails become links. A YouTube link on a line of its own shows the video.</p>
           <fieldset class="kn-refs">
             <legend>References</legend>
             <p class="kn-sub">At least one before review: the book, article, rule or page each point comes from. A page on this site can be given as /belt-system.</p>
@@ -268,6 +277,7 @@ const waiting = list.filter((r) => r.reviewableByMe);
       if (!ok) { say(body?.error ?? 'That did not go through.', false); return; }
       const done: Record<string, string> = {
         submit: 'Sent for review. A colleague with publishing rights will check it.',
+        'load-starters': 'The starting drafts are loaded.',
         approve: 'Approved and published.', return: 'Returned to the author with your notes.', withdraw: 'Withdrawn from the site.',
       };
       say(`${done[act] ?? 'Done.'} Reloading…`, true);
@@ -312,6 +322,9 @@ const waiting = list.filter((r) => r.reviewableByMe);
   .kn-preview h2 { font-size: 1.2rem; margin: 1.4em 0 .4em; }
   .kn-preview h3, .kn-preview h4 { font-size: 1.05rem; margin: 1.2em 0 .3em; }
   .kn-reflist { padding-left: 1.3em; display: grid; gap: 4px; font-size: .9rem; }
+  .kn-preview .md-video { margin: 1.2em 0; }
+  .kn-preview .md-video-frame { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; max-width: 720px; }
+  .kn-preview .md-video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .kn-msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
   .kn-ok { background: #e8f5e9; }
   .kn-bad { background: #fdecea; }

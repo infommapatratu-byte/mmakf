@@ -9,6 +9,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicArticles, liveCategoryCounts, KNOWLEDGE_CATEGORIES, categoryLabel, type PublicArticle } from '@/db/knowledge';
+import ShareButton from '@/components/ShareButton.astro';
 
 export const prerender = false;
 
@@ -47,6 +48,7 @@ const title = q ? `“${q}” in the Knowledge Centre` : category && counts[cate
   title={`${title} — MMAKF`}
   description="Articles on Shotokan karate written by federation instructors and reviewed before publication, with their references, plus the federation's syllabus, kata, technique and terminology library."
   breadcrumbs={[{ name: 'Knowledge Centre', url: '/knowledge' }]}
+  feed={{ title: 'MMAKF Knowledge Centre', href: '/knowledge/feed.xml' }}
 >
   <PageHero
     eyebrow="Learn"
@@ -55,6 +57,11 @@ const title = q ? `“${q}” in the Knowledge Centre` : category && counts[cate
   />
 
   <div class="container kc">
+    <div class="kc-tools">
+      <a class="btn btn-primary" href="/knowledge/write">Write for the Knowledge Centre</a>
+      <a class="btn btn-ghost" href="/knowledge/feed.xml">RSS feed</a>
+      <ShareButton title="MMAKF Knowledge Centre" text="Reviewed articles on karate, with their references" />
+    </div>
     <form class="kc-search" method="get" action="/knowledge" role="search">
       <label class="sr-only" for="kc-q">Search the articles</label>
       <input id="kc-q" name="q" value={q} maxlength="80" placeholder="Search the articles" />
@@ -99,7 +106,8 @@ const title = q ? `“${q}” in the Knowledge Centre` : category && counts[cate
 
 <style>
   .kc { padding-bottom: 88px; display: grid; gap: 36px; }
-  .kc-search { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .kc-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .kc-search { display: flex; gap: 10px; flex-wrap: wrap; }
   .kc-search input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; min-height: 46px; }
   .kc-cats { display: flex; flex-wrap: wrap; gap: 8px; }
   .kc-cats a { padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; font-size: .9rem; }

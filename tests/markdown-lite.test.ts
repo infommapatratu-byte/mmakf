@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { renderMarkdownLite, inline, safeHref, escapeHtml } from '../src/lib/markdown-lite';
+import { renderMarkdownLite, inline, safeHref, escapeHtml, youtubeId } from '../src/lib/markdown-lite';
 
 describe('markdown-lite: nothing in a published document can run as script', () => {
   it('shows raw HTML as text', () => {
@@ -66,5 +66,27 @@ describe('markdown-lite: the forms a policy uses', () => {
   it('gives nothing for empty text', () => {
     expect(renderMarkdownLite('')).toBe('');
     expect(renderMarkdownLite(null)).toBe('');
+  });
+});
+
+
+describe('markdown-lite: curated video in Knowledge Centre articles', () => {
+  it('reads the video id from every usual YouTube address, and nothing else', () => {
+    for (const u of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtu.be/dQw4w9WgXcQ', 'https://youtube.com/shorts/dQw4w9WgXcQ', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ', 'https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=30s']) {
+      expect(youtubeId(u)).toBe('dQw4w9WgXcQ');
+    }
+    for (const u of ['https://evil.example/watch?v=dQw4w9WgXcQ', 'javascript:alert(1)', 'https://youtube.com/watch?v=short', 'https://youtube.com/watch?v=dQw4w9WgXcQ"><script>']) {
+      expect(youtubeId(u)).toBeNull();
+    }
+  });
+
+  it('embeds a YouTube address alone on its line, privacy-enhanced, only when asked', () => {
+    const src = 'Watch the kata:\n\nhttps://youtu.be/dQw4w9WgXcQ\n\nThen practise.';
+    const html = renderMarkdownLite(src, { embeds: true });
+    expect(html).toContain('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"');
+    expect(html).toContain('<p>Then practise.</p>');
+    expect(renderMarkdownLite(src)).not.toContain('<iframe');
+    // A video address inside a sentence stays a link.
+    expect(renderMarkdownLite('See https://youtu.be/dQw4w9WgXcQ now', { embeds: true })).not.toContain('<iframe');
   });
 });

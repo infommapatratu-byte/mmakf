@@ -64,8 +64,36 @@ function slug(text: string, used: Set<string>): string {
   return id;
 }
 
+/**
+ * The video id of a YouTube address, or null. Only the eleven-character id is
+ * ever used: the embed is built from it, never from the address as typed.
+ */
+export function youtubeId(raw: string): string | null {
+  const t = String(raw ?? '').trim().replace(/^<|>$/g, '');
+  let u: URL;
+  try { u = new URL(t); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.replace(/^www\.|^m\./, '');
+  let id: string | null = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (u.pathname === '/watch') id = u.searchParams.get('v');
+    else { const m = /^\/(?:embed|shorts|live)\/([^/?#]+)/.exec(u.pathname); id = m ? m[1] : null; }
+  }
+  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+}
+
+function videoEmbed(id: string): string {
+  return `<figure class="md-video"><div class="md-video-frame"><iframe src="https://www.youtube-nocookie.com/embed/${id}" title="Video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div></figure>`;
+}
+
+export interface RenderOptions {
+  /** Turn a YouTube address standing alone on its line into an embedded player. */
+  embeds?: boolean;
+}
+
 /** The whole document as HTML. Empty or missing text gives an empty string. */
-export function renderMarkdownLite(source: string | null | undefined): string {
+export function renderMarkdownLite(source: string | null | undefined, opts: RenderOptions = {}): string {
   const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out: string[] = [];
   const ids = new Set<string>();
@@ -81,6 +109,11 @@ export function renderMarkdownLite(source: string | null | undefined): string {
   for (const line of lines) {
     const t = line.trim();
     if (!t) { flushAll(); continue; }
+
+    if (opts.embeds && /^<?https?:\/\/\S+>?$/.test(t)) {
+      const id = youtubeId(t);
+      if (id) { flushAll(); out.push(videoEmbed(id)); continue; }
+    }
 
     const h = /^(#{1,6})\s+(.+?)\s*#*$/.exec(t);
     if (h) {

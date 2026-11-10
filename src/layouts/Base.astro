@@ -64,6 +64,8 @@ export interface Props {
   ogType?: 'website' | 'article' | 'profile' | 'product';
   /** An absolute https image for link previews (a product's photo); the crest otherwise. */
   ogImage?: string | null;
+  /** An RSS feed this page belongs to, announced in the head for feed readers. */
+  feed?: { title: string; href: string } | null;
 }
 
 const {
@@ -74,6 +76,7 @@ const {
   showFooter = true,
   ogType = 'website',
   ogImage = null,
+  feed = null,
 } = Astro.props;
 const shareImage = ogImage && /^https:\/\//i.test(ogImage) ? ogImage : CREST_ABSOLUTE;
 
@@ -256,6 +259,7 @@ const orgSchema = {
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={shareImage} />
     <link rel="canonical" href={canonical} />
+    {feed && <link rel="alternate" type="application/rss+xml" title={feed.title} href={feed.href} />}
     {/* admin.mmakf.in is never indexed. The header is belt to robots.txt's
         braces — a header travels with the response, and cannot be missed by a
         crawler that never fetched robots.txt. */}

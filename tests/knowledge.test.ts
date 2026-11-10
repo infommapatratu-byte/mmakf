@@ -7,8 +7,10 @@ import { createPerson } from '../src/db/federation';
 import {
   createArticle, updateArticle, submitArticle, approveArticle, returnArticle, withdrawArticle,
   publicArticle, publicArticles, liveArticleSlugs, liveCategoryCounts, editorList, articlesAwaitingReview,
-  slugifyTitle, KnowledgeError,
+  slugifyTitle, KnowledgeError, memberCreateArticle, memberUpdateArticle, memberSubmitArticle, memberArticles,
+  loadStarterArticles, startersMissing, MAX_MEMBER_OPEN,
 } from '../src/db/knowledge';
+import { STARTER_ARTICLES } from '../src/data/knowledge-starter';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 
 let db: any;
@@ -136,5 +138,52 @@ describe('Knowledge Centre: writing and review', () => {
   it('is a KnowledgeError with a code the API can show', () => {
     const e = new KnowledgeError('x', 'y');
     expect(e.name).toBe('KnowledgeError');
+  });
+});
+
+
+describe('members write for the Knowledge Centre', () => {
+  it('a member writes under their own name, edits only their own, and sends it for the same review', async () => {
+    const own = await memberCreateArticle(db, { principal: outsider }, { title: 'My first grading', category: 'grading', authorName: 'Somebody Famous' });
+    expect(own.authorName).toBe('A Member');
+    const renamed = await memberUpdateArticle(db, { principal: outsider }, own.id, { authorName: 'Somebody Famous', summary: 'What the day was like.', bodyMarkdown: BODY, references: REFS });
+    expect(renamed.authorName).toBe('A Member');
+    await expect(memberUpdateArticle(db, { principal: noName }, own.id, { title: 'Hijack' })).rejects.toMatchObject({ code: 'no_member_record' });
+    await expect(memberUpdateArticle(db, { principal: author }, own.id, { title: 'Hijack' })).rejects.toMatchObject({ code: 'not_yours' });
+    await memberSubmitArticle(db, { principal: outsider }, own.id);
+    expect(await publicArticle(db, own.slug)).toBeNull();
+    const approved = await approveArticle(db, { principal: reviewer }, own.id, { checked: true });
+    expect(approved.status).toBe('published');
+    expect((await publicArticle(db, own.slug))!.authorName).toBe('A Member');
+    expect((await memberArticles(db, outsider.userId!)).map((r: any) => r.id)).toContain(own.id);
+  });
+
+  it('caps the articles one member has open at a time', async () => {
+    for (let i = 0; i < MAX_MEMBER_OPEN; i++) {
+      try { await memberCreateArticle(db, { principal: outsider }, { title: `Draft ${i}`, category: 'kata' }); } catch { break; }
+    }
+    await expect(memberCreateArticle(db, { principal: outsider }, { title: 'One too many', category: 'kata' })).rejects.toMatchObject({ code: 'too_many_open' });
+  });
+});
+
+describe('the starting drafts', () => {
+  it('every one has a summary, a real body and at least one reference', () => {
+    expect(STARTER_ARTICLES.length).toBeGreaterThanOrEqual(5);
+    for (const a of STARTER_ARTICLES) {
+      expect(a.summary.length).toBeGreaterThan(40);
+      expect(a.bodyMarkdown.length).toBeGreaterThan(1200);
+      expect(a.references.length).toBeGreaterThan(0);
+      expect(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a.slug)).toBe(true);
+    }
+  });
+
+  it('load as drafts, once, and are not public until reviewed', async () => {
+    const first = await loadStarterArticles(db, { principal: author });
+    expect(first.created).toBe(STARTER_ARTICLES.length);
+    expect(await startersMissing(db)).toBe(0);
+    const again = await loadStarterArticles(db, { principal: author });
+    expect(again).toEqual({ created: 0, skipped: STARTER_ARTICLES.length });
+    for (const a of STARTER_ARTICLES) expect(await publicArticle(db, a.slug)).toBeNull();
+    await expect(loadStarterArticles(db, { principal: outsider })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

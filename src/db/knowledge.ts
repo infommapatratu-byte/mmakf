@@ -27,6 +27,7 @@ import { assertCanAnywhere, canAnywhere, type Principal } from '../lib/rbac';
 import { writeAudit, type AuditContext } from './federation';
 import { isUniqueViolation } from './pgerror';
 import { safeHref } from '../lib/markdown-lite';
+import { STARTER_ARTICLES, STARTER_AUTHOR } from '../data/knowledge-starter';
 
 type DB = any;
 
@@ -63,6 +64,7 @@ export const REVIEW_CHECKLIST = [
   'No promise of employment, earnings, selection, or a qualification the federation does not award (no degrees; an MMAKF grade is not a WKF, SGFI or SAI licence).',
   'The author’s name and stated credentials are accurate.',
   'Nothing identifies a child, and no photograph or name is used without consent.',
+  'Every video and picture is the federation’s own, or used with its owner’s permission.',
 ];
 
 const MIN_BODY = 200;
@@ -130,6 +132,10 @@ function checkCategory(category: string) {
 /** Start an article. The byline defaults to the author's own member name. */
 export async function createArticle(db: DB, ctx: AuditContext, input: ArticleInput, now: Date = new Date()) {
   assertCanAnywhere(ctx.principal, 'content:write');
+  return createArticleUnchecked(db, ctx, input, now);
+}
+
+async function createArticleUnchecked(db: DB, ctx: AuditContext, input: ArticleInput, now: Date) {
   const title = clean(input.title, 200);
   if (!title) throw new KnowledgeError('title_required', 'An article needs a title.');
   checkCategory(String(input.category ?? ''));
@@ -170,6 +176,10 @@ export async function createArticle(db: DB, ctx: AuditContext, input: ArticleInp
  */
 export async function updateArticle(db: DB, ctx: AuditContext, id: number, input: Partial<ArticleInput>, now: Date = new Date()) {
   assertCanAnywhere(ctx.principal, 'content:write');
+  return updateArticleUnchecked(db, ctx, id, input, now);
+}
+
+async function updateArticleUnchecked(db: DB, ctx: AuditContext, id: number, input: Partial<ArticleInput>, now: Date) {
   const row = await loadArticle(db, id);
   const patch: Record<string, unknown> = { updatedAt: now };
   if (input.title !== undefined) {
@@ -222,6 +232,10 @@ export async function referencesOf(db: DB, articleId: number) {
 /** Send the working copy for review. */
 export async function submitArticle(db: DB, ctx: AuditContext, id: number, now: Date = new Date()) {
   assertCanAnywhere(ctx.principal, 'content:write');
+  return submitArticleUnchecked(db, ctx, id, now);
+}
+
+async function submitArticleUnchecked(db: DB, ctx: AuditContext, id: number, now: Date) {
   const row = await loadArticle(db, id);
   if (row.status === 'in_review') return row;
   if (row.status === 'published') throw new KnowledgeError('nothing_to_review', 'This article is live and unchanged; edit it first.');
@@ -293,6 +307,95 @@ export async function withdrawArticle(db: DB, ctx: AuditContext, id: number, rea
     .where(eq(k.knowledgeArticles.id, row.id)).returning();
   await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'revoke', newValue: { slug: row.slug, reason: r } });
   return updated;
+}
+
+// ── Members writing ─────────────────────────────────────────────────────────────
+//
+// "Others may also post" (the owner, 10 November 2026). Any member with a
+// member record may write for the Knowledge Centre. The byline is always their
+// own member name; they edit only their own articles; and nothing they write
+// reaches the public without the same second-person review as the office's.
+
+/**
+ * The researched starting drafts (src/data/knowledge-starter.ts), loaded as
+ * ordinary drafts. Each is published only after a second person reviews it;
+ * the account that loads them is recorded as their author and so cannot be
+ * the one who approves them. A draft already loaded is left alone.
+ */
+export async function loadStarterArticles(db: DB, ctx: AuditContext, now: Date = new Date()) {
+  assertCanAnywhere(ctx.principal, 'content:write');
+  let created = 0;
+  let skipped = 0;
+  for (const a of STARTER_ARTICLES) {
+    const [exists] = await db.select({ id: k.knowledgeArticles.id }).from(k.knowledgeArticles).where(eq(k.knowledgeArticles.slug, a.slug)).limit(1);
+    if (exists) { skipped++; continue; }
+    await createArticleUnchecked(db, ctx, {
+      title: a.title, category: a.category, summary: a.summary, bodyMarkdown: a.bodyMarkdown,
+      authorName: STARTER_AUTHOR, slug: a.slug, references: a.references,
+    }, now);
+    created++;
+  }
+  return { created, skipped };
+}
+
+/** How many of the starting drafts are not yet loaded. */
+export async function startersMissing(db: DB): Promise<number> {
+  const rows = await db.select({ slug: k.knowledgeArticles.slug }).from(k.knowledgeArticles);
+  const have = new Set(rows.map((r: any) => r.slug));
+  return STARTER_ARTICLES.filter((a) => !have.has(a.slug)).length;
+}
+
+/** How many unpublished articles one member may have open at a time. */
+export const MAX_MEMBER_OPEN = 10;
+
+async function memberName(db: DB, ctx: AuditContext): Promise<{ userId: number; name: string }> {
+  const userId = ctx.principal?.userId ?? null;
+  if (userId == null) throw new KnowledgeError('sign_in', 'Sign in with your own account to write for the Knowledge Centre.');
+  const name = await nameOfUser(db, userId);
+  if (!name) throw new KnowledgeError('no_member_record', 'Writing for the Knowledge Centre needs a member record. Register first; your article carries your member name.');
+  return { userId, name };
+}
+
+async function ownArticle(db: DB, ctx: AuditContext, id: number) {
+  const { userId } = await memberName(db, ctx);
+  const row = await loadArticle(db, id);
+  if (row.authorUserId !== userId) throw new KnowledgeError('not_yours', 'You can change only the articles you wrote.');
+  return row;
+}
+
+export async function memberCreateArticle(db: DB, ctx: AuditContext, input: ArticleInput, now: Date = new Date()) {
+  const { userId, name } = await memberName(db, ctx);
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(k.knowledgeArticles).where(and(
+    eq(k.knowledgeArticles.authorUserId, userId), or(eq(k.knowledgeArticles.status, 'draft'), eq(k.knowledgeArticles.status, 'in_review')),
+  ));
+  if (Number(n) >= MAX_MEMBER_OPEN) throw new KnowledgeError('too_many_open', `You have ${MAX_MEMBER_OPEN} articles in progress. Finish or send one before starting another.`);
+  return createArticleUnchecked(db, ctx, { ...input, authorName: name, slug: null }, now);
+}
+
+export async function memberUpdateArticle(db: DB, ctx: AuditContext, id: number, input: Partial<ArticleInput>, now: Date = new Date()) {
+  await ownArticle(db, ctx, id);
+  const { authorName: _ignored, ...rest } = input;
+  return updateArticleUnchecked(db, ctx, id, rest, now);
+}
+
+export async function memberSubmitArticle(db: DB, ctx: AuditContext, id: number, now: Date = new Date()) {
+  await ownArticle(db, ctx, id);
+  return submitArticleUnchecked(db, ctx, id, now);
+}
+
+/** A member's own articles, newest change first. */
+export async function memberArticles(db: DB, userId: number) {
+  const rows = await db.select().from(k.knowledgeArticles)
+    .where(eq(k.knowledgeArticles.authorUserId, userId))
+    .orderBy(desc(k.knowledgeArticles.updatedAt)).limit(100);
+  return rows.map((r: any) => ({ ...r, live: isLive(r) }));
+}
+
+/** One of a member's own articles, with its references, or null. */
+export async function memberArticle(db: DB, userId: number, id: number) {
+  const row = (await db.select().from(k.knowledgeArticles).where(eq(k.knowledgeArticles.id, Number(id))).limit(1))[0];
+  if (!row || row.authorUserId !== userId) return null;
+  return { article: row, references: await referencesOf(db, row.id), live: isLive(row) };
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
