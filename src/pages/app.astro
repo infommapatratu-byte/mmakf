@@ -1,0 +1,100 @@
+---
+// /app — put MMAKF on the phone's home screen.
+//
+// The app IS the website, installed: nothing to download from a store, the
+// same sign-in, notifications once allowed. Android Chrome offers a real
+// install prompt (beforeinstallprompt), which the button uses when the browser
+// makes it available; iPhone Safari has no prompt, so its two taps are written
+// out. Nothing here claims an app-store listing MMAKF does not have.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+
+export const prerender = false;
+---
+
+<Base
+  title="Install the MMAKF app — MMAKF"
+  description="Put MMAKF on your phone's home screen: classes, fees, your belt record and notices in one tap, on Android or iPhone."
+  breadcrumbs={[{ name: 'Install the app', url: '/app' }]}
+>
+  <PageHero
+    eyebrow="On your phone"
+    title="Install the MMAKF <em>app</em>"
+    lead="Your classes, fees, belt record and notices, one tap from the home screen. It is the MMAKF website, installed: nothing to download from a store, and the same sign-in."
+  />
+
+  <div class="container app">
+    <section class="app-card app-ready" id="app-ready" hidden>
+      <h2>Ready to install</h2>
+      <p>This phone can install MMAKF now.</p>
+      <button type="button" class="btn btn-primary" id="app-install">Install the app</button>
+    </section>
+    <p class="app-done" id="app-done" role="status" hidden>MMAKF is installed on this device. Open it from your home screen.</p>
+
+    <div class="app-grid">
+      <section class="app-card">
+        <h2>Android (Chrome)</h2>
+        <ol>
+          <li>Open <strong>www.mmakf.in</strong> in Chrome.</li>
+          <li>Tap the <strong>⋮</strong> menu at the top right.</li>
+          <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>, then confirm.</li>
+        </ol>
+      </section>
+      <section class="app-card">
+        <h2>iPhone (Safari)</h2>
+        <ol>
+          <li>Open <strong>www.mmakf.in</strong> in Safari.</li>
+          <li>Tap <strong>Share</strong>, the square with an arrow.</li>
+          <li>Tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+        </ol>
+      </section>
+    </div>
+
+    <section class="app-card">
+      <h2>After installing</h2>
+      <ul>
+        <li>Sign in once; the app keeps you signed in on that phone. Sign out on a phone you share.</li>
+        <li>Allow notifications to hear about fees due, gradings and class changes. You can switch them off at any time in <a href="/my/devices">My devices</a>.</li>
+        <li>Public pages you opened recently still open without a connection. Your own records, payments and forms need the internet and are never stored on the phone.</li>
+      </ul>
+      <p class="app-links"><a class="btn btn-ghost" href="/register">Register</a> <a class="btn btn-ghost" href="/my">My MMAKF</a></p>
+    </section>
+  </div>
+</Base>
+
+<script>
+  let deferred: any = null;
+  const ready = document.getElementById('app-ready');
+  const done = document.getElementById('app-done');
+  const btn = document.getElementById('app-install') as HTMLButtonElement | null;
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+  if (standalone && done) done.hidden = false;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferred = e;
+    if (ready && !standalone) ready.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    if (ready) ready.hidden = true;
+    if (done) done.hidden = false;
+  });
+  btn?.addEventListener('click', async () => {
+    if (!deferred) return;
+    deferred.prompt();
+    await deferred.userChoice.catch(() => null);
+    deferred = null;
+    if (ready) ready.hidden = true;
+  });
+</script>
+
+<style>
+  .app { padding-bottom: 88px; display: grid; gap: 20px; }
+  .app-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 20px; }
+  .app-card { border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 20px 22px; min-width: 0; }
+  .app-card h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 10px; }
+  .app-card ol, .app-card ul { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; line-height: 1.6; }
+  .app-card a:not(.btn) { text-decoration: underline; }
+  .app-ready { border-color: var(--gold-2, currentColor); }
+  .app-done { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--bg-2); }
+  .app-links { margin: 16px 0 0; display: flex; gap: 10px; flex-wrap: wrap; }
+</style>

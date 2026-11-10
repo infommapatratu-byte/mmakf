@@ -543,9 +543,16 @@ describe('WCAG 2.4.1 — the repeated nav can be skipped', () => {
 describe('WCAG 1.3.1 — one main landmark per page', () => {
   it('only the layout declares <main>', () => {
     // Ten surfaces used to nest a second <main> inside the layout's own.
-    const offenders = TEMPLATES.filter(
-      (f) => f !== 'src/layouts/Base.astro' && /<main[\s>]/i.test(markupOf(read(f))),
-    );
+    const offenders = TEMPLATES.filter((f) => {
+      if (f === 'src/layouts/Base.astro') return false;
+      const m = markupOf(read(f));
+      if (!/<main[\s>]/i.test(m)) return false;
+      // A standalone document — its own <html>, no layout, like /offline, which
+      // the service worker serves with no connection — has no layout <main> to
+      // nest inside, so its single <main> IS the page's landmark.
+      if (/<html[\s>]/i.test(m) && (m.match(/<main[\s>]/gi) ?? []).length === 1) return false;
+      return true;
+    });
     expect(offenders).toEqual([]);
   });
 

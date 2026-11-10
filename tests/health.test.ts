@@ -257,6 +257,18 @@ describe('the payload an operator and a monitor read', () => {
     expect((await health()).body.version).toBe('dev');
   });
 
+  it('prefers the commit scripts/deploy.ps1 passes, since a CLI deployment has no git variables', async () => {
+    process.env.MMAKF_COMMIT = '19b2aeb';
+    process.env.VERCEL_GIT_COMMIT_SHA = '0123456789abcdef';
+    try {
+      expect((await health()).body.version).toBe('19b2aeb');
+    } finally {
+      delete process.env.MMAKF_COMMIT;
+      delete process.env.VERCEL_GIT_COMMIT_SHA;
+    }
+    expect((await health()).body.version).toBe('dev');
+  });
+
   it('is never cached — a cached probe reports the last outage, or the last recovery', async () => {
     const { headers } = await health();
     expect(headers.get('Cache-Control')).toBe('no-store');

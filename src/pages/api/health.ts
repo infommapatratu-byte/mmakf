@@ -85,7 +85,7 @@ export const GET: APIRoute = async () => {
       ok: overallStatus([redis, database]) === 'ok',
       redis: redis.status !== 'down',
       database: asRegisterState(database),
-      version: process.env.VERCEL_GIT_COMMIT_SHA || 'dev',
+      version: process.env.MMAKF_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || 'dev',
 
       // ── WHICH CONNECTION-STRING NAMES THIS RUNTIME CAN SEE ─────────────────
       //

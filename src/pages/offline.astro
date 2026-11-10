@@ -1,0 +1,42 @@
+---
+// /offline — what the installed app shows when there is no connection and the
+// page asked for was never stored on the phone.
+//
+// The service worker fetches this once, when it installs, and keeps it. So the
+// page stands alone: no layout, no masthead, nothing that depends on who is
+// signed in or on a stylesheet that might not be stored.
+export const prerender = false;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#A80000" />
+    <title>Offline — MMAKF</title>
+    <link rel="icon" href="/favicon-32.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #060606; color: #f3efe6; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      main { max-width: 34rem; padding: 32px 20px; text-align: center; }
+      .mark { width: 64px; height: 64px; border-radius: 14px; }
+      h1 { font-size: 1.6rem; margin: 18px 0 8px; }
+      p { margin: 0 0 14px; color: #d8d1c4; }
+      .btn { display: inline-block; margin: 8px 6px 0; padding: 12px 20px; border-radius: 8px; background: #A80000; color: #fff; text-decoration: none; font-weight: 600; }
+      .btn.ghost { background: transparent; border: 1px solid #6b655b; color: #f3efe6; }
+      .btn:focus-visible { outline: 3px solid #f3efe6; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="mark" src="/icons/icon-192.png" alt="" width="64" height="64" />
+      <h1>You are offline</h1>
+      <p>This page needs a connection. Pages you opened recently still open offline; your own records, payments and forms need the internet.</p>
+      <p>Check your mobile data or Wi-Fi, then try again.</p>
+      <a class="btn" href="">Try again</a>
+      <a class="btn ghost" href="/">Home</a>
+    </main>
+  </body>
+</html>

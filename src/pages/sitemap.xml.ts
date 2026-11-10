@@ -37,6 +37,7 @@ import { TECHNIQUES, SYSTEMS, CONCEPTS } from '@/data/shotokan';
 import { KATA } from '@/data/kata';
 import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
+import { publishedDocuments, PRIVACY_NOTICE_CODE } from '@/db/public-documents';
 import { publicVacancies } from '@/db/workforce';
 import { publicCatalogue } from '@/db/course-catalogue';
 import { LEVELS, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
@@ -294,15 +295,34 @@ async function categoryRoutes(): Promise<string[]> {
   }
 }
 
+/**
+ * The federation's published documents: every active, public document with a
+ * version in force today (src/db/public-documents.ts). Degrades to nothing on a
+ * database failure, as clubRoutes() does.
+ */
+async function documentCodes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    return (await publishedDocuments(db())).map((d) => d.code);
+  } catch {
+    return [];
+  }
+}
+
 export const GET: APIRoute = async ({ site }) => {
   const origin = (site?.href || SITE_ORIGIN).replace(/\/$/, '');
 
   const routes = discoveredRoutes();
-  const paths = routes.filter((r) => classifyRoute(r).kind === 'public');
+  const docCodes = await documentCodes();
+  // /privacy is a public page that answers 404 until the federation publishes
+  // its notice; it is advertised only while a version is in force.
+  const paths = routes.filter((r) => classifyRoute(r).kind === 'public')
+    .filter((r) => r !== '/privacy' || docCodes.includes(PRIVACY_NOTICE_CODE));
 
   if (routes.includes('/people/[slug]')) paths.push(...(await peopleRoutes()));
   if (routes.includes('/learn/[audience]')) paths.push(...audienceRoutes());
   if (routes.includes('/kata/[slug]')) paths.push(...kataRoutes());
+  if (routes.includes('/documents/[code]')) paths.push(...docCodes.map((c) => `/documents/${encodeURIComponent(c)}`));
   if (routes.includes('/shotokan/techniques/[slug]')) paths.push(...techniqueRoutes());
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));

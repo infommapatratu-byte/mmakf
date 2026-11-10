@@ -52,7 +52,9 @@ try {
   Write-Host ''
 
   Set-Location $out
-  npx vercel deploy --prod --yes --scope edurankai
+  # The commit travels with the deployment: /api/health reports it as `version`,
+  # and the build names its service worker after it.
+  npx vercel deploy --prod --yes --scope edurankai --build-env MMAKF_COMMIT=$commit --env MMAKF_COMMIT=$commit
   if ($LASTEXITCODE -ne 0) { throw 'vercel deploy failed.' }
 
   Write-Host ''

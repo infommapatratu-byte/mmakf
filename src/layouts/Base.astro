@@ -119,6 +119,8 @@ const actions = surface === 'learn' ? LEARN_ACTIONS : PUBLIC_ACTIONS;
 // NEVER FATAL. The masthead is on every page; if the session cannot be read
 // the page renders signed out rather than not at all. The page's own content
 // makes its own authorisation decision regardless of what the masthead shows.
+// The build's name, so the service worker is versioned per deployment.
+const BUILD_ID = typeof __MMAKF_BUILD__ !== 'undefined' ? __MMAKF_BUILD__ : 'dev';
 let viewer: Viewer | null = null;
 if (showNav) {
   try {
@@ -220,7 +222,7 @@ const orgSchema = {
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-build={BUILD_ID}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -437,6 +439,7 @@ const orgSchema = {
               <a href={h('/belt-system')}>Belt System & Syllabus</a>
               <a href={h('/facilities')}>Dojo Facilities</a>
               <a href={h('/faq')}>FAQ</a>
+              <a href={h('/app')}>Install the app</a>
             </div>
 
             <div class="ft-col">
@@ -939,7 +942,7 @@ const orgSchema = {
 
       // Service worker
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+        window.addEventListener('load', () => navigator.serviceWorker.register(`/sw.js?v=${encodeURIComponent(document.documentElement.dataset.build || 'dev')}`).catch(() => {}));
       }
     </script>
     {/* A live region that exists from the first paint and only ever has its TEXT

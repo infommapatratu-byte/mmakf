@@ -99,4 +99,14 @@ export default defineConfig({
   // sixty function runs and sixty rounds of queries. That was the slowness and
   // the Vercel/Supabase bill. A link opts in with data-astro-prefetch.
   prefetch: { prefetchAll: false, defaultStrategy: 'hover' },
+
+  // THE BUILD'S NAME. scripts/deploy.ps1 passes the commit it deployed as
+  // MMAKF_COMMIT; a local build gets a timestamp. Base.astro registers the
+  // service worker as /sw.js?v=<this>, so each deployment installs a fresh
+  // worker whose caches replace the previous build's.
+  vite: {
+    define: {
+      __MMAKF_BUILD__: JSON.stringify(process.env.MMAKF_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || `local-${Date.now().toString(36)}`),
+    },
+  },
 });

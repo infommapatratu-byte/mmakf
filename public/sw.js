@@ -1,15 +1,57 @@
-const CACHE = 'mmakf-v3';
-const PRECACHE = ['/', '/manifest.webmanifest', '/favicon-32.png'];
+// The MMAKF service worker: offline pages, versioned caches, and push.
+//
+// VERSIONED. The page registers /sw.js?v=<build>, so every deployment installs
+// a fresh worker and its activate step deletes every cache from the previous
+// build. Nobody has to remember to bump a constant.
+//
+// NOTHING PERSONAL IS STORED. A page rendered for a signed-in person carries
+// Cache-Control: private, no-store (src/middleware.ts) because the masthead
+// names the account; this worker honours that, and never stores the member,
+// payment, application, employee or seller areas whatever their headers say.
+// The previous worker stored every page it saw, so a shared phone could show
+// one member's /my pages to the next person while offline.
+//
+// OFFLINE. A page that cannot be fetched is served from the cache if it was
+// stored (public pages only), and otherwise /offline, not the home page.
+
+const VERSION = new URL(self.location.href).searchParams.get('v') || 'v4';
+const PAGES = `mmakf-pages-${VERSION}`;
+const ASSETS = `mmakf-assets-${VERSION}`;
+const OFFLINE_URL = '/offline';
+const PRECACHE = [OFFLINE_URL, '/manifest.webmanifest', '/favicon-32.png', '/icons/icon-192.png'];
+const MAX_PAGES = 40;
+const MAX_ASSETS = 160;
+
+// Never stored, whatever the response says.
+const PRIVATE_PREFIXES = [
+  '/my', '/pay', '/checkout', '/application', '/learn/applications', '/learn/portal',
+  '/employee', '/seller', '/portal', '/admin', '/api', '/register', '/registration',
+  '/login', '/logout', '/account', '/invoice', '/belt-record',
+];
+const isPrivate = (path) => PRIVATE_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}?`));
+
+/** A response the server marked as not for storage. */
+const mayStore = (res) => {
+  if (!res || !res.ok || res.type === 'opaque') return false;
+  const cc = (res.headers.get('Cache-Control') || '').toLowerCase();
+  return !/no-store|private/.test(cc);
+};
+
+async function trim(cacheName, max) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
+}
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).catch(() => {}));
+  e.waitUntil(caches.open(PAGES).then((c) => c.addAll(PRECACHE)).catch(() => {}));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== PAGES && k !== ASSETS).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -20,32 +62,51 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return;
+  const path = url.pathname;
+  if (path.startsWith('/api/') || path.startsWith('/admin')) return;
 
-  // Network-first for navigations, cache-first for assets
+  // Pages: the network first, always. Stored only when public and allowed.
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req)
-        .then((r) => {
-          const copy = r.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-          return r;
-        })
-        .catch(() => caches.match(req).then((r) => r || caches.match('/')))
-    );
-  } else {
-    e.respondWith(
-      caches.match(req).then((cached) =>
-        cached || fetch(req).then((r) => {
-          if (r.ok) {
-            const copy = r.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
+        .then((res) => {
+          if (!isPrivate(path) && mayStore(res)) {
+            const copy = res.clone();
+            e.waitUntil(caches.open(PAGES).then((c) => c.put(req, copy)).then(() => trim(PAGES, MAX_PAGES)));
           }
-          return r;
-        }).catch(() => cached)
-      )
+          return res;
+        })
+        .catch(async () => (!isPrivate(path) && (await caches.match(req))) || (await caches.match(OFFLINE_URL)) || Response.error())
+    );
+    return;
+  }
+
+  // Built assets carry a content hash in their name: they never change.
+  if (path.startsWith('/_astro/')) {
+    e.respondWith(
+      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+        if (mayStore(res)) { const copy = res.clone(); e.waitUntil(caches.open(ASSETS).then((c) => c.put(req, copy)).then(() => trim(ASSETS, MAX_ASSETS))); }
+        return res;
+      }))
+    );
+    return;
+  }
+
+  // Pictures, icons and fonts: answer from the cache at once, refresh behind.
+  if (/\.(png|jpe?g|webp|avif|gif|svg|ico|woff2?)$/i.test(path)) {
+    const fresh = fetch(req).then((res) => {
+      if (mayStore(res)) { const copy = res.clone(); e.waitUntil(caches.open(ASSETS).then((c) => c.put(req, copy)).then(() => trim(ASSETS, MAX_ASSETS))); }
+      return res;
+    });
+    // Keeps the worker alive for the refresh even when the cached copy answers first.
+    e.waitUntil(fresh.then(() => undefined, () => undefined));
+    e.respondWith(
+      caches.match(req)
+        .then((hit) => hit || fresh)
+        .catch(() => caches.match(req).then((hit) => hit || Response.error()))
     );
   }
+  // Anything else (feeds, calendars, sitemaps) goes to the network untouched.
 });
 
 // ─── Push ───────────────────────────────────────────────────────────────────
