@@ -198,6 +198,10 @@ const published = products.filter((p) => p.status === 'active').length;
   .sc-fields label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
   .sc-fields input, .sc-fields select, .sc-fields textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border-2, var(--border)); border-radius: 8px; background: var(--bg, #fff); min-height: 42px; }
   .sc-fields .sc-wide { grid-column: 1 / -1; }
+  .sc-fields .sc-photo { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 10px 14px; align-items: end; }
+  .sc-fields .sc-photo input[type=file] { padding: 7px 8px; min-width: 0; width: 100%; box-sizing: border-box; }
+  .sc-fields .sc-photo-msg { grid-column: 1 / -1; margin: 0; font-size: .82rem; opacity: .8; }
+  .sc-fields .sc-photo-msg:empty { display: none; }
   .sc-table-wrap { overflow-x: auto; }
   .sc-table { width: 100%; border-collapse: collapse; }
   .sc-table th, .sc-table td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); vertical-align: top; }

@@ -64,7 +64,10 @@ export const POST: APIRoute = async ({ request }) => {
   // The same authority that edits the content the image will appear in. A state
   // or club credential is refused here by scope, exactly as it is on
   // /api/data/[key].
-  if (!can(identity.principal, 'content:write', {})) {
+  // Shop staff (shop:write) upload product photographs: shop pictures are public
+  // imagery like any other, and without this the shop could only be given a
+  // picture by somebody who already had one hosted elsewhere.
+  if (!can(identity.principal, 'content:write', {}) && !can(identity.principal, 'shop:write', {})) {
     return json({ error: 'You do not have authority to upload federation media' }, 403);
   }
 

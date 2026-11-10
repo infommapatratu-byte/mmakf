@@ -14,7 +14,64 @@ const listId = `sc-cats-${p?.id ?? 'new'}`;
   <datalist id={listId}>{CATEGORIES.map((c) => <option value={c} />)}</datalist>
   <label class="sc-wide">Short description<input name="summary" maxlength="500" value={p?.summary ?? ''} placeholder="Shown on the shop card" /></label>
   <label class="sc-wide">Full description<textarea name="description" maxlength="10000" rows="3">{p?.description ?? ''}</textarea></label>
-  <label>Picture (https address)<input name="imageUrl" type="url" maxlength="2000" value={p?.imageUrl ?? ''} placeholder="https://…" /></label>
+  <div class="sc-photo" data-photo>
+    <label>Picture (https address)<input name="imageUrl" type="url" maxlength="2000" value={p?.imageUrl ?? ''} placeholder="https://…" data-photo-url /></label>
+    <label class="sc-photo-up">Or upload a photo<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file /></label>
+    <p class="sc-photo-msg" role="status" data-photo-msg></p>
+  </div>
   <label>HSN code<input name="hsnCode" maxlength="32" value={p?.hsnCode ?? ''} placeholder="6211" /></label>
   <label>GST (%)<input name="taxPercent" inputmode="decimal" maxlength="6" value={percentFromBps(p?.taxRateBps)} placeholder="12" /></label>
 </div>
+
+<script>
+  // Upload a product photograph from the phone or computer. The picture is
+  // shrunk in the browser first (longest side 1600px, JPEG), because a phone
+  // photograph is usually larger than the 3 MB an upload can carry, and a
+  // smaller picture is what a shopper on mobile data should download anyway.
+  async function shrink(file: File): Promise<Blob> {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return await new Promise<Blob>((ok, bad) => canvas.toBlob((b) => (b ? ok(b) : bad(new Error('encode'))), 'image/jpeg', 0.85));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const toBase64 = (blob: Blob) => new Promise<string>((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] ?? '');
+    r.onerror = bad;
+    r.readAsDataURL(blob);
+  });
+  document.querySelectorAll<HTMLElement>('[data-photo]').forEach((box) => {
+    const file = box.querySelector<HTMLInputElement>('[data-photo-file]')!;
+    const field = box.querySelector<HTMLInputElement>('[data-photo-url]')!;
+    const msg = box.querySelector<HTMLElement>('[data-photo-msg]')!;
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      msg.textContent = 'Uploading…';
+      try {
+        const small = await shrink(f);
+        const res = await fetch('/api/uploads/image', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: f.name.replace(/\.[^.]+$/, '') + '.jpg', contentType: 'image/jpeg', data: await toBase64(small) }),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.url) { msg.textContent = body?.error ?? 'The photo could not be uploaded.'; return; }
+        field.value = body.url;
+        msg.textContent = 'Uploaded. Save the product to use this picture.';
+      } catch {
+        msg.textContent = 'That file could not be read as a picture.';
+      } finally {
+        file.value = '';
+      }
+    });
+  });
+</script>
