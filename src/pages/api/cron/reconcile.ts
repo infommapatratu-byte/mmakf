@@ -91,6 +91,7 @@ export const STEPS: ReadonlyArray<{ errorKey: string; name: string }> = [
   { errorKey: 'performanceError', name: 'seller-performance' },
   { errorKey: 'renewalsDueError', name: 'affiliation-renewals-due' },
   { errorKey: 'feesDueError', name: 'monthly-fee-reminders' },
+  { errorKey: 'timetableError', name: 'extend-teaching-timetable' },
 ];
 
 /**
@@ -379,6 +380,19 @@ export const GET: APIRoute = async ({ request }) => {
     report.feesDue = await remindFeesDue(db());
   } catch (err: any) {
     report.feesDueError = String(err?.message ?? err).slice(0, 300);
+  }
+
+  // ── 11. The teaching timetable, kept four weeks ahead ─────────────────────
+  //
+  // Every weekly class gets its next dated sessions, through the scheduling
+  // engine's own idempotent generator; the accepted coach goes with them.
+  try {
+    const { extendTimetable } = await import('@/db/teaching');
+    report.timetable = await extendTimetable(db(), {
+      principal: legacyAdminPrincipal(), authority: 'cron', reason: 'Keep the weekly classes four weeks ahead',
+    });
+  } catch (err: any) {
+    report.timetableError = String(err?.message ?? err).slice(0, 300);
   }
 
   const { ok, failedSteps, stepsTotal, everyStepFailed } = outcome(report);

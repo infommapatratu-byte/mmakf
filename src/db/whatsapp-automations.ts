@@ -86,7 +86,7 @@ export async function setAutomation(
 }
 
 /** A person's WhatsApp numbers: the person row's mobile and any active phone/WhatsApp contact. */
-async function numbersFor(db: DB, personIds: number[]): Promise<Map<number, string[]>> {
+export async function numbersFor(db: DB, personIds: number[]): Promise<Map<number, string[]>> {
   const out = new Map<number, string[]>();
   if (!personIds.length) return out;
   const add = (pid: number, phone: unknown) => {

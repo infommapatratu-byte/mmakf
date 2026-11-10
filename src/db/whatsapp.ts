@@ -123,6 +123,7 @@ const T = {
       '4 — Your courses',
       '5 — Write to the federation office',
       '6 — Your membership',
+      'TEACH — classes you are asked to teach (coaches)',
       'HINDI — हिन्दी में',
       'STOP — no more updates',
     ].join('\n'),
@@ -140,7 +141,7 @@ const T = {
     nothingDue: (who: string) => `Nothing is due for ${who}. Receipts: ${SITE}/my/orders`,
     feesHead: 'Fees due:',
     feesFoot: `Pay securely at ${SITE}/my/orders (sign in first). Your receipt is emailed once the payment is confirmed.`,
-    noCerts: (who: string) => `No certificates are recorded for ${who}. Certificates from before the online register can be added by the office: write to admin@mmakf.in.`,
+    noCerts: (who: string) => `No certificates are recorded for ${who}. Hold belts or certificates from before? Send them for approval at ${SITE}/belt-record`,
     certsHead: 'Certificates:',
     noCourses: `No course enrolments yet. See what you can join at ${SITE}/courses`,
     coursesHead: 'Courses:',
@@ -155,6 +156,9 @@ const T = {
       'A4 MMAKF-MEM-… — Look up a member',
       'A5 — Recent announcements',
       'A6 — Events in the next 7 days',
+      'A7 — This week\'s classes and who teaches them',
+      'ASSIGN <class code> <member ID> — ask a coach to teach a class',
+      'CANCEL <class no.> <reason> — cancel one class',
       'MENU — member menu',
     ].join('\n'),
     notStaff: 'The office desk is for federation staff with a linked account. Reply MENU for the member menu.',
@@ -170,6 +174,7 @@ const T = {
       '4 — आपके कोर्स',
       '5 — फेडरेशन कार्यालय को लिखें',
       '6 — आपकी सदस्यता',
+      'TEACH — आपको पढ़ाने के लिए कहा गया कक्षाएँ (प्रशिक्षक)',
       'ENGLISH — in English',
       'STOP — अपडेट बंद करें',
     ].join('\n'),
@@ -187,7 +192,7 @@ const T = {
     nothingDue: (who: string) => `${who} के लिए कोई शुल्क बाकी नहीं है। रसीदें: ${SITE}/my/orders`,
     feesHead: 'बकाया शुल्क:',
     feesFoot: `सुरक्षित भुगतान ${SITE}/my/orders पर करें (पहले साइन इन करें)। भुगतान की पुष्टि होते ही रसीद ईमेल पर आएगी।`,
-    noCerts: (who: string) => `${who} के लिए कोई प्रमाणपत्र दर्ज नहीं है। पुराने प्रमाणपत्र कार्यालय जोड़ सकता है: admin@mmakf.in`,
+    noCerts: (who: string) => `${who} के लिए कोई प्रमाणपत्र दर्ज नहीं है। पुराने बेल्ट या प्रमाणपत्र स्वीकृति के लिए भेजें: ${SITE}/belt-record`,
     certsHead: 'प्रमाणपत्र:',
     noCourses: `अभी कोई कोर्स नामांकन नहीं है। कोर्स देखें: ${SITE}/courses`,
     coursesHead: 'कोर्स:',
@@ -202,6 +207,9 @@ const T = {
       'A4 MMAKF-MEM-… — सदस्य खोजें',
       'A5 — हाल की घोषणाएँ',
       'A6 — अगले 7 दिनों के कार्यक्रम',
+      'A7 — इस सप्ताह की कक्षाएँ और प्रशिक्षक',
+      'ASSIGN <कक्षा कोड> <सदस्य ID> — प्रशिक्षक से पढ़ाने का अनुरोध',
+      'CANCEL <कक्षा संख्या> <कारण> — एक कक्षा रद्द करें',
       'MENU — सदस्य मेनू',
     ].join('\n'),
     notStaff: 'कार्यालय डेस्क केवल जुड़े हुए खाते वाले फेडरेशन कर्मचारियों के लिए है। सदस्य मेनू के लिए MENU लिखें।',
@@ -402,6 +410,16 @@ export async function staffReply(db: DB, c: DeskContext, intent: Intent, text: s
 
 const STAFF_INTENTS = new Set<Intent>(['admin', 'approvals', 'tasks', 'dues', 'member_lookup', 'campaigns', 'events']);
 
+/**
+ * Teaching commands (src/db/teaching.ts): TEACH, ACCEPT n, DECLINE n, and for
+ * the office A7, ASSIGN and CANCEL. They parse as 'menu' here, so they are
+ * tried before the menu is sent; null means "not a teaching command".
+ */
+async function teachingCommandFor(db: DB, ctx: DeskContext, text: string): Promise<string | null> {
+  const { teachingCommand } = await import('@/db/teaching');
+  return teachingCommand(db, ctx, text);
+}
+
 export interface WebhookReport {
   received: number;
   duplicates: number;
@@ -482,6 +500,7 @@ export async function handleWebhook(
     }
 
     let reply: string;
+    let teachingReply: string | null = null;
     if (followsOffice) reply = L.officeAck;
     else if (intent === 'stop') { await optOut(db, msg.from); reply = L.stopped; }
     else if (intent === 'start') { await optIn(db, msg.from, 'keyword'); reply = L.started; }
@@ -489,6 +508,7 @@ export async function handleWebhook(
       const res = await consumeLinkCode(db, msg.from, String(msg.text ?? '').replace(/\D/g, ''));
       reply = res.ok ? T[(await contactState(db, msg.from)).language].linked : res.reason === 'too_many_attempts' ? L.linkMany : L.linkBad;
     } else if (intent === 'hindi' || intent === 'english') reply = T[intent === 'hindi' ? 'hi' : 'en'].lang;
+    else if (intent === 'menu' && (teachingReply = await teachingCommandFor(db, ctx, msg.text ?? ''))) reply = teachingReply;
     else if (STAFF_INTENTS.has(intent)) reply = await staffReply(db, ctx, intent, msg.text ?? '', msg.from);
     else reply = await replyFor(db, ctx, intent);
 

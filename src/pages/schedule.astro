@@ -44,6 +44,7 @@ import OpeningHours from '@/components/OpeningHours.astro';
 import { get } from '@/lib/storage';
 import { isConfigured, db } from '@/db';
 import { headquartersDojo, publishedWeek, todayIso, addDays, type PublishedWeek } from '@/db/scheduling';
+import { timetableFor, type TimetableRow } from '@/db/teaching';
 
 export const prerender = false;
 
@@ -58,6 +59,10 @@ const programs = await get<any[]>('programs');
 // and losing the register must not take the timetable off the internet.
 let hqWeek: PublishedWeek | null = null;
 let hqName = '';
+// The live week: the headquarters' classes as dated sessions, each with the
+// coach who accepted it (src/db/teaching.ts). When there are none, the
+// editorial table below is the timetable, as before.
+let live: TimetableRow[] = [];
 if (isConfigured()) {
   try {
     const database = db();
@@ -66,6 +71,7 @@ if (isConfigured()) {
       hqName = hq.name;
       const from = todayIso();
       hqWeek = await publishedWeek(database, { dojoId: hq.id }, from, addDays(from, 6));
+      live = await timetableFor(database, { dojoId: hq.id, fromIso: from, days: 7 }).catch(() => []);
     }
   } catch (err) {
     console.warn('/schedule: the scheduling engine was unreachable; falling back to the published strings', err);
@@ -156,7 +162,33 @@ const etiquette = [
   {/* ═══════ TIMETABLE ═══════ */}
   <section>
     <div class="container">
+      {live.length > 0 && (
+        <div class="live-head fade">
+          <span class="live-dot" aria-hidden="true"></span>
+          <strong>This week, live.</strong> Updated the moment the office changes a class or a coach accepts one.
+        </div>
+      )}
       <div class="schedule-wrap tbl-scroll fade">
+        {live.length > 0 ? (
+          <table class="schedule-tbl">
+            <caption class="sr-only">This week's classes at the headquarters</caption>
+            <thead>
+              <tr><th scope="col">Day</th><th scope="col">Time</th><th scope="col">Class</th><th scope="col">Level</th><th scope="col">Instructor</th><th scope="col">Mode</th></tr>
+            </thead>
+            <tbody>
+              {live.map((r) => (
+                <tr class={r.status === 'cancelled' ? 'is-cancelled' : ''}>
+                  <td><strong>{r.day}</strong> <span class="text-muted">{Number(r.date.slice(8))}/{Number(r.date.slice(5, 7))}</span></td>
+                  <td class="text-gold" style="font-family:var(--font-display)">{r.from}–{r.to}</td>
+                  <td>{r.className}{r.status === 'cancelled' && <span class="cancel-note">Cancelled{r.cancelledReason ? `: ${r.cancelledReason}` : ''}</span>}</td>
+                  <td class="text-muted">{r.level === 'all' || !r.level ? 'All levels' : r.level}{r.audience ? ` · ${r.audience}` : ''}</td>
+                  <td class="text-muted">{r.coach ?? 'To be confirmed'}</td>
+                  <td><span class={`pill ${r.mode === 'online' ? 'live' : ''}`}>{r.mode === 'online' ? 'online' : 'dojo'}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
         <table class="schedule-tbl">
           <caption class="sr-only">Weekly class timetable</caption>
           <thead>
@@ -175,6 +207,7 @@ const etiquette = [
             ))}
           </tbody>
         </table>
+        )}
       </div>
       <div class="mt-6 text-muted" style="font-size:.82rem">
         {/* Once the headquarters is in the schedule engine, the seasonal Sunday
@@ -282,6 +315,11 @@ const etiquette = [
     font-weight: 500;
   }
   .schedule-tbl tr:last-child td { border-bottom: 0; }
+  .schedule-tbl tr.is-cancelled td { opacity: .65; }
+  .schedule-tbl tr.is-cancelled td:nth-child(2) { text-decoration: line-through; }
+  .cancel-note { display: block; font-size: .8rem; color: var(--red, #c0392b); font-weight: 600; }
+  .live-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; font-size: .92rem; }
+  .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #2e8b3a; box-shadow: 0 0 0 4px rgba(46,139,58,.18); flex: none; }
 
   .etq-grid {
     display: grid;

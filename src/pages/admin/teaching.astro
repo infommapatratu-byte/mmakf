@@ -1,0 +1,240 @@
+---
+// /admin/teaching — the live teaching timetable: add a weekly class, ask a
+// coach to teach it, see who accepted, cancel one dated class.
+//
+// Everything here goes through src/db/teaching.ts and the scheduling engine;
+// /schedule and every coach's /my/teaching read the same rows, so a change here
+// is on the public timetable at once. The same actions work from the super
+// admin's WhatsApp (A7 / ASSIGN / CANCEL) and the coach answers there or here.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { asc, eq } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import * as o from '@/db/operations.schema';
+import { headquartersDojo, DAY_NAMES } from '@/db/scheduling';
+import { classesOverview, teachableCoaches, timetableFor } from '@/db/teaching';
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const p = identity?.principal ?? null;
+let classes: any[] = [];
+let coaches: any[] = [];
+let dojos: any[] = [];
+let venues: any[] = [];
+let week: any[] = [];
+let hqId: number | null = null;
+let loadError: string | null = null;
+if (isConfigured() && p && canAnywhere(p, 'coach:assign')) {
+  try {
+    const database = db();
+    const hq = await headquartersDojo(database);
+    hqId = hq?.id ?? null;
+    [classes, coaches, dojos, venues, week] = await Promise.all([
+      classesOverview(database, p),
+      teachableCoaches(database),
+      database.select({ id: s.dojos.id, name: s.dojos.name }).from(s.dojos).orderBy(asc(s.dojos.name)).limit(500),
+      database.select({ id: o.venues.id, name: o.venues.name, dojoId: o.venues.dojoId }).from(o.venues).orderBy(asc(o.venues.name)).limit(500),
+      timetableFor(database, { days: 14 }),
+    ]);
+    if (hqId) dojos.sort((a: any, b: any) => (a.id === hqId ? -1 : b.id === hqId ? 1 : 0));
+  } catch (err: any) { loadError = String(err?.message ?? err).slice(0, 300); }
+}
+const STATUS: Record<string, string> = { invited: 'asked — waiting', accepted: 'accepted', declined: 'declined', withdrawn: 'withdrawn' };
+---
+
+<AdminShell
+  title="Teaching timetable"
+  requires="coach:assign"
+  intro="Add weekly classes, choose who teaches each, and see who accepted. Coaches answer in their app (My MMAKF → Teaching) or on WhatsApp. The public timetable at /schedule updates at once."
+>
+  {loadError && <p class="msg msg-bad" role="alert">The timetable could not be read: {loadError}</p>}
+  <p id="tt-msg" class="msg" role="status" hidden></p>
+
+  <section class="tt-card" aria-labelledby="tt-classes-h">
+    <h2 id="tt-classes-h">Classes and who teaches them</h2>
+    {classes.length === 0 ? (
+      <p class="tt-sub">No weekly classes yet. Add the first one below.</p>
+    ) : (
+      <ul class="tt-list">
+        {classes.map((c) => (
+          <li class="tt-class">
+            <div class="tt-head">
+              <strong>{c.name}</strong>
+              <span class="tt-sub">{c.code} · {c.dojo ?? 'Federation'} · {c.mode === 'online' ? 'Online' : 'At the dojo'}{c.level ? ` · ${c.level}` : ''}</span>
+            </div>
+            <p class="tt-pattern">{c.pattern}</p>
+            <p class="tt-coach">Teaches: {c.coach ? <strong>{c.coach}</strong> : <span class="tt-none">no coach yet</span>}</p>
+            {c.responses.length > 0 && (
+              <ul class="tt-resp">
+                {c.responses.map((r: any) => <li><span class={`tt-st tt-${r.status}`}>{STATUS[r.status] ?? r.status}</span> {r.coach}{r.note ? ` — “${r.note}”` : ''}</li>)}
+              </ul>
+            )}
+            <form class="tt-invite" data-class={c.id}>
+              <label>Ask a coach to teach it
+                <select name="coach" required>
+                  <option value="">Choose a coach…</option>
+                  {coaches.map((k) => <option value={k.personId}>{k.fullName} · {k.federationId}</option>)}
+                </select>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm">Ask</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    )}
+    {coaches.length === 0 && <p class="tt-sub">No active coaches or instructors yet. Add instructors at <a href="/admin/accounts">Accounts</a> (they get their sign-in by WhatsApp and email), or activate coaches at <a href="/admin/coaches">Coaches</a>.</p>}
+  </section>
+
+  <section class="tt-card" aria-labelledby="tt-add-h">
+    <h2 id="tt-add-h">Add a weekly class</h2>
+    <form id="tt-add" class="tt-grid">
+      <label>Dojo
+        <select name="dojoId" required>
+          {dojos.map((d) => <option value={d.id}>{d.name}{d.id === hqId ? ' (headquarters)' : ''}</option>)}
+        </select>
+      </label>
+      <label>Class name<input name="name" required maxlength="120" placeholder="e.g. Kids beginners" /></label>
+      <fieldset class="tt-days tt-full">
+        <legend>Days</legend>
+        {DAY_NAMES.map((d, i) => <label class="tt-day"><input type="checkbox" name="days" value={i + 1} /> {d}</label>)}
+      </fieldset>
+      <label>Starts<input name="startsAt" type="time" required /></label>
+      <label>Ends<input name="endsAt" type="time" required /></label>
+      <label>Where
+        <select name="mode"><option value="at_dojo">At the dojo</option><option value="online">Online</option></select>
+      </label>
+      <label>Room <span class="tt-sub">(at the dojo)</span>
+        <select name="venueId">
+          <option value="">The dojo's training room</option>
+          {venues.map((v) => <option value={v.id} data-dojo={v.dojoId ?? ''}>{v.name}</option>)}
+        </select>
+      </label>
+      <label>Level
+        <select name="level"><option value="all">All levels</option><option value="beginner">Beginners</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select>
+      </label>
+      <label>For
+        <select name="audience"><option value="">Everyone</option><option value="kids">Children</option><option value="adults">Adults</option><option value="women">Women</option><option value="competition">Competition squad</option></select>
+      </label>
+      <label class="tt-full">Online class link <span class="tt-sub">(online classes)</span><input name="onlineUrl" type="url" placeholder="https://" maxlength="300" /></label>
+      <div class="tt-full"><button type="submit" class="btn btn-primary">Add to the timetable</button></div>
+    </form>
+  </section>
+
+  <section class="tt-card" aria-labelledby="tt-week-h">
+    <h2 id="tt-week-h">The next two weeks</h2>
+    {week.length === 0 ? <p class="tt-sub">No dated classes yet.</p> : (
+      <div class="tt-scroll">
+        <table class="tt-table">
+          <thead><tr><th scope="col">No.</th><th scope="col">Day</th><th scope="col">Time</th><th scope="col">Class</th><th scope="col">Coach</th><th scope="col">Cancel</th></tr></thead>
+          <tbody>
+            {week.map((r) => (
+              <tr class={r.status === 'cancelled' ? 'tt-cancelled' : ''}>
+                <td>{r.sessionId}</td>
+                <td>{r.day.slice(0, 3)} {r.date.slice(8)}/{r.date.slice(5, 7)}</td>
+                <td>{r.from}–{r.to}</td>
+                <td>{r.className}</td>
+                <td>{r.coach ?? <span class="tt-none">no coach</span>}</td>
+                <td>
+                  {r.status === 'cancelled' ? <span class="tt-sub">Cancelled: {r.cancelledReason}</span> : (
+                    <form class="tt-cancel" data-session={r.sessionId}>
+                      <input name="reason" required minlength="3" maxlength="200" placeholder="Reason" aria-label={`Reason to cancel session ${r.sessionId}`} />
+                      <button type="submit" class="btn btn-sm">Cancel</button>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+    <p class="tt-sub">On WhatsApp (linked office account): <code>A7</code> lists this week · <code>ASSIGN &lt;class code&gt; &lt;member ID&gt;</code> asks a coach · <code>CANCEL &lt;no.&gt; &lt;reason&gt;</code> cancels one class.</p>
+  </section>
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('tt-msg');
+  if (msg) initTeaching(msg);
+  function initTeaching(msg: HTMLElement) {
+    const say = (text: string, ok: boolean) => { msg.textContent = text; msg.className = `msg ${ok ? 'msg-ok' : 'msg-bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+    const post = async (payload: unknown) => {
+      const res = await fetch('/api/admin/teaching', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+      return { ok: !!res && res.ok, body: res ? await res.json().catch(() => null) : null };
+    };
+    const done = (ok: boolean, body: any) => {
+      if (!ok) { say(body?.error ?? 'That did not work.', false); return; }
+      try { sessionStorage.setItem('tt-done', body.message); } catch { /* shown below instead */ }
+      location.reload();
+    };
+    try { const m = sessionStorage.getItem('tt-done'); if (m) { sessionStorage.removeItem('tt-done'); say(m, true); } } catch { /* no storage */ }
+
+    document.querySelectorAll<HTMLFormElement>('.tt-invite').forEach((f) => f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const coach = (f.elements.namedItem('coach') as HTMLSelectElement).value;
+      if (!coach) { say('Choose a coach first.', false); return; }
+      const { ok, body } = await post({ action: 'invite', classId: Number(f.dataset.class), coachPersonId: Number(coach) });
+      done(ok, body);
+    }));
+    document.querySelectorAll<HTMLFormElement>('.tt-cancel').forEach((f) => f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const reason = (f.elements.namedItem('reason') as HTMLInputElement).value.trim();
+      if (reason.length < 3) { say('Give the reason: members see it.', false); return; }
+      const { ok, body } = await post({ action: 'cancel_session', sessionId: Number(f.dataset.session), reason });
+      done(ok, body);
+    }));
+    const add = document.getElementById('tt-add') as HTMLFormElement | null;
+    add?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = (n: string) => (add.elements.namedItem(n) as HTMLInputElement).value;
+      const days = [...add.querySelectorAll<HTMLInputElement>('input[name=days]:checked')].map((x) => Number(x.value));
+      if (!days.length) { say('Tick at least one day.', false); return; }
+      const btn = add.querySelector('button[type=submit]') as HTMLButtonElement;
+      btn.disabled = true;
+      const { ok, body } = await post({
+        action: 'add_class', dojoId: Number(v('dojoId')), name: v('name'), days, startsAt: v('startsAt'), endsAt: v('endsAt'),
+        mode: v('mode'), venueId: v('venueId') || null, level: v('level'), audience: v('audience'), onlineUrl: v('onlineUrl'),
+      });
+      btn.disabled = false;
+      done(ok, body);
+    });
+  }
+</script>
+
+<style>
+  .tt-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; gap: 12px; min-width: 0; }
+  .tt-card h2 { font-size: 1.05rem; margin: 0; }
+  .tt-sub { font-size: .85rem; opacity: .8; }
+  .tt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .tt-class { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 6px; min-width: 0; }
+  .tt-head { display: grid; gap: 2px; }
+  .tt-head .tt-sub { overflow-wrap: anywhere; }
+  .tt-pattern, .tt-coach { margin: 0; }
+  .tt-none { color: #8c1d18; font-weight: 600; }
+  .tt-resp { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .88rem; }
+  .tt-st { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: .76rem; font-weight: 700; background: #eeeeee; }
+  .tt-accepted { background: #e8f5e9; color: #1b5e20; }
+  .tt-declined { background: #fdecea; color: #8c1d18; }
+  .tt-invited { background: #fff6dd; color: #6b4d00; }
+  .tt-invite { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+  .tt-invite label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; flex: 1 1 240px; min-width: 0; }
+  .tt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px 14px; }
+  .tt-grid label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .tt-full { grid-column: 1 / -1; }
+  .tt-card input, .tt-card select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; min-height: 40px; max-width: 100%; }
+  .tt-days { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; margin: 0; }
+  .tt-days legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
+  .tt-grid .tt-day { display: flex; gap: 6px; align-items: center; font-weight: 400; }
+  .tt-card .tt-day input { min-height: 0; width: 18px; height: 18px; }
+  .tt-scroll { overflow-x: auto; position: relative; }
+  .tt-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+  .tt-table th, .tt-table td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .tt-cancelled td { text-decoration: line-through; opacity: .7; }
+  .tt-cancelled td:last-child { text-decoration: none; }
+  .tt-cancel { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tt-cancel input { flex: 1 1 120px; min-width: 0; }
+  .msg { padding: 10px 12px; border-radius: 6px; }
+  .msg-ok { background: #e8f5e9; }
+  .msg-bad { background: #fdecea; }
+</style>

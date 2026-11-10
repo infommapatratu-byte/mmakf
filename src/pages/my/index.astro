@@ -79,6 +79,8 @@ let person: any = null;
 let dependants = 0;
 /** Asserted claims awaiting a decision. Offers the link without conferring anything. */
 let pendingClaims = 0;
+// A coach or instructor: offered /my/teaching (requests to teach, their week).
+let teaches = false;
 let loadError: string | null = null;
 
 let passport: AthletePassport | null = null;
@@ -183,6 +185,15 @@ if (!configured) {
 
         // What this student pays next: monthly fees, paid until when.
         try { feesDue = await feesDueFor(db(), person.id); } catch { feesDue = []; }
+
+        // Offered only to someone who can be asked to teach, or has been.
+        try {
+          const { teachableCoaches } = await import('@/db/teaching');
+          const cl = await import('@/db/claims.schema');
+          const [asked] = await db().select({ id: cl.teachingResponses.id }).from(cl.teachingResponses)
+            .where(eq(cl.teachingResponses.coachPersonId, person.id)).limit(1);
+          teaches = !!asked || (await teachableCoaches(db())).some((c) => c.personId === person.id);
+        } catch { teaches = false; }
 
         const enrolments = await db()
           .select({ enrolment: s.enrolments, course: s.courses })
@@ -572,6 +583,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             */}
             <a class="btn btn-ghost" href="/my/orders" style="margin-left:10px">My orders</a>
             <a class="btn btn-ghost" href="/belt-record" style="margin-left:10px">Add my belts &amp; certificates</a>
+            {teaches && <a class="btn btn-gold" href="/my/teaching" style="margin-left:10px">My teaching</a>}
             <a class="btn btn-ghost" href="/my/devices" style="margin-left:10px">Notification settings</a>
             {(dependants > 0 || pendingClaims > 0) && (
               <a class="btn btn-ghost" href="/my/family" style="margin-left:10px">

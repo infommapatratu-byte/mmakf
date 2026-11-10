@@ -498,6 +498,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // 'venue:read' because a club administrator must reach its own timetable
       // without holding the venue register — the whole point of the scheduling
       // wave being that a club sets its own hours without asking the federation.
+      { href: '/admin/teaching', label: 'Teaching timetable (who teaches)', action: 'coach:assign' },
       { href: '/admin/schedules', label: 'Schedules and seasons', action: 'schedule:read' },
       // THE FIRST WEEK, as opposed to every subsequent edit. Listed separately
       // because the full editor is eleven expert forms and a club secretary

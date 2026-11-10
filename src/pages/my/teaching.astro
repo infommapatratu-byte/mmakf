@@ -1,0 +1,125 @@
+---
+// /my/teaching — a coach's own teaching: classes the office has asked them to
+// teach (accept or decline here, or on WhatsApp), and their classes for the next
+// two weeks. Like the rest of /my it takes no identifier: the coach is the
+// signed-in account's own member record.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { identify } from '@/lib/session';
+import { isConfigured, db } from '@/db';
+import { eq } from 'drizzle-orm';
+import * as s from '@/db/schema';
+import { myTeaching } from '@/db/teaching';
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+let gate: 'signin' | 'norecord' | 'ok' | 'down' = 'signin';
+let invites: any[] = [];
+let sessions: any[] = [];
+if (!isConfigured()) gate = 'down';
+else if (identity && !identity.shared && identity.userId != null) {
+  const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1);
+  if (!u?.personId) gate = 'norecord';
+  else {
+    gate = 'ok';
+    const r = await myTeaching(db(), [Number(u.personId)], 14);
+    invites = r.invites;
+    sessions = r.sessions;
+  }
+}
+const asked = invites.filter((i) => i.status === 'invited');
+const teaching = invites.filter((i) => i.status === 'accepted');
+const dayName = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+---
+
+<Base title="My teaching — MMAKF" description="Classes you are asked to teach and your teaching week.">
+  <PageHero eyebrow="Coaches and instructors" title="My <em>teaching</em>" lead="Accept or decline the classes the office asks you to teach, and see your classes for the next two weeks. You can also answer on WhatsApp: reply TEACH." />
+
+  <section class="section">
+    <div class="container mt-wrap">
+      {gate === 'signin' && <p class="mt-note">Sign in to see your teaching. <a href="/my">Sign in</a></p>}
+      {gate === 'norecord' && <p class="mt-note">Your account has no member record yet. Finish it on <a href="/my">My MMAKF</a>.</p>}
+      {gate === 'down' && <p class="mt-note">The timetable is not available just now.</p>}
+      {gate === 'ok' && (
+        <>
+          <p id="mt-msg" class="mt-msg" role="status" hidden></p>
+          <section class="mt-card" aria-labelledby="mt-ask-h">
+            <h2 class="mt-h" id="mt-ask-h">Asked to teach</h2>
+            {asked.length === 0 ? <p class="mt-note">Nothing is waiting for your answer.</p> : (
+              <ul class="mt-list">
+                {asked.map((i) => (
+                  <li class="mt-item" data-id={i.id}>
+                    <div><strong>{i.className}</strong><span>{i.pattern}{i.mode === 'online' ? ' · online' : ''}{i.level ? ` · ${i.level}` : ''}</span></div>
+                    <div class="mt-acts">
+                      <button type="button" class="btn btn-primary btn-sm" data-decision="accepted">Accept</button>
+                      <input class="mt-note-in" maxlength="300" placeholder="Reason, if declining" aria-label={`Reason for declining ${i.className}`} />
+                      <button type="button" class="btn btn-ghost btn-sm" data-decision="declined">Decline</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section class="mt-card" aria-labelledby="mt-cls-h">
+            <h2 class="mt-h" id="mt-cls-h">Classes you teach</h2>
+            {teaching.length === 0 ? <p class="mt-note">None yet.</p> : (
+              <ul class="mt-list">{teaching.map((i) => <li class="mt-item"><div><strong>{i.className}</strong><span>{i.pattern}</span></div></li>)}</ul>
+            )}
+          </section>
+
+          <section class="mt-card" aria-labelledby="mt-week-h">
+            <h2 class="mt-h" id="mt-week-h">Your next two weeks</h2>
+            {sessions.length === 0 ? <p class="mt-note">No dated classes for you yet.</p> : (
+              <ul class="mt-list">
+                {sessions.map((x) => (
+                  <li class:list={['mt-item', { 'mt-off': x.status === 'cancelled' }]}>
+                    <div><strong>{dayName(x.date)} · {x.from}–{x.to}</strong><span>{x.className}{x.status === 'cancelled' ? ' — cancelled' : ''}</span></div>
+                    {x.mode === 'online' && x.onlineUrl && x.status !== 'cancelled' && <a class="btn btn-ghost btn-sm" href={x.onlineUrl} rel="noopener noreferrer" target="_blank">Open the class link</a>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p class="mt-note">Take the register for each class at <a href="/admin/timetable">the register</a>, if your account has it.</p>
+          </section>
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+
+<script>
+  const msg = document.getElementById('mt-msg');
+  if (msg) {
+    const say = (t: string, ok: boolean) => { msg.textContent = t; msg.className = `mt-msg ${ok ? 'mt-ok' : 'mt-bad'}`; msg.hidden = false; };
+    try { const m = sessionStorage.getItem('mt-done'); if (m) { sessionStorage.removeItem('mt-done'); say(m, true); } } catch { /* no storage */ }
+    document.querySelectorAll<HTMLButtonElement>('button[data-decision]').forEach((btn) => btn.addEventListener('click', async () => {
+      const item = btn.closest('.mt-item') as HTMLElement;
+      const note = (item.querySelector('.mt-note-in') as HTMLInputElement | null)?.value ?? '';
+      btn.disabled = true;
+      const res = await fetch('/api/my/teaching', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ responseId: Number(item.dataset.id), decision: btn.dataset.decision, note }) }).catch(() => null);
+      const body = res ? await res.json().catch(() => null) : null;
+      btn.disabled = false;
+      if (!res || !res.ok) { say(body?.error ?? 'That could not be saved.', false); return; }
+      try { sessionStorage.setItem('mt-done', body.message); } catch { /* reload shows the state anyway */ }
+      location.reload();
+    }));
+  }
+</script>
+
+<style>
+  .mt-wrap { display: grid; gap: 18px; max-width: 860px; }
+  .mt-card { border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: grid; gap: 12px; min-width: 0; }
+  .mt-h { font-family: var(--font-display); font-size: 1.25rem; margin: 0; }
+  .mt-note { margin: 0; color: var(--off-white); }
+  .mt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .mt-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; min-width: 0; }
+  .mt-item > div:first-child { display: grid; gap: 2px; min-width: 0; }
+  .mt-item span { font-size: .88rem; color: var(--muted); overflow-wrap: anywhere; }
+  .mt-off strong, .mt-off span { text-decoration: line-through; opacity: .7; }
+  .mt-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mt-note-in { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 40px; flex: 1 1 180px; min-width: 0; background: var(--bg, #fff); color: inherit; }
+  .mt-msg { margin: 0; padding: 10px 12px; border-radius: 8px; }
+  .mt-ok { background: #e8f5e9; color: #1b5e20; }
+  .mt-bad { background: #fbecea; color: var(--red, #8e1212); }
+</style>
