@@ -7,7 +7,8 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { renderMarkdownLite } from '@/lib/markdown-lite';
-import { editorList, articleForEditor, startersMissing, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
+import { editorList, articleForEditor, startersMissing, openReports, autoModerationOn, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, REPORT_REASONS, categoryLabel } from '@/db/knowledge';
+import { MODERATION_RULES } from '@/lib/moderation';
 
 export const prerender = false;
 
@@ -20,12 +21,17 @@ const articleId = Number(Astro.url.searchParams.get('article')) || null;
 
 let list: any[] = [];
 let missingStarters = 0;
+let reports: any[] = [];
 let view: Awaited<ReturnType<typeof articleForEditor>> = null;
 let loadError: string | null = null;
 if (isConfigured() && mayWrite) {
   try {
     if (articleId) view = await articleForEditor(db(), principal, articleId);
-    else { list = await editorList(db(), principal); missingStarters = await startersMissing(db()); }
+    else {
+      list = await editorList(db(), principal);
+      missingStarters = await startersMissing(db());
+      if (mayPublish) reports = await openReports(db(), principal);
+    }
   } catch (err: any) {
     loadError = /relation .*knowledge_/i.test(String(err?.message)) ? 'The Knowledge Centre is not set up on this database yet: run the database migration (npm run db:migrate).' : String(err?.message ?? err).slice(0, 300);
   }
@@ -37,12 +43,20 @@ const reviewable = !!a && mayPublish && a.status === 'in_review' && me != null &
 const preview = a ? renderMarkdownLite(a.bodyMarkdown, { embeds: true }) : '';
 const refs = view?.references ?? [];
 const waiting = list.filter((r) => r.reviewableByMe);
+const engineOn = autoModerationOn();
+const moderation: any = a?.moderation ?? null;
+const REASON = Object.fromEntries(REPORT_REASONS.map((r) => [r.key, r.label]));
+const reportGroups = [...reports.reduce((m: Map<number, any>, r: any) => {
+  const g = m.get(r.articleId) ?? { articleId: r.articleId, title: r.title, slug: r.slug, items: [] as any[] };
+  g.items.push(r);
+  return m.set(r.articleId, g);
+}, new Map<number, any>()).values()];
 ---
 
 <AdminShell
   title={a ? `Article: ${a.title}` : 'Knowledge Centre articles'}
   requires="content:write"
-  intro="Write articles for the public Knowledge Centre. A second person reviews each one against the editorial checklist before it is published, and an edit to a live article stays private until it is approved again."
+  intro="Write articles for the public Knowledge Centre. Each one sent for review is read first by the automatic check: a clean article is published at once, anything it flags waits here for a person, and readers can report a live article."
 >
   {!isConfigured() && <p class="kn-msg kn-bad" role="alert">The Knowledge Centre is not available on this deployment.</p>}
   {identity?.shared && <p class="kn-msg kn-bad" role="alert">Articles are written and reviewed by named people. Sign in with your own account.</p>}
@@ -51,6 +65,30 @@ const waiting = list.filter((r) => r.reviewableByMe);
 
   {mayWrite && !a && !loadError && (
     <>
+      <section class="kn-card" aria-labelledby="kn-engine-h">
+        <h2 id="kn-engine-h">The automatic check {engineOn ? 'is on' : 'is off'}</h2>
+        <p class="kn-sub">{engineOn
+          ? 'A clean article is published as soon as it is sent. Personal data, abuse, guarantees and copies are sent back to the writer; medical, earnings, licence and child-related wording, unlisted videos and unverified credentials wait below for a person.'
+          : 'Every article waits for a person (KNOWLEDGE_AUTO_PUBLISH is set to off).'}</p>
+        <details class="kn-rules"><summary>The rules</summary><ul>{MODERATION_RULES.map((r) => <li><strong>{r.severity === 'block' ? 'Sent back' : 'To a person'}:</strong> {r.text}</li>)}</ul></details>
+      </section>
+
+      {reportGroups.length > 0 && (
+        <section class="kn-card kn-attn" aria-labelledby="kn-rep-h">
+          <h2 id="kn-rep-h">Readers' reports ({reports.length})</h2>
+          <ul class="kn-list">
+            {reportGroups.map((g: any) => (
+              <li>
+                <a href={`/admin/knowledge?article=${g.articleId}`}>{g.title}</a>
+                <span class="kn-sub"> · {g.items.length} report{g.items.length === 1 ? '' : 's'}: {[...new Set(g.items.map((i: any) => REASON[i.reason] ?? i.reason))].join(', ')}</span>
+                {g.items.filter((i: any) => i.note).slice(0, 3).map((i: any) => <div class="kn-sub">“{i.note}”</div>)}
+                <div class="kn-actions"><button type="button" class="btn btn-ghost btn-sm" data-act="dismiss-reports" data-id={g.articleId}>Dismiss the reports</button></div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {waiting.length > 0 && (
         <section class="kn-card kn-attn" aria-labelledby="kn-wait-h">
           <h2 id="kn-wait-h">Waiting for your review ({waiting.length})</h2>
@@ -117,6 +155,7 @@ const waiting = list.filter((r) => r.reviewableByMe);
         <div>
           <span class={`kn-badge kn-${a.status}`}>{STATUS[a.status] ?? a.status}</span>
           {view!.live && <span class="kn-badge kn-published">On the site</span>}
+          {view!.live && a.autoPublished && <span class="kn-badge kn-in_review">Published automatically</span>}
           <h2>{a.title}</h2>
           <p class="kn-sub">By {a.authorName}{a.authorCredentials ? `, ${a.authorCredentials}` : ''} · {categoryLabel(a.category)} · /knowledge/{a.slug}{a.reviewerName ? ` · last approved by ${a.reviewerName} on ${day(a.revisedAt)}` : ''}</p>
           {view!.live && a.status !== 'published' && <p class="kn-sub">The public still reads the last approved version until this one is approved.</p>}
@@ -130,8 +169,15 @@ const waiting = list.filter((r) => r.reviewableByMe);
 
       {a.status === 'draft' && a.reviewNotes && (
         <section class="kn-card kn-attn" aria-labelledby="kn-notes-h">
-          <h3 id="kn-notes-h">Returned by the reviewer</h3>
+          <h3 id="kn-notes-h">Returned to the writer</h3>
           <p class="kn-pre">{a.reviewNotes}</p>
+        </section>
+      )}
+
+      {moderation && moderation.findings?.length > 0 && a.status !== 'draft' && (
+        <section class="kn-card" aria-labelledby="kn-mod-h">
+          <h3 id="kn-mod-h">What the automatic check found</h3>
+          <ul class="kn-check">{moderation.findings.map((f: any) => <li><strong>{f.severity === 'block' ? 'Must change' : f.severity === 'review' ? 'For you to check' : 'Note'}:</strong> {f.message}{f.excerpt ? <span class="kn-sub"> (“{f.excerpt}”)</span> : null}</li>)}</ul>
         </section>
       )}
 
@@ -266,6 +312,7 @@ const waiting = list.filter((r) => r.reviewableByMe);
       const payload: Record<string, unknown> = { action: act, id };
       if (act === 'approve') payload.checked = (document.getElementById('kn-checked') as HTMLInputElement | null)?.checked === true;
       if (act === 'return') payload.notes = (document.getElementById('kn-notes') as HTMLTextAreaElement | null)?.value ?? '';
+      if (act === 'dismiss-reports') payload.id = Number(btn.dataset.id);
       if (act === 'withdraw') {
         payload.reason = (document.getElementById('kn-wd-reason') as HTMLInputElement | null)?.value ?? '';
         if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm: withdraw from the site'; return; }
@@ -280,7 +327,11 @@ const waiting = list.filter((r) => r.reviewableByMe);
         'load-starters': 'The starting drafts are loaded.',
         approve: 'Approved and published.', return: 'Returned to the author with your notes.', withdraw: 'Withdrawn from the site.',
       };
-      say(`${done[act] ?? 'Done.'} Reloading…`, true);
+      const told = act === 'submit' && body?.message ? body.message
+        : act === 'load-starters' ? `Loaded ${body.created} drafts: ${body.published} published by the automatic check, ${body.review} waiting for a person, ${body.returned} returned.`
+        : act === 'dismiss-reports' ? `Dismissed ${body.dismissed} report${body.dismissed === 1 ? '' : 's'}.`
+        : done[act] ?? 'Done.';
+      say(`${told} Reloading…`, true);
       setTimeout(() => location.reload(), 900);
     });
   });
@@ -317,6 +368,8 @@ const waiting = list.filter((r) => r.reviewableByMe);
   .kn-published { background: #e8f5e9; color: #1b5e20; }
   .kn-withdrawn { background: #eeeeee; color: #424242; }
   .kn-check { margin: 4px 0 10px; padding-left: 1.2em; display: grid; gap: 4px; font-size: .9rem; }
+  .kn-rules summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+  .kn-rules ul { margin: 8px 0 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: .88rem; }
   .kn-tick { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: .9rem; }
   .kn-preview { line-height: 1.7; overflow-wrap: anywhere; }
   .kn-preview h2 { font-size: 1.2rem; margin: 1.4em 0 .4em; }

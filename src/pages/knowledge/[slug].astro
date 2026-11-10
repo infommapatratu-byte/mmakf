@@ -5,9 +5,10 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
-import { publicArticle, publicArticles, categoryLabel, type PublicArticle } from '@/db/knowledge';
+import { publicArticle, publicArticles, categoryLabel, REPORT_REASONS, type PublicArticle } from '@/db/knowledge';
 import { renderMarkdownLite, escapeHtml, safeHref } from '@/lib/markdown-lite';
 import ShareButton from '@/components/ShareButton.astro';
+import { ENGINE_NAME } from '@/lib/moderation';
 
 export const prerender = false;
 
@@ -61,7 +62,7 @@ const jsonLd = article ? {
       <article>
         <dl class="ka-meta">
           <div><dt>Written by</dt><dd>{article.authorName}{article.authorCredentials && <span class="ka-cred">, {article.authorCredentials}</span>}</dd></div>
-          {article.reviewerName && <div><dt>Reviewed by</dt><dd>{article.reviewerName}</dd></div>}
+          {article.reviewerName && <div><dt>{article.reviewerName === ENGINE_NAME ? 'Checked by' : 'Reviewed by'}</dt><dd>{article.reviewerName}</dd></div>}
           {article.firstPublishedAt && <div><dt>Published</dt><dd>{day(article.firstPublishedAt)}</dd></div>}
           {revisedLater && <div><dt>Last revised</dt><dd>{day(article.revisedAt)}</dd></div>}
         </dl>
@@ -83,7 +84,20 @@ const jsonLd = article ? {
           </section>
         )}
 
-        <p class="ka-foot">Articles in the Knowledge Centre are written by federation instructors and checked by a second reviewer before publication. They are for learning and do not replace instruction from a qualified coach or advice from a doctor. Spotted an error? <a href="/contact">Tell the federation</a>.</p>
+        <p class="ka-foot">Articles in the Knowledge Centre are written by federation instructors and members and checked against the federation's editorial rules before publication. They are for learning and do not replace instruction from a qualified coach or advice from a doctor.</p>
+
+        <details class="ka-report">
+          <summary>Report this article</summary>
+          <form id="ka-report-form" data-slug={article.slug}>
+            <fieldset>
+              <legend>What is wrong with it?</legend>
+              {REPORT_REASONS.map((r, i) => <label class="ka-radio"><input type="radio" name="reason" value={r.key} required={i === 0} /> {r.label}</label>)}
+            </fieldset>
+            <label class="ka-note-label">Anything the office should know (optional)<textarea name="note" rows="3" maxlength="1000"></textarea></label>
+            <button type="submit" class="btn btn-ghost">Send the report</button>
+            <p class="ka-report-msg" role="status" hidden></p>
+          </form>
+        </details>
 
         {related.length > 0 && (
           <section class="ka-rel" aria-labelledby="ka-rel-h">
@@ -97,6 +111,23 @@ const jsonLd = article ? {
     )}
   </div>
 </Base>
+
+<script>
+  const form = document.getElementById('ka-report-form') as HTMLFormElement | null;
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = form.querySelector('.ka-report-msg') as HTMLElement;
+    const data = new FormData(form);
+    const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+    btn.disabled = true;
+    const res = await fetch('/api/knowledge/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: form.dataset.slug, reason: data.get('reason'), note: data.get('note') }) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    btn.disabled = false;
+    msg.hidden = false;
+    msg.textContent = res && res.ok ? body.message : (body?.error ?? 'The report could not be sent. Please try again.');
+    if (res && res.ok) form.querySelectorAll('input, textarea, button').forEach((el) => ((el as HTMLInputElement).disabled = true));
+  });
+</script>
 
 <style>
   .ka { padding-bottom: 88px; max-width: 76ch; }
@@ -124,6 +155,15 @@ const jsonLd = article ? {
   .ka-refs a { text-decoration: underline; overflow-wrap: anywhere; }
   .ka-note { color: var(--muted); }
   .ka-foot { margin-top: 32px; font-size: .88rem; color: var(--muted); line-height: 1.6; }
+  .ka-report { margin-top: 18px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .ka-report summary { cursor: pointer; font-weight: 600; font-size: .92rem; min-height: 32px; display: flex; align-items: center; }
+  .ka-report form { display: grid; gap: 12px; margin-top: 10px; }
+  .ka-report fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .ka-report legend { font-weight: 600; font-size: .9rem; margin-bottom: 4px; }
+  .ka-radio { display: flex; gap: 8px; align-items: center; font-size: .92rem; min-height: 32px; }
+  .ka-note-label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; }
+  .ka-note-label textarea { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; }
+  .ka-report-msg { margin: 0; font-size: .9rem; }
   .ka-foot a { text-decoration: underline; }
   .ka-rel { margin-top: 32px; }
   .ka-rel ul { padding-left: 1.2em; display: grid; gap: 6px; }

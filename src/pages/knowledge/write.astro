@@ -10,7 +10,8 @@ import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { renderMarkdownLite } from '@/lib/markdown-lite';
-import { memberArticles, memberArticle, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
+import { memberArticles, memberArticle, KNOWLEDGE_CATEGORIES, categoryLabel } from '@/db/knowledge';
+import { MODERATION_RULES } from '@/lib/moderation';
 
 export const prerender = false;
 
@@ -40,7 +41,7 @@ const next = encodeURIComponent('/knowledge/write');
   description="Members write for the MMAKF Knowledge Centre. Every article is reviewed by a second person and published with its references."
   breadcrumbs={[{ name: 'Knowledge Centre', url: '/knowledge' }, { name: 'Write', url: '/knowledge/write' }]}
 >
-  <PageHero eyebrow="Knowledge Centre" title="Write for the <em>Knowledge Centre</em>" lead="Share what you know about karate. Every article is checked by a second person against its references before it is published, under your own name." />
+  <PageHero eyebrow="Knowledge Centre" title="Write for the <em>Knowledge Centre</em>" lead="Share what you know about karate. Every article is checked against the federation's editorial rules before it is published, under your own name." />
 
   <div class="container kw">
     {!userId ? (
@@ -56,7 +57,7 @@ const next = encodeURIComponent('/knowledge/write');
         <p><a href="/knowledge/write">← Your articles</a></p>
         <section class="kw-card">
           <p class="kw-status"><span class={`kw-badge kw-${a.status}`}>{STATUS[a.status] ?? a.status}</span>{view!.live && <a href={`/knowledge/${a.slug}`}> On the site ↗</a>}</p>
-          {a.status === 'draft' && a.reviewNotes && <div class="kw-notes"><strong>The reviewer's notes</strong><p>{a.reviewNotes}</p></div>}
+          {a.status === 'draft' && a.reviewNotes && <div class="kw-notes"><strong>What to change before sending it again</strong><p>{a.reviewNotes}</p></div>}
           {a.status === 'in_review' && <p class="kw-sub">Waiting for a reviewer. Saving a change takes it back from review; send it again when ready.</p>}
           <form class="kw-form" id="kw-edit">
             <label>Title<input name="title" required maxlength="200" value={a.title} /></label>
@@ -88,8 +89,9 @@ const next = encodeURIComponent('/knowledge/write');
             </div>
           </form>
           <details class="kw-check">
-            <summary>What the reviewer checks</summary>
-            <ul>{REVIEW_CHECKLIST.map((c) => <li>{c}</li>)}</ul>
+            <summary>What the automatic check looks for</summary>
+            <p class="kw-sub">A clean article is published as soon as you send it. Some wording is sent back for you to change; some is shown to a person first.</p>
+            <ul>{MODERATION_RULES.map((r) => <li><strong>{r.severity === 'block' ? 'Sent back' : 'To a person'}:</strong> {r.text}</li>)}</ul>
           </details>
         </section>
         <section class="kw-card">
@@ -168,7 +170,7 @@ const next = encodeURIComponent('/knowledge/write');
   });
   document.getElementById('kw-submit')?.addEventListener('click', async () => {
     const { ok, body } = await send({ action: 'submit', id });
-    if (ok) { say('Sent for review. You will see the decision here.', true); setTimeout(() => location.reload(), 1200); }
+    if (ok) { say(body?.message ?? 'Sent.', body?.status !== 'draft'); setTimeout(() => location.reload(), 1800); }
     else say(body?.error ?? 'It could not be sent.', false);
   });
 </script>

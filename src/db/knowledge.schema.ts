@@ -1,6 +1,6 @@
 // The Knowledge Centre (drizzle/0072_knowledge_centre.sql).
 // Imported directly by src/db/knowledge.ts; not re-exported from schema.ts.
-import { pgTable, serial, text, integer, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, serial, text, integer, timestamp, jsonb, boolean } from 'drizzle-orm/pg-core';
 
 export const knowledgeArticles = pgTable('knowledge_articles', {
   id: serial('id').primaryKey(),
@@ -31,6 +31,9 @@ export const knowledgeArticles = pgTable('knowledge_articles', {
   revisedAt: timestamp('revised_at', { withTimezone: true }),
   withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
   withdrawnReason: text('withdrawn_reason'),
+  // The moderation engine's last result, and whether it published this copy (migration 0075).
+  moderation: jsonb('moderation'),
+  autoPublished: boolean('auto_published').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -43,4 +46,16 @@ export const knowledgeReferences = pgTable('knowledge_references', {
   publisher: text('publisher'),
   note: text('note'),
   displayOrder: integer('display_order').notNull().default(0),
+});
+
+/** Readers' reports on a live article (migration 0075). */
+export const knowledgeReports = pgTable('knowledge_reports', {
+  id: serial('id').primaryKey(),
+  articleId: integer('article_id').notNull(),
+  reason: text('reason').notNull(),
+  note: text('note'),
+  reporterKey: text('reporter_key').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  resolvedByUserId: integer('resolved_by_user_id'),
 });

@@ -20,7 +20,7 @@
 // The wording is the author's and the decision is the reviewer's. Nothing here
 // writes an article.
 
-import { and, asc, desc, eq, ilike, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import * as s from './schema';
 import * as k from './knowledge.schema';
 import { assertCanAnywhere, canAnywhere, type Principal } from '../lib/rbac';
@@ -28,6 +28,8 @@ import { writeAudit, type AuditContext } from './federation';
 import { isUniqueViolation } from './pgerror';
 import { safeHref } from '../lib/markdown-lite';
 import { STARTER_ARTICLES, STARTER_AUTHOR } from '../data/knowledge-starter';
+import { moderateArticle, findingsText, ENGINE_NAME, type ModerationResult } from '../lib/moderation';
+import { youtubeId } from '../lib/markdown-lite';
 
 type DB = any;
 
@@ -246,10 +248,85 @@ async function submitArticleUnchecked(db: DB, ctx: AuditContext, id: number, now
   const refs = await referencesOf(db, row.id);
   if (!refs.length) reasons.push('at least one reference');
   if (reasons.length) throw new KnowledgeError('incomplete', `Before review the article needs ${reasons.join(', ')}.`);
-  const [updated] = await db.update(k.knowledgeArticles)
-    .set({ status: 'in_review', submittedAt: now, submittedByUserId: ctx.principal?.userId ?? null, updatedAt: now })
-    .where(eq(k.knowledgeArticles.id, row.id)).returning();
-  await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'update', newValue: { event: 'submitted', slug: row.slug } });
+  const submittedBy = ctx.principal?.userId ?? null;
+
+  if (!autoModerationOn()) {
+    const [updated] = await db.update(k.knowledgeArticles)
+      .set({ status: 'in_review', submittedAt: now, submittedByUserId: submittedBy, updatedAt: now, moderation: null })
+      .where(eq(k.knowledgeArticles.id, row.id)).returning();
+    await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'update', newValue: { event: 'submitted', slug: row.slug } });
+    return updated;
+  }
+
+  // The moderation engine reads it first (src/lib/moderation.ts).
+  const result = await moderate(db, row, refs, now);
+  if (result.verdict === 'return') {
+    const [updated] = await db.update(k.knowledgeArticles)
+      .set({ status: 'draft', reviewNotes: `Returned by the automatic check:\n${findingsText(result)}`, moderation: result, updatedAt: now })
+      .where(eq(k.knowledgeArticles.id, row.id)).returning();
+    await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'reject', newValue: { event: 'auto_returned', slug: row.slug, rules: result.findings.map((f) => f.rule) } });
+    return updated;
+  }
+  if (result.verdict === 'review') {
+    const [updated] = await db.update(k.knowledgeArticles)
+      .set({ status: 'in_review', submittedAt: now, submittedByUserId: submittedBy, moderation: result, updatedAt: now })
+      .where(eq(k.knowledgeArticles.id, row.id)).returning();
+    await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'update', newValue: { event: 'submitted_flagged', slug: row.slug, rules: result.findings.map((f) => f.rule) } });
+    return updated;
+  }
+  const published = await writePublishedCopy(db, { ...row, submittedAt: now, submittedByUserId: submittedBy }, refs, { userId: null, name: ENGINE_NAME }, now, result);
+  await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'approve', newValue: { event: 'auto_published', slug: row.slug, title: row.title, references: refs.length } });
+  return published;
+}
+
+/**
+ * The moderation engine is on unless KNOWLEDGE_AUTO_PUBLISH=off, which sends
+ * every article to a person instead (the office may choose that at any time).
+ */
+export function autoModerationOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.KNOWLEDGE_AUTO_PUBLISH ?? '').trim().toLowerCase() !== 'off';
+}
+
+/** Run the engine on an article, with what it needs from the database. */
+async function moderate(db: DB, row: any, refs: any[], now: Date): Promise<ModerationResult> {
+  const existing = await db.select({ slug: k.knowledgeArticles.slug, title: k.knowledgeArticles.publishedTitle, body: k.knowledgeArticles.publishedBodyMarkdown })
+    .from(k.knowledgeArticles).where(and(liveWhere, ne(k.knowledgeArticles.id, row.id))).limit(500);
+  const ids = [...new Set(String(row.bodyMarkdown ?? '').split('\n').map((l: string) => youtubeId(l.trim())).filter((x): x is string => !!x))];
+  const library = ids.length
+    ? await db.select({ id: s.mediaAssets.externalId }).from(s.mediaAssets).where(and(inArray(s.mediaAssets.externalId, ids), eq(s.mediaAssets.published, true)))
+    : [];
+  let authorGrade: string | null = null;
+  if (row.authorUserId != null) {
+    const [u] = await db.select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, row.authorUserId)).limit(1);
+    if (u?.personId) {
+      const ranks = await db.select({ label: s.rankRecords.gradeLabel, kind: s.rankRecords.kind, awardedOn: s.rankRecords.awardedOn })
+        .from(s.rankRecords).where(and(eq(s.rankRecords.personId, u.personId), eq(s.rankRecords.status, 'active')));
+      const top = ranks.sort((a: any, b: any) => (a.kind !== b.kind ? (a.kind === 'dan' ? -1 : 1) : String(b.awardedOn).localeCompare(String(a.awardedOn))))[0];
+      authorGrade = top?.label ?? null;
+    }
+  }
+  return moderateArticle({
+    title: row.title, summary: row.summary ?? null, bodyMarkdown: row.bodyMarkdown ?? '',
+    references: refs.map((r: any) => ({ title: r.title, url: r.url ?? null })), authorCredentials: row.authorCredentials ?? null,
+  }, {
+    existing: existing.filter((e: any) => e.body).map((e: any) => ({ slug: e.slug, title: e.title ?? e.slug, bodyMarkdown: e.body })),
+    libraryVideoIds: new Set(library.map((l: any) => String(l.id))),
+    authorGrade,
+  }, now);
+}
+
+/** Make the working copy the published copy: by a person (approve) or by the engine. */
+async function writePublishedCopy(db: DB, row: any, refs: any[], reviewer: { userId: number | null; name: string }, now: Date, moderation: ModerationResult | null) {
+  const published = refs.map((r: any) => ({ title: r.title, url: r.url, publisher: r.publisher, note: r.note }));
+  const [updated] = await db.update(k.knowledgeArticles).set({
+    status: 'published', reviewNotes: null,
+    publishedTitle: row.title, publishedSummary: row.summary, publishedBodyMarkdown: row.bodyMarkdown,
+    publishedCategory: row.category, publishedAuthorName: row.authorName, publishedAuthorCredentials: row.authorCredentials,
+    publishedReferences: published, reviewerUserId: reviewer.userId, reviewerName: reviewer.name,
+    firstPublishedAt: row.firstPublishedAt ?? now, revisedAt: now, withdrawnAt: null, withdrawnReason: null, updatedAt: now,
+    submittedAt: row.submittedAt ?? now, submittedByUserId: row.submittedByUserId ?? null,
+    autoPublished: reviewer.userId == null, ...(moderation ? { moderation } : {}),
+  }).where(eq(k.knowledgeArticles.id, row.id)).returning();
   return updated;
 }
 
@@ -270,14 +347,11 @@ export async function approveArticle(db: DB, ctx: AuditContext, id: number, inpu
   if (input?.checked !== true) throw new KnowledgeError('checklist', 'Confirm the editorial checklist before approving.');
   const reviewerName = await nameOfUser(db, ctx.principal?.userId);
   if (!reviewerName) throw new KnowledgeError('reviewer_name', 'Your account has no member record, so the review cannot carry your name. Ask the office to link it.');
-  const refs = (await referencesOf(db, row.id)).map((r: any) => ({ title: r.title, url: r.url, publisher: r.publisher, note: r.note }));
-  const [updated] = await db.update(k.knowledgeArticles).set({
-    status: 'published', reviewNotes: null,
-    publishedTitle: row.title, publishedSummary: row.summary, publishedBodyMarkdown: row.bodyMarkdown,
-    publishedCategory: row.category, publishedAuthorName: row.authorName, publishedAuthorCredentials: row.authorCredentials,
-    publishedReferences: refs, reviewerUserId: ctx.principal!.userId, reviewerName,
-    firstPublishedAt: row.firstPublishedAt ?? now, revisedAt: now, withdrawnAt: null, withdrawnReason: null, updatedAt: now,
-  }).where(eq(k.knowledgeArticles.id, row.id)).returning();
+  const refs = await referencesOf(db, row.id);
+  const updated = await writePublishedCopy(db, row, refs, { userId: ctx.principal!.userId!, name: reviewerName }, now, null);
+  // A person has now looked at it: any readers' reports that took it down are settled.
+  await db.update(k.knowledgeReports).set({ resolvedAt: now, resolvedByUserId: ctx.principal!.userId })
+    .where(and(eq(k.knowledgeReports.articleId, row.id), isNull(k.knowledgeReports.resolvedAt)));
   await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'approve', newValue: { slug: row.slug, title: row.title, references: refs.length, reviewerName } });
   return updated;
 }
@@ -326,16 +400,23 @@ export async function loadStarterArticles(db: DB, ctx: AuditContext, now: Date =
   assertCanAnywhere(ctx.principal, 'content:write');
   let created = 0;
   let skipped = 0;
+  let published = 0;
+  let review = 0;
+  let returned = 0;
   for (const a of STARTER_ARTICLES) {
     const [exists] = await db.select({ id: k.knowledgeArticles.id }).from(k.knowledgeArticles).where(eq(k.knowledgeArticles.slug, a.slug)).limit(1);
     if (exists) { skipped++; continue; }
-    await createArticleUnchecked(db, ctx, {
+    const row = await createArticleUnchecked(db, ctx, {
       title: a.title, category: a.category, summary: a.summary, bodyMarkdown: a.bodyMarkdown,
       authorName: STARTER_AUTHOR, slug: a.slug, references: a.references,
     }, now);
     created++;
+    const after = await submitArticleUnchecked(db, ctx, row.id, now);
+    if (after.status === 'published') published++;
+    else if (after.status === 'in_review') review++;
+    else returned++;
   }
-  return { created, skipped };
+  return { created, skipped, published, review, returned };
 }
 
 /** How many of the starting drafts are not yet loaded. */
@@ -343,6 +424,71 @@ export async function startersMissing(db: DB): Promise<number> {
   const rows = await db.select({ slug: k.knowledgeArticles.slug }).from(k.knowledgeArticles);
   const have = new Set(rows.map((r: any) => r.slug));
   return STARTER_ARTICLES.filter((a) => !have.has(a.slug)).length;
+}
+
+// ── Readers' reports ────────────────────────────────────────────────────────────
+
+export const REPORT_REASONS: Array<{ key: string; label: string }> = [
+  { key: 'wrong', label: 'Wrong or misleading' },
+  { key: 'copied', label: 'Copied from somewhere else' },
+  { key: 'offensive', label: 'Offensive' },
+  { key: 'personal', label: 'Shows someone’s personal information' },
+  { key: 'unsafe', label: 'Unsafe advice' },
+  { key: 'other', label: 'Something else' },
+];
+
+/** Reports from this many different readers take an article down until the office looks. */
+export const REPORT_THRESHOLD = 3;
+
+/**
+ * A reader reports a live article. One report per reader per article; when
+ * REPORT_THRESHOLD different readers have reported it, it is withdrawn at once
+ * and waits for the office. `reporterKey` identifies the reader without storing
+ * who they are (a hash of their account or address, made by the caller).
+ */
+export async function reportArticle(db: DB, input: { slug: string; reason: string; note?: string | null; reporterKey: string }, now: Date = new Date()) {
+  if (!REPORT_REASONS.some((r) => r.key === input.reason)) throw new KnowledgeError('bad_reason', 'Choose what is wrong with the article.');
+  const key = String(input.reporterKey ?? '').slice(0, 128);
+  if (!key) throw new KnowledgeError('bad_reporter', 'The report could not be recorded.');
+  const row = (await db.select().from(k.knowledgeArticles).where(and(eq(k.knowledgeArticles.slug, String(input.slug ?? '')), liveWhere)).limit(1))[0];
+  if (!row) throw new KnowledgeError('not_found', 'That article is not on the site.');
+  await db.insert(k.knowledgeReports).values({ articleId: row.id, reason: input.reason, note: clean(input.note, 1000), reporterKey: key, createdAt: now })
+    .onConflictDoNothing();
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(k.knowledgeReports)
+    .where(and(eq(k.knowledgeReports.articleId, row.id), isNull(k.knowledgeReports.resolvedAt)));
+  let hidden = false;
+  if (Number(n) >= REPORT_THRESHOLD) {
+    await db.update(k.knowledgeArticles).set({
+      status: 'withdrawn', withdrawnAt: now, updatedAt: now,
+      withdrawnReason: `Taken down automatically after ${Number(n)} readers reported it. The office will look at it.`,
+    }).where(eq(k.knowledgeArticles.id, row.id));
+    // No person did this: the audit names the automatic rule that acted.
+    const automatic = { principal: { userId: null, label: 'readers’ reports (automatic)', bindings: [] } } as unknown as AuditContext;
+    await writeAudit(db, automatic, { entityType: 'knowledge_article', entityId: row.id, action: 'revoke', newValue: { event: 'hidden_after_reports', slug: row.slug, reports: Number(n) } });
+    hidden = true;
+  }
+  return { reports: Number(n), hidden };
+}
+
+/** Open reports, by article, for the office. */
+export async function openReports(db: DB, principal: Principal | null) {
+  assertCanAnywhere(principal, 'content:publish');
+  return db.select({
+    articleId: k.knowledgeReports.articleId, reason: k.knowledgeReports.reason, note: k.knowledgeReports.note,
+    createdAt: k.knowledgeReports.createdAt, title: k.knowledgeArticles.title, slug: k.knowledgeArticles.slug,
+  }).from(k.knowledgeReports)
+    .innerJoin(k.knowledgeArticles, eq(k.knowledgeReports.articleId, k.knowledgeArticles.id))
+    .where(isNull(k.knowledgeReports.resolvedAt))
+    .orderBy(desc(k.knowledgeReports.createdAt)).limit(300);
+}
+
+/** The office has looked: the reports on this article are settled, and a live article stays live. */
+export async function dismissReports(db: DB, ctx: AuditContext, articleId: number, now: Date = new Date()) {
+  assertCanAnywhere(ctx.principal, 'content:publish');
+  const res = await db.update(k.knowledgeReports).set({ resolvedAt: now, resolvedByUserId: ctx.principal?.userId ?? null })
+    .where(and(eq(k.knowledgeReports.articleId, Number(articleId)), isNull(k.knowledgeReports.resolvedAt))).returning({ id: k.knowledgeReports.id });
+  await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: Number(articleId), action: 'update', newValue: { event: 'reports_dismissed', count: res.length } });
+  return { dismissed: res.length };
 }
 
 /** How many unpublished articles one member may have open at a time. */

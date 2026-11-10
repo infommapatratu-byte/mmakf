@@ -13,6 +13,11 @@ import {
 import { STARTER_ARTICLES } from '../src/data/knowledge-starter';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 
+// These tests follow the human-review path; the moderation engine has its own
+// file (knowledge-moderation.test.ts). KNOWLEDGE_AUTO_PUBLISH=off is the setting
+// the office uses to send every article to a person.
+process.env.KNOWLEDGE_AUTO_PUBLISH = 'off';
+
 let db: any;
 let author: Principal, reviewer: Principal, gradedExec: Principal, outsider: Principal, noName: Principal;
 
@@ -180,9 +185,10 @@ describe('the starting drafts', () => {
   it('load as drafts, once, and are not public until reviewed', async () => {
     const first = await loadStarterArticles(db, { principal: author });
     expect(first.created).toBe(STARTER_ARTICLES.length);
+    expect(first.review).toBe(STARTER_ARTICLES.length);
     expect(await startersMissing(db)).toBe(0);
     const again = await loadStarterArticles(db, { principal: author });
-    expect(again).toEqual({ created: 0, skipped: STARTER_ARTICLES.length });
+    expect(again).toMatchObject({ created: 0, skipped: STARTER_ARTICLES.length });
     for (const a of STARTER_ARTICLES) expect(await publicArticle(db, a.slug)).toBeNull();
     await expect(loadStarterArticles(db, { principal: outsider })).rejects.toBeInstanceOf(ForbiddenError);
   });

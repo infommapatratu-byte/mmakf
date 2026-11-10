@@ -9,11 +9,19 @@ import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import {
   createArticle, updateArticle, submitArticle, approveArticle, returnArticle, withdrawArticle,
-  loadStarterArticles, isKnowledgeError, type ArticleInput, type ReferenceInput,
+  loadStarterArticles, dismissReports, isKnowledgeError, type ArticleInput, type ReferenceInput,
 } from '@/db/knowledge';
 import { pingIndexNow } from '@/lib/indexnow';
 
 export const prerender = false;
+
+/** What the moderation engine did with a submission, in words for the person who sent it. */
+function outcome(row: any) {
+  if (row.status === 'published') return { status: 'published', slug: row.slug, message: 'Published: it passed every automatic check and is live on the site now.' };
+  if (row.status === 'in_review') return { status: 'in_review', slug: row.slug, message: 'Sent to the office: the automatic check asked a person to look at part of it. You will see the decision here.' };
+  return { status: 'draft', slug: row.slug, message: 'Returned: the automatic check found something to change. The reasons are shown above the article.' };
+}
+
 
 function json(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -69,8 +77,9 @@ export const POST: APIRoute = async ({ request }) => {
       }
       case 'submit': {
         if (!Number.isInteger(id)) return json({ error: 'Which article?' }, 400);
-        await submitArticle(db(), ctx, id);
-        return json({ ok: true }, 200);
+        const row = await submitArticle(db(), ctx, id);
+        if (row.status === 'published') await pingIndexNow([`/knowledge/${row.slug}`, '/knowledge', '/knowledge/feed.xml']);
+        return json({ ok: true, ...outcome(row) }, 200);
       }
       case 'approve': {
         if (!Number.isInteger(id)) return json({ error: 'Which article?' }, 400);
@@ -92,10 +101,15 @@ export const POST: APIRoute = async ({ request }) => {
       }
       case 'load-starters': {
         const r = await loadStarterArticles(db(), ctx);
+        if (r.published) await pingIndexNow(['/knowledge', '/knowledge/feed.xml', '/sitemap.xml']);
         return json({ ok: true, ...r }, 200);
       }
+      case 'dismiss-reports': {
+        if (!Number.isInteger(id)) return json({ error: 'Which article?' }, 400);
+        return json({ ok: true, ...(await dismissReports(db(), ctx, id)) }, 200);
+      }
       default:
-        return json({ error: 'Unknown action', actions: ['create', 'update', 'submit', 'approve', 'return', 'withdraw', 'load-starters'] }, 404);
+        return json({ error: 'Unknown action', actions: ['create', 'update', 'submit', 'approve', 'return', 'withdraw', 'load-starters', 'dismiss-reports'] }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission for that. Publishing needs the publish permission, held from manager level up.', code: 'forbidden' }, 403);
