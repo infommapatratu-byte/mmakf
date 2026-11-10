@@ -484,6 +484,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/academy', label: 'Academy courses', action: 'content:write' },
       // Live classes: schedule, attendance, the class's questions, links and papers.
       { href: '/admin/live-classes', label: 'Live classes', action: 'content:write' },
+      // Knowledge Centre articles: written, reviewed by a second person, published with references.
+      { href: '/admin/knowledge', label: 'Knowledge Centre articles', action: 'content:write' },
       // Certificates issued before this system: imported with their original numbers.
       { href: '/admin/legacy-certificates', label: 'Belt & certificate records', action: 'certificate:issue' },
       { href: '/admin/programs', label: 'Programmes', action: 'program:read' },

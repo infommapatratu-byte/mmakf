@@ -82,6 +82,11 @@ export type Action =
   | 'competition:read' | 'competition:write' | 'competition:sanction'
   | 'result:read' | 'result:enter' | 'result:finalize'
   | 'content:read' | 'content:write'
+  // Publishing a Knowledge Centre article after editorial review. NOT folded
+  // into 'content:write': writing an article and deciding that the federation
+  // stands behind it are two acts by two people, and as a 'publish' verb it is
+  // a deciding action on the staff ladder (manager and above; gradeAllows).
+  | 'content:publish'
   // The technical knowledge library — sources, movement-level kata, bunkai,
   // terminology and the media↔technique graph. NOT folded into 'content:*',
   // and the distinction is the point: 'content:write' is editorial authority
@@ -378,7 +383,7 @@ const NATIONAL_FULL: Action[] = [
   'certificate:read', 'certificate:issue', 'certificate:revoke',
   'competition:read', 'competition:write', 'competition:sanction',
   'result:read', 'result:enter', 'result:finalize',
-  'content:read', 'content:write',
+  'content:read', 'content:write', 'content:publish',
   'technical:read', 'technical:review',
   'finance:read', 'finance:write',
   'audit:read',
@@ -535,6 +540,8 @@ const GRANTS: Record<Role, Action[]> = {
     'grading:read', 'grading:score', 'grading:approve',
     'certificate:read', 'certificate:issue',
     'content:read', 'content:write', 'audit:read',
+    // Reviews and publishes Knowledge Centre articles on technique.
+    'content:publish',
     // The technical library is this role's own domain: the technical committee
     // decides what counts as a correct application, which sources the
     // federation stands behind, and which third-party video may be shown as
@@ -847,7 +854,7 @@ const GRANTS: Record<Role, Action[]> = {
   ],
 
   EDUCATION_OFFICER: [
-    'person:read', 'content:read', 'content:write',
+    'person:read', 'content:read', 'content:write', 'content:publish',
     'program:read', 'program:write',
     'certificate:read', 'grading:read',
     'document:read', 'document:write',
@@ -855,7 +862,7 @@ const GRANTS: Record<Role, Action[]> = {
   ],
 
   MEDIA_OFFICER: [
-    'content:read', 'content:write', 'document:read',
+    'content:read', 'content:write', 'content:publish', 'document:read',
     'seo:read', 'seo:write', 'person:read', 'notification:read',
     // READ ONLY, and the asymmetry is deliberate. A media officer writes about
     // the federation and needs to know who holds which desk; changing the

@@ -1,0 +1,123 @@
+---
+// /knowledge — the Knowledge Centre: reviewed articles, and the federation's
+// reference library (syllabus, kata, techniques, terminology, rules).
+//
+// Articles appear only once a second person has reviewed them
+// (src/db/knowledge.ts). The library links are the site's existing reference
+// pages, so the centre is useful from the first day.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicArticles, liveCategoryCounts, KNOWLEDGE_CATEGORIES, categoryLabel, type PublicArticle } from '@/db/knowledge';
+
+export const prerender = false;
+
+const category = Astro.url.searchParams.get('category');
+const q = (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80);
+let articles: PublicArticle[] = [];
+let counts: Record<string, number> = {};
+try {
+  if (isConfigured()) {
+    [articles, counts] = await Promise.all([publicArticles(db(), { category, q }), liveCategoryCounts(db())]);
+  }
+} catch {
+  articles = [];
+  counts = {};
+}
+const activeCats = KNOWLEDGE_CATEGORIES.filter((c) => counts[c.key]);
+const filtered = Boolean(q || (category && counts[category]));
+const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '';
+
+const LIBRARY = [
+  { href: '/belt-system', title: 'Belts and syllabus', text: 'Every grade from white belt to tenth Dan, and what each examination asks.' },
+  { href: '/kata', title: 'Kata library', text: 'The Shotokan kata, move by move.' },
+  { href: '/shotokan/techniques', title: 'Techniques', text: 'Strikes, kicks, blocks and their key points.' },
+  { href: '/shotokan/stances', title: 'Stances', text: 'Dachi-waza: the foundations of every technique.' },
+  { href: '/shotokan/kumite', title: 'Kumite', text: 'Sparring systems, distance and timing.' },
+  { href: '/shotokan/terminology', title: 'Terminology', text: 'The Japanese terms used in the dojo, explained.' },
+  { href: '/shotokan/grading-reference', title: 'Grading reference', text: 'What examiners look for at each grade.' },
+  { href: '/shotokan/competition', title: 'Competition', text: 'How kata and kumite are judged.' },
+  { href: '/faq', title: 'Questions and answers', text: 'Registration, fees, gradings and certificates.' },
+  { href: '/documents', title: 'Federation documents', text: 'The constitution, regulations and policies.' },
+];
+const title = q ? `“${q}” in the Knowledge Centre` : category && counts[category] ? categoryLabel(category) : 'Knowledge Centre';
+---
+
+<Base
+  title={`${title} — MMAKF`}
+  description="Articles on Shotokan karate written by federation instructors and reviewed before publication, with their references, plus the federation's syllabus, kata, technique and terminology library."
+  breadcrumbs={[{ name: 'Knowledge Centre', url: '/knowledge' }]}
+>
+  <PageHero
+    eyebrow="Learn"
+    title="Knowledge <em>Centre</em>"
+    lead="Articles by federation instructors, each checked by a second reviewer and published with its references, and the federation's own reference library."
+  />
+
+  <div class="container kc">
+    <form class="kc-search" method="get" action="/knowledge" role="search">
+      <label class="sr-only" for="kc-q">Search the articles</label>
+      <input id="kc-q" name="q" value={q} maxlength="80" placeholder="Search the articles" />
+      <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+
+    {activeCats.length > 0 && (
+      <nav class="kc-cats" aria-label="Article categories">
+        <a href="/knowledge" aria-current={!category ? 'page' : undefined}>All</a>
+        {activeCats.map((c) => <a href={`/knowledge?category=${c.key}`} aria-current={category === c.key ? 'page' : undefined}>{c.label} <span>{counts[c.key]}</span></a>)}
+      </nav>
+    )}
+
+    {articles.length > 0 ? (
+      <section aria-labelledby="kc-art-h">
+        <h2 id="kc-art-h" class="kc-h2">{filtered ? `${articles.length} article${articles.length === 1 ? '' : 's'}` : 'Latest articles'}</h2>
+        <ul class="kc-list">
+          {articles.map((a) => (
+            <li>
+              <p class="kc-cat">{categoryLabel(a.category)}</p>
+              <h3><a href={`/knowledge/${a.slug}`}>{a.title}</a></h3>
+              {a.summary && <p class="kc-sum">{a.summary}</p>}
+              <p class="kc-by">By {a.authorName}{a.authorCredentials ? `, ${a.authorCredentials}` : ''}{a.revisedAt ? ` · ${day(a.revisedAt)}` : ''}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : filtered ? (
+      <p class="kc-none">No article matches that. Try another word, or browse the library below.</p>
+    ) : null}
+
+    <section aria-labelledby="kc-lib-h" class="kc-lib">
+      <h2 id="kc-lib-h" class="kc-h2">The federation's library</h2>
+      <ul class="kc-grid">
+        {LIBRARY.map((l) => (
+          <li><a href={l.href}><strong>{l.title}</strong><span>{l.text}</span></a></li>
+        ))}
+      </ul>
+    </section>
+  </div>
+</Base>
+
+<style>
+  .kc { padding-bottom: 88px; display: grid; gap: 36px; }
+  .kc-search { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .kc-search input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; min-height: 46px; }
+  .kc-cats { display: flex; flex-wrap: wrap; gap: 8px; }
+  .kc-cats a { padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; font-size: .9rem; }
+  .kc-cats a[aria-current=page] { border-color: var(--gold-2, currentColor); font-weight: 600; }
+  .kc-cats span { color: var(--muted); font-size: .8rem; margin-left: 4px; }
+  .kc-h2 { font-family: var(--font-display); font-size: 1.35rem; margin: 0 0 14px; }
+  .kc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .kc-list li { padding: 16px 0; border-top: 1px solid var(--border); }
+  .kc-list h3 { font-family: var(--font-display); font-size: 1.2rem; margin: 2px 0 6px; }
+  .kc-list h3 a { text-decoration: none; }
+  .kc-list h3 a:hover, .kc-list h3 a:focus-visible { text-decoration: underline; }
+  .kc-cat { margin: 0; font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--gold-2); }
+  .kc-sum { margin: 0 0 6px; color: var(--muted); line-height: 1.6; max-width: 70ch; }
+  .kc-by { margin: 0; font-size: .85rem; color: var(--muted); }
+  .kc-none { color: var(--muted); }
+  .kc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+  .kc-grid a { display: grid; gap: 4px; height: 100%; box-sizing: border-box; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius, 10px); text-decoration: none; }
+  .kc-grid a:hover, .kc-grid a:focus-visible { border-color: var(--gold-2, currentColor); }
+  .kc-grid strong { font-family: var(--font-display); font-size: 1.05rem; }
+  .kc-grid span { font-size: .88rem; color: var(--muted); line-height: 1.5; }
+</style>

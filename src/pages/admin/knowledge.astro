@@ -1,0 +1,319 @@
+---
+// /admin/knowledge — write Knowledge Centre articles, send them for review,
+// review other people's, and withdraw a live one. The rules live in
+// src/db/knowledge.ts; this page only calls /api/admin/knowledge.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { renderMarkdownLite } from '@/lib/markdown-lite';
+import { editorList, articleForEditor, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, categoryLabel } from '@/db/knowledge';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = !!principal && !identity?.shared && canAnywhere(principal, 'content:write');
+const mayPublish = mayWrite && canAnywhere(principal, 'content:publish');
+const me = principal?.userId ?? null;
+const articleId = Number(Astro.url.searchParams.get('article')) || null;
+
+let list: any[] = [];
+let view: Awaited<ReturnType<typeof articleForEditor>> = null;
+let loadError: string | null = null;
+if (isConfigured() && mayWrite) {
+  try {
+    if (articleId) view = await articleForEditor(db(), principal, articleId);
+    else list = await editorList(db(), principal);
+  } catch (err: any) {
+    loadError = /relation .*knowledge_/i.test(String(err?.message)) ? 'The Knowledge Centre is not set up on this database yet: run the database migration (npm run db:migrate).' : String(err?.message ?? err).slice(0, 300);
+  }
+}
+const STATUS: Record<string, string> = { draft: 'Draft', in_review: 'Waiting for review', published: 'Published', withdrawn: 'Withdrawn' };
+const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
+const a: any = view?.article ?? null;
+const reviewable = !!a && mayPublish && a.status === 'in_review' && me != null && me !== a.authorUserId && me !== a.submittedByUserId;
+const preview = a ? renderMarkdownLite(a.bodyMarkdown) : '';
+const refs = view?.references ?? [];
+const waiting = list.filter((r) => r.reviewableByMe);
+---
+
+<AdminShell
+  title={a ? `Article: ${a.title}` : 'Knowledge Centre articles'}
+  requires="content:write"
+  intro="Write articles for the public Knowledge Centre. A second person reviews each one against the editorial checklist before it is published, and an edit to a live article stays private until it is approved again."
+>
+  {!isConfigured() && <p class="kn-msg kn-bad" role="alert">The Knowledge Centre is not available on this deployment.</p>}
+  {identity?.shared && <p class="kn-msg kn-bad" role="alert">Articles are written and reviewed by named people. Sign in with your own account.</p>}
+  {loadError && <p class="kn-msg kn-bad" role="alert">{loadError}</p>}
+  <div id="kn-msg" class="kn-msg" role="status" hidden></div>
+
+  {mayWrite && !a && !loadError && (
+    <>
+      {waiting.length > 0 && (
+        <section class="kn-card kn-attn" aria-labelledby="kn-wait-h">
+          <h2 id="kn-wait-h">Waiting for your review ({waiting.length})</h2>
+          <ul class="kn-list">
+            {waiting.map((r) => <li><a href={`/admin/knowledge?article=${r.id}`}>{r.title}</a> <span class="kn-sub">by {r.authorName} · {categoryLabel(r.category)}</span></li>)}
+          </ul>
+        </section>
+      )}
+
+      <section class="kn-card" aria-labelledby="kn-all-h">
+        <h2 id="kn-all-h">Articles</h2>
+        {list.length === 0 ? <p class="kn-sub">No articles yet. Start the first one below.</p> : (
+          <div class="kn-scroll">
+            <table class="kn-table">
+              <thead><tr><th scope="col">Article</th><th scope="col">Status</th><th scope="col">Author</th><th scope="col">Changed</th></tr></thead>
+              <tbody>
+                {list.map((r) => (
+                  <tr>
+                    <td><a href={`/admin/knowledge?article=${r.id}`}>{r.title}</a><div class="kn-sub">{categoryLabel(r.category)}{r.live ? ' · on the site' : ''}</div></td>
+                    <td><span class={`kn-badge kn-${r.status}`}>{STATUS[r.status] ?? r.status}</span>{r.status === 'draft' && r.reviewNotes && <div class="kn-sub">Returned with notes</div>}</td>
+                    <td>{r.authorName}</td>
+                    <td>{day(r.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section class="kn-card" aria-labelledby="kn-new-h">
+        <h2 id="kn-new-h">New article</h2>
+        <form class="kn-form" data-action="create">
+          <label>Title<input name="title" required maxlength="200" /></label>
+          <div class="kn-row">
+            <label>Category
+              <select name="category" required>
+                {KNOWLEDGE_CATEGORIES.map((c) => <option value={c.key}>{c.label}</option>)}
+              </select>
+            </label>
+            <label>Author's name as printed<input name="authorName" maxlength="160" placeholder="Your member name if left blank" /></label>
+          </div>
+          <label>Author's credentials (optional)<input name="authorCredentials" maxlength="200" placeholder="e.g. 4th Dan, Chief Instructor" /></label>
+          <button type="submit" class="btn btn-primary">Start the article</button>
+        </form>
+      </section>
+    </>
+  )}
+
+  {mayWrite && articleId && !a && !loadError && <p class="kn-msg kn-bad" role="alert">No such article. <a href="/admin/knowledge">Back to articles</a></p>}
+
+  {a && (
+    <>
+      <p><a href="/admin/knowledge">← All articles</a></p>
+      <section class="kn-card kn-head">
+        <div>
+          <span class={`kn-badge kn-${a.status}`}>{STATUS[a.status] ?? a.status}</span>
+          {view!.live && <span class="kn-badge kn-published">On the site</span>}
+          <h2>{a.title}</h2>
+          <p class="kn-sub">By {a.authorName}{a.authorCredentials ? `, ${a.authorCredentials}` : ''} · {categoryLabel(a.category)} · /knowledge/{a.slug}{a.reviewerName ? ` · last approved by ${a.reviewerName} on ${day(a.revisedAt)}` : ''}</p>
+          {view!.live && a.status !== 'published' && <p class="kn-sub">The public still reads the last approved version until this one is approved.</p>}
+          {a.status === 'withdrawn' && a.withdrawnReason && <p class="kn-sub">Withdrawn: {a.withdrawnReason}</p>}
+        </div>
+        <div class="kn-actions">
+          {view!.live && <a class="btn btn-ghost" href={`/knowledge/${a.slug}`} target="_blank" rel="noopener">View on the site ↗</a>}
+          {(a.status === 'draft' || a.status === 'withdrawn') && <button type="button" class="btn btn-primary" data-act="submit">Send for review</button>}
+        </div>
+      </section>
+
+      {a.status === 'draft' && a.reviewNotes && (
+        <section class="kn-card kn-attn" aria-labelledby="kn-notes-h">
+          <h3 id="kn-notes-h">Returned by the reviewer</h3>
+          <p class="kn-pre">{a.reviewNotes}</p>
+        </section>
+      )}
+
+      {reviewable && (
+        <section class="kn-card kn-attn" aria-labelledby="kn-rev-h">
+          <h3 id="kn-rev-h">Review</h3>
+          <p class="kn-sub">Read the preview below, then confirm each point.</p>
+          <ul class="kn-check">{REVIEW_CHECKLIST.map((c) => <li>{c}</li>)}</ul>
+          <label class="kn-tick"><input type="checkbox" id="kn-checked" /> I have checked every point above.</label>
+          <div class="kn-actions">
+            <button type="button" class="btn btn-primary" data-act="approve">Approve and publish</button>
+          </div>
+          <label class="kn-block">Or return it to the author with notes<textarea id="kn-notes" rows="3" maxlength="2000"></textarea></label>
+          <div class="kn-actions"><button type="button" class="btn btn-ghost" data-act="return">Return with notes</button></div>
+        </section>
+      )}
+
+      <section class="kn-card" aria-labelledby="kn-edit-h">
+        <h3 id="kn-edit-h">The article</h3>
+        {a.status === 'in_review' && <p class="kn-sub">Saving a change recalls it from review; send it again when ready.</p>}
+        <form class="kn-form" data-action="update" id="kn-edit">
+          <label>Title<input name="title" required maxlength="200" value={a.title} /></label>
+          <div class="kn-row">
+            <label>Category
+              <select name="category">
+                {KNOWLEDGE_CATEGORIES.map((c) => <option value={c.key} selected={c.key === a.category}>{c.label}</option>)}
+              </select>
+            </label>
+            <label>Web address<input name="slug" maxlength="90" value={a.slug} disabled={!!a.firstPublishedAt} pattern="[a-z0-9]+(-[a-z0-9]+)*" /></label>
+          </div>
+          <label>One-line summary<input name="summary" maxlength="400" value={a.summary ?? ''} /></label>
+          <div class="kn-row">
+            <label>Author's name as printed<input name="authorName" maxlength="160" value={a.authorName} /></label>
+            <label>Author's credentials<input name="authorCredentials" maxlength="200" value={a.authorCredentials ?? ''} /></label>
+          </div>
+          <label>Text<textarea name="bodyMarkdown" rows="18" maxlength="60000">{a.bodyMarkdown}</textarea></label>
+          <p class="kn-sub">Formatting: a line starting <code>#</code> is a heading, <code>-</code> a bullet, <code>1.</code> a numbered step; <code>**bold**</code>, <code>*italic*</code>, <code>[words](https://link)</code>. Web addresses and emails become links.</p>
+          <fieldset class="kn-refs">
+            <legend>References</legend>
+            <p class="kn-sub">At least one before review: the book, article, rule or page each point comes from. A page on this site can be given as /belt-system.</p>
+            <div id="kn-ref-rows">
+              {(refs.length ? refs : [{ title: '', url: '', publisher: '', note: '' }]).map((r: any) => (
+                <div class="kn-ref" data-ref>
+                  <input data-f="title" placeholder="Title" maxlength="300" value={r.title ?? ''} aria-label="Reference title" />
+                  <input data-f="publisher" placeholder="Author or publisher" maxlength="200" value={r.publisher ?? ''} aria-label="Reference author or publisher" />
+                  <input data-f="url" placeholder="https://… (optional)" maxlength="1000" value={r.url ?? ''} aria-label="Reference link" />
+                  <input data-f="note" placeholder="Page, chapter or note (optional)" maxlength="500" value={r.note ?? ''} aria-label="Reference note" />
+                </div>
+              ))}
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="kn-add-ref">Add another reference</button>
+          </fieldset>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </form>
+      </section>
+
+      <section class="kn-card" aria-labelledby="kn-prev-h">
+        <h3 id="kn-prev-h">Preview of this version</h3>
+        {a.summary && <p class="kn-sum">{a.summary}</p>}
+        {preview ? <div class="kn-preview" set:html={preview} /> : <p class="kn-sub">Nothing written yet.</p>}
+        {refs.length > 0 && (
+          <>
+            <h4>References</h4>
+            <ol class="kn-reflist">{refs.map((r: any) => <li>{r.title}{r.publisher ? `, ${r.publisher}` : ''}{r.note ? ` (${r.note})` : ''}{r.url && <> · <span class="kn-sub">{r.url}</span></>}</li>)}</ol>
+          </>
+        )}
+      </section>
+
+      {mayPublish && view!.live && (
+        <section class="kn-card" aria-labelledby="kn-wd-h">
+          <h3 id="kn-wd-h">Withdraw from the site</h3>
+          <label class="kn-block">Reason<input id="kn-wd-reason" maxlength="1000" /></label>
+          <div class="kn-actions"><button type="button" class="btn btn-ghost" data-act="withdraw">Withdraw</button></div>
+        </section>
+      )}
+      <input type="hidden" id="kn-id" value={a.id} />
+    </>
+  )}
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('kn-msg') as HTMLElement | null;
+  const id = Number((document.getElementById('kn-id') as HTMLInputElement | null)?.value || 0);
+  function say(text: string, ok: boolean) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.className = `kn-msg ${ok ? 'kn-ok' : 'kn-bad'}`;
+    msg.hidden = false;
+    msg.scrollIntoView({ block: 'nearest' });
+  }
+  async function send(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/knowledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res && res.ok, body };
+  }
+  const refRows = document.getElementById('kn-ref-rows');
+  document.getElementById('kn-add-ref')?.addEventListener('click', () => {
+    const first = refRows?.querySelector<HTMLElement>('[data-ref]');
+    if (!first || !refRows) return;
+    const copy = first.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('input').forEach((i) => { (i as HTMLInputElement).value = ''; });
+    refRows.appendChild(copy);
+    copy.querySelector('input')?.focus();
+  });
+
+  document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const action = form.dataset.action!;
+      const payload: Record<string, unknown> = { action, id };
+      for (const [k, v] of new FormData(form).entries()) payload[k] = typeof v === 'string' ? v : '';
+      if (action === 'update') {
+        payload.references = [...form.querySelectorAll<HTMLElement>('[data-ref]')].map((row) => {
+          const v = (f: string) => (row.querySelector(`[data-f=${f}]`) as HTMLInputElement).value;
+          return { title: v('title'), publisher: v('publisher'), url: v('url'), note: v('note') };
+        });
+      }
+      const btn = form.querySelector<HTMLButtonElement>('button[type=submit]');
+      if (btn) btn.disabled = true;
+      const { ok, body } = await send(payload);
+      if (btn) btn.disabled = false;
+      if (!ok) { say(body?.error ?? 'That did not save. Check your connection and try again.', false); return; }
+      if (action === 'create') { location.href = `/admin/knowledge?article=${body.id}`; return; }
+      say('Saved. Reloading…', true);
+      setTimeout(() => location.reload(), 700);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('button[data-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.act!;
+      const payload: Record<string, unknown> = { action: act, id };
+      if (act === 'approve') payload.checked = (document.getElementById('kn-checked') as HTMLInputElement | null)?.checked === true;
+      if (act === 'return') payload.notes = (document.getElementById('kn-notes') as HTMLTextAreaElement | null)?.value ?? '';
+      if (act === 'withdraw') {
+        payload.reason = (document.getElementById('kn-wd-reason') as HTMLInputElement | null)?.value ?? '';
+        if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Confirm: withdraw from the site'; return; }
+      }
+      btn.disabled = true;
+      const { ok, body } = await send(payload);
+      btn.disabled = false;
+      if (act === 'withdraw') { delete btn.dataset.armed; btn.textContent = 'Withdraw'; }
+      if (!ok) { say(body?.error ?? 'That did not go through.', false); return; }
+      const done: Record<string, string> = {
+        submit: 'Sent for review. A colleague with publishing rights will check it.',
+        approve: 'Approved and published.', return: 'Returned to the author with your notes.', withdraw: 'Withdrawn from the site.',
+      };
+      say(`${done[act] ?? 'Done.'} Reloading…`, true);
+      setTimeout(() => location.reload(), 900);
+    });
+  });
+</script>
+
+<style is:global>
+  .kn-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .kn-card h2 { font-size: 1.1rem; margin: 6px 0; }
+  .kn-card h3 { font-size: 1rem; margin: 0 0 8px; }
+  .kn-attn { border-color: var(--gold-2, #b08d3c); }
+  .kn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  .kn-head > div { min-width: 0; }
+  .kn-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .kn-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .kn-form label, .kn-block { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .kn-form input, .kn-form select, .kn-form textarea, .kn-block input, .kn-block textarea, .kn-ref input { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; width: 100%; box-sizing: border-box; }
+  .kn-form textarea[name=bodyMarkdown] { font-family: var(--font-accent, ui-monospace, monospace); font-size: .9rem; line-height: 1.55; }
+  .kn-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+  .kn-refs { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; display: grid; gap: 10px; min-width: 0; }
+  .kn-refs legend { font-size: .85rem; font-weight: 600; padding: 0 4px; }
+  #kn-ref-rows { display: grid; gap: 10px; }
+  .kn-ref { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 2fr) minmax(0, 1.4fr); gap: 8px; }
+  @media (max-width: 760px) { .kn-ref { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; border-bottom: 1px dashed var(--border); } }
+  .kn-sub { font-size: .82rem; opacity: .75; margin: 2px 0; overflow-wrap: anywhere; }
+  .kn-sum { font-size: 1.02rem; opacity: .85; }
+  .kn-pre { white-space: pre-wrap; margin: 0; }
+  .kn-list { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+  .kn-scroll { overflow-x: auto; }
+  .kn-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .kn-table th, .kn-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .kn-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .76rem; font-weight: 600; margin-right: 6px; }
+  .kn-draft { background: #fff3e0; color: #8a5200; }
+  .kn-in_review { background: #e3f2fd; color: #0d47a1; }
+  .kn-published { background: #e8f5e9; color: #1b5e20; }
+  .kn-withdrawn { background: #eeeeee; color: #424242; }
+  .kn-check { margin: 4px 0 10px; padding-left: 1.2em; display: grid; gap: 4px; font-size: .9rem; }
+  .kn-tick { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: .9rem; }
+  .kn-preview { line-height: 1.7; overflow-wrap: anywhere; }
+  .kn-preview h2 { font-size: 1.2rem; margin: 1.4em 0 .4em; }
+  .kn-preview h3, .kn-preview h4 { font-size: 1.05rem; margin: 1.2em 0 .3em; }
+  .kn-reflist { padding-left: 1.3em; display: grid; gap: 4px; font-size: .9rem; }
+  .kn-msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
+  .kn-ok { background: #e8f5e9; }
+  .kn-bad { background: #fdecea; }
+  .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
+</style>

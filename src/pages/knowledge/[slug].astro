@@ -1,0 +1,125 @@
+---
+// /knowledge/[slug] — one Knowledge Centre article, exactly as it was approved:
+// the author, the reviewer, the dates and the references. A draft, an article
+// under review or a withdrawn one is a 404 (src/db/knowledge.ts).
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicArticle, publicArticles, categoryLabel, type PublicArticle } from '@/db/knowledge';
+import { renderMarkdownLite, escapeHtml, safeHref } from '@/lib/markdown-lite';
+
+export const prerender = false;
+
+let article: PublicArticle | null = null;
+let related: PublicArticle[] = [];
+try {
+  if (isConfigured()) {
+    article = await publicArticle(db(), String(Astro.params.slug ?? ''));
+    if (article) related = (await publicArticles(db(), { category: article.category, limit: 4 })).filter((r) => r.slug !== article!.slug).slice(0, 3);
+  }
+} catch {
+  article = null;
+}
+if (!article) Astro.response.status = 404;
+const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;
+const html = article ? renderMarkdownLite(article.bodyMarkdown) : '';
+const revisedLater = article?.revisedAt && article.firstPublishedAt && article.revisedAt.getTime() - article.firstPublishedAt.getTime() > 60_000;
+const jsonLd = article ? {
+  '@context': 'https://schema.org',
+  '@type': 'Article',
+  headline: article.title,
+  ...(article.summary ? { description: article.summary } : {}),
+  author: { '@type': 'Person', name: article.authorName, ...(article.authorCredentials ? { jobTitle: article.authorCredentials } : {}) },
+  ...(article.firstPublishedAt ? { datePublished: article.firstPublishedAt.toISOString() } : {}),
+  ...(article.revisedAt ? { dateModified: article.revisedAt.toISOString() } : {}),
+  publisher: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+  mainEntityOfPage: `https://www.mmakf.in/knowledge/${article.slug}`,
+  articleSection: categoryLabel(article.category),
+  ...(article.references.length ? { citation: article.references.map((r) => (r.url && /^https?:/i.test(r.url) ? r.url : r.title)) } : {}),
+} : null;
+---
+
+<Base
+  title={article ? `${article.title} — MMAKF Knowledge Centre` : 'Article not found — MMAKF'}
+  description={article ? (article.summary || `${article.title}, by ${article.authorName}.`).slice(0, 160) : 'This article is not in the Knowledge Centre.'}
+  breadcrumbs={article
+    ? [{ name: 'Knowledge Centre', url: '/knowledge' }, { name: categoryLabel(article.category), url: `/knowledge?category=${article.category}` }, { name: article.title, url: `/knowledge/${article.slug}` }]
+    : [{ name: 'Knowledge Centre', url: '/knowledge' }]}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
+  <PageHero
+    eyebrow={article ? categoryLabel(article.category) : 'Knowledge Centre'}
+    title={article ? escapeHtml(article.title) : 'Article not found'}
+    lead={article?.summary ?? undefined}
+  />
+
+  <div class="container ka">
+    {article ? (
+      <article>
+        <dl class="ka-meta">
+          <div><dt>Written by</dt><dd>{article.authorName}{article.authorCredentials && <span class="ka-cred">, {article.authorCredentials}</span>}</dd></div>
+          {article.reviewerName && <div><dt>Reviewed by</dt><dd>{article.reviewerName}</dd></div>}
+          {article.firstPublishedAt && <div><dt>Published</dt><dd>{day(article.firstPublishedAt)}</dd></div>}
+          {revisedLater && <div><dt>Last revised</dt><dd>{day(article.revisedAt)}</dd></div>}
+        </dl>
+
+        <div class="ka-body" set:html={html} />
+
+        {article.references.length > 0 && (
+          <section class="ka-refs" aria-labelledby="ka-refs-h">
+            <h2 id="ka-refs-h">References</h2>
+            <ol>
+              {article.references.map((r) => {
+                const href = r.url ? safeHref(r.url) : null;
+                return (
+                  <li>{href ? <a href={href} rel={/^https?:/i.test(href) ? 'noopener noreferrer' : undefined}>{r.title}</a> : r.title}{r.publisher ? `, ${r.publisher}` : ''}{r.note && <span class="ka-note"> ({r.note})</span>}</li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
+
+        <p class="ka-foot">Articles in the Knowledge Centre are written by federation instructors and checked by a second reviewer before publication. They are for learning and do not replace instruction from a qualified coach or advice from a doctor. Spotted an error? <a href="/contact">Tell the federation</a>.</p>
+
+        {related.length > 0 && (
+          <section class="ka-rel" aria-labelledby="ka-rel-h">
+            <h2 id="ka-rel-h">More on {categoryLabel(article.category).toLowerCase()}</h2>
+            <ul>{related.map((r) => <li><a href={`/knowledge/${r.slug}`}>{r.title}</a></li>)}</ul>
+          </section>
+        )}
+      </article>
+    ) : (
+      <p class="ka-nf">This article is not in the Knowledge Centre. <a href="/knowledge">Browse the Knowledge Centre</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .ka { padding-bottom: 88px; max-width: 76ch; }
+  .ka-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 24px; margin: 0 0 28px; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .ka-meta div { min-width: 0; }
+  .ka-meta dt { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .ka-meta dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .ka-cred { color: var(--muted); }
+  .ka-body { line-height: 1.8; font-size: 1.04rem; overflow-wrap: anywhere; }
+  .ka-body :global(h2) { font-family: var(--font-display); font-size: 1.4rem; margin: 2em 0 .5em; }
+  .ka-body :global(h3) { font-family: var(--font-display); font-size: 1.15rem; margin: 1.6em 0 .4em; }
+  .ka-body :global(h4) { font-size: 1rem; margin: 1.4em 0 .3em; }
+  .ka-body :global(ul), .ka-body :global(ol) { padding-left: 1.4em; }
+  .ka-body :global(li) { margin: .35em 0; }
+  .ka-body :global(blockquote) { margin: 1.4em 0; padding: .2em 1.1em; border-left: 3px solid var(--gold-2, currentColor); color: var(--muted); }
+  .ka-body :global(a) { color: var(--gold-2, inherit); text-decoration: underline; }
+  .ka-body :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
+  .ka-refs { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); }
+  .ka-refs h2, .ka-rel h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 10px; }
+  .ka-refs ol { padding-left: 1.4em; display: grid; gap: 6px; line-height: 1.6; }
+  .ka-refs a { text-decoration: underline; overflow-wrap: anywhere; }
+  .ka-note { color: var(--muted); }
+  .ka-foot { margin-top: 32px; font-size: .88rem; color: var(--muted); line-height: 1.6; }
+  .ka-foot a { text-decoration: underline; }
+  .ka-rel { margin-top: 32px; }
+  .ka-rel ul { padding-left: 1.2em; display: grid; gap: 6px; }
+  .ka-rel a { text-decoration: underline; }
+  .ka-nf { line-height: 1.7; }
+  .ka-nf a { text-decoration: underline; }
+</style>
