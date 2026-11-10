@@ -38,6 +38,7 @@ import { KATA } from '@/data/kata';
 import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
 import { publishedDocuments, PRIVACY_NOTICE_CODE } from '@/db/public-documents';
+import { statesWithClubs } from '@/db/state-pages';
 import { publicVacancies } from '@/db/workforce';
 import { publicCatalogue } from '@/db/course-catalogue';
 import { LEVELS, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
@@ -300,6 +301,16 @@ async function categoryRoutes(): Promise<string[]> {
  * version in force today (src/db/public-documents.ts). Degrades to nothing on a
  * database failure, as clubRoutes() does.
  */
+/** Karate in each state with a current affiliated club (src/db/state-pages.ts). */
+async function stateRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    return (await statesWithClubs(db())).map((st) => `/karate/${st.slug}`);
+  } catch {
+    return [];
+  }
+}
+
 async function documentCodes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -326,6 +337,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/shotokan/techniques/[slug]')) paths.push(...techniqueRoutes());
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
+  if (routes.includes('/karate/[state]')) paths.push(...(await stateRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
   // The academy: grades, schools and careers — fixed editorial sets (src/data/academy-catalogue.ts).

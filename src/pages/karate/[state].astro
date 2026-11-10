@@ -1,0 +1,123 @@
+---
+// /karate/[state] — karate in one state: the clubs chartered there.
+//
+// Built from the public affiliated register (src/db/state-pages.ts), so every
+// club named here is one MMAKF has actually affiliated, with its charter shown.
+// A state with no current club has no page: 404, never an empty shell.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { statePage, stateSlug, type StatePage } from '@/db/state-pages';
+
+export const prerender = false;
+
+// One address per state: /karate/Jharkhand and /karate/tamil%20nadu go to the canonical page.
+const raw = String(Astro.params.state ?? '');
+const canonical = stateSlug(raw);
+if (canonical && canonical !== raw) return Astro.redirect(`/karate/${canonical}`, 301);
+
+let page: StatePage | null = null;
+try {
+  page = isConfigured() ? await statePage(db(), raw) : null;
+} catch {
+  page = null;
+}
+if (!page) Astro.response.status = 404;
+
+const n = page?.clubs.length ?? 0;
+const cities = page ? [...new Set(page.clubs.map((c) => c.city).filter(Boolean))] as string[] : [];
+const title = page ? `Karate in ${page.state}` : 'State not found';
+const description = page
+  ? `${n} MMAKF-affiliated karate ${n === 1 ? 'club' : 'clubs and dojos'} in ${page.state}${cities.length ? `, in ${cities.slice(0, 4).join(', ')}${cities.length > 4 ? ' and more' : ''}` : ''}. See each club's charter, then register with the federation to train.`
+  : 'No affiliated club is listed for this state.';
+const fmt = (d: string | null) => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : null;
+const jsonLd = page ? {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: title,
+  itemListElement: page.clubs.map((c, i) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    item: {
+      '@type': 'SportsActivityLocation',
+      name: c.name,
+      ...(c.slug ? { url: `https://www.mmakf.in/clubs/${c.slug}` } : {}),
+      address: { '@type': 'PostalAddress', addressRegion: page!.state, addressCountry: 'IN', ...(c.city ? { addressLocality: c.city } : {}) },
+    },
+  })),
+} : null;
+---
+
+<Base
+  title={page ? `${title}: affiliated clubs and dojos — MMAKF` : 'State not found — MMAKF'}
+  description={description}
+  breadcrumbs={page ? [{ name: 'Dojos & clubs', url: '/dojos' }, { name: title, url: `/karate/${page.slug}` }] : [{ name: 'Dojos & clubs', url: '/dojos' }]}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
+  <PageHero
+    eyebrow="Find a club"
+    title={page ? `Karate in <em>${page.state.replace(/[&<>"']/g, '')}</em>` : 'State not found'}
+    lead={page ? `${n === 1 ? 'One club is' : `${n} clubs and dojos are`} affiliated to MMAKF in ${page.state}, each shown with its standing and the date its charter runs to.` : undefined}
+  />
+
+  <div class="container ks">
+    {page ? (
+      <>
+        {page.byDistrict.map((g) => (
+          <section class="ks-group">
+            <h2>{g.district ?? (page!.byDistrict.length === 1 ? `Clubs in ${page!.state}` : `Elsewhere in ${page!.state}`)}</h2>
+            <ul class="ks-list">
+              {g.clubs.map((c) => (
+                <li>
+                  <div>
+                    <p class="ks-name">{c.slug ? <a href={`/clubs/${c.slug}`}>{c.name}</a> : c.name}</p>
+                    <p class="ks-sub">{[c.city, c.code].filter(Boolean).join(' · ')}</p>
+                    {c.note && <p class="ks-sub">{c.note}</p>}
+                  </div>
+                  <span class={c.charterCurrent ? 'ks-state ks-ok' : 'ks-state'}>
+                    {c.standing === 'chartered' ? 'Chartered' : c.standing === 'provisional' ? 'Provisional' : c.standing}
+                    {c.charterValidUntil && <span class="ks-until"> · to {fmt(c.charterValidUntil)}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+
+        <section class="ks-next">
+          <h2>Start training</h2>
+          <p>Register once with MMAKF, choose a course, and train at a club near you. The admission and course fees are listed openly.</p>
+          <p class="ks-actions">
+            <a class="btn btn-primary" href="/register">Register</a>
+            <a class="btn btn-ghost" href="/courses">Courses and fees</a>
+            <a class="btn btn-ghost" href="/schedule">Class timetable</a>
+            <a class="btn btn-ghost" href="/contact">Ask the office</a>
+          </p>
+        </section>
+      </>
+    ) : (
+      <p class="ks-nf">No affiliated club is listed for this state yet. <a href="/dojos">See every affiliated club</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .ks { padding-bottom: 88px; }
+  .ks-group { margin-top: 40px; }
+  .ks-group h2, .ks-next h2 { font-family: var(--font-display); font-size: 1.35rem; margin: 0 0 12px; }
+  .ks-list { list-style: none; margin: 0; padding: 0; }
+  .ks-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 0; border-top: 1px solid var(--border); }
+  .ks-list li > div { min-width: 0; }
+  .ks-name { margin: 0; font-family: var(--font-display); font-size: 1.05rem; overflow-wrap: anywhere; }
+  .ks-name a { text-decoration: underline; text-underline-offset: 3px; }
+  .ks-sub { margin: 4px 0 0; font-size: .85rem; color: var(--muted); }
+  .ks-state { font-size: .76rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); flex-shrink: 0; }
+  .ks-ok { color: var(--gold-2); }
+  .ks-until { text-transform: none; letter-spacing: 0; }
+  .ks-next { margin-top: 56px; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius, 10px); }
+  .ks-next p { line-height: 1.7; max-width: 62ch; }
+  .ks-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .ks-nf { padding: 8px 0 0; line-height: 1.7; }
+  .ks-nf a { text-decoration: underline; }
+  @media (max-width: 640px) { .ks-list li { flex-direction: column; gap: 6px; } }
+</style>

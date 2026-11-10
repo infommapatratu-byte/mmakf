@@ -45,6 +45,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicDirectory, type DirectoryEntry, type UnitKind } from '@/db/affiliation';
+import { statesWithClubs, type StateWithClubs } from '@/db/state-pages';
 import { get } from '@/lib/storage';
 import { centreTimings, hasTimings, type Timings } from '@/lib/timings';
 import { todayIso } from '@/db/scheduling';
@@ -85,12 +86,15 @@ const activeKind = KINDS.find((k) => k.key === kind)!;
 type RegistryState = 'ready' | 'not_configured' | 'unavailable';
 
 let entries: DirectoryEntry[] = [];
+let byState: StateWithClubs[] = [];
 let state: RegistryState = 'not_configured';
 
 if (isConfigured()) {
   try {
     // includeFormer is deliberately hard-coded on. See note 1 above.
     entries = await publicDirectory(db(), { kind, includeFormer: true, limit: 500 });
+    // Karate in each state: the per-state pages, for the states that have a current club.
+    byState = await statesWithClubs(db()).catch(() => []);
     state = 'ready';
   } catch (err) {
     // A read failure must never render as "no units are affiliated" — that is a
@@ -231,6 +235,17 @@ const pills: string[] =
     lead="Every dojo, district association and state association the federation has chartered — with the standing of each, and the date its charter runs to. A unit whose charter has lapsed is not removed from this page; it is shown as lapsed, so a member training there can find that out."
     pills={pills}
   />
+
+  {byState.length > 0 && (
+    <section class="by-state" aria-labelledby="by-state-h">
+      <div class="container">
+        <h2 id="by-state-h" class="by-state-h">Karate in your state</h2>
+        <ul class="by-state-list">
+          {byState.map((st) => <li><a href={`/karate/${st.slug}`}>{st.state} <span>{st.clubs}</span></a></li>)}
+        </ul>
+      </div>
+    </section>
+  )}
 
   {/* ═══════ HOW TO READ THIS DIRECTORY ═══════ */}
   <section>
@@ -709,4 +724,10 @@ const pills: string[] =
     color: var(--white);
     margin-top: 14px;
   }
+  .by-state { padding: 28px 0 0; }
+  .by-state-h { font-family: var(--font-display); font-size: 1.1rem; margin: 0 0 12px; }
+  .by-state-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .by-state-list a { display: inline-flex; gap: 8px; align-items: center; padding: 8px 14px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; }
+  .by-state-list a:hover, .by-state-list a:focus-visible { border-color: var(--gold-2, currentColor); }
+  .by-state-list span { font-size: .8rem; color: var(--muted); }
 </style>
