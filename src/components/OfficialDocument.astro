@@ -1,0 +1,63 @@
+---
+// One official document, as the federation published it: the text in force,
+// the version and dates that give it authority, and the checksum that lets
+// anyone confirm this is the text the office published.
+import { renderMarkdownLite } from '@/lib/markdown-lite';
+import type { PublishedDocument } from '@/db/public-documents';
+
+interface Props { doc: PublishedDocument }
+const { doc } = Astro.props;
+
+const fmt = (d: string | null) => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null;
+const html = renderMarkdownLite(doc.bodyMarkdown);
+const fileHref = doc.fileUrl && /^https:\/\//i.test(doc.fileUrl) ? doc.fileUrl : null;
+---
+
+<article class="od">
+  <dl class="od-meta">
+    <div><dt>Version</dt><dd>{doc.version}</dd></div>
+    {doc.effectiveFrom && <div><dt>In force from</dt><dd>{fmt(doc.effectiveFrom)}</dd></div>}
+    {doc.effectiveTo && <div><dt>Until</dt><dd>{fmt(doc.effectiveTo)}</dd></div>}
+    {doc.approvedOn && <div><dt>Approved on</dt><dd>{fmt(doc.approvedOn)}</dd></div>}
+    {doc.approvedUnder && <div><dt>Approved under</dt><dd>{doc.approvedUnder}</dd></div>}
+    <div><dt>Issued by</dt><dd>{doc.issuingBody}</dd></div>
+  </dl>
+
+  {doc.summary && <p class="od-summary">{doc.summary}</p>}
+
+  {html ? <div class="od-body" set:html={html} /> : null}
+
+  {fileHref && (
+    <p class="od-file"><a class="btn btn-ghost" href={fileHref} rel="noopener noreferrer">Download the published copy</a></p>
+  )}
+
+  {doc.sha256 && (
+    <p class="od-hash">
+      Checksum (SHA-256) of the published {html ? 'text' : 'file'}: <code>{doc.sha256}</code>
+    </p>
+  )}
+</article>
+
+<style>
+  .od { max-width: 72ch; padding-bottom: 88px; }
+  .od-meta {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 24px;
+    margin: 0 0 28px; padding: 18px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  }
+  .od-meta div { min-width: 0; }
+  .od-meta dt { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .od-meta dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .od-summary { font-size: 1.05rem; line-height: 1.7; color: var(--muted); }
+  .od-body { line-height: 1.75; overflow-wrap: anywhere; }
+  .od-body :global(h2) { font-family: var(--font-display); font-size: 1.35rem; margin: 2em 0 .5em; }
+  .od-body :global(h3) { font-family: var(--font-display); font-size: 1.12rem; margin: 1.6em 0 .4em; }
+  .od-body :global(h4) { font-size: 1rem; margin: 1.4em 0 .3em; }
+  .od-body :global(ul), .od-body :global(ol) { padding-left: 1.4em; }
+  .od-body :global(li) { margin: .3em 0; }
+  .od-body :global(blockquote) { margin: 1.2em 0; padding: .2em 1em; border-left: 3px solid var(--gold-2, currentColor); color: var(--muted); }
+  .od-body :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
+  .od-body :global(a) { color: var(--gold-2, inherit); text-decoration: underline; }
+  .od-file { margin-top: 28px; }
+  .od-hash { margin-top: 36px; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+  .od-hash code { font-family: var(--font-accent, monospace); }
+</style>

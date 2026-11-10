@@ -1,0 +1,47 @@
+---
+// /documents/[code] — one official document, as the federation published it.
+//
+// The register at /admin/governance publishes versions with their text and a
+// checksum; this page is where the public reads the version in force today.
+// Only active, public documents with a version in force are shown. Anything
+// else — a draft, a restricted paper, an unknown code — is a 404.
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import OfficialDocument from '@/components/OfficialDocument.astro';
+import { isConfigured, db } from '@/db';
+import { publishedDocument, CATEGORY_LABEL, type PublishedDocument } from '@/db/public-documents';
+import { escapeHtml } from '@/lib/markdown-lite';
+
+export const prerender = false;
+
+let doc: PublishedDocument | null = null;
+try {
+  doc = isConfigured() ? await publishedDocument(db(), String(Astro.params.code ?? '')) : null;
+} catch {
+  doc = null;
+}
+if (!doc) Astro.response.status = 404;
+const description = doc ? (doc.summary || `${doc.title}, version ${doc.version}, as published by ${doc.issuingBody}.`).slice(0, 160) : 'This document is not on the public register.';
+---
+
+<Base
+  title={doc ? `${doc.title} — MMAKF` : 'Document not found — MMAKF'}
+  description={description}
+  breadcrumbs={doc ? [{ name: 'Documents', url: '/documents' }, { name: doc.title, url: `/documents/${doc.code}` }] : [{ name: 'Documents', url: '/documents' }]}
+>
+  <PageHero
+    eyebrow={doc ? (CATEGORY_LABEL[doc.category] ?? 'Federation document') : 'Documents'}
+    title={doc ? escapeHtml(doc.title) : 'Document not found'}
+  />
+  <div class="container">
+    {doc ? <OfficialDocument doc={doc} /> : (
+      <p class="nf">This document is not on the public register. <a href="/documents">See the federation's documents</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .nf { padding: 8px 0 88px; line-height: 1.7; }
+  .nf a { text-decoration: underline; }
+</style>
