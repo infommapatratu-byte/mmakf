@@ -1,0 +1,293 @@
+---
+// /admin/live-classes — schedule live classes, see who attended, answer the
+// questions asked in class, and attach links and papers.
+//
+// academy.ts had every one of these (scheduleLiveClass, the attendance
+// register, the question board's answer/hide/restore, resources) and no page
+// could reach any of them, so /live could never show a class. Every write goes
+// through /api/admin/academy and the engine's own permission checks.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { liveClassesOverview, courseChoices, type OfficeLiveClass } from '@/db/academy-office';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayRun = !!principal && !identity?.shared && canAnywhere(principal, 'content:write');
+const mayReadPeople = !!principal && canAnywhere(principal, 'person:read');
+
+let classes: OfficeLiveClass[] = [];
+let courses: Array<{ id: number; title: string; status: string }> = [];
+let loadError: string | null = null;
+if (isConfigured() && mayRun) {
+  try {
+    [classes, courses] = await Promise.all([liveClassesOverview(db()), courseChoices(db())]);
+  } catch (err: any) {
+    loadError = String(err?.message ?? err).slice(0, 300);
+  }
+}
+const when = (d: Date | null) => d
+  ? new Date(d).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+  : 'No time set';
+const VIS: Record<string, string> = { public: 'Anyone', members: 'Members', course: 'Course learners', private: 'Private' };
+const now = Date.now();
+const upcoming = classes.filter((c) => !c.scheduledStartAt || new Date(c.scheduledStartAt).getTime() >= now - 3 * 3600_000);
+const past = classes.filter((c) => !upcoming.includes(c));
+---
+
+<AdminShell
+  title="Live classes"
+  requires="content:write"
+  intro="Schedule a live class, see who joined, answer the questions asked in class, and attach the meeting link or papers. Members find classes at /live."
+>
+  {!isConfigured() && <p class="lv-msg lv-bad" role="alert">The academy is not available on this deployment.</p>}
+  {loadError && <p class="lv-msg lv-bad" role="alert">Live classes could not be read: {loadError}</p>}
+  {identity?.shared && <p class="lv-msg lv-bad" role="alert">Live classes are run by a named person. Sign in with your own account.</p>}
+  <div id="lv-msg" class="lv-msg" role="status" hidden></div>
+
+  {mayRun && (
+    <>
+      <section class="lv-card">
+        <h2>Schedule a live class</h2>
+        <form class="lv-form" id="lv-new">
+          <label>Title<input name="title" required maxlength="200" placeholder="Kata Heian Shodan, step by step" /></label>
+          <div class="lv-row">
+            <label>Starts (India time)<input name="startsAt" type="datetime-local" required /></label>
+            <label>Who can join
+              <select name="visibility">
+                <option value="members">Members</option>
+                <option value="course">Learners on one course</option>
+                <option value="public">Anyone</option>
+                <option value="private">Private (invited only)</option>
+              </select>
+            </label>
+          </div>
+          <div class="lv-row">
+            <label>Course (optional)
+              <select name="courseId">
+                <option value="">Not part of a course</option>
+                {courses.map((c) => <option value={c.id}>{c.title}{c.status !== 'published' ? ` (${c.status})` : ''}</option>)}
+              </select>
+            </label>
+            <label>Topic<input name="topic" maxlength="200" placeholder="Kata" /></label>
+          </div>
+          <label>What the class covers<textarea name="summary" rows="2" maxlength="1000"></textarea></label>
+          <label class="lv-check"><input type="checkbox" name="published" /> Show it on /live now</label>
+          <p class="lv-sub">Without the YouTube connection a class shows on /live with no player: attach the meeting link below once it is scheduled.</p>
+          <button type="submit" class="btn btn-primary">Schedule</button>
+        </form>
+      </section>
+
+      {[['Coming up', upcoming], ['Earlier', past]].map(([label, list]) => (list as OfficeLiveClass[]).length > 0 && (
+        <section class="lv-card">
+          <h2>{label}</h2>
+          <ul class="lv-list">
+            {(list as OfficeLiveClass[]).map((c) => (
+              <li class="lv-item" data-class={c.id}>
+                <div class="lv-head">
+                  <div>
+                    <strong>{c.title}</strong>
+                    <div class="lv-sub">{when(c.scheduledStartAt)} · {VIS[c.visibility] ?? c.visibility}{c.courseTitle ? ` · ${c.courseTitle}` : ''} · {c.code}</div>
+                    <div class="lv-sub">
+                      {c.published ? 'On /live' : 'Not shown on /live'} · {c.joined} joined · {(c.questions.open ?? 0)} open question{(c.questions.open ?? 0) === 1 ? '' : 's'}{c.questions.answered ? `, ${c.questions.answered} answered` : ''}{c.questions.hidden ? `, ${c.questions.hidden} hidden` : ''} · {c.resources} link{c.resources === 1 ? '' : 's'}{c.hasBroadcast ? ' · YouTube linked' : ''}
+                    </div>
+                  </div>
+                  <div class="lv-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" data-load="questions">Questions</button>
+                    {mayReadPeople && <button type="button" class="btn btn-ghost btn-sm" data-load="attendance">Attendance</button>}
+                    <button type="button" class="btn btn-ghost btn-sm" data-load="resources">Links &amp; papers</button>
+                  </div>
+                </div>
+                <div class="lv-panel" hidden></div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {classes.length === 0 && !loadError && <p class="lv-sub">No live classes yet. Schedule the first one above.</p>}
+    </>
+  )}
+</AdminShell>
+
+<script>
+  const msg = document.getElementById('lv-msg') as HTMLElement | null;
+  function say(text: string, ok: boolean) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.className = `lv-msg ${ok ? 'lv-ok' : 'lv-bad'}`;
+    msg.hidden = false;
+    msg.scrollIntoView({ block: 'nearest' });
+  }
+  async function send(payload: Record<string, unknown>) {
+    const res = await fetch('/api/admin/academy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    return { ok: !!res && res.ok, body };
+  }
+  const el = (tag: string, cls?: string, text?: string) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const fmt = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+
+  document.getElementById('lv-new')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const payload: Record<string, unknown> = { action: 'schedule-live' };
+    for (const [k, v] of data.entries()) payload[k] = typeof v === 'string' ? v : '';
+    payload.published = (form.querySelector('input[name=published]') as HTMLInputElement).checked;
+    const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+    btn.disabled = true;
+    const { ok, body } = await send(payload);
+    btn.disabled = false;
+    if (ok) { say(`Scheduled as ${body.liveClass.code}. Reloading…`, true); setTimeout(() => location.reload(), 900); }
+    else say(body?.error ?? 'The class could not be scheduled.', false);
+  });
+
+  async function loadQuestions(item: HTMLElement, panel: HTMLElement) {
+    const id = Number(item.dataset.class);
+    const { ok, body } = await send({ action: 'live-questions', liveClassId: id });
+    panel.textContent = '';
+    if (!ok) { panel.appendChild(el('p', 'lv-bad-text', body?.error ?? 'Questions could not be read.')); return; }
+    if (!body.questions.length) { panel.appendChild(el('p', 'lv-sub', 'No questions asked in this class.')); return; }
+    const ul = el('ul', 'lv-qs');
+    for (const q of body.questions) {
+      const li = el('li', `lv-q lv-q-${q.status}`);
+      li.appendChild(el('p', 'lv-q-text', q.question));
+      li.appendChild(el('p', 'lv-sub', `${q.asker} · ${fmt(q.askedAt)} · ${q.upvotes} up-vote${q.upvotes === 1 ? '' : 's'} · ${q.status}`));
+      if (q.answer) li.appendChild(el('p', 'lv-q-answer', `Answer: ${q.answer}`));
+      const row = el('div', 'lv-q-actions');
+      if (q.status !== 'hidden') {
+        const ta = el('textarea', 'lv-input') as HTMLTextAreaElement;
+        ta.rows = 2; ta.maxLength = 4000; ta.placeholder = q.answer ? 'Replace the answer' : 'Answer for the class';
+        const go = el('button', 'btn btn-primary btn-sm', q.answer ? 'Update answer' : 'Answer') as HTMLButtonElement;
+        go.type = 'button';
+        go.addEventListener('click', async () => {
+          go.disabled = true;
+          const r = await send({ action: 'answer-question', questionId: q.id, answer: ta.value });
+          go.disabled = false;
+          if (r.ok) { say('Answered. The class sees it on /live.', true); loadQuestions(item, panel); } else say(r.body?.error ?? 'The answer could not be saved.', false);
+        });
+        row.append(ta, go);
+      }
+      const reason = el('input', 'lv-input') as HTMLInputElement;
+      reason.placeholder = q.status === 'hidden' ? 'Reason for restoring' : 'Reason for hiding';
+      reason.maxLength = 500;
+      const mod = el('button', 'btn btn-ghost btn-sm', q.status === 'hidden' ? 'Restore' : 'Hide') as HTMLButtonElement;
+      mod.type = 'button';
+      mod.addEventListener('click', async () => {
+        mod.disabled = true;
+        const r = await send({ action: q.status === 'hidden' ? 'restore-question' : 'hide-question', questionId: q.id, reason: reason.value });
+        mod.disabled = false;
+        if (r.ok) loadQuestions(item, panel); else say(r.body?.error ?? 'That could not be done.', false);
+      });
+      row.append(reason, mod);
+      li.appendChild(row);
+      ul.appendChild(li);
+    }
+    panel.appendChild(ul);
+  }
+
+  async function loadAttendance(item: HTMLElement, panel: HTMLElement) {
+    const { ok, body } = await send({ action: 'attendance-report', liveClassId: Number(item.dataset.class) });
+    panel.textContent = '';
+    if (!ok) { panel.appendChild(el('p', 'lv-bad-text', body?.error ?? 'Attendance could not be read.')); return; }
+    const r = body.report;
+    panel.appendChild(el('p', 'lv-sub', `${r.present} present. ${r.scope?.detail ?? ''}`));
+    if (!r.attendees?.length) return;
+    const ul = el('ul', 'lv-att');
+    for (const a of r.attendees) {
+      const mins = Math.round((a.watchedSeconds ?? 0) / 60);
+      ul.appendChild(el('li', '', `${a.fullName} · ${mins} min${a.attendedLive ? ' · live' : ''}${a.meetsThreshold === false ? ' · below the attendance threshold' : ''}`));
+    }
+    panel.appendChild(ul);
+  }
+
+  async function loadResources(item: HTMLElement, panel: HTMLElement) {
+    const id = Number(item.dataset.class);
+    const { ok, body } = await send({ action: 'live-resources', liveClassId: id });
+    panel.textContent = '';
+    if (!ok) { panel.appendChild(el('p', 'lv-bad-text', body?.error ?? 'Links could not be read.')); return; }
+    if (body.resources.length) {
+      const ul = el('ul', 'lv-att');
+      for (const r of body.resources) {
+        const li = el('li');
+        if (r.url && /^https:\/\//i.test(r.url)) { const a = el('a', '', r.title) as HTMLAnchorElement; a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; li.appendChild(a); }
+        else li.textContent = r.title;
+        li.appendChild(el('span', 'lv-sub', ` · ${r.kind}`));
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    } else panel.appendChild(el('p', 'lv-sub', 'Nothing attached yet.'));
+    const form = el('form', 'lv-form lv-attach') as HTMLFormElement;
+    const title = el('input', 'lv-input') as HTMLInputElement; title.placeholder = 'Title, e.g. Join on Google Meet'; title.required = true; title.maxLength = 200;
+    const kind = el('select', 'lv-input') as HTMLSelectElement;
+    for (const [v, t] of [['link', 'Link'], ['pdf', 'PDF'], ['note', 'Note']]) { const o = el('option', '', t) as HTMLOptionElement; o.value = v; kind.appendChild(o); }
+    const url = el('input', 'lv-input') as HTMLInputElement; url.placeholder = 'https://…'; url.type = 'url'; url.maxLength = 1000;
+    const go = el('button', 'btn btn-primary btn-sm', 'Attach') as HTMLButtonElement; go.type = 'submit';
+    form.append(title, kind, url, go);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      go.disabled = true;
+      const r = await send({ action: 'attach-resource', liveClassId: id, title: title.value, kind: kind.value, url: url.value });
+      go.disabled = false;
+      if (r.ok) loadResources(item, panel); else say(r.body?.error ?? 'It could not be attached.', false);
+    });
+    panel.appendChild(form);
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('button[data-load]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = btn.closest<HTMLElement>('.lv-item')!;
+      const panel = item.querySelector<HTMLElement>('.lv-panel')!;
+      const which = btn.dataset.load!;
+      if (!panel.hidden && panel.dataset.showing === which) { panel.hidden = true; return; }
+      panel.hidden = false;
+      panel.dataset.showing = which;
+      panel.textContent = 'Loading…';
+      btn.disabled = true;
+      try {
+        if (which === 'questions') await loadQuestions(item, panel);
+        else if (which === 'attendance') await loadAttendance(item, panel);
+        else await loadResources(item, panel);
+      } finally { btn.disabled = false; }
+    });
+  });
+</script>
+
+<style is:global>
+  .lv-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 18px 20px; margin: 0 0 20px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .lv-card h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .lv-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .lv-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .lv-form input:not([type=checkbox]), .lv-form select, .lv-form textarea, .lv-input { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; width: 100%; box-sizing: border-box; }
+  .lv-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+  .lv-row > * { min-width: 0; }
+  .lv-check { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; }
+  .lv-sub { font-size: .82rem; opacity: .75; margin: 2px 0; }
+  .lv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .lv-item { border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; min-width: 0; }
+  .lv-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .lv-head > div { min-width: 0; }
+  .lv-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; }
+  .lv-panel { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 10px; min-width: 0; }
+  .lv-qs, .lv-att { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .lv-q { border-left: 3px solid var(--border); padding-left: 10px; }
+  .lv-q-hidden { opacity: .6; }
+  .lv-q-text { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .lv-q-answer { margin: 4px 0; overflow-wrap: anywhere; }
+  .lv-q-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 6px; align-items: start; }
+  .lv-attach { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr) auto; align-items: center; }
+  @media (max-width: 640px) { .lv-attach { grid-template-columns: minmax(0, 1fr); } }
+  .lv-msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
+  .lv-ok { background: #e8f5e9; }
+  .lv-bad { background: #fdecea; }
+  .lv-bad-text { color: #8c1d18; }
+  .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
+</style>

@@ -15,6 +15,7 @@ import { feeRegister, type FeeRegisterRow } from '@/db/fee-register';
 import { formatINR } from '@/db/fees';
 import { deliveryMap, inPersonSeatsTaken, DELIVERY_LABEL, type CourseDelivery } from '@/db/course-delivery';
 import { starterCourses, CATEGORY_LABEL, type StarterCourse } from '@/db/course-catalogue';
+import { courseQuizzes, courseEnrolments, type OfficeQuiz, type OfficeEnrolment } from '@/db/academy-office';
 
 export const prerender = false;
 
@@ -31,6 +32,15 @@ let fees: FeeRegisterRow[] = [];
 let deliveries = new Map<number, CourseDelivery>();
 let starters: StarterCourse[] = [];
 let seatsTaken = 0;
+let quizzes: OfficeQuiz[] = [];
+let enrolled: { rows: OfficeEnrolment[]; total: number; byStatus: Record<string, number> } = { rows: [], total: 0, byStatus: {} };
+const mayIssue = !!principal && !identity?.shared && canAnywhere(principal, 'certificate:issue');
+const STATUS_TEXT: Record<string, string> = {
+  pending_payment: 'Waiting for payment', active: 'Studying', completed: 'Completed',
+  expired: 'Expired', withdrawn: 'Withdrawn', suspended: 'Suspended',
+};
+const QKIND: Array<[string, string]> = [['single', 'One correct option'], ['multiple', 'Several correct options'], ['true_false', 'True or false'], ['text', 'Written answer (marked by a person)']];
+const dateText = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
 if (isConfigured() && mayAuthor) {
   try {
     fees = (await feeRegister(db())).filter((f) => (f.kind === 'course' || f.kind === 'training') && f.state !== 'archived' && f.state !== 'refused');
@@ -39,6 +49,8 @@ if (isConfigured() && mayAuthor) {
       if (view) {
         deliveries = await deliveryMap(db(), [view.course.id]);
         seatsTaken = await inPersonSeatsTaken(db(), view.course.id);
+        quizzes = await courseQuizzes(db(), view.course.id);
+        enrolled = await courseEnrolments(db(), view.course.id);
       }
     } else {
       courses = await courseList(db());
@@ -324,6 +336,126 @@ const CLASS_LABEL: Record<string, string> = {
           </form>
         </section>
       )}
+
+      <section class="ac-card" id="quizzes">
+        <h3>Quizzes</h3>
+        <p class="ac-sub">A learner completes the course only when every lesson is done and every quiz is passed. A quiz with no pass mark can never be passed, so set one for each quiz you want to count.</p>
+        {quizzes.length === 0 ? <p class="ac-empty">No quizzes on this course.</p> : (
+          <ul class="ac-quizzes">
+            {quizzes.map((q) => (
+              <li>
+                <strong>{q.title}</strong>
+                <span class="ac-sub"> · {q.questions} question{q.questions === 1 ? '' : 's'}, {q.marks} mark{q.marks === 1 ? '' : 's'}</span>
+                <div class="ac-sub">
+                  {q.lessonTitle ? `After “${q.lessonTitle}” · ` : 'End of course · '}
+                  {q.passMarkPercent != null ? `Pass mark ${q.passMarkPercent}%` : <span class="ac-warn-inline">No pass mark: this quiz cannot be passed</span>}
+                  {q.attemptsAllowed != null ? ` · ${q.attemptsAllowed} attempt${q.attemptsAllowed === 1 ? '' : 's'}` : ' · unlimited attempts'}
+                  {q.timeLimitMinutes != null ? ` · ${q.timeLimitMinutes} min` : ''}
+                </div>
+                {q.questions === 0 && <div class="ac-warn">No questions yet: this quiz blocks publication.</div>}
+                {editable && (
+                  <details class="ac-add">
+                    <summary>Add a question to “{q.title}”</summary>
+                    <form class="ac-form" data-action="add-question" data-qform>
+                      <input type="hidden" name="quizId" value={q.id} />
+                      <label>Question<textarea name="prompt" rows="2" required maxlength="2000"></textarea></label>
+                      <div class="ac-row">
+                        <label>Type
+                          <select name="kind" data-qkind>
+                            {QKIND.map(([v, t]) => <option value={v}>{t}</option>)}
+                          </select>
+                        </label>
+                        <label>Marks<input name="marks" type="number" min="1" max="100" value="1" /></label>
+                      </div>
+                      <div data-qshow="choice">
+                        <label>Options, one per line<textarea name="options" rows="4" placeholder={'Zenkutsu-dachi\nKokutsu-dachi\nKiba-dachi'}></textarea></label>
+                      </div>
+                      <div data-qshow="single"><label>Number of the correct option<input name="correct" data-qcorrect inputmode="numeric" placeholder="2" /></label></div>
+                      <div data-qshow="multiple" hidden><label>Numbers of all correct options<input name="correct" data-qcorrect placeholder="1, 3" disabled /></label></div>
+                      <div data-qshow="true_false" hidden>
+                        <label>The statement is
+                          <select name="correct" data-qcorrect disabled><option value="true">True</option><option value="false">False</option></select>
+                        </label>
+                      </div>
+                      <div data-qshow="text" hidden><label>Model answer, for whoever marks it<textarea name="correct" data-qcorrect rows="2" maxlength="2000" disabled></textarea></label></div>
+                      <label>Explanation shown after the attempt (optional)<input name="explanation" maxlength="2000" /></label>
+                      <button type="submit" class="btn btn-primary">Add question</button>
+                    </form>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {editable && (
+          <details class="ac-add">
+            <summary>Add a quiz</summary>
+            <form class="ac-form" data-action="add-quiz">
+              <input type="hidden" name="courseId" value={view.course.id} />
+              <label>Quiz title<input name="title" required maxlength="200" placeholder="Check: stances and blocks" /></label>
+              <div class="ac-row">
+                <label>After lesson
+                  <select name="lessonId">
+                    <option value="">End of course</option>
+                    {view.modules.flatMap((m) => m.lessons.map((l) => <option value={l.id}>{m.title} · {l.title}</option>))}
+                  </select>
+                </label>
+                <label>Pass mark %<input name="passMarkPercent" type="number" min="0" max="100" placeholder="set by MMAKF" /></label>
+              </div>
+              <div class="ac-row">
+                <label>Attempts allowed<input name="attemptsAllowed" type="number" min="1" max="20" placeholder="no limit" /></label>
+                <label>Time limit (minutes)<input name="timeLimitMinutes" type="number" min="1" max="600" placeholder="no limit" /></label>
+              </div>
+              <button type="submit" class="btn btn-primary">Add quiz</button>
+            </form>
+          </details>
+        )}
+        {!editable && quizzes.length > 0 && <p class="ac-sub">Quizzes are locked with the course structure while it is {view.course.status}.</p>}
+      </section>
+
+      <section class="ac-card" id="learners">
+        <h3>Learners</h3>
+        <p class="ac-sub">
+          {enrolled.total} enrolled{Object.entries(enrolled.byStatus).map(([k, n]) => ` · ${n} ${(STATUS_TEXT[k] ?? k).toLowerCase()}`).join('')}.
+          A paid enrolment is activated by its payment; “Activate” checks the paid order and refuses without one.
+        </p>
+        {enrolled.rows.length === 0 ? <p class="ac-empty">Nobody has enrolled yet.</p> : (
+          <div class="ac-scroll">
+            <table class="ac-table">
+              <thead><tr><th scope="col">Learner</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Enrolled</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {enrolled.rows.map((e) => (
+                  <tr>
+                    <td><strong>{e.fullName}</strong>{e.federationId && <div class="ac-sub">{e.federationId}</div>}</td>
+                    <td>{STATUS_TEXT[e.status] ?? e.status}{e.certificateId && <div class="ac-sub">Certificate issued</div>}</td>
+                    <td>{e.progressPercent != null ? `${Math.round(e.progressPercent)}%` : '—'}</td>
+                    <td>{dateText(e.enrolledAt)}</td>
+                    <td class="ac-cell-actions">
+                      {e.status === 'pending_payment' && (
+                        <form class="ac-form ac-inline" data-action="activate-enrolment">
+                          <input type="hidden" name="enrolmentId" value={e.id} />
+                          <button type="submit" class="btn btn-ghost btn-sm">Activate</button>
+                        </form>
+                      )}
+                      {(e.status === 'active' || e.status === 'completed') && (
+                        <button type="button" class="btn btn-ghost btn-sm" data-check-enrolment={e.id}>Check progress</button>
+                      )}
+                      {mayIssue && e.status === 'active' && !e.certificateId && (
+                        <form class="ac-form ac-inline" data-action="complete-enrolment">
+                          <input type="hidden" name="enrolmentId" value={e.id} />
+                          <button type="submit" class="btn btn-ghost btn-sm">Complete &amp; certify</button>
+                        </form>
+                      )}
+                      <div class="ac-progress" data-check-out={e.id} hidden></div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {enrolled.total > enrolled.rows.length && <p class="ac-sub">Showing the latest {enrolled.rows.length} of {enrolled.total}.</p>}
+      </section>
     </>
   )}
 </AdminShell>
@@ -381,6 +513,48 @@ const CLASS_LABEL: Record<string, string> = {
     sync();
   });
 
+  // Question type: show the options box for choice questions and exactly one
+  // "correct answer" field. The others are DISABLED, so FormData leaves them out.
+  document.querySelectorAll<HTMLFormElement>('form[data-qform]').forEach((form) => {
+    const sel = form.querySelector<HTMLSelectElement>('select[data-qkind]')!;
+    const sync = () => {
+      const k = sel.value;
+      form.querySelectorAll<HTMLElement>('[data-qshow]').forEach((el) => {
+        const show = el.dataset.qshow === k || (el.dataset.qshow === 'choice' && (k === 'single' || k === 'multiple'));
+        el.hidden = !show;
+        el.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-qcorrect]').forEach((f) => { f.disabled = !show; });
+      });
+    };
+    sel.addEventListener('change', sync);
+    sync();
+  });
+
+  // Progress: what still stands between this learner and completion.
+  document.querySelectorAll<HTMLButtonElement>('button[data-check-enrolment]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.checkEnrolment!;
+      const out = document.querySelector<HTMLElement>(`[data-check-out="${id}"]`);
+      btn.disabled = true;
+      const { ok, body } = await send({ action: 'completion-check', enrolmentId: Number(id) });
+      btn.disabled = false;
+      if (!out) return;
+      out.hidden = false;
+      out.textContent = '';
+      if (!ok) { out.textContent = body?.error ?? 'Progress could not be read.'; return; }
+      const c = body.completion;
+      const head = document.createElement('strong');
+      head.textContent = c.complete ? 'Everything is done.' : 'Still to do:';
+      out.appendChild(head);
+      const ul = document.createElement('ul');
+      for (const check of (c.checks ?? [])) {
+        const li = document.createElement('li');
+        li.textContent = `${check.passed ? '✓' : '✗'} ${check.detail}`;
+        ul.appendChild(li);
+      }
+      out.appendChild(ul);
+    });
+  });
+
   document.querySelectorAll<HTMLFormElement>('form[data-action]').forEach((form) => {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -403,6 +577,11 @@ const CLASS_LABEL: Record<string, string> = {
             return;
           }
           location.href = `/admin/academy?course=${body.course.id}`;
+          return;
+        }
+        if (form.dataset.action === 'complete-enrolment') {
+          say(body?.certificateNo ? `Completed. Certificate ${body.certificateNo} is issued and verifiable at /verify. Reloading…` : `${body?.note ?? 'Completed.'} Reloading…`, true);
+          setTimeout(() => location.reload(), 2600);
           return;
         }
         say(body?.video && body.video.created ? `Saved. Registered the video “${body.video.title}”. Reloading…` : 'Saved. Reloading…', true);
@@ -477,6 +656,12 @@ const CLASS_LABEL: Record<string, string> = {
   .badge-withdrawn, .badge-archived { background: #eeeeee; color: #424242; }
   .pill { margin-left: 8px; font-size: .72rem; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
   .btn-sm { padding: 6px 10px; font-size: .8rem; min-height: 32px; }
+  .ac-quizzes { list-style: none; margin: 10px 0 12px; padding: 0; display: grid; gap: 12px; }
+  .ac-quizzes > li { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; min-width: 0; }
+  .ac-warn-inline { color: #8c1d18; }
+  .ac-cell-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+  .ac-progress { flex-basis: 100%; font-size: .82rem; }
+  .ac-progress ul { margin: 4px 0 0; padding-left: 0; list-style: none; display: grid; gap: 2px; }
   .msg { padding: 10px 12px; border-radius: 6px; background: var(--bg-2, #f6f6f6); }
   .msg-ok { background: #e8f5e9; }
   .msg-bad { background: #fdecea; }

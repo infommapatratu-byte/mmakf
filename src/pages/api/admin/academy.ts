@@ -20,7 +20,16 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { createCourse, addModule, addLesson, publishCourse, withdrawCourse, AcademyError } from '@/db/academy';
+import {
+  createCourse, addModule, addLesson, publishCourse, withdrawCourse, AcademyError,
+  addQuiz, addQuizQuestion, activateEnrolment, completeEnrolment, completionCheck,
+  scheduleLiveClass, moderationQuestions, answerQuestion, hideQuestion, restoreQuestion,
+  attachResource, liveClassResources, liveClassAttendanceReport,
+} from '@/db/academy';
+import { askerNames } from '@/db/academy-office';
+import { canAnywhere } from '@/lib/rbac';
+import * as s from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import { registerYouTubeVideo, isCourseAuthoringError, slugify, type TeachingClass } from '@/db/course-authoring';
 import { setDelivery, isCourseDeliveryError } from '@/db/course-delivery';
 import { createCourseFromFee } from '@/db/course-catalogue';
@@ -170,8 +179,159 @@ export const POST: APIRoute = async ({ request }) => {
         if (!reason) return json({ error: 'Withdrawing a course requires a reason.' }, 400);
         return json({ ok: true, course: await withdrawCourse(db(), ctx, courseId, reason) }, 200);
       }
+      // ── Assessments ───────────────────────────────────────────────────────
+      case 'add-quiz': {
+        const courseId = int(body.courseId);
+        const title = text(body.title, 200);
+        if (!courseId || !title) return json({ error: 'A quiz needs a course and a title.' }, 400);
+        const pct = body.passMarkPercent === '' || body.passMarkPercent == null ? null : Number(body.passMarkPercent);
+        const attempts = body.attemptsAllowed === '' || body.attemptsAllowed == null ? null : Number(body.attemptsAllowed);
+        const quiz = await addQuiz(db(), ctx, {
+          courseId, title, lessonId: int(body.lessonId),
+          passMarkPercent: pct, attemptsAllowed: attempts, timeLimitMinutes: int(body.timeLimitMinutes),
+        });
+        return json({ ok: true, quiz: { id: quiz.id, title: quiz.title } }, 200);
+      }
+      case 'add-question': {
+        const quizId = int(body.quizId);
+        const prompt = text(body.prompt, 2000);
+        const kind = ['single', 'multiple', 'true_false', 'text'].includes(String(body.kind)) ? String(body.kind) as 'single' | 'multiple' | 'true_false' | 'text' : null;
+        if (!quizId || !prompt || !kind) return json({ error: 'A question needs its quiz, the question and its type.' }, 400);
+        const options = kind === 'single' || kind === 'multiple'
+          ? String(body.options ?? '').split(/\r?\n/).map((t) => t.trim()).filter(Boolean).slice(0, 12)
+          : [];
+        if ((kind === 'single' || kind === 'multiple') && options.length < 2) return json({ error: 'Write at least two options, one per line.' }, 400);
+        let correct: unknown = null;
+        const raw = String(body.correct ?? '').trim();
+        if (kind === 'single') {
+          const n = Number(raw);
+          if (!Number.isInteger(n) || n < 1 || n > options.length) return json({ error: `Give the number of the correct option, 1 to ${options.length}.` }, 400);
+          correct = String(n);
+        } else if (kind === 'multiple') {
+          const ns = raw.split(/[\s,]+/).filter(Boolean).map(Number);
+          if (!ns.length || ns.some((n) => !Number.isInteger(n) || n < 1 || n > options.length)) return json({ error: `Give the numbers of every correct option, e.g. 1, 3 (1 to ${options.length}).` }, 400);
+          correct = [...new Set(ns)].sort((a, b) => a - b).map(String);
+        } else if (kind === 'true_false') {
+          if (raw !== 'true' && raw !== 'false') return json({ error: 'Choose whether the statement is true or false.' }, 400);
+          correct = raw;
+        } else {
+          correct = text(raw, 2000);
+          if (!correct) return json({ error: 'Write a model answer for whoever marks it.' }, 400);
+        }
+        const q = await addQuizQuestion(db(), ctx, {
+          quizId, prompt, kind, options, correctAnswer: correct,
+          explanation: text(body.explanation, 2000), marks: int(body.marks) ?? 1,
+        });
+        // The answer key is never sent back to the browser.
+        return json({ ok: true, question: { id: q.id } }, 200);
+      }
+
+      // ── Enrolments ────────────────────────────────────────────────────────
+      case 'activate-enrolment': {
+        const enrolmentId = int(body.enrolmentId);
+        if (!enrolmentId) return json({ error: 'Which enrolment?' }, 400);
+        const e = await activateEnrolment(db(), ctx, enrolmentId);
+        return json({ ok: true, enrolment: { id: e.id, status: e.status } }, 200);
+      }
+      case 'completion-check': {
+        const enrolmentId = int(body.enrolmentId);
+        if (!enrolmentId) return json({ error: 'Which enrolment?' }, 400);
+        if (!canAnywhere(identity.principal, 'content:write') && !canAnywhere(identity.principal, 'certificate:issue')) {
+          return json({ error: 'Your account does not have permission to see course progress.', code: 'forbidden' }, 403);
+        }
+        return json({ ok: true, completion: await completionCheck(db(), enrolmentId) }, 200);
+      }
+      case 'complete-enrolment': {
+        const enrolmentId = int(body.enrolmentId);
+        if (!enrolmentId) return json({ error: 'Which enrolment?' }, 400);
+        const r = await completeEnrolment(db(), ctx, enrolmentId);
+        return json({
+          ok: true, issued: r.issued, alreadyIssued: r.alreadyIssued, note: r.note,
+          certificateNo: (r.certificate as any)?.certificateNo ?? null,
+        }, 200);
+      }
+
+      // ── Live classes ──────────────────────────────────────────────────────
+      case 'schedule-live': {
+        const title = text(body.title, 200);
+        if (!title) return json({ error: 'A live class needs a title.' }, 400);
+        const when = String(body.startsAt ?? '').trim();
+        let scheduledStartAt: Date | null = null;
+        if (when) {
+          if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when)) return json({ error: 'Give the start as a date and time.' }, 400);
+          scheduledStartAt = new Date(`${when}:00+05:30`);
+          if (Number.isNaN(scheduledStartAt.getTime())) return json({ error: 'That start time is not a real date.' }, 400);
+        }
+        const visibility = ['public', 'members', 'course', 'private'].includes(String(body.visibility)) ? String(body.visibility) as 'public' | 'members' | 'course' | 'private' : 'members';
+        const cls = await scheduleLiveClass(db(), ctx, {
+          title, summary: text(body.summary, 1000), topic: text(body.topic, 200),
+          courseId: int(body.courseId), scheduledStartAt, visibility, published: body.published === true,
+        });
+        return json({ ok: true, liveClass: { id: cls.id, code: cls.code } }, 200);
+      }
+      case 'live-questions': {
+        const liveClassId = int(body.liveClassId);
+        if (!liveClassId) return json({ error: 'Which live class?' }, 400);
+        const rows = await moderationQuestions(db(), ctx, liveClassId);
+        const names = await askerNames(db(), rows.map((r: any) => r.personId));
+        return json({
+          ok: true,
+          questions: rows.map((r: any) => ({
+            id: r.id, question: r.question, status: r.status, upvotes: r.upvotes ?? 0,
+            askedAt: r.askedAt, answer: r.answer ?? null, answeredAt: r.answeredAt ?? null,
+            asker: names.get(r.personId) ?? 'A member',
+          })),
+        }, 200);
+      }
+      case 'answer-question': {
+        const questionId = int(body.questionId);
+        const answer = text(body.answer, 4000);
+        if (!questionId || !answer) return json({ error: 'Write the answer first.' }, 400);
+        const [u] = identity.userId ? await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, identity.userId)).limit(1) : [];
+        if (!u?.personId) return json({ error: 'Your account is not linked to a member record, so an answer cannot carry your name. Ask the office to link it.' }, 409);
+        await answerQuestion(db(), ctx, { questionId, answeredByPersonId: Number(u.personId), answer });
+        return json({ ok: true }, 200);
+      }
+      case 'hide-question':
+      case 'restore-question': {
+        const questionId = int(body.questionId);
+        const reason = text(body.reason, 500);
+        if (!questionId || !reason) return json({ error: 'Give a reason.' }, 400);
+        if (body.action === 'hide-question') await hideQuestion(db(), ctx, { questionId, reason });
+        else await restoreQuestion(db(), ctx, { questionId, reason });
+        return json({ ok: true }, 200);
+      }
+      case 'attach-resource': {
+        const liveClassId = int(body.liveClassId);
+        const title = text(body.title, 200);
+        const kind = ['link', 'pdf', 'note'].includes(String(body.kind)) ? String(body.kind) as 'link' | 'pdf' | 'note' : null;
+        if (!liveClassId || !title || !kind) return json({ error: 'A resource needs its class, a title and a type.' }, 400);
+        const url = text(body.url, 1000);
+        if (kind !== 'note' && !(url && /^https:\/\//i.test(url))) return json({ error: 'Give the link, starting https://' }, 400);
+        const r = await attachResource(db(), ctx, { liveClassId, title, kind, url: kind === 'note' ? (url ?? null) : url });
+        return json({ ok: true, resource: { id: r.id } }, 200);
+      }
+      case 'live-resources': {
+        const liveClassId = int(body.liveClassId);
+        if (!liveClassId) return json({ error: 'Which live class?' }, 400);
+        const rows = await liveClassResources(db(), ctx, liveClassId);
+        return json({ ok: true, resources: rows.map((r: any) => ({ id: r.id, title: r.title, kind: r.kind, url: r.url ?? null })) }, 200);
+      }
+      case 'attendance-report': {
+        const liveClassId = int(body.liveClassId);
+        if (!liveClassId) return json({ error: 'Which live class?' }, 400);
+        return json({ ok: true, report: await liveClassAttendanceReport(db(), ctx, liveClassId) }, 200);
+      }
       default:
-        return json({ error: 'Unknown action', actions: ['create-course', 'create-from-fee', 'set-delivery', 'add-module', 'add-lesson', 'publish', 'withdraw'] }, 404);
+        return json({
+          error: 'Unknown action',
+          actions: [
+            'create-course', 'create-from-fee', 'set-delivery', 'add-module', 'add-lesson', 'publish', 'withdraw',
+            'add-quiz', 'add-question', 'activate-enrolment', 'completion-check', 'complete-enrolment',
+            'schedule-live', 'live-questions', 'answer-question', 'hide-question', 'restore-question',
+            'attach-resource', 'live-resources', 'attendance-report',
+          ],
+        }, 404);
     }
   } catch (err: any) {
     if (err instanceof ForbiddenError) return json({ error: 'Your account does not have permission to author courses.', code: 'forbidden' }, 403);
