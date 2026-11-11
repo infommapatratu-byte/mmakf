@@ -271,6 +271,10 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
           <label class="input-label" for="pay-phone">Mobile</label>
           <input class="input" id="pay-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel" value={payer?.phone ?? ''} />
         </div>
+        <div>
+          <label class="input-label" for="pay-coupon">Coupon code <span class="muted">(optional)</span></label>
+          <input class="input" id="pay-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        </div>
       </div>
       <p id="pay-admission" class="pay-line" hidden></p>
       <p id="pay-prepay" class="pay-line" hidden>The course is not open yet. You are enrolled automatically, without paying again, when the office opens it, and the office confirms your start date.</p>

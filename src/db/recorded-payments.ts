@@ -1,0 +1,154 @@
+// Payments received before online payment existed, or outside it (cash, UPI to
+// the federation's account, bank transfer, cheque), recorded by the office so
+// the student gets a numbered receipt and the register knows what was paid.
+//
+// The owner's request of 11 November 2026: students who trained with MMAKF
+// before this system are joining it at their current belts, have already paid,
+// and must be given receipts. Their belts are recorded on
+// /admin/legacy-certificates; their payments are recorded here.
+//
+// WHAT A RECORDED PAYMENT IS. An order marked paid on the date the money was
+// received, one line saying what it was for, a payment row with provider
+// 'recorded' and the method and reference the office gives, and a receipt
+// (invoice) numbered in the same unbroken series as every other. A line with
+// an admission fee code counts as the admission paid, so the student is never
+// asked for it again.
+//
+// WHAT IT IS NOT. It does not start a training period, enrol in a course or
+// issue a grade: that is done where those things are done, and the activation
+// backlog does not list these lines as waiting. Its ledger entries are office
+// receipts, never gateway money, so settlement reconciliation (which matches
+// the gateway's own payments) never looks for them. It cannot be used to mark
+// an online order paid; it always creates its own order.
+import { and, desc, eq, sql } from 'drizzle-orm';
+import * as s from './schema';
+import { assertCanAnywhere, type Principal } from '../lib/rbac';
+import { writeAudit } from './federation';
+import { issueInvoice, nextOrderNo } from './orders';
+import { personByRef } from './offers';
+import { FEE_MASTER } from '../data/fee-master-2026';
+
+type DB = any;
+interface Ctx { principal: Principal }
+
+export class RecordedPaymentError extends Error {
+  constructor(public code: string, message: string) {
+    super(message);
+    this.name = 'RecordedPaymentError';
+  }
+}
+
+export const PAYMENT_METHODS = {
+  cash: 'Cash',
+  upi: 'UPI to the federation',
+  bank_transfer: 'Bank transfer',
+  cheque: 'Cheque',
+  other: 'Other',
+} as const;
+export type PaymentMethod = keyof typeof PAYMENT_METHODS;
+
+/** The register's fees an office may name on a recorded payment. */
+export const RECORDABLE_FEES = FEE_MASTER
+  .filter((f) => ['training', 'course', 'membership', 'grading', 'certificate', 'admission'].includes(String(f.kind)) || f.code.startsWith('admission.'))
+  .map((f) => ({ code: f.code, label: f.label, group: f.group }));
+
+const LINE_KIND: Record<string, string> = { training: 'training', course: 'course', membership: 'membership', grading: 'grading', certificate: 'certificate' };
+
+export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<string, unknown>, now: Date = new Date()) {
+  assertCanAnywhere(ctx.principal, 'finance:write');
+  const person = await personByRef(db, input.member).catch((e: any) => { throw new RecordedPaymentError(e.code ?? 'not_found', e.message); });
+
+  const feeCode = String(input.feeCode ?? '').trim();
+  const fee = feeCode ? FEE_MASTER.find((f) => f.code === feeCode) : null;
+  if (feeCode && !fee) throw new RecordedPaymentError('invalid', 'Choose the fee from the list, or leave it empty and describe the payment.');
+  const description = (String(input.description ?? '').trim() || fee?.label || '').slice(0, 200);
+  if (description.length < 3) throw new RecordedPaymentError('invalid', 'Say what the payment was for.');
+
+  const amountText = String(input.amountRupees ?? '').trim().replace(/[₹,\s]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(amountText)) throw new RecordedPaymentError('invalid', 'The amount must be in rupees, for example 1500.');
+  const amountPaise = Math.round(Number(amountText) * 100);
+  if (amountPaise <= 0 || amountPaise > 50_00_000_00) throw new RecordedPaymentError('invalid', 'The amount must be more than zero and at most ₹50,00,000.');
+
+  const paidOn = String(input.paidOn ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn))) throw new RecordedPaymentError('invalid', 'Give the date the money was received.');
+  const todayIst = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  if (paidOn > todayIst) throw new RecordedPaymentError('invalid', 'The date cannot be in the future.');
+  if (paidOn < '1983-01-01') throw new RecordedPaymentError('invalid', 'That date is before the federation was founded.');
+
+  const method = String(input.method ?? '') as PaymentMethod;
+  if (!(method in PAYMENT_METHODS)) throw new RecordedPaymentError('invalid', 'Choose how the money was paid.');
+  const reference = String(input.reference ?? '').trim().slice(0, 80);
+  if (method !== 'cash' && reference.length < 3) throw new RecordedPaymentError('invalid', 'Give the UPI, bank or cheque reference, or the receipt-book number.');
+  const note = String(input.note ?? '').trim().slice(0, 500);
+
+  // The same money recorded twice is the mistake this screen invites: the same
+  // student, amount, date and reference is refused.
+  const dupe = await db.select({ orderNo: s.orders.orderNo }).from(s.payments)
+    .innerJoin(s.orders, eq(s.orders.id, s.payments.orderId))
+    .where(and(
+      eq(s.payments.provider, 'recorded'), eq(s.orders.personId, person.id), eq(s.payments.amountPaise, amountPaise),
+      sql`${s.orders.paidAt}::date = ${paidOn}::date`,
+      reference ? eq(s.payments.providerPaymentId, `${method}:${reference}`) : sql`true`,
+    )).limit(1);
+  if (dupe.length) throw new RecordedPaymentError('duplicate', `This payment is already recorded (order ${dupe[0].orderNo}).`);
+
+  // Noon in India on the day received: the receipt shows the right date in every time zone a reader is likely to be in.
+  const paidAt = new Date(`${paidOn}T12:00:00+05:30`);
+  const isAdmissionFee = feeCode.startsWith('admission.');
+  // Admission is billed as an 'other' line, exactly as createOrder() adds it (admissionLine()).
+  const kind = isAdmissionFee ? 'other' : LINE_KIND[String(fee?.kind ?? '')] ?? 'other';
+
+  const result = await db.transaction(async (tx: DB) => {
+    const orderNo = await nextOrderNo(tx);
+    const [order] = await tx.insert(s.orders).values({
+      orderNo, personId: person.id, buyerName: person.fullName, email: person.email ?? null,
+      status: 'paid', subtotalPaise: amountPaise, taxPaise: 0, shippingPaise: 0, totalPaise: amountPaise,
+      fulfilment: 'not_required', paidAt, expiresAt: null,
+      notes: `Recorded payment: received by ${PAYMENT_METHODS[method].toLowerCase()} on ${paidOn}${reference ? ` (ref. ${reference})` : ''}, recorded by ${ctx.principal.label}.${note ? ` ${note}` : ''}`,
+    }).returning();
+    const [line] = await tx.insert(s.orderLines).values({
+      orderId: order.id, kind, feeCode: fee?.code ?? null, refType: 'recorded_payment',
+      description, quantity: 1, unitPricePaise: amountPaise, taxRateBps: 0, taxPaise: 0, totalPaise: amountPaise,
+    }).returning();
+    const [payment] = await tx.insert(s.payments).values({
+      orderId: order.id, provider: 'recorded', providerOrderId: orderNo,
+      providerPaymentId: reference ? `${method}:${reference}` : `${method}:${orderNo}`,
+      amountPaise, status: 'captured', method, capturedAt: paidAt,
+      idempotencyKey: `recorded:${orderNo}`,
+    }).returning();
+    // The books: income on the day the money came in, held as office receipts
+    // (cash or the federation's bank), never as gateway money to be settled.
+    await tx.insert(s.ledgerEntries).values([
+      { account: `income.${kind}`, direction: 'credit', amountPaise, orderId: order.id, orderLineId: line.id, paymentId: payment.id, description, occurredOn: paidOn },
+      { account: 'assets.office_receipts', direction: 'debit', amountPaise, orderId: order.id, paymentId: payment.id, description: `Received by ${PAYMENT_METHODS[method].toLowerCase()} — ${orderNo}`, occurredOn: paidOn },
+    ]);
+    // The receipt says how and when the money came in, frozen with the rest.
+    const invoice = await issueInvoice(tx, order.id, { recorded: { paidOn, method: PAYMENT_METHODS[method], reference: reference || null } });
+    await writeAudit(tx, ctx as any, {
+      entityType: 'order', entityId: order.id, action: 'create',
+      newValue: { event: 'recorded_payment', orderNo, personId: person.id, amountPaise, paidOn, method, reference: reference || null, feeCode: fee?.code ?? null, paymentId: payment.id, invoiceNo: invoice.invoiceNo },
+    });
+    return { order, invoiceNo: invoice.invoiceNo as string, person };
+  });
+  // The receipt email and the entry in the student's account, exactly as for a
+  // payment made online; never throws.
+  const { queuePaymentReceiptSafely } = await import('../lib/receipts');
+  await queuePaymentReceiptSafely(db, result.order.id);
+  return result;
+}
+
+/** The latest recorded payments, for the office's list. */
+export async function recentRecordedPayments(db: DB, principal: Principal, limit = 50) {
+  assertCanAnywhere(principal, 'finance:read');
+  return db.select({
+    orderNo: s.orders.orderNo, paidAt: s.orders.paidAt, totalPaise: s.orders.totalPaise,
+    fullName: s.persons.fullName, federationId: s.persons.federationId,
+    method: s.payments.method, invoiceNo: s.invoices.invoiceNo,
+    description: sql<string>`(select description from order_lines where order_id = ${s.orders.id} order by id limit 1)`,
+  }).from(s.payments)
+    .innerJoin(s.orders, eq(s.orders.id, s.payments.orderId))
+    .leftJoin(s.persons, eq(s.persons.id, s.orders.personId))
+    .leftJoin(s.invoices, eq(s.invoices.orderId, s.orders.id))
+    .where(eq(s.payments.provider, 'recorded'))
+    .orderBy(desc(s.payments.id)).limit(limit);
+}

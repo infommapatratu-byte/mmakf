@@ -466,9 +466,13 @@ export interface FeePaymentInput {
   phone: unknown;
   /** The signed-in student's own member record, never one the request names. */
   personId: number | null;
+  /** A coupon code the student typed (src/db/offers.ts). Never an amount. */
+  coupon?: unknown;
 }
 
 export interface StartedFeePayment {
+  /** Coupon or scholarship applied, as the receipt will say it. */
+  reductions?: Array<{ label: string; amountPaise: number }>;
   orderId: number;
   orderNo: string;
   totalPaise: number;
@@ -599,7 +603,8 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   const lines: any[] = [{ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' }];
   if (addAdmission && admission.owed) lines.push(admissionLine(admission.fee.label));
 
-  const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines });
+  const coupon = typeof input.coupon === 'string' && input.coupon.trim() ? [input.coupon.trim().slice(0, 40)] : [];
+  const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines, discountCodes: coupon });
 
   const notes = [
     'Paid from the public fee list (/fees).',
@@ -613,6 +618,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     totalPaise: Number(order.totalPaise),
     currency: order.currency ?? 'INR',
     label: fee.label,
+    reductions: Array.isArray((order as any).reductions) ? (order as any).reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
     quantity,
     admissionPaise: addAdmission && admission.owed ? admission.fee.amountPaise : 0,
     prepay,

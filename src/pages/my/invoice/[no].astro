@@ -57,7 +57,11 @@ Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 const configured = isConfigured();
 const identity = configured ? await identify(Astro.request.headers.get('cookie')) : null;
 const principal = identity?.principal ?? null;
-const invoiceNo = String(Astro.params.no ?? '').trim();
+// Invoice numbers carry slashes (MMAKF/2026/00001), so every link encodes them
+// (%2F) to keep them in one path segment, and the route parameter can arrive
+// still encoded. An invoice number never contains "%", so decoding is safe.
+let invoiceNo = String(Astro.params.no ?? '').trim();
+if (/%[0-9a-f]{2}/i.test(invoiceNo)) { try { invoiceNo = decodeURIComponent(invoiceNo); } catch { /* leave as given */ } }
 
 let found: any = null;
 let loadError = false;
@@ -137,7 +141,7 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
           <article class="card invoice">
             <header class="inv-head">
               <div>
-                <div class="eyebrow">Tax invoice</div>
+                <div class="eyebrow">{snap?.recorded ? 'Receipt' : 'Tax invoice'}{found.office ? ' · office copy' : ''}</div>
                 <h1 class="display-2" style="margin:8px 0">{found.invoice.invoiceNo}</h1>
                 <p class="muted">
                   Issued {when(found.invoice.issuedAt)} · Order {snap?.orderNo ?? found.order.orderNo}
@@ -174,6 +178,7 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
               )}
             </div>
 
+            <div class="inv-table">
             <table>
               <caption class="sr-only">Items on invoice {found.invoice.invoiceNo}</caption>
               <thead>
@@ -202,10 +207,19 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
                 {snap?.shippingPaise ? (
                   <tr><th scope="row" colspan="4">Delivery</th><td class="num">{money(snap.shippingPaise)}</td></tr>
                 ) : null}
+                {Array.isArray(snap?.reductions) && snap.reductions.map((r: any) => (
+                  <tr><th scope="row" colspan="4">{r.label}</th><td class="num">−{money(r.amountPaise)}</td></tr>
+                ))}
                 <tr class="grand"><th scope="row" colspan="4">Total</th><td class="num">{money(snap?.totalPaise)}</td></tr>
               </tfoot>
             </table>
+            </div>
 
+            {snap?.recorded && (
+              <p class="inv-recorded">
+                Received by the federation office on {when(snap.recorded.paidOn)} by {String(snap.recorded.method).toLowerCase()}{snap.recorded.reference ? ` (reference ${snap.recorded.reference})` : ''}, and recorded on {when(found.invoice.issuedAt)}.
+              </p>
+            )}
             <p class="muted small">
               This receipt was frozen when it was issued and is not changed afterwards. Where a refund
               or a cancellation follows, it is recorded separately against the order — the invoice
@@ -219,8 +233,10 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
             <h2 class="h4">Since this receipt was issued</h2>
             <p>
               The order is <strong>{titleCase(found.order.status)}</strong>.
-              {captured && <> Payment was captured on {when(captured.capturedAt ?? captured.updatedAt)}
-                {captured.provider ? ` through ${captured.provider}` : ''}.</>}
+              {captured && (captured.provider === 'recorded'
+                ? <> The payment was received on {when(captured.capturedAt)} and recorded by the federation office.</>
+                : <> Payment was captured on {when(captured.capturedAt ?? captured.updatedAt)}
+                {captured.provider ? ` through ${captured.provider}` : ''}.</>)}
             </p>
             {!captured && (
               <p class="muted">
@@ -250,6 +266,11 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
   tfoot .grand th, tfoot .grand td { font-weight: 700; }
   .muted { opacity: 0.78; }
   .small { font-size: 0.9em; }
+  .inv-recorded { margin: 12px 0 0; font-weight: 600; }
+  /* Five money columns do not fit a phone: the table scrolls inside the card
+     instead of pushing the page sideways. */
+  .inv-table { overflow-x: auto; max-width: 100%; }
+  .inv-table table { min-width: 30rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
   @media print {
     .invoice { border: none; }

@@ -351,6 +351,10 @@ const payNote = pay.automatic
                 <label class="input-label" for="co-phone">Phone</label>
                 <input class="input" id="co-phone" name="phone" type="tel" required maxlength="32" autocomplete="tel" />
               </div>
+              <div>
+                <label class="input-label" for="co-coupon">Coupon code (optional)</label>
+                <input class="input" id="co-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+              </div>
               <div class="full">
                 <label class="input-label" for="co-line1">Delivery address — line 1</label>
                 <input class="input" id="co-line1" name="line1" required maxlength="160" autocomplete="address-line1" />
@@ -960,6 +964,8 @@ const payNote = pay.automatic
             name: val('name'),
             email: val('email'),
             phone: val('phone'),
+            // A code, never an amount: the server works out what it takes off.
+            coupon: val('coupon'),
             shipTo: {
               name: val('name'),
               line1: val('line1'),

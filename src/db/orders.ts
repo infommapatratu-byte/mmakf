@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import * as s from './schema';
 import { writeAudit, type AuditContext } from './federation';
 import { isUniqueViolation } from './pgerror';
-import { assertCan, assertCanAnywhere, type Principal } from '@/lib/rbac';
+import { assertCan, assertCanAnywhere, canAnywhere, type Principal } from '@/lib/rbac';
 import type { VerifiedPayment } from '@/lib/payments';
 // The single sanctioned tax rounding. Inlining `Math.round((total * bps) /
 // 10_000)` here was a second implementation of the same arithmetic in float —
@@ -82,7 +82,7 @@ export function formatINR(amountPaise: number): string {
 
 // ─── Order numbers ──────────────────────────────────────────────────────────
 
-async function nextOrderNo(db: DB, year = new Date().getFullYear()): Promise<string> {
+export async function nextOrderNo(db: DB, year = new Date().getFullYear()): Promise<string> {
   await db.insert(s.idSequences).values({ prefix: 'ORD', year, next: 1 })
     .onConflictDoNothing({ target: [s.idSequences.prefix, s.idSequences.year] });
   const rows = await db.update(s.idSequences)
@@ -161,6 +161,8 @@ export interface DraftOrder {
   lines: DraftLine[];
   shipTo?: Record<string, unknown> | null;
   shippingPaise?: number;
+  /** Coupon codes the buyer typed. Never an amount: src/db/offers.ts computes what they take off. */
+  discountCodes?: string[];
 }
 
 /** A made-to-order product holds no shelf stock: nothing is reserved or taken off when it sells. */
@@ -547,7 +549,22 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   const shipping = Number.isInteger(draft.shippingPaise) ? draft.shippingPaise! : 0;
   if (shipping < 0) throw new OrderError('bad_amount', 'Shipping cannot be negative');
 
-  const total = subtotal + tax + shipping;
+  // Coupons and scholarships (src/db/offers.ts): computed from the office's
+  // own rows, never from the request. Not on a quotation: an institution's
+  // price is the accepted quote.
+  const { orderReductions, recordOrderReductions } = await import('./offers');
+  const reductions = quotePriced
+    ? { applied: [], totalPaise: 0, refused: [] as string[] }
+    : await orderReductions(db, { personId: draft.personId ?? null, email: draft.email ?? null, lines: priced, codes: draft.discountCodes });
+  // A coupon the buyer asked for and cannot have is said, not silently dropped:
+  // charging more than they expected is the worse surprise.
+  if (reductions.refused.length) throw new OrderError('coupon', reductions.refused.join(' '));
+  const discount = reductions.totalPaise;
+
+  const total = subtotal + tax + shipping - discount;
+  if (total <= 0 && discount > 0) {
+    throw new OrderError('fully_covered', 'This payment is fully covered by your scholarship or coupon, so there is nothing to pay online. The federation office records it for you.');
+  }
   if (total <= 0) throw new OrderError('bad_total', 'Order total must be positive');
   // Beyond this, `unit * qty` above has left the exactly-representable range and
   // every figure downstream is a rounded approximation of itself. The integer
@@ -578,7 +595,9 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     subtotalPaise: subtotal,
     taxPaise: tax,
     shippingPaise: shipping,
+    discountPaise: discount,
     totalPaise: total,
+    reductions: reductions.applied.length ? reductions.applied : null,
     shipTo: draft.shipTo ?? null,
     fulfilment: needsShipping ? 'pending' : 'not_required',
     // Unpaid orders release their stock reservation after 45 minutes, so an
@@ -586,6 +605,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     // order is the exception — see above.
     expiresAt,
   }).returning();
+
+  await recordOrderReductions(db, order.id, draft.personId ?? null, reductions.applied);
 
   for (const line of priced) {
     await db.insert(s.orderLines).values({ ...line, orderId: order.id });
@@ -600,7 +621,7 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   if (ctx) {
     await writeAudit(db, ctx, {
       entityType: 'order', entityId: order.id, action: 'create',
-      newValue: { orderNo, totalPaise: total, lines: priced.length },
+      newValue: { orderNo, totalPaise: total, lines: priced.length, ...(discount ? { reductions: reductions.applied } : {}) },
     });
   }
   return { ...order, lines: priced };
@@ -972,6 +993,20 @@ async function postLedger(db: DB, order: any, payment: any, verified: VerifiedPa
     });
   }
 
+  // A coupon or scholarship: the income above is the full price, so what was
+  // given away is recorded beside it and the entries still balance.
+  if (Number(order.discountPaise) > 0) {
+    await db.insert(s.ledgerEntries).values({
+      account: 'expense.discounts',
+      direction: 'debit',
+      amountPaise: Number(order.discountPaise),
+      orderId: order.id,
+      paymentId: payment.id,
+      description: `Coupon or scholarship — ${order.orderNo}`,
+      occurredOn: today,
+    });
+  }
+
   await db.insert(s.ledgerEntries).values({
     account: 'assets.gateway_receivable',
     direction: 'debit',
@@ -997,7 +1032,7 @@ async function postLedger(db: DB, order: any, payment: any, verified: VerifiedPa
 }
 
 /** Issue the receipt, freezing exactly what it says. Idempotent. */
-export async function issueInvoice(db: DB, orderId: number) {
+export async function issueInvoice(db: DB, orderId: number, extra?: Record<string, unknown>) {
   const existing = (await db.select().from(s.invoices).where(eq(s.invoices.orderId, orderId)).limit(1))[0];
   if (existing) return existing;
 
@@ -1022,9 +1057,14 @@ export async function issueInvoice(db: DB, orderId: number) {
       subtotalPaise: order.subtotalPaise,
       taxPaise: order.taxPaise,
       shippingPaise: order.shippingPaise,
+      discountPaise: order.discountPaise ?? 0,
+      reductions: Array.isArray(order.reductions) ? order.reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
       totalPaise: order.totalPaise,
       currency: order.currency,
       issuedAt: new Date().toISOString(),
+      // Facts known only to the caller at issue, e.g. how a recorded payment
+      // was received (src/db/recorded-payments.ts). Frozen with the rest.
+      ...(extra ?? {}),
     },
     verifyToken: crypto.randomBytes(18).toString('base64url'),
   }).returning();
@@ -1391,13 +1431,17 @@ export async function invoiceForBuyer(db: DB, principal: Principal, invoiceNo: s
   } else if (row.order.personId == null && account?.email && row.order.email) {
     mine = String(account.email).trim().toLowerCase() === String(row.order.email).trim().toLowerCase();
   }
-  if (!mine) return null;
+  // The federation office prints a receipt for a student who paid at the desk
+  // (src/db/recorded-payments.ts). Finance holders see every order already, on
+  // the order chain; here they see the same receipt the student sees.
+  const office = !mine && canAnywhere(principal, 'finance:read');
+  if (!mine && !office) return null;
 
   const payments = await db.select().from(s.payments)
     .where(eq(s.payments.orderId, row.order.id))
     .orderBy(desc(s.payments.id));
 
-  return { invoice: row.invoice, order: row.order, payments };
+  return { invoice: row.invoice, order: row.order, payments, office };
 }
 
 /**

@@ -540,6 +540,13 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // in it.
       { href: '/admin/revenue', label: 'Revenue by category', action: 'finance:read' },
       { href: '/admin/reconciliation', label: 'Reconciliation', action: 'finance:read' },
+      // Money received at the desk or before online payment: a numbered receipt for the student.
+      { href: '/admin/recorded-payments', label: 'Record a payment and give a receipt', action: 'finance:read' },
+      // Marketing coupons and private scholarship awards (src/db/offers.ts).
+      // Gated on concession:read: everyone who may create a coupon or award a
+      // scholarship holds it, including the safeguarding officer who decides
+      // need-based awards and holds no fee-framework action.
+      { href: '/admin/offers', label: 'Coupons and scholarships', action: 'concession:read' },
       // OTHER ORGANISATIONS' FEES, and gated on its own action rather than on
       // finance:* — note who does not hold it: every institution role. A client
       // reading the market evidence behind their own quotation would be reading

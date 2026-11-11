@@ -101,6 +101,7 @@ export const POST: APIRoute = async ({ request }) => {
       email: typeof body.email === 'string' && body.email.trim() ? body.email : defaults.email,
       phone: typeof body.phone === 'string' && body.phone.trim() ? body.phone : defaults.phone,
       personId: studentId,
+      coupon: body.coupon,
     });
 
     const idempotencyKey = crypto.randomUUID();
@@ -124,7 +125,9 @@ export const POST: APIRoute = async ({ request }) => {
       orderNo: started.orderNo,
       amountPaise: started.totalPaise,
       description: (started.quantity > 1 ? `${started.label} × ${started.quantity} months` : started.label)
-        + (started.admissionPaise > 0 ? ' + one-time admission' : ''),
+        + (started.admissionPaise > 0 ? ' + one-time admission' : '')
+        + (started.reductions?.length ? ` (${started.reductions.map((r) => `${r.label} −₹${(r.amountPaise / 100).toLocaleString('en-IN')}`).join(', ')})` : ''),
+      reductions: started.reductions ?? [],
       admissionPaise: started.admissionPaise,
       prepay: started.prepay,
       // Public checkout parameters only — never a secret.
@@ -137,7 +140,7 @@ export const POST: APIRoute = async ({ request }) => {
       return json({ error: err.message, code: err.code, href: err.href }, status);
     }
     if (err instanceof OrderError) {
-      return json({ error: `${err.message}. Nothing has been charged.`, code: err.code }, 400);
+      return json({ error: `${err.message.replace(/\.$/, '')}. Nothing has been charged.`, code: err.code }, err.code === 'fully_covered' ? 409 : 400);
     }
     if (err instanceof PaymentProviderError) {
       console.error('[pay/fee] provider failure', err.message, clientIp(request));

@@ -305,6 +305,8 @@ export const discountRedemptions = pgTable('discount_redemptions', {
   id: serial('id').primaryKey(),
   codeId: integer('code_id').notNull().references(() => discountCodes.id),
   quoteVersionId: integer('quote_version_id').references(() => quoteVersions.id),
+  /** A coupon used on a member's own order (drizzle/0081). */
+  orderId: integer('order_id'),
   institutionId: integer('institution_id').references(() => institutions.id),
   personId: integer('person_id').references(() => persons.id),
   /** The reduction actually granted, as a POSITIVE magnitude in paise. */

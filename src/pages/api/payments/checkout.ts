@@ -75,6 +75,8 @@ export const POST: APIRoute = async ({ request }) => {
       phone: typeof body.phone === 'string' ? body.phone : undefined,
       shipTo: body.shipTo && typeof body.shipTo === 'object' && !Array.isArray(body.shipTo) ? body.shipTo : null,
       lines,
+      // A coupon CODE only; src/db/offers.ts computes what it takes off.
+      discountCodes: typeof body.coupon === 'string' && body.coupon.trim() ? [body.coupon.trim().slice(0, 40)] : [],
     });
 
     const idempotencyKey = crypto.randomUUID();

@@ -224,6 +224,8 @@ export const orders = pgTable('orders', {
   expiresAt: timestamp('expires_at', { withTimezone: true }),
 
   notes: text('notes'),
+  /** What reduced the total (coupon, scholarship), frozen with the order (drizzle/0081). */
+  reductions: jsonb('reductions'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

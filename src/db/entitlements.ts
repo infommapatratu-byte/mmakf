@@ -1192,6 +1192,9 @@ export async function activationBacklog(db: DB, principal: Principal, limit = 10
       // engine, and listing them would train whoever works this queue to ignore
       // it. See subjectForLine() on why affiliation is a stated gap.
       inArray(s.orderLines.kind, entitlingKinds as any),
+      // A payment the office recorded after the fact (src/db/recorded-payments.ts)
+      // is a receipt for money already received, not an activation that failed.
+      sql`${s.orderLines.refType} is distinct from 'recorded_payment'`,
     ))
     .orderBy(desc(s.orders.paidAt))
     .limit(limit);

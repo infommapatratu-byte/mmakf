@@ -1,0 +1,130 @@
+---
+// /admin/recorded-payments — money received at the desk or before online
+// payment, recorded so the student gets a numbered receipt.
+// (src/db/recorded-payments.ts)
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import { recordEarlierPayment, recentRecordedPayments, RecordedPaymentError, PAYMENT_METHODS, RECORDABLE_FEES } from '@/db/recorded-payments';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = Boolean(principal && !identity?.shared && canAnywhere(principal, 'finance:write'));
+
+let message = '';
+let messageOk = false;
+let receipt: { invoiceNo: string; name: string } | null = null;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new RecordedPaymentError('forbidden', 'The request came from another site and was refused. Reload the page and try again.');
+    const limit = await rateLimit(Astro.request, 'recorded-payments', 30, 60);
+    if (!limit.ok) throw new RecordedPaymentError('rate_limited', `Too many at once. Try again in ${limit.retryAfterSeconds} seconds.`);
+    const f = await readSubmission(Astro.request);
+    const r = await recordEarlierPayment(db(), { principal }, Object.fromEntries(['member', 'feeCode', 'description', 'amountRupees', 'paidOn', 'method', 'reference', 'note'].map((k) => [k, f.get(k)])));
+    receipt = { invoiceNo: r.invoiceNo, name: r.person.fullName };
+    message = `Recorded for ${r.person.fullName} (${r.person.federationId}): receipt ${r.invoiceNo}, order ${r.order.orderNo}.`;
+    messageOk = true;
+  } catch (e: any) {
+    message = e instanceof RecordedPaymentError ? e.message : e?.name === 'ForbiddenError' ? 'Recording a payment needs the finance role.' : 'The payment could not be recorded.';
+    if (!(e instanceof RecordedPaymentError) && e?.name !== 'ForbiddenError') console.error('[admin/recorded-payments]', e);
+  }
+}
+
+let recent: any[] = [];
+if (principal && isConfigured() && canAnywhere(principal, 'finance:read')) {
+  try { recent = await recentRecordedPayments(db(), principal); } catch (e) { console.error('[admin/recorded-payments] list', e); }
+}
+const groups = [...new Set(RECORDABLE_FEES.map((f) => f.group))];
+const day = (d: unknown) => (d ? new Date(String(d)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+---
+
+<AdminShell
+  title="Record a payment and give a receipt"
+  requires="finance:read"
+  intro="For money received at the desk or before online payment: cash, UPI to the federation, bank transfer or cheque. The student gets a numbered receipt, by email and in their account. Their belt is recorded separately, on Belt & certificate records."
+>
+  {message && <p class:list={['msg', messageOk ? 'msg-ok' : 'msg-bad']} role={messageOk ? 'status' : 'alert'}>{message} {receipt && <a class="text-gold" href={`/my/invoice/${encodeURIComponent(receipt.invoiceNo)}`} target="_blank" rel="noopener">Open the receipt to print →</a>}</p>}
+
+  {mayWrite ? (
+    <section class="rp-card" aria-labelledby="rp-new-h">
+      <h2 id="rp-new-h">Record a payment</h2>
+      <form method="post" class="rp-form">
+        <label>Student: member ID or email<input name="member" required maxlength="120" placeholder="MMAKF-MEM-2026-000123" autocomplete="off" /></label>
+        <label>What it was for
+          <select name="feeCode">
+            <option value="">Something else (describe it below)</option>
+            {groups.map((g) => (
+              <optgroup label={g}>
+                {RECORDABLE_FEES.filter((f) => f.group === g).map((f) => <option value={f.code}>{f.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <label class="rp-wide">Description on the receipt <span class="rp-opt">(optional when a fee is chosen; say the months, e.g. "Training, April to June 2026")</span><input name="description" maxlength="200" /></label>
+        <label>Amount received (₹)<input name="amountRupees" required inputmode="decimal" maxlength="12" placeholder="1500" /></label>
+        <label>Date received<input name="paidOn" type="date" required max={todayIst} /></label>
+        <label>How it was paid
+          <select name="method" required>
+            {Object.entries(PAYMENT_METHODS).map(([k, v]) => <option value={k}>{v}</option>)}
+          </select>
+        </label>
+        <label>Reference <span class="rp-opt">(UPI, bank or cheque number, or receipt-book number)</span><input name="reference" maxlength="80" autocomplete="off" /></label>
+        <label class="rp-wide">Note for the office <span class="rp-opt">(optional, not on the receipt)</span><input name="note" maxlength="500" /></label>
+        <p class="rp-hint rp-wide">The same student, amount, date and reference cannot be recorded twice. Admission recorded here counts as paid: it is never charged again.</p>
+        <button class="btn btn-primary" type="submit">Record and issue the receipt</button>
+      </form>
+    </section>
+  ) : (
+    <p class="rp-hint">Recording a payment needs the finance role. You can see what has been recorded below.</p>
+  )}
+
+  <section class="rp-card" aria-labelledby="rp-list-h">
+    <h2 id="rp-list-h">Recorded payments <span class="rp-n">{recent.length}</span></h2>
+    {recent.length === 0 ? <p class="rp-hint">None yet.</p> : (
+      <div class="rp-table">
+        <table>
+          <thead><tr><th scope="col">Received</th><th scope="col">Student</th><th scope="col">For</th><th scope="col">How</th><th scope="col" class="num">Amount</th><th scope="col">Receipt</th></tr></thead>
+          <tbody>
+            {recent.map((r) => (
+              <tr>
+                <td>{day(r.paidAt)}</td>
+                <td>{r.fullName ?? '—'}<br /><span class="rp-opt">{r.federationId ?? ''}</span></td>
+                <td>{r.description}</td>
+                <td>{PAYMENT_METHODS[r.method as keyof typeof PAYMENT_METHODS] ?? r.method}</td>
+                <td class="num">{formatINR(Number(r.totalPaise))}</td>
+                <td>{r.invoiceNo ? <a class="text-gold" href={`/my/invoice/${encodeURIComponent(r.invoiceNo)}`}>{r.invoiceNo}</a> : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</AdminShell>
+
+<style>
+  .rp-card { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; margin: 0 0 18px; }
+  .rp-card h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 12px; color: var(--white); }
+  .rp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+  .rp-form label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; color: var(--off-white); }
+  .rp-form input, .rp-form select { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--white); min-height: 44px; }
+  .rp-wide { grid-column: 1 / -1; }
+  .rp-opt { font-weight: 400; color: var(--muted); font-size: .84rem; }
+  .rp-hint { color: var(--muted); font-size: .88rem; margin: 0; }
+  .rp-n { color: var(--muted); font-weight: 400; }
+  .rp-table { overflow-x: auto; }
+  .rp-table table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .rp-table th, .rp-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .rp-table .num { text-align: right; white-space: nowrap; }
+  .msg { padding: 10px 14px; border-radius: 8px; margin: 0 0 14px; }
+  .msg-ok { background: rgba(29, 107, 58, .1); color: #1d6b3a; }
+  .msg-bad { background: rgba(140, 20, 20, .08); color: #8c1414; }
+</style>

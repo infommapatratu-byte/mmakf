@@ -1,0 +1,216 @@
+---
+// /admin/offers — marketing coupons and private scholarship awards.
+// (src/db/offers.ts). Nothing here ships pre-filled: every coupon and every
+// award is created by a named officer and recorded in the audit log.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import {
+  OfferError, COUPON_SCOPES, SCHOLARSHIP_TYPES, createCoupon, setCouponStatus, listCoupons,
+  awardScholarship, endScholarship, listScholarships, describeReduction,
+} from '@/db/offers';
+
+export const prerender = false;
+
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const own = Boolean(principal && !identity?.shared);
+const maySeeCoupons = Boolean(principal && canAnywhere(principal, 'feeframework:read'));
+const mayCoupons = Boolean(own && principal && canAnywhere(principal, 'feeframework:write'));
+const maySeeAwards = Boolean(principal && canAnywhere(principal, 'concession:read'));
+const mayAward = Boolean(own && principal && canAnywhere(principal, 'concession:decide'));
+
+let message = '';
+let messageOk = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new OfferError('forbidden', 'The request came from another site and was refused. Reload the page and try again.');
+    const limit = await rateLimit(Astro.request, 'offers-admin', 30, 60);
+    if (!limit.ok) throw new OfferError('rate_limited', `Too many changes at once. Try again in ${limit.retryAfterSeconds} seconds.`);
+    const f = await readSubmission(Astro.request);
+    const get = (k: string) => f.get(k);
+    const action = String(get('action') ?? '');
+    const pick = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, get(k)]));
+    if (action === 'coupon') {
+      const c = await createCoupon(db(), { principal }, pick(['code', 'label', 'scope', 'percent', 'amountRupees', 'maxOffRupees', 'minSpendRupees', 'validFrom', 'validTo', 'maxUses', 'perPerson', 'stackable', 'notes']));
+      message = `Coupon ${c.code} is live.`;
+    } else if (action === 'coupon-status') {
+      const status = get('status') === 'active' ? 'active' : 'suspended';
+      await setCouponStatus(db(), { principal }, Number(get('id')), status);
+      message = status === 'active' ? 'Coupon resumed.' : 'Coupon paused: it is refused at checkout until resumed.';
+    } else if (action === 'award') {
+      const a = await awardScholarship(db(), { principal }, pick(['member', 'type', 'percent', 'amountRupees', 'maxOffRupees', 'validFrom', 'validTo', 'reason']));
+      message = `${SCHOLARSHIP_TYPES[String(get('type')) as keyof typeof SCHOLARSHIP_TYPES]?.title ?? 'Scholarship'} awarded to ${a.person.fullName} (${a.ref}). It is applied to their training and course payments automatically.`;
+    } else if (action === 'end-award') {
+      await endScholarship(db(), { principal }, Number(get('id')), String(get('reason') ?? ''));
+      message = 'Scholarship ended.';
+    } else {
+      throw new OfferError('invalid', 'Unknown action.');
+    }
+    messageOk = true;
+  } catch (e: any) {
+    message = e instanceof OfferError ? e.message : e?.name === 'ForbiddenError' ? 'Your role cannot do that.' : 'The change could not be saved.';
+    if (!(e instanceof OfferError) && e?.name !== 'ForbiddenError') console.error('[admin/offers]', e);
+  }
+}
+
+let coupons: any[] = [];
+let awards: any[] = [];
+if (principal && isConfigured()) {
+  try { if (maySeeCoupons) coupons = await listCoupons(db(), principal); } catch (e) { console.error('[admin/offers] coupons', e); }
+  try { if (maySeeAwards) awards = await listScholarships(db(), principal); } catch (e) { console.error('[admin/offers] awards', e); }
+}
+const day = (d: unknown) => (d ? new Date(String(d)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+---
+
+<AdminShell
+  title="Coupons and scholarships"
+  requires="concession:read"
+  intro="Coupons are for marketing: a code anyone can type at checkout. Scholarships are awarded to one student and applied to their training and course payments without a code. Neither is shown on the public site."
+>
+  {message && <p class:list={['msg', messageOk ? 'msg-ok' : 'msg-bad']} role={messageOk ? 'status' : 'alert'}>{message}</p>}
+
+  {maySeeCoupons && (
+  <section class="of-card" aria-labelledby="of-c-h">
+    <h2 id="of-c-h">Coupons <span class="of-n">{coupons.length}</span></h2>
+    {mayCoupons && (
+      <details class="of-new">
+        <summary class="btn btn-sm btn-primary">New coupon</summary>
+        <form method="post" class="of-form">
+          <input type="hidden" name="action" value="coupon" />
+          <label>Code<input name="code" required maxlength="30" placeholder="WELCOME10" autocapitalize="characters" autocomplete="off" /></label>
+          <label>Name (for the office)<input name="label" maxlength="120" placeholder="Welcome offer, December" /></label>
+          <label>Applies to
+            <select name="scope">{Object.entries(COUPON_SCOPES).map(([k, v]) => <option value={k}>{v}</option>)}</select>
+          </label>
+          <label>Percentage off<input name="percent" inputmode="decimal" maxlength="6" placeholder="10" /></label>
+          <label>Or rupees off<input name="amountRupees" inputmode="decimal" maxlength="10" placeholder="500" /></label>
+          <label>At most (₹, optional)<input name="maxOffRupees" inputmode="decimal" maxlength="10" /></label>
+          <label>Minimum spend (₹, optional)<input name="minSpendRupees" inputmode="decimal" maxlength="10" /></label>
+          <label>Starts<input name="validFrom" type="date" value={todayIst} /></label>
+          <label>Ends (optional)<input name="validTo" type="date" /></label>
+          <label>Total uses (optional)<input name="maxUses" inputmode="numeric" maxlength="7" /></label>
+          <label>Uses per student (optional)<input name="perPerson" inputmode="numeric" maxlength="4" placeholder="1" /></label>
+          <label class="of-check"><input type="checkbox" name="stackable" /> Can combine with a scholarship</label>
+          <label class="of-wide">Note (for the office)<input name="notes" maxlength="500" /></label>
+          <p class="of-hint of-wide">Give a percentage or a rupee amount, not both. A coupon never applies to admission unless "Admission" is chosen. Once created, its terms do not change: pause it and create a new one.</p>
+          <button class="btn btn-primary" type="submit">Create the coupon</button>
+        </form>
+      </details>
+    )}
+    {coupons.length === 0 ? <p class="of-hint">No coupons yet.</p> : (
+      <div class="of-table">
+        <table>
+          <thead><tr><th scope="col">Code</th><th scope="col">Gives</th><th scope="col">Applies to</th><th scope="col">Dates</th><th scope="col">Used (paid)</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            {coupons.map((c) => (
+              <tr>
+                <td><strong>{c.code}</strong>{c.rule.label !== c.code && <><br /><span class="of-hint">{c.rule.label}</span></>}</td>
+                <td>{describeReduction(c.rule)}{c.rule.minSubtotalMinor ? <><br /><span class="of-hint">min. spend {formatINR(c.rule.minSubtotalMinor)}</span></> : null}</td>
+                <td>{COUPON_SCOPES[c.scope as keyof typeof COUPON_SCOPES] ?? c.scope}</td>
+                <td>{day(c.validFrom)} – {c.validTo ? day(c.validTo) : 'no end'}</td>
+                <td>{c.paidUses}{c.maxRedemptions ? ` of ${c.maxRedemptions}` : ''}{c.paidOffPaise ? <><br /><span class="of-hint">{formatINR(c.paidOffPaise)} given</span></> : null}</td>
+                <td>
+                  {c.status}
+                  {mayCoupons && (c.status === 'active' || c.status === 'suspended') && (
+                    <form method="post" class="of-inline">
+                      <input type="hidden" name="action" value="coupon-status" />
+                      <input type="hidden" name="id" value={c.id} />
+                      <input type="hidden" name="status" value={c.status === 'active' ? 'suspended' : 'active'} />
+                      <button class="btn btn-sm" type="submit">{c.status === 'active' ? 'Pause' : 'Resume'}</button>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+  )}
+
+  {maySeeAwards && (
+    <section class="of-card" aria-labelledby="of-s-h">
+      <h2 id="of-s-h">Scholarships <span class="of-n">{awards.filter((a) => a.status === 'approved').length} active</span></h2>
+      <p class="of-hint">Private to the office. The student sees only "Scholarship" and the amount on their payment and receipt; the reason is never shown to them or to anyone without this role.</p>
+      {mayAward && (
+        <details class="of-new">
+          <summary class="btn btn-sm btn-primary">Award a scholarship</summary>
+          <form method="post" class="of-form">
+            <input type="hidden" name="action" value="award" />
+            <label>Student: member ID or email<input name="member" required maxlength="120" autocomplete="off" /></label>
+            <label>Kind
+              <select name="type">{Object.entries(SCHOLARSHIP_TYPES).map(([k, v]) => <option value={k}>{v.title}</option>)}</select>
+            </label>
+            <label>Percentage off each payment<input name="percent" inputmode="decimal" maxlength="6" placeholder="50" /></label>
+            <label>Or rupees off each payment<input name="amountRupees" inputmode="decimal" maxlength="10" /></label>
+            <label>At most per payment (₹, optional)<input name="maxOffRupees" inputmode="decimal" maxlength="10" /></label>
+            <label>From<input name="validFrom" type="date" value={todayIst} /></label>
+            <label>Until<input name="validTo" type="date" required /></label>
+            <label class="of-wide">Reason (private)<input name="reason" required maxlength="1000" placeholder="State championship gold, 2026" /></label>
+            <p class="of-hint of-wide">Applies to monthly training and course payments only, not to admission, gradings or the shop. When a coupon is also used, the larger of the two applies unless the coupon says it combines.</p>
+            <button class="btn btn-primary" type="submit">Award</button>
+          </form>
+        </details>
+      )}
+      {awards.length === 0 ? <p class="of-hint">No scholarships yet.</p> : (
+        <div class="of-table">
+          <table>
+            <thead><tr><th scope="col">Student</th><th scope="col">Kind</th><th scope="col">Gives</th><th scope="col">Period</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              {awards.map((a) => (
+                <tr>
+                  <td>{a.fullName ?? '—'}<br /><span class="of-hint">{a.federationId ?? ''} · {a.ref}</span></td>
+                  <td>{a.type ? SCHOLARSHIP_TYPES[a.type as keyof typeof SCHOLARSHIP_TYPES].title : '—'}<br /><span class="of-hint">{a.statedCircumstance}</span></td>
+                  <td>{describeReduction(a)}</td>
+                  <td>{day(a.validFrom)} – {day(a.validTo)}</td>
+                  <td>
+                    {a.status === 'approved' ? 'active' : a.status}
+                    {mayAward && a.status === 'approved' && (
+                      <form method="post" class="of-inline">
+                        <input type="hidden" name="action" value="end-award" />
+                        <input type="hidden" name="id" value={a.id} />
+                        <input name="reason" required maxlength="300" placeholder="Reason for ending" aria-label="Reason for ending" />
+                        <button class="btn btn-sm" type="submit">End</button>
+                      </form>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )}
+</AdminShell>
+
+<style>
+  .of-card { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; margin: 0 0 18px; }
+  .of-card h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 10px; color: var(--white); }
+  .of-n { color: var(--muted); font-weight: 400; font-size: .95rem; }
+  .of-new { margin: 0 0 14px; }
+  .of-new > summary { list-style: none; display: inline-flex; cursor: pointer; }
+  .of-new > summary::-webkit-details-marker { display: none; }
+  .of-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
+  .of-form label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; color: var(--off-white); }
+  .of-form input:not([type=checkbox]), .of-form select { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--white); min-height: 44px; }
+  .of-check { display: flex !important; align-items: center; gap: 8px; }
+  .of-wide { grid-column: 1 / -1; }
+  .of-hint { color: var(--muted); font-size: .86rem; margin: 0 0 8px; }
+  .of-table { overflow-x: auto; }
+  .of-table table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .of-table th, .of-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .of-inline { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .of-inline input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; min-height: 36px; }
+  .msg { padding: 10px 14px; border-radius: 8px; margin: 0 0 14px; }
+  .msg-ok { background: rgba(29, 107, 58, .1); color: #1d6b3a; }
+  .msg-bad { background: rgba(140, 20, 20, .08); color: #8c1414; }
+</style>
