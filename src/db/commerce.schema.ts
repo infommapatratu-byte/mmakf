@@ -105,6 +105,29 @@ export const products = pgTable('products', {
   taxRateBps: integer('tax_rate_bps'),        // basis points, e.g. 1200 = 12%
   imageUrl: text('image_url'),
   status: productStatus('status').notNull().default('draft'),
+  // ── The four-category shop (drizzle/0080, src/lib/shop-personalisation.ts) ──
+  /** karate-gi | practice-kit | wkf-athlete-kits | referee-judge-kits; null for other items. */
+  shopCategory: text('shop_category'),
+  slug: text('slug'),
+  /** Further photographs, after image_url: [{ url, alt }]. */
+  gallery: jsonb('gallery').notNull().default([]),
+  /** [{ label, value }] */
+  specs: jsonb('specs').notNull().default([]),
+  /** The itemised contents: [{ item, qty, note? }]; qty null means "included". */
+  bom: jsonb('bom').notNull().default([]),
+  /** 'stock' (counted on a shelf) or 'made_to_order' (no stock; dispatched after lead_time_days). */
+  fulfilment: text('fulfilment').notNull().default('stock'),
+  leadTimeDays: integer('lead_time_days'),
+  /** What a buyer must give with the order (PersonalisationConfig), or null. */
+  personalisation: jsonb('personalisation'),
+  notices: jsonb('notices').notNull().default([]),
+  /** { status: 'unverified' | 'verified', note?, evidenceUrl?, checkedAt? } */
+  wkfApproval: jsonb('wkf_approval'),
+  sizeGuide: text('size_guide'),
+  /** Internal: what it costs MMAKF, and the lowest price it may be sold at. Never shown publicly. */
+  costPaise: integer('cost_paise'),
+  minPricePaise: integer('min_price_paise'),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -225,6 +248,8 @@ export const orderLines = pgTable('order_lines', {
   // The description and price are COPIED here at purchase. A receipt must not
   // change because the catalogue was edited afterwards.
   description: text('description').notNull(),
+  /** Sizes, embroidery or measurements as bought (drizzle/0080), copied like the description. */
+  personalisation: jsonb('personalisation'),
   quantity: integer('quantity').notNull().default(1),
   unitPricePaise: integer('unit_price_paise').notNull(),
   taxRateBps: integer('tax_rate_bps').notNull().default(0),

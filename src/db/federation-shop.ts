@@ -1,6 +1,6 @@
 /** Federation-owned shop catalogue authoring. Marketplace seller listings use
  * their own tables and are deliberately outside this module. */
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import * as s from './schema';
 import { assertCanAnywhere, type Principal } from '../lib/rbac';
 
@@ -109,7 +109,9 @@ export async function ensureShopCatalogue(
   catalogue: Array<{ id?: unknown; n?: unknown; cat?: unknown; p?: unknown; m?: unknown; img?: unknown }>,
 ): Promise<{ imported: number }> {
   if (!Array.isArray(catalogue) || catalogue.length === 0) return { imported: 0 };
-  const existing = await db.select({ id: s.products.id }).from(s.products).limit(1);
+  // The four-category kits (drizzle/0080) are seeded by migration and do not
+  // count: the guard is about what the office itself has entered.
+  const existing = await db.select({ id: s.products.id }).from(s.products).where(isNull(s.products.shopCategory)).limit(1);
   if (existing.length) return { imported: 0 };
   return db.transaction(async (tx: DB) => {
     let imported = 0;
@@ -191,6 +193,10 @@ export async function saveFederationVariant(db: DB, ctx: Context, input: Record<
   }
   const status = input.status === 'active' ? 'active' : input.status === 'out_of_stock' || input.status === 'discontinued' ? input.status : 'draft';
   if (status === 'active') authorize(ctx, true);
+  // The office's floor (drizzle/0080): nothing is sold below the minimum selling price.
+  if (product.minPricePaise != null && pricePaise < product.minPricePaise) {
+    throw new FederationShopError('below_minimum', `That price is below this product's minimum selling price of ₹${rupeesFromPaise(product.minPricePaise)}.`);
+  }
   const variantId = input.variantId == null || input.variantId === '' ? null : nonnegative(input.variantId, 'Variant id', true);
   try {
     if (!variantId) return (await db.insert(s.productVariants).values({ productId, sku, label, pricePaise, comparePricePaise, stockQty, status }).returning())[0];

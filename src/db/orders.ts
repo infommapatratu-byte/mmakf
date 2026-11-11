@@ -18,6 +18,7 @@ import type { VerifiedPayment } from '@/lib/payments';
 // see the note on taxOnMinor() for why that is a liability even while it agrees.
 import { taxOnMinor } from './fees';
 import { classifyScheduledFee } from './student-rule';
+import { validatePersonalisation, personalisationSummary, orderReadiness, PersonalisationError, type PersonalisationConfig } from '../lib/shop-personalisation';
 
 /**
  * Order-line kinds that buy STANDING WITH THE FEDERATION rather than a thing.
@@ -122,6 +123,8 @@ export interface DraftLine {
   quantity?: number;
   /** Omit for catalogue/fee lines — the price is then read from the server. */
   unitPricePaise?: number;
+  /** Sizes, embroidery or measurements for a personalised product; checked against the product (src/lib/shop-personalisation.ts). */
+  personalisation?: unknown;
   variantId?: number;
   feeCode?: string;
   /**
@@ -160,6 +163,14 @@ export interface DraftOrder {
   shippingPaise?: number;
 }
 
+/** A made-to-order product holds no shelf stock: nothing is reserved or taken off when it sells. */
+async function isMadeToOrder(db: DB, variantId: number): Promise<boolean> {
+  const [row] = await db.select({ f: s.products.fulfilment }).from(s.productVariants)
+    .innerJoin(s.products, eq(s.products.id, s.productVariants.productId))
+    .where(eq(s.productVariants.id, variantId)).limit(1);
+  return row?.f === 'made_to_order';
+}
+
 export class OrderError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -185,6 +196,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   }
 
   const priced: any[] = [];
+  // Variants made to order hold no shelf stock (drizzle/0080).
+  const madeToOrderVariants = new Set<number>();
   let subtotal = 0;
   let tax = 0;
 
@@ -332,21 +345,43 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     let unit: number;
     let description = String(line.description ?? '').slice(0, 300);
     let taxRateBps = 0;
+    let linePersonalisation: Record<string, unknown> | null = null;
 
     if (line.variantId != null) {
       const v = (await db.select().from(s.productVariants).where(eq(s.productVariants.id, line.variantId)).limit(1))[0];
       if (!v || v.status !== 'active') throw new OrderError('unavailable', 'That item is not available');
-      // A quantity nobody has counted is not stock (drizzle/0077).
-      if (v.stockCountedAt == null) throw new OrderError('stock_not_counted', `${v.label}: availability is being confirmed, so it cannot be ordered online yet. Ask at the dojo desk or contact the federation office.`);
-      if (v.stockQty - v.reservedQty < qty) throw new OrderError('out_of_stock', `Only ${Math.max(0, v.stockQty - v.reservedQty)} left of ${v.label}`);
-
       const product = (await db.select().from(s.products).where(eq(s.products.id, v.productId)).limit(1))[0];
       if (!product || product.status !== 'active') {
         throw new OrderError('unavailable', 'That item is not available');
       }
+      // The four-category shop (drizzle/0080): a product is sold online only
+      // once a buyer can see a photograph, what is in it and when it ships.
+      if (product.shopCategory) {
+        const readiness = orderReadiness(product);
+        if (!readiness.ready) {
+          throw new OrderError('not_ready', `${product.name} cannot be ordered online yet: it still needs ${readiness.missing.join(', ')}. Ask the office about ordering it.`);
+        }
+      }
+      const madeToOrder = product.fulfilment === 'made_to_order';
+      if (madeToOrder) {
+        madeToOrderVariants.add(v.id);
+      } else {
+        // A quantity nobody has counted is not stock (drizzle/0077).
+        if (v.stockCountedAt == null) throw new OrderError('stock_not_counted', `${v.label}: availability is being confirmed, so it cannot be ordered online yet. Ask at the dojo desk or contact the federation office.`);
+        if (v.stockQty - v.reservedQty < qty) throw new OrderError('out_of_stock', `Only ${Math.max(0, v.stockQty - v.reservedQty)} left of ${v.label}`);
+      }
+      // Sizes, embroidery or measurements, checked against the product's own
+      // options: the basket is in the buyer's browser and can say anything.
+      try {
+        linePersonalisation = validatePersonalisation(product.personalisation as PersonalisationConfig | null, line.personalisation, { variantSku: v.sku, quantity: qty });
+      } catch (e) {
+        if (e instanceof PersonalisationError) throw new OrderError('personalisation', `${product.name}: ${e.message}`);
+        throw e;
+      }
       unit = v.pricePaise;
       taxRateBps = product.taxRateBps ?? 0;
       description = `${product.name} — ${v.label}`;
+      if (linePersonalisation) description = `${description} (${personalisationSummary(linePersonalisation)})`.slice(0, 300);
 
       // ── STANDING IS NOT STOCK ──
       //
@@ -499,6 +534,7 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
       refType: line.refType ?? null, refId: line.refId ?? null,
       description, quantity: qty, unitPricePaise: unit,
       taxRateBps, taxPaise: lineTax, totalPaise: lineTotal + lineTax,
+      personalisation: linePersonalisation,
     });
   }
 
@@ -553,7 +589,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
 
   for (const line of priced) {
     await db.insert(s.orderLines).values({ ...line, orderId: order.id });
-    if (line.variantId) {
+    // Made to order: there is no shelf stock to hold.
+    if (line.variantId && !madeToOrderVariants.has(line.variantId)) {
       await db.update(s.productVariants)
         .set({ reservedQty: sql`${s.productVariants.reservedQty} + ${line.quantity}` })
         .where(eq(s.productVariants.id, line.variantId));
@@ -740,7 +777,7 @@ export async function confirmPayment(
     // Reserved stock becomes sold stock.
     const lines = await tx.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
     for (const line of lines) {
-      if (!line.variantId) continue;
+      if (!line.variantId || await isMadeToOrder(tx, line.variantId)) continue;
       await tx.update(s.productVariants).set({
         stockQty: sql`${s.productVariants.stockQty} - ${line.quantity}`,
         reservedQty: sql`GREATEST(0, ${s.productVariants.reservedQty} - ${line.quantity})`,
@@ -1069,7 +1106,7 @@ export async function expireStaleOrders(db: DB): Promise<number> {
 
     const lines = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
     for (const line of lines) {
-      if (!line.variantId) continue;
+      if (!line.variantId || await isMadeToOrder(db, line.variantId)) continue;
       await db.update(s.productVariants)
         .set({ reservedQty: sql`GREATEST(0, ${s.productVariants.reservedQty} - ${line.quantity})` })
         .where(eq(s.productVariants.id, line.variantId));

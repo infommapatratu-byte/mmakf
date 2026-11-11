@@ -230,6 +230,17 @@ async function vacancyRoutes(): Promise<string[]> {
  * either bites, the federation has outgrown a single sitemap and needs a
  * sitemap index — which is a decision for a person, not a silent slice.
  */
+/** The four shop categories and their products (drizzle/0080). */
+async function shopRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const { shopCategoryRoutes } = await import('@/db/shop-categories');
+    return await shopCategoryRoutes(db());
+  } catch {
+    return [];
+  }
+}
+
 async function productRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -378,6 +389,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/courses/schools/[slug]')) paths.push(...SCHOOLS.map((s) => `/courses/schools/${s.slug}`));
   if (routes.includes('/courses/careers/[slug]')) paths.push(...PATHWAYS.map((p) => `/courses/careers/${p.slug}`));
   if (routes.includes('/shop/product/[ref]')) paths.push(...(await productRoutes()));
+  if (routes.includes('/shop/[category]')) paths.push(...(await shopRoutes()));
   if (routes.includes('/shop/seller/[slug]')) paths.push(...(await storefrontRoutes()));
   if (routes.includes('/shop/category/[...path]')) paths.push(...(await categoryRoutes()));
 

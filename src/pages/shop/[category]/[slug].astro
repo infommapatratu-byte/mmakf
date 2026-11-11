@@ -1,0 +1,363 @@
+---
+// /shop/[category]/[slug]: one product of the four-category shop (drizzle/0080).
+//
+// Price, contents, photographs and options all come from the database. The
+// form builds the personalisation (src/lib/shop-personalisation.ts) and puts
+// the lines in the same basket as the rest of the shop; the server checks
+// every one again when the order is placed.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { shopProduct, type ShopProductView } from '@/db/shop-categories';
+import { SHOP_CATEGORIES, isShopCategory } from '@/lib/shop-personalisation';
+import { formatINR } from '@/db/orders';
+
+export const prerender = false;
+
+const key = String(Astro.params.category ?? '');
+const slug = String(Astro.params.slug ?? '');
+const category = isShopCategory(key) ? SHOP_CATEGORIES.find((c) => c.key === key)! : null;
+let product: ShopProductView | null = null;
+try { if (category && isConfigured()) product = await shopProduct(db(), category.key, slug); } catch { product = null; }
+if (!product) Astro.response.status = 404;
+
+const p = product;
+const url = p ? `https://www.mmakf.in/shop/${p.category}/${p.slug}` : '';
+const sections = p ? [...new Set(p.bom.map((b) => b.section || 'Contents'))] : [];
+const hasCompetition = Boolean(p?.bom.some((b) => b.use === 'competition'));
+const qtyText = (q: unknown) => (q == null || q === '' ? 'Included' : String(q));
+const dispatch = p?.leadTimeDays ? `Made to order and dispatched within ${p.leadTimeDays} days of your order.` : 'Made to order. The dispatch time is published before ordering opens.';
+
+const jsonLd = p ? {
+  '@context': 'https://schema.org',
+  '@type': 'Product',
+  name: p.name,
+  sku: p.sku,
+  description: p.summary ?? p.description ?? undefined,
+  category: category!.title,
+  ...(p.photos.length ? { image: p.photos.map((ph) => ph.url) } : {}),
+  ...(p.ready && p.fromPaise != null ? {
+    offers: p.variants.map((v) => ({
+      '@type': 'Offer',
+      name: v.label,
+      sku: v.sku,
+      price: (v.pricePaise / 100).toFixed(2),
+      priceCurrency: 'INR',
+      availability: p.fulfilment === 'made_to_order' ? 'https://schema.org/MadeToOrder' : 'https://schema.org/InStock',
+      url,
+      shippingDetails: {
+        '@type': 'OfferShippingDetails',
+        shippingRate: { '@type': 'MonetaryAmount', value: '0', currency: 'INR' },
+        shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'IN' },
+      },
+    })),
+  } : {}),
+} : null;
+---
+
+<Base
+  title={p ? `${p.name} — MMAKF Shop` : 'Product not found — MMAKF'}
+  description={p ? `${p.summary ?? p.name} ${p.fromPaise != null ? formatINR(p.fromPaise) + '.' : ''} Free delivery across India.`.trim() : 'This product is not in the shop.'}
+  ogType={p ? 'product' : 'website'}
+  ogImage={p?.photos[0]?.url ?? null}
+  breadcrumbs={p ? [{ name: 'Shop', url: '/shop' }, { name: category!.title, url: `/shop/${category!.key}` }, { name: p.name, url: `/shop/${p.category}/${p.slug}` }] : []}
+  noindex={!p}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+
+  {!p ? (
+    <section><div class="container"><h1 class="display-2">This product is not in the shop.</h1><p class="body-txt"><a class="text-gold" href="/shop">Back to the shop</a></p></div></section>
+  ) : (
+    <section class="pd">
+      <div class="container pd-grid">
+        <div class="pd-media">
+          {p.photos.length ? (
+            <div class="pd-gallery">
+              {p.photos.map((ph, i) => <img src={ph.url} alt={ph.alt} loading={i === 0 ? 'eager' : 'lazy'} />)}
+            </div>
+          ) : (
+            <div class="pd-nophoto"><p>Photographs of this product are being taken.</p><p class="pd-small">Ordering online opens once they are published.</p></div>
+          )}
+        </div>
+
+        <div class="pd-buy">
+          <p class="pd-eyebrow"><a href={`/shop/${category!.key}`}>{category!.no} · {category!.title}</a></p>
+          <h1 class="pd-title">{p.name}</h1>
+          {p.summary && <p class="pd-sum">{p.summary}</p>}
+          <p class="pd-price">{p.variants.length > 1 ? `From ${formatINR(p.fromPaise!)}` : p.fromPaise != null ? formatINR(p.fromPaise) : 'Price on request'}</p>
+          <ul class="pd-facts">
+            <li><strong>Free delivery anywhere in India.</strong> No delivery charge is added.</li>
+            <li>{dispatch}</li>
+            <li>Outside India: contact the office first. Shipping, and any customs duties or taxes payable on arrival, are quoted to you before you pay.</li>
+          </ul>
+          {p.notices.map((n) => <p class="pd-notice">{n}</p>)}
+
+          <form class="pd-form" data-shop-form novalidate>
+            <script type="application/json" data-shop-config set:html={JSON.stringify({ variants: p.variants, personalisation: p.personalisation, ready: p.ready, name: p.name })} />
+            <div data-shop-fields></div>
+            <p class="pd-total" data-shop-total aria-live="polite"></p>
+            <p class="pd-error" data-shop-error role="alert"></p>
+            {p.ready ? (
+              <button type="submit" class="btn btn-gold pd-add" data-shop-add>Add to basket</button>
+            ) : (
+              <p class="pd-wait">Online ordering opens once this product has {p.missing.join(', ')} published. To order now, <a href="/contact">contact the office</a>.</p>
+            )}
+            <p class="pd-done" data-shop-done hidden>Added to your basket. <a href="/checkout">Go to checkout</a> or keep shopping.</p>
+          </form>
+          <p class="pd-small">Ordering for a club, school or institution, or in bulk? <a href="/contact">Ask the office for a quotation.</a></p>
+        </div>
+      </div>
+
+      <div class="container pd-more">
+        {p.description && (
+          <div class="pd-block">
+            <h2 class="pd-h2">About this {p.category === 'karate-gi' ? 'uniform' : 'kit'}</h2>
+            <p class="body-txt">{p.description}</p>
+          </div>
+        )}
+
+        {p.bom.length > 0 && (
+          <div class="pd-block">
+            <h2 class="pd-h2">What is in the kit</h2>
+            {hasCompetition && <p class="pd-small">Competition equipment is marked; everything else is for training. "WKF approval to be verified" means the exact manufacturer and model are still being checked against the WKF list.</p>}
+            {sections.map((sec) => (
+              <div class="pd-tablewrap" tabindex="0" role="region" aria-label={sec}>
+                <table class="pd-table">
+                  <caption>{sec}</caption>
+                  <thead><tr><th scope="col">Equipment</th><th scope="col">Quantity</th>{hasCompetition && <th scope="col">Use</th>}</tr></thead>
+                  <tbody>
+                    {p.bom.filter((b) => (b.section || 'Contents') === sec).map((b) => (
+                      <tr class:list={[{ 'pd-hl': b.highlight }]}>
+                        <td>{b.item}{b.highlight && <strong class="pd-tag">Included</strong>}{b.wkf === 'to-verify' && <span class="pd-wkf">WKF approval to be verified</span>}{b.wkf === 'verified' && <span class="pd-wkf pd-wkf-ok">WKF-approved model verified</span>}</td>
+                        <td>{qtyText(b.qty)}</td>
+                        {hasCompetition && <td>{b.use === 'competition' ? 'Competition' : 'Training'}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {p.specs.length > 0 && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Specifications</h2>
+            <dl class="pd-dl">{p.specs.map((sp) => <><dt>{sp.label}</dt><dd>{sp.value}</dd></>)}</dl>
+          </div>
+        )}
+
+        {p.sizeGuide && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Sizes and fitting</h2>
+            <p class="body-txt">{p.sizeGuide}</p>
+          </div>
+        )}
+        {p.personalisation?.kind === 'official' && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Measurements</h2>
+            <p class="body-txt">Measure over a shirt with a soft tape, or ask a tailor. Chest at the fullest point, waist at the natural waistline, sleeve from the shoulder seam to the wrist bone, inside leg from the crotch to the ankle, collar around the neck where the collar sits. Shoe size in UK sizes.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  )}
+</Base>
+
+<script>
+  import { validatePersonalisation, uniformsFor, personalisationSummary, PersonalisationError } from '@/lib/shop-personalisation';
+  import { formatMinor } from '@/lib/inr';
+
+  const form = document.querySelector<HTMLFormElement>('[data-shop-form]');
+  if (form) startForm(form);
+
+  function startForm(form: HTMLFormElement) {
+    const cfg = JSON.parse(form.querySelector('[data-shop-config]')?.textContent || '{}');
+    const fields = form.querySelector<HTMLElement>('[data-shop-fields]')!;
+    const totalEl = form.querySelector<HTMLElement>('[data-shop-total]')!;
+    const errEl = form.querySelector<HTMLElement>('[data-shop-error]')!;
+    const doneEl = form.querySelector<HTMLElement>('[data-shop-done]')!;
+    const P = cfg.personalisation;
+    const variants: Array<{ id: number; sku: string; label: string; pricePaise: number }> = cfg.variants || [];
+    const esc = (s: unknown) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const select = (id: string, label: string, options: string[], extra = '') =>
+      `<label class="pd-l" for="${id}">${esc(label)}</label><select class="input" id="${id}" ${extra}><option value="">Choose</option>${options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
+    const input = (id: string, label: string, attrs = '') => `<label class="pd-l" for="${id}">${esc(label)}</label><input class="input" id="${id}" ${attrs} />`;
+    const val = (id: string) => (form.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`)?.value ?? '').trim();
+
+    // ── The Karate-Gi: single, double set or several, one block per uniform ──
+    let mode: 'single' | 'double' | 'multiple' = 'single';
+    let count = 2;
+    const single = variants.find((v) => uniformsFor(v.sku) === 1);
+    const double = variants.find((v) => uniformsFor(v.sku) === 2);
+
+    function uniformBlock(i: number, lockedSize: boolean): string {
+      return `<fieldset class="pd-fs"><legend>Uniform ${i + 1}</legend>
+        <div class="pd-row">
+          <div>${select(`fit-${i}`, 'Cut', P.fits)}</div>
+          <div>${lockedSize && i > 0 ? `<p class="pd-l">Size</p><p class="pd-same">Same as uniform 1</p>` : select(`size-${i}`, 'Size (wearer’s height)', P.sizes)}</div>
+        </div>
+        ${input(`name-${i}`, `Name to embroider (optional, up to ${P.nameMax} letters)`, `maxlength="${P.nameMax}" autocomplete="off"`)}
+        <div class="pd-row pd-emb" data-emb="${i}" hidden>
+          <div>${select(`pos-${i}`, 'Position', P.positions)}</div>
+          <div>${select(`col-${i}`, 'Thread colour', P.colours)}</div>
+          <div>${select(`sty-${i}`, 'Lettering', P.styles)}</div>
+        </div>
+      </fieldset>`;
+    }
+    function giUniforms(n: number, sameSize: boolean) {
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        out.push({ fit: val(`fit-${i}`), size: sameSize && i > 0 ? val('size-0') : val(`size-${i}`), name: val(`name-${i}`), position: val(`pos-${i}`), colour: val(`col-${i}`), style: val(`sty-${i}`) });
+      }
+      return out;
+    }
+
+    function render() {
+      if (!P) { fields.innerHTML = ''; return; }
+      if (P.kind === 'gi') {
+        const modes = `<fieldset class="pd-fs pd-modes"><legend>How many uniforms?</legend>
+          <label><input type="radio" name="gi-mode" value="single" ${mode === 'single' ? 'checked' : ''}/> Single uniform · ${esc(formatMinor(single!.pricePaise))}</label>
+          ${double ? `<label><input type="radio" name="gi-mode" value="double" ${mode === 'double' ? 'checked' : ''}/> Double set, same size · ${esc(formatMinor(double.pricePaise))}</label>` : ''}
+          <label><input type="radio" name="gi-mode" value="multiple" ${mode === 'multiple' ? 'checked' : ''}/> Several uniforms, sizes can differ · ${esc(formatMinor(single!.pricePaise))} each</label>
+          ${mode === 'multiple' ? `<div class="pd-count">${input('gi-count', 'How many uniforms', `type="number" min="2" max="20" value="${count}"`)}</div>` : ''}
+        </fieldset>`;
+        const n = mode === 'single' ? 1 : mode === 'double' ? 2 : count;
+        fields.innerHTML = modes + Array.from({ length: n }, (_, i) => uniformBlock(i, mode === 'double')).join('');
+      } else if (P.kind === 'sizes') {
+        fields.innerHTML = `<fieldset class="pd-fs"><legend>For the athlete</legend>
+          ${P.genders?.length ? `<div class="pd-row"><div>${select('gender', 'The kit is for a', P.genders)}</div></div>` : ''}
+          <div class="pd-row">${P.items.map((it: any) => `<div>${select(`sz-${it.key}`, it.label, it.options)}</div>`).join('')}</div>
+          ${P.bodyMetrics ? `<div class="pd-row"><div>${input('h', 'Height (cm)', 'type="number" min="90" max="230" inputmode="numeric"')}</div><div>${input('w', 'Weight (kg)', 'type="number" min="15" max="200" inputmode="numeric"')}</div></div><p class="pd-small">Height and weight are used only to size the protective equipment.</p>` : ''}
+        </fieldset>`;
+      } else if (P.kind === 'official') {
+        fields.innerHTML = `<fieldset class="pd-fs"><legend>For the official</legend>
+          <div class="pd-row"><div>${input('desig', 'Designation (for example Referee, Judge)', 'maxlength="80"')}</div>${P.tailoring?.length ? `<div>${select('tail', 'Tailoring', P.tailoring)}</div>` : ''}</div>
+          ${P.international ? `<div class="pd-row"><div>${input('country', 'Country you officiate for', 'maxlength="60" autocomplete="country-name"')}</div><div>${input('fed', 'Federation or continental body', 'maxlength="120"')}</div></div>
+            <label class="pd-l" for="rules">Official dress regulations that apply to you</label><textarea class="input" id="rules" maxlength="400" rows="2"></textarea>
+            ${input('insignia', 'National insignia you are authorised to wear (or "none")', 'maxlength="200"')}` : ''}
+        </fieldset>
+        <fieldset class="pd-fs"><legend>Measurements</legend><div class="pd-row pd-meas">
+          ${P.measurements.map((m: any) => `<div>${input(`m-${m.key}`, m.label, `type="number" step="0.5" min="${m.min}" max="${m.max}" inputmode="decimal"`)}</div>`).join('')}
+        </div></fieldset>`;
+      }
+      if (!cfg.ready) fields.querySelectorAll('input, select, textarea').forEach((el) => ((el as HTMLInputElement).disabled = true));
+      paintTotal();
+    }
+
+    // What would go in the basket: [{ v, q, p }].
+    function lines(): Array<{ v: number; q: number; p: any }> {
+      if (!P) return [{ v: variants[0].id, q: 1, p: undefined }];
+      if (P.kind === 'gi') {
+        if (mode === 'double') return [{ v: double!.id, q: 1, p: { kind: 'gi', uniforms: giUniforms(2, true) } }];
+        const n = mode === 'single' ? 1 : count;
+        return giUniforms(n, false).map((u) => ({ v: single!.id, q: 1, p: { kind: 'gi', uniforms: [u] } }));
+      }
+      const v = variants[0];
+      if (P.kind === 'sizes') {
+        const sizes: Record<string, string> = {};
+        for (const it of P.items) sizes[it.key] = val(`sz-${it.key}`);
+        return [{ v: v.id, q: 1, p: { kind: 'sizes', sizes, gender: val('gender') || undefined, heightCm: val('h'), weightKg: val('w') } }];
+      }
+      const measurements: Record<string, string> = {};
+      for (const m of P.measurements) measurements[m.key] = val(`m-${m.key}`);
+      return [{ v: v.id, q: 1, p: { kind: 'official', designation: val('desig'), tailoring: val('tail') || undefined, country: val('country'), federation: val('fed'), dressRules: val('rules'), insignia: val('insignia'), measurements } }];
+    }
+
+    function paintTotal() {
+      const ls = lines();
+      const total = ls.reduce((sum, l) => sum + (variants.find((v) => v.id === l.v)?.pricePaise ?? 0) * l.q, 0);
+      const n = P?.kind === 'gi' ? (mode === 'single' ? 1 : mode === 'double' ? 2 : count) : 1;
+      totalEl.textContent = P?.kind === 'gi' ? `${n} uniform${n === 1 ? '' : 's'} · total ${formatMinor(total)} · free delivery in India` : `Total ${formatMinor(total)} · free delivery in India`;
+    }
+
+    fields.addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.name === 'gi-mode') { mode = t.value as typeof mode; render(); return; }
+      if (t.id === 'gi-count') { count = Math.max(2, Math.min(20, Math.round(Number(t.value) || 2))); render(); return; }
+      paintTotal();
+    });
+    fields.addEventListener('input', (e) => {
+      const t = e.target as HTMLInputElement;
+      const m = /^name-(\d+)$/.exec(t.id);
+      if (m) { const emb = fields.querySelector<HTMLElement>(`[data-emb="${m[1]}"]`); if (emb) emb.hidden = !t.value.trim(); }
+    });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      errEl.textContent = '';
+      doneEl.hidden = true;
+      if (!cfg.ready) return;
+      const ls = lines();
+      // The same rules the server applies, so the buyer hears about a problem now.
+      try {
+        for (const l of ls) {
+          const v = variants.find((x) => x.id === l.v)!;
+          if (P) l.p = { kind: P.kind, ...validatePersonalisation(P, l.p, { variantSku: v.sku, quantity: 1 }) };
+        }
+      } catch (err) {
+        errEl.textContent = err instanceof PersonalisationError ? err.message : 'Check the details and try again.';
+        return;
+      }
+      try {
+        const KEY = 'mmakf.basket.v1';
+        const basket = JSON.parse(localStorage.getItem(KEY) || '[]');
+        const next = Array.isArray(basket) ? basket : [];
+        for (const l of ls) next.push(l.p ? { v: l.v, q: 1, p: l.p } : { v: l.v, q: 1 });
+        localStorage.setItem(KEY, JSON.stringify(next.slice(-50)));
+      } catch {
+        errEl.textContent = 'Your browser would not save the basket. Allow site storage, or contact the office to order.';
+        return;
+      }
+      doneEl.hidden = false;
+      doneEl.querySelector('a')?.focus();
+      window.dispatchEvent(new CustomEvent('mmakf:shop', { detail: { type: 'add', lines: ls.length, summary: ls.map((l) => personalisationSummary(l.p)).join(' | ') } }));
+    });
+
+    render();
+  }
+</script>
+
+<style>
+  .pd { padding-top: 24px; }
+  .pd-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+  @media (max-width: 860px) { .pd-grid { grid-template-columns: minmax(0, 1fr); } }
+  .pd-gallery { display: grid; gap: 10px; }
+  .pd-gallery img { width: 100%; border-radius: 14px; object-fit: cover; aspect-ratio: 4 / 3; background: var(--bg-2); }
+  .pd-nophoto { aspect-ratio: 4 / 3; border-radius: 14px; border: 1px dashed var(--border); display: grid; place-content: center; text-align: center; padding: 16px; color: var(--muted); }
+  .pd-nophoto p { margin: 0; }
+  .pd-eyebrow { margin: 0 0 6px; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
+  .pd-eyebrow a { color: var(--gold-2, inherit); }
+  .pd-title { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; }
+  .pd-sum { margin: 0 0 10px; color: var(--muted); }
+  .pd-price { margin: 0 0 12px; font-size: 1.6rem; font-weight: 700; }
+  .pd-facts { margin: 0 0 12px; padding-left: 1.1em; display: grid; gap: 4px; font-size: .92rem; }
+  .pd-notice { margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--gold); background: var(--bg-2); font-size: .88rem; }
+  .pd-form { display: grid; gap: 10px; margin-top: 8px; }
+  .pd-fs { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+  .pd-fs legend { font-weight: 700; padding: 0 4px; }
+  .pd-modes label { display: flex; gap: 8px; align-items: center; font-size: .92rem; }
+  .pd-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px 12px; }
+  .pd-l { display: block; font-size: .82rem; font-weight: 600; margin-bottom: 3px; }
+  .pd-same { margin: 0; font-size: .9rem; color: var(--muted); padding: 10px 0; }
+  .pd-total { margin: 4px 0 0; font-weight: 700; }
+  .pd-error { margin: 0; color: var(--red, #8b1a1a); font-weight: 600; }
+  .pd-error:empty { display: none; }
+  .pd-add { justify-self: start; min-height: 46px; }
+  .pd-wait { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: .9rem; }
+  .pd-done { margin: 0; font-weight: 600; }
+  .pd-small { font-size: .85rem; color: var(--muted); }
+  .pd-more { display: grid; gap: 28px; margin-top: 36px; }
+  .pd-h2 { margin: 0 0 10px; font-size: 1.3rem; }
+  .pd-tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 14px; }
+  .pd-table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 420px; }
+  .pd-table caption { text-align: left; font-weight: 700; padding: 10px 12px 4px; }
+  .pd-table th, .pd-table td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--border); vertical-align: top; }
+  .pd-table th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .pd-hl td { background: color-mix(in srgb, var(--gold) 14%, transparent); font-weight: 700; }
+  .pd-tag { margin-left: 8px; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gold-2, inherit); }
+  .pd-wkf { display: block; font-size: .76rem; color: var(--muted); font-weight: 400; }
+  .pd-wkf-ok { color: #1d6b3a; }
+  .pd-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+  .pd-dl dt { font-weight: 700; }
+  .pd-dl dd { margin: 0; }
+</style>

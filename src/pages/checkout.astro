@@ -115,7 +115,8 @@ if (dbReady) {
           label: String(v.label),
           pricePaise: v.pricePaise,
           priceLabel: formatINR(v.pricePaise),
-          available: Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)),
+          // Made to order (drizzle/0080): nothing on a shelf to run out of.
+          available: product.fulfilment === 'made_to_order' ? 99 : Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)),
         };
       }
     }
@@ -325,9 +326,9 @@ const payNote = pay.automatic
             what appears on your receipt.
           </p>
           <p class="co-note">
-            No delivery charge is added to the total — the federation has not published a
-            delivery tariff. Collection is at the dojo desk; ask the office about
-            outstation dispatch.
+            Free delivery anywhere in India: no delivery charge is added to the total.
+            Delivery outside India is not taken online. Contact the office first: shipping
+            and any customs charges are quoted to you before you pay.
           </p>
           <p class="co-note"><a class="btn-link" href="/shop">← Add more from the catalogue</a></p>
         </div>
@@ -667,10 +668,11 @@ const payNote = pay.automatic
   // arithmetic on money and renders a non-finite amount as an em dash, so a
   // failed lookup can no longer print "₹NaN" beside a Place Order button.
   import { formatMinor } from '@/lib/inr';
+  import { personalisationSummary } from '@/lib/shop-personalisation';
 
   // ── Basket (variant ids and quantities only) ──
   const KEY = 'mmakf.basket.v1';
-  type Line = { v: number; q: number };
+  type Line = { v: number; q: number; p?: Record<string, unknown> };
   type Entry = { name: string; label: string; pricePaise: number; priceLabel: string; available: number };
 
   const root = document.getElementById('coRoot') as HTMLElement | null;
@@ -698,7 +700,7 @@ const payNote = pay.automatic
         return raw
           .filter((l: any) => l && Number.isInteger(l.v) && Number.isInteger(l.q) && l.q > 0 && l.q <= 99)
           .slice(0, 50)
-          .map((l: any) => ({ v: l.v, q: l.q }));
+          .map((l: any) => ({ v: l.v, q: l.q, ...(l.p && typeof l.p === 'object' && !Array.isArray(l.p) && JSON.stringify(l.p).length <= 4000 ? { p: l.p } : {}) }));
       } catch {
         return [];
       }
@@ -756,7 +758,7 @@ const payNote = pay.automatic
       (form!.querySelector('.co-submit') as HTMLButtonElement).disabled = false;
 
       let subtotal = 0;
-      const rows = known.map((l) => {
+      const rows = known.map((l, i) => {
         const e = catalogue[String(l.v)];
         const lineTotal = e.pricePaise * l.q;
         subtotal += lineTotal;
@@ -779,14 +781,15 @@ const payNote = pay.automatic
           <div class="co-line">
             <div>
               <div class="co-line-name">${esc(e.name)}</div>
-              <div class="co-line-sub">${esc(e.label)} · ${esc(e.priceLabel)} each</div>
+              <div class="co-line-sub">${esc(e.label)} · ${esc(e.priceLabel)}${l.p ? '' : ' each'}</div>
+              ${l.p ? `<div class="co-line-sub">${esc(personalisationSummary(l.p as any))}</div>` : ''}
               ${short}
             </div>
             <div class="co-line-amt">${esc(formatMinor(lineTotal))}</div>
             <div class="co-line-ctl">
-              <label for="q-${l.v}">Qty</label>
-              <select class="input co-qty" id="q-${l.v}" data-v="${l.v}">${opts}</select>
-              <button type="button" class="co-remove" data-v="${l.v}">Remove</button>
+              ${l.p ? '' : `<label for="q-${i}">Qty</label>
+              <select class="input co-qty" id="q-${i}" data-i="${i}">${opts}</select>`}
+              <button type="button" class="co-remove" data-i="${i}">Remove</button>
             </div>
           </div>`;
       }).join('');
@@ -800,17 +803,17 @@ const payNote = pay.automatic
 
       panel!.querySelectorAll<HTMLSelectElement>('.co-qty').forEach((sel) => {
         sel.addEventListener('change', () => {
-          const v = Number(sel.dataset.v);
+          const i = Number(sel.dataset.i);
           const q = Number(sel.value);
-          const next = readBasket().map((l) => (l.v === v ? { v, q } : l));
+          const next = readBasket().map((l, j) => (j === i ? { ...l, q } : l));
           writeBasket(next);
           paint();
         });
       });
       panel!.querySelectorAll<HTMLButtonElement>('.co-remove').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const v = Number(btn.dataset.v);
-          writeBasket(readBasket().filter((l) => l.v !== v));
+          const i = Number(btn.dataset.i);
+          writeBasket(readBasket().filter((_, j) => j !== i));
           paint();
         });
       });
@@ -973,6 +976,7 @@ const payNote = pay.automatic
               kind: 'product',
               variantId: l.v,
               quantity: l.q,
+              ...(l.p ? { personalisation: l.p } : {}),
               description: `${catalogue[String(l.v)].name} — ${catalogue[String(l.v)].label}`,
             })),
           }),

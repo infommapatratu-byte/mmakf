@@ -12,6 +12,8 @@
 import AdminShell from '@/components/AdminShell.astro';
 import ProductFields from '@/components/admin/ProductFields.astro';
 import VariantForm from '@/components/admin/VariantForm.astro';
+import ShopDetailsFields from '@/components/admin/ShopDetailsFields.astro';
+import { saveShopDetails, ShopAdminError } from '@/db/shop-admin';
 import { db, isConfigured } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
@@ -60,6 +62,9 @@ if (Astro.request.method === 'POST' && principal) {
         stockQty: get('stockQty'), stockCounted: get('stockCounted'), status: get('status'),
       });
       message = 'Size or variant saved.';
+    } else if (action === 'shop-details') {
+      const r = await saveShopDetails(db(), { principal }, Number(get('productId')), Object.fromEntries(['shopCategory', 'slug', 'fulfilment', 'leadTimeDays', 'gallery', 'bom', 'specs', 'sizeGuide', 'notices', 'personalisation', 'wkfStatus', 'wkfNote', 'costRupees', 'minPriceRupees'].map((k) => [k, get(k)])));
+      message = r.bomChanged ? 'Shop details saved, including the changed contents (recorded).' : 'Shop details saved.';
     } else if (action === 'status') {
       const status = String(get('status')) as 'active' | 'draft' | 'out_of_stock' | 'discontinued';
       await setFederationProductStatus(db(), { principal }, Number(get('productId')), status);
@@ -69,7 +74,9 @@ if (Astro.request.method === 'POST' && principal) {
     }
     messageOk = true;
   } catch (e) {
-    message = e instanceof FederationShopError ? e.message : 'The change could not be saved.';
+    message = e instanceof FederationShopError || e instanceof ShopAdminError ? e.message
+      : (e as any)?.name === 'ForbiddenError' ? 'Your role cannot do that: changing a kit’s contents needs the publishing role.'
+      : 'The change could not be saved.';
     messageOk = false;
   }
 }
@@ -159,6 +166,12 @@ const published = products.filter((p) => p.status === 'active').length;
                 <ProductFields p={p} />
                 <button class="btn btn-sm btn-primary">Save product</button>
               </form>
+            </details>
+          )}
+          {mayWrite && (
+            <details>
+              <summary>Shop page: category, photographs, contents, dispatch, cost</summary>
+              <ShopDetailsFields p={p} />
             </details>
           )}
           {mayPublish && (

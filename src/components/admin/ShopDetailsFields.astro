@@ -1,0 +1,64 @@
+---
+// The four-category shop fields of one product (src/db/shop-admin.ts).
+import { SHOP_CATEGORIES, orderReadiness } from '@/lib/shop-personalisation';
+import { bomText } from '@/db/shop-admin';
+import { rupeesFromPaise } from '@/db/federation-shop';
+
+const { p } = Astro.props as { p: any };
+const gallery = Array.isArray(p.gallery) ? p.gallery.map((g: any) => (g.alt ? `${g.url} | ${g.alt}` : g.url)).join('\n') : '';
+const specs = Array.isArray(p.specs) ? p.specs.map((x: any) => `${x.label}: ${x.value}`).join('\n') : '';
+const notices = Array.isArray(p.notices) ? p.notices.join('\n') : '';
+const readiness = orderReadiness(p);
+const id = (k: string) => `sd-${p.id}-${k}`;
+---
+<form method="post" action="/admin/shop-catalogue" class="sc-variant">
+  <input type="hidden" name="action" value="shop-details" />
+  <input type="hidden" name="productId" value={p.id} />
+  {p.shopCategory && (
+    <p class:list={['sd-ready', readiness.ready ? 'sd-ok' : 'sd-wait']}>
+      {readiness.ready ? 'Online ordering is open.' : `Online ordering opens once it has ${readiness.missing.join(', ')}.`}
+    </p>
+  )}
+  <div class="sc-fields">
+    <label>Shop category
+      <select name="shopCategory">
+        <option value="">None (other items)</option>
+        {SHOP_CATEGORIES.map((c) => <option value={c.key} selected={p.shopCategory === c.key}>{c.no} {c.title}</option>)}
+      </select>
+    </label>
+    <label>Address on the site (/shop/category/…)<input name="slug" maxlength="80" value={p.slug ?? ''} placeholder="karate-gi" /></label>
+    <label>Fulfilment
+      <select name="fulfilment">
+        <option value="stock" selected={p.fulfilment !== 'made_to_order'}>From stock (counted)</option>
+        <option value="made_to_order" selected={p.fulfilment === 'made_to_order'}>Made to order</option>
+      </select>
+    </label>
+    <label>Dispatched within (days)<input name="leadTimeDays" type="number" min="1" max="365" value={p.leadTimeDays ?? ''} /></label>
+    <div class="sc-wide sc-photo" data-photo>
+      <label>More photographs: one per line, "https address | description"<textarea name="gallery" rows="3" data-photo-url>{gallery}</textarea></label>
+      <label class="sc-photo-up">Upload a photograph (added as a new line)<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file /></label>
+      <p class="sc-photo-msg" role="status" data-photo-msg></p>
+    </div>
+    <label class="sc-wide">Itemised contents: one per line, "Section | Item | Quantity | flags" (flags: competition, wkf-to-verify, wkf-verified, highlight). Changing them needs the publishing role and is recorded.<textarea name="bom" rows="8">{bomText(p.bom)}</textarea></label>
+    <label class="sc-wide">Specifications: one per line, "Label: value"<textarea name="specs" rows="3">{specs}</textarea></label>
+    <label class="sc-wide">Sizes and fitting guidance<textarea name="sizeGuide" rows="2">{p.sizeGuide ?? ''}</textarea></label>
+    <label class="sc-wide">Notices shown on the page, one per line<textarea name="notices" rows="2">{notices}</textarea></label>
+    <label class="sc-wide">Personalisation options (JSON, advanced)<textarea name="personalisation" rows="3">{p.personalisation ? JSON.stringify(p.personalisation) : ''}</textarea></label>
+    <label>WKF approval of the supplied models
+      <select name="wkfStatus">
+        <option value="" selected={!p.wkfApproval}>Not applicable</option>
+        <option value="unverified" selected={p.wkfApproval?.status === 'unverified'}>To be verified</option>
+        <option value="verified" selected={p.wkfApproval?.status === 'verified'}>Verified against the WKF list</option>
+      </select>
+    </label>
+    <label>Approval note (manufacturer, model, list checked)<input name="wkfNote" maxlength="400" value={p.wkfApproval?.note ?? ''} /></label>
+    <label>Cost to MMAKF (₹, internal)<input name="costRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(p.costPaise)} /></label>
+    <label>Minimum selling price (₹, internal)<input name="minPriceRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(p.minPricePaise)} /></label>
+  </div>
+  <button class="btn btn-sm btn-primary">Save shop details</button>
+</form>
+<style>
+  .sd-ready { margin: 0 0 8px; font-size: .88rem; font-weight: 600; }
+  .sd-ok { color: #1d6b3a; }
+  .sd-wait { color: var(--muted); }
+</style>

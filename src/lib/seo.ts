@@ -132,6 +132,8 @@ export const EXCLUSIONS: Record<string, string> = {
  * publishes records the federation did not agree to publish in bulk.
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
+  '/shop/[category]': 'Expanded from SHOP_CATEGORIES in src/lib/shop-personalisation.ts: the four primary shop categories, each a page of real products with prices from the database (drizzle/0080).',
+  '/shop/[category]/[slug]': 'Expanded from shopCategoryRoutes() in src/db/shop-categories.ts: every ACTIVE product of the four categories that has an address. Prices, contents and photographs come from the database; a product not yet orderable still has a full page saying what it is and what it costs.',
   '/styles/[slug]': 'Expanded from publishedStyleReviews() in src/db/styles.ts: every karate style profile (src/data/karate-styles.ts) that a named reviewer has approved and whose text has not changed since. An unreviewed profile answers 404 and is never advertised.',
   '/people/[slug]': 'Expanded from the leadership register. These profiles are published content and are already linked from /governance.',
   '/athlete/[id]': 'NOT expanded. The public register is a LOOKUP — one identifier, one person. Many of its subjects are children (docs/PRIVACY.md), and turning it into a bulk crawl of every athlete is a decision for the federation, not for this endpoint. The profiles remain reachable and linked from /athletes.',

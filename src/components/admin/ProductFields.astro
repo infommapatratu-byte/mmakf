@@ -51,7 +51,7 @@ const listId = `sc-cats-${p?.id ?? 'new'}`;
   });
   document.querySelectorAll<HTMLElement>('[data-photo]').forEach((box) => {
     const file = box.querySelector<HTMLInputElement>('[data-photo-file]')!;
-    const field = box.querySelector<HTMLInputElement>('[data-photo-url]')!;
+    const field = box.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-photo-url]')!;
     const msg = box.querySelector<HTMLElement>('[data-photo-msg]')!;
     file.addEventListener('change', async () => {
       const f = file.files?.[0];
@@ -65,8 +65,10 @@ const listId = `sc-cats-${p?.id ?? 'new'}`;
         });
         const body = await res.json().catch(() => null);
         if (!res.ok || !body?.url) { msg.textContent = body?.error ?? 'The photo could not be uploaded.'; return; }
-        field.value = body.url;
-        msg.textContent = 'Uploaded. Save the product to use this picture.';
+        // A gallery box is a list: the new photograph is added as a line.
+        if (field.tagName === 'TEXTAREA') field.value = (field.value.trim() ? field.value.trim() + '\n' : '') + body.url;
+        else field.value = body.url;
+        msg.textContent = 'Uploaded. Save to use this picture.';
       } catch {
         msg.textContent = 'That file could not be read as a picture.';
       } finally {

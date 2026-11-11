@@ -63,6 +63,9 @@ export const POST: APIRoute = async ({ request }) => {
     // A donation is the one case where the payer chooses the amount; the
     // pricing code accepts this field only for that kind.
     unitPricePaise: l?.kind === 'donation' && Number.isInteger(l?.amountPaise) ? l.amountPaise : undefined,
+    // Sizes, embroidery or measurements: passed through as data, checked by
+    // createOrder() against the product's own options, never trusted here.
+    personalisation: l?.personalisation && typeof l.personalisation === 'object' && !Array.isArray(l.personalisation) && JSON.stringify(l.personalisation).length <= 4000 ? l.personalisation : undefined,
   }));
 
   try {

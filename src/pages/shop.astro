@@ -24,7 +24,8 @@ import { get } from '@/lib/storage';
 import { isConfigured, db, schema as s } from '@/db';
 import { formatINR, paise } from '@/db/orders';
 import { paymentStatusReport } from '@/lib/payments';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { categorySummaries } from '@/db/shop-categories';
 // ─── THE MARKETPLACE HALF OF THIS PAGE ──────────────────────────────────────
 //
 // This page read `products` and `product_variants` — the FEDERATION's own
@@ -48,6 +49,8 @@ const fed = await get('federation');
 const cmsProducts = (await get<any[]>('products')) || [];
 
 const pay = paymentStatusReport();
+let shopCategories: Awaited<ReturnType<typeof categorySummaries>> = [];
+try { if (isConfigured()) shopCategories = await categorySummaries(db()); } catch { shopCategories = []; }
 const dbReady = isConfigured();
 
 interface ShopVariant {
@@ -85,7 +88,9 @@ if (dbReady) {
     const rows: any[] = await db()
       .select()
       .from(s.products)
-      .where(eq(s.products.status, 'active'))
+      // The four primary categories have their own pages (drizzle/0080); this
+      // grid keeps the federation's other items.
+      .where(and(eq(s.products.status, 'active'), isNull(s.products.shopCategory)))
       .orderBy(asc(s.products.name));
 
     if (rows.length > 0) {
@@ -242,16 +247,37 @@ const heroPills = orderable
 ---
 
 <Base
-  title="Shop — MMAKF"
-  description="Authentic MMAKF gear — federation-certified karate-gis, belts, sparring equipment and merchandise."
+  title="MMAKF Shop — Karate Equipment, Athlete Kits and Referee Apparel"
+  description="Karate-gis, complete practice kits, professional WKF kata and kumite athlete kits, and referee and judge apparel. Free delivery anywhere in India."
 >
   <PageHero
     image="https://images.unsplash.com/photo-1549719386-74dfcbf7dbed?auto=format&fit=crop&w=1800&q=70"
     eyebrow="Equipment"
-    title={`Federation-certified <em>gear</em>.`}
-    lead="Gis, belts, sparring equipment and merchandise — the same gear the federation trains and competes in."
+    title={`Karate equipment, athlete kits and <em>referee apparel</em>.`}
+    lead="Practice karate-gis with your name embroidered, complete practice kits, professional kata and kumite kits, and official dress for referees and judges. Free delivery anywhere in India."
     pills={heroPills}
   />
+
+  {/* ── The four primary categories (drizzle/0080) ── */}
+  {shopCategories.length > 0 && (
+    <section>
+      <div class="container">
+        <div class="eyebrow">Shop by category</div>
+        <ul class="cat4" role="list">
+          {shopCategories.map((c) => (
+            <li class="cat4-c">
+              <a href={`/shop/${c.key}`}>
+                <span class="cat4-no">{c.no}</span>
+                <span class="cat4-t">{c.title}</span>
+                <span class="cat4-b">{c.blurb}</span>
+                <span class="cat4-p">{c.fromPaise != null ? `From ${formatINR(c.fromPaise)}` : 'See the range'} · free delivery in India</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )}
 
   {/* ── The marketplace ──────────────────────────────────────────────────
        First, because it is the larger catalogue and the one a buyer arriving
@@ -745,6 +771,13 @@ const heroPills = orderable
     .basket-acts { width: 100%; }
     .basket-acts .btn { flex: 1 1 auto; }
   }
+  .cat4 { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+  .cat4-c a { display: grid; gap: 6px; height: 100%; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, transparent); color: inherit; text-decoration: none; }
+  .cat4-c a:hover { border-color: var(--gold); }
+  .cat4-no { font-size: .78rem; font-weight: 700; letter-spacing: .12em; color: var(--gold-2, inherit); }
+  .cat4-t { font-weight: 700; font-size: 1.05rem; text-decoration: underline; text-underline-offset: 3px; }
+  .cat4-b { font-size: .88rem; color: var(--muted); line-height: 1.5; }
+  .cat4-p { font-size: .85rem; font-weight: 600; margin-top: auto; }
 </style>
 
 <script>
@@ -798,7 +831,9 @@ const heroPills = orderable
   // amount on this site is looked up server-side at checkout, so a tampered
   // basket can change what you are buying but never what it costs.
   const KEY = 'mmakf.basket.v1';
-  type Line = { v: number; q: number };
+  // `p`: sizes, embroidery or measurements for a personalised product
+  // (src/lib/shop-personalisation.ts). Kept as given; checked by the server.
+  type Line = { v: number; q: number; p?: Record<string, unknown> };
 
   function readBasket(): Line[] {
     try {
@@ -807,7 +842,7 @@ const heroPills = orderable
       return raw
         .filter((l: any) => l && Number.isInteger(l.v) && Number.isInteger(l.q) && l.q > 0 && l.q <= 99)
         .slice(0, 50)
-        .map((l: any) => ({ v: l.v, q: l.q }));
+        .map((l: any) => ({ v: l.v, q: l.q, ...(l.p && typeof l.p === 'object' && !Array.isArray(l.p) && JSON.stringify(l.p).length <= 4000 ? { p: l.p } : {}) }));
     } catch {
       return [];
     }
@@ -875,7 +910,7 @@ const heroPills = orderable
       if (!Number.isInteger(variantId) || !Number.isInteger(qty) || qty < 1) return;
 
       const lines = readBasket();
-      const found = lines.find((l) => l.v === variantId);
+      const found = lines.find((l) => l.v === variantId && !l.p);
       if (found) found.q = Math.min(99, found.q + qty);
       else lines.push({ v: variantId, q: qty });
       writeBasket(lines);
