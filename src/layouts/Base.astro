@@ -11,7 +11,7 @@ import {
   canonicalFor, href as surfaceHref, linkTo, isIndexable, SURFACE_ORIGIN,
   type Surface,
 } from '@/lib/surface';
-import { isPrivatePath, breadcrumbGraph, websiteGraph, type Crumb } from '@/lib/seo';
+import { isPrivatePath, breadcrumbGraph, websiteGraph, seoTitle, EXCLUSIONS, type Crumb } from '@/lib/seo';
 import { federationChannels } from '@/lib/people';
 import { viewerFor, type Viewer } from '@/lib/viewer';
 import { initialsOf, shortNameOf } from '@/lib/account-areas';
@@ -66,17 +66,22 @@ export interface Props {
   ogImage?: string | null;
   /** An RSS feed this page belongs to, announced in the head for feed readers. */
   feed?: { title: string; href: string } | null;
+  /** Keep this page out of search: a preview, or a page that is empty for now. */
+  noindex?: boolean;
 }
 
 const {
   breadcrumbs = [],
   title = 'MMAKF — Modern Martial Arts Karate-Do Federation of India',
-  description = "Modern Martial Arts Karate-Do Federation of India (MMAKF). Established 1983. Shotokan Karate under Grandmaster Shihan Pramod Kumar Pathak. Patratu, Jharkhand. WKF international pathway.",
+  // No WKF wording: MMAKF teaches to the WKF competition rules but is not a
+  // WKF member, and the search brief of 11 November 2026 forbids implying it.
+  description = "Modern Martial Arts Karate-Do Federation of India (MMAKF). Established 1983. Shotokan Karate under Grandmaster Shihan Pramod Kumar Pathak. Patratu, Jharkhand.",
   showNav = true,
   showFooter = true,
   ogType = 'website',
   ogImage = null,
   feed = null,
+  noindex = false,
 } = Astro.props;
 const shareImage = ogImage && /^https:\/\//i.test(ogImage) ? ogImage : CREST_ABSOLUTE;
 
@@ -174,7 +179,19 @@ const canonical = canonicalFor(surface, currentPath);
  * /my and /portal out of the sitemap. Asking it here means the page and the
  * sitemap cannot disagree about what is private.
  */
-const indexable = isIndexable(surface) && !isPrivatePath(currentPath);
+// Also out of search: a route the sitemap deliberately leaves out (EXCLUSIONS
+// in src/lib/seo.ts: checkouts, application forms, the live scoreboard), an
+// error response, and any page that asks. Until 11 November 2026 every one of
+// these carried "index, follow" — two of them while their own response header
+// said noindex.
+const indexable = isIndexable(surface) && !isPrivatePath(currentPath)
+  && !(currentPath in EXCLUSIONS) && Astro.response.status < 400 && !noindex;
+// Search Console and Bing Webmaster Tools ownership tags, set as environment
+// variables in the Vercel project once the accounts exist.
+const siteVerification = surface === 'public' ? {
+  google: process.env.GOOGLE_SITE_VERIFICATION?.trim() || null,
+  bing: process.env.BING_SITE_VERIFICATION?.trim() || null,
+} : { google: null, bing: null };
 
 // Only on an indexable page. Emitting a breadcrumb for the operations platform
 // would describe a hierarchy to a crawler that is being told, in the same
@@ -238,7 +255,9 @@ const orgSchema = {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="theme-color" content="#FFFFFF" />
-    <title>{title}</title>
+    <title>{seoTitle(title)}</title>
+    {siteVerification.google && <meta name="google-site-verification" content={siteVerification.google} />}
+    {siteVerification.bing && <meta name="msvalidate.01" content={siteVerification.bing} />}
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -449,6 +468,7 @@ const orgSchema = {
               <a href={h('/schedule')}>Class Schedule</a>
               <a href={h('/belt-system')}>Belt System & Syllabus</a>
               <a href={h('/knowledge')}>Knowledge Centre</a>
+              <a href={h('/styles')}>Karate styles</a>
               <a href={h('/facilities')}>Dojo Facilities</a>
               <a href={h('/faq')}>FAQ</a>
               <a href={h('/app')}>Install the app</a>

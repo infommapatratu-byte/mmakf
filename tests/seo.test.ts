@@ -202,9 +202,13 @@ describe('routes are derived from the files that exist, not typed by hand', () =
     // reason enumeration replaced the list.
     for (const r of ['/athletes', '/officials', '/dojos', '/competitions', '/rankings',
                      '/regulations', '/press', '/calendar', '/search', '/verify',
-                     '/scoreboard', '/live']) {
+                     '/live']) {
       expect(staticRoutes(), `${r} missing`).toContain(r);
     }
+    // The twelfth, /scoreboard, is still found, and is now deliberately left
+    // out (11 November 2026): a live scoreboard is empty between events and
+    // wrong by the second during one, so an indexed copy only misleads.
+    expect(classifyRoute('/scoreboard').kind).toBe('excluded');
   });
 });
 

@@ -1,0 +1,228 @@
+---
+// /styles/[slug] — one karate style's profile (src/data/karate-styles.ts).
+//
+// Public only once a named reviewer has approved it and its text is unchanged
+// since (src/db/styles.ts); otherwise 404. An editor (content:write) can add
+// ?preview=1 to read an unapproved profile, never indexed.
+//
+// The page says who prepared it, how, who checked it and against what, and
+// what kind of page it is (general education, not MMAKF policy), so a reader
+// and a search engine can both judge it.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import ShareButton from '@/components/ShareButton.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { STYLE_BY_SLUG, TRADITIONS, type StyleReference } from '@/data/karate-styles';
+import { publishedStyleReviews, type PublishedReview } from '@/db/styles';
+
+export const prerender = false;
+
+const slug = String(Astro.params.slug ?? '');
+const style = STYLE_BY_SLUG.get(slug) ?? null;
+let published = new Map<string, PublishedReview>();
+try { if (isConfigured()) published = await publishedStyleReviews(db()); } catch { published = new Map(); }
+const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
+const mayEdit = Boolean(identity?.principal && canAnywhere(identity.principal, 'content:write'));
+const preview = Boolean(style) && mayEdit && Astro.url.searchParams.get('preview') === '1';
+const review = style ? published.get(style.slug) ?? null : null;
+const show = Boolean(style && (review || preview));
+if (!show) Astro.response.status = 404;
+
+const day = (d: Date | null | undefined) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;
+const cite = (r: StyleReference) => [r.author, r.title, r.publisher, r.year].filter(Boolean).join(', ');
+const parent = style?.parent ? STYLE_BY_SLUG.get(style.parent) ?? null : null;
+const related = (style?.related ?? []).map((s) => STYLE_BY_SLUG.get(s)).filter((s): s is NonNullable<typeof s> => Boolean(s));
+const linkable = (s: string) => preview || published.has(s);
+const wiki = style?.references.find((r) => r.kind === 'encyclopaedia' && r.url)?.url ?? null;
+const url = `https://www.mmakf.in/styles/${slug}`;
+
+const jsonLd = show && style && review ? [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: `${style.name}: history, kata and training`,
+    description: style.summary,
+    author: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+    publisher: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+    datePublished: new Date(review.publishedAt).toISOString(),
+    dateModified: new Date(review.updatedAt).toISOString(),
+    mainEntityOfPage: url,
+    articleSection: 'Karate styles',
+    about: { '@type': 'Thing', name: style.name, alternateName: style.alsoKnownAs, ...(wiki ? { sameAs: wiki } : {}) },
+    citation: style.references.map((r) => r.url ?? cite(r)),
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    url,
+    name: `${style.name} karate`,
+    lastReviewed: new Date(review.publishedAt).toISOString().slice(0, 10),
+    reviewedBy: { '@type': 'Person', name: review.reviewerName, jobTitle: review.reviewerQualification },
+  },
+] : null;
+---
+
+<Base
+  title={style ? `${style.name} karate: history, kata and training — MMAKF` : 'Style not found — MMAKF'}
+  description={style ? style.summary.slice(0, 158) : 'This karate style profile is not published.'}
+  ogType={show ? 'article' : 'website'}
+  breadcrumbs={show && style ? [{ name: 'Karate styles', url: '/styles' }, { name: style.name, url: `/styles/${style.slug}` }] : []}
+  noindex={preview || !show}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+
+  {!show || !style ? (
+    <>
+      <PageHero eyebrow="Karate styles" title="This style profile is not published." lead="It may still be in review." />
+      <section>
+        <div class="container">
+          <p class="body-txt"><a class="text-gold" href="/styles">See every karate style</a>.</p>
+        </div>
+      </section>
+    </>
+  ) : (
+    <>
+      <PageHero
+        eyebrow={TRADITIONS[style.tradition].label}
+        title={`${style.name}${style.nameJa ? ` <em class="r" lang="ja">${style.nameJa}</em>` : ''}`}
+        lead={style.summary}
+        pills={[...(style.founded ? [style.founded] : []), style.mmakf === 'taught' ? 'Taught by MMAKF' : 'General education']}
+      />
+
+      {preview && (
+        <div class="container">
+          <p class="sty-preview" role="status">Preview: {review ? 'this profile is published.' : 'this profile is not published.'} Approve or withdraw it on <a href="/admin/styles">Karate style profiles</a>.</p>
+        </div>
+      )}
+
+      <section>
+        <div class="container">
+          <div class="two-col">
+            <div class="sty-body">
+              <div class="eyebrow">History</div>
+              <h2 class="display-2" style="margin-top:16px">Where {style.name} comes from.</h2>
+              <div class="rule"></div>
+              {style.history.map((p) => <p class="body-txt">{p}</p>)}
+
+              {style.principles.length > 0 && (
+                <>
+                  <h2 class="sty-h2">Principles</h2>
+                  <ul class="sty-list">{style.principles.map((p) => <li>{p}</li>)}</ul>
+                </>
+              )}
+              {style.characteristics.length > 0 && (
+                <>
+                  <h2 class="sty-h2">How it looks and feels</h2>
+                  <ul class="sty-list">{style.characteristics.map((p) => <li>{p}</li>)}</ul>
+                </>
+              )}
+              {style.stances.length > 0 && (
+                <>
+                  <h2 class="sty-h2">Stances</h2>
+                  <ul class="sty-list">{style.stances.map((p) => <li>{p}</li>)}</ul>
+                </>
+              )}
+              <h2 class="sty-h2">Kata</h2>
+              {style.kata.length > 0 && <ul class="sty-kata">{style.kata.map((k) => <li>{k}</li>)}</ul>}
+              {style.kataNote && <p class="body-txt sty-note">{style.kataNote}</p>}
+
+              <h2 class="sty-h2">Training</h2>
+              <p class="body-txt">{style.training}</p>
+              {style.grading && (<><h2 class="sty-h2">Grading</h2><p class="body-txt">{style.grading}</p></>)}
+              {style.competition && (<><h2 class="sty-h2">Competition</h2><p class="body-txt">{style.competition}</p></>)}
+            </div>
+
+            <aside class="panel sty-facts" aria-labelledby="sty-facts-h">
+              <div class="eyebrow">At a glance</div>
+              <h2 id="sty-facts-h" class="panel-h">{style.name}</h2>
+              <dl class="sty-dl">
+                {style.nameJa && <><dt>Japanese</dt><dd lang="ja">{style.nameJa}</dd></>}
+                {style.meaning && <><dt>Meaning</dt><dd>{style.meaning}</dd></>}
+                {style.founders.length > 0 && <><dt>{style.founders.length > 1 ? 'Key figures' : 'Founder'}</dt><dd>{style.founders.map((f) => <span class="sty-person">{f.name}{f.nameJa && <span lang="ja"> {f.nameJa}</span>}{f.years && ` (${f.years})`}</span>)}</dd></>}
+                {style.founded && <><dt>Founded</dt><dd>{style.founded}</dd></>}
+                <dt>Origin</dt><dd>{style.origin}</dd>
+                {style.roots.length > 0 && <><dt>Roots</dt><dd>{style.roots.join(', ')}</dd></>}
+                {parent && <><dt>Family</dt><dd>{linkable(parent.slug) ? <a href={`/styles/${parent.slug}`}>{parent.name}</a> : parent.name}</dd></>}
+                {style.alsoKnownAs.length > 0 && <><dt>Also written</dt><dd>{style.alsoKnownAs.join(', ')}</dd></>}
+              </dl>
+              {style.organisations.length > 0 && (
+                <>
+                  <p class="sty-small"><strong>Organisations that continue the style</strong> (listed for reference):</p>
+                  <ul class="sty-small-list">{style.organisations.map((o) => <li>{o}</li>)}</ul>
+                </>
+              )}
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section class="bg2">
+        <div class="container">
+          <div class="two-col">
+            <div>
+              <div class="eyebrow">MMAKF and {style.name}</div>
+              {style.mmakf === 'taught' ? (
+                <>
+                  <h2 class="display-2" style="margin-top:16px">Train in {style.name} with MMAKF.</h2>
+                  <div class="rule"></div>
+                  <p class="body-txt">MMAKF teaches Shotokan, online and in person, from a first lesson to the black belt and beyond.</p>
+                  <p><a class="btn btn-primary" href="/courses">See the courses</a> <a class="btn btn-ghost" href="/kata">The kata library</a> <a class="btn btn-ghost" href="/shotokan">The technique library</a></p>
+                </>
+              ) : (
+                <>
+                  <h2 class="display-2" style="margin-top:16px">General education.</h2>
+                  <div class="rule"></div>
+                  <p class="body-txt">MMAKF does not teach {style.name}. This profile describes the style for anyone learning about karate; to train in it, look for a qualified teacher in the style's own organisations. MMAKF teaches Shotokan.</p>
+                </>
+              )}
+              {related.length > 0 && (
+                <>
+                  <h2 class="sty-h2">Related styles</h2>
+                  <ul class="sty-related">{related.map((r) => <li>{linkable(r.slug) ? <a href={`/styles/${r.slug}`}>{r.name}</a> : r.name}</li>)}</ul>
+                </>
+              )}
+              <p style="margin-top:16px"><a class="text-gold" href="/styles">Every karate style &rarr;</a></p>
+            </div>
+
+            <aside class="panel" aria-labelledby="sty-src-h">
+              <div class="eyebrow">Sources and review</div>
+              <h2 id="sty-src-h" class="panel-h">How this profile was made.</h2>
+              <ol class="sty-refs">
+                {style.references.map((r) => (
+                  <li>{r.url ? <a href={r.url} rel="noopener" target="_blank">{cite(r) || r.title}</a> : cite(r)}{r.kind === 'primary' ? ' (by the founder or a direct student)' : ''}</li>
+                ))}
+              </ol>
+              <p class="panel-p"><strong>Category:</strong> general education, not MMAKF policy and not a statement of any organisation's standards.</p>
+              <p class="panel-p"><strong>Prepared by:</strong> MMAKF, from the sources above, drafted with AI assistance.</p>
+              <p class="panel-p"><strong>Reviewed by:</strong> {review ? `${review.reviewerName}, ${review.reviewerQualification}, on ${day(review.publishedAt)}.` : 'not yet reviewed.'}</p>
+              {style.depth === 'brief' && <p class="panel-p">This is a short profile. It will be extended with a teacher of the style.</p>}
+              <div style="margin-top:12px"><ShareButton title={`${style.name} karate`} text={style.summary} /></div>
+            </aside>
+          </div>
+        </div>
+      </section>
+    </>
+  )}
+</Base>
+
+<style>
+  .sty-preview { margin: 16px 0 0; padding: 10px 14px; border-left: 3px solid var(--gold); background: var(--bg-2); font-size: .9rem; }
+  .sty-body { min-width: 0; }
+  .sty-h2 { margin: 28px 0 8px; font-size: 1.2rem; }
+  .sty-list { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; line-height: 1.55; }
+  .sty-kata { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .sty-kata li { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: .88rem; }
+  .sty-note { font-size: .9rem; color: var(--muted); }
+  .sty-facts { align-self: start; }
+  .sty-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0 0 12px; font-size: .9rem; }
+  .sty-dl dt { font-weight: 700; }
+  .sty-dl dd { margin: 0; min-width: 0; }
+  .sty-person { display: block; }
+  .sty-small { margin: 8px 0 4px; font-size: .86rem; }
+  .sty-small-list { margin: 0; padding-left: 1.2em; font-size: .86rem; }
+  .sty-related { margin: 0; padding-left: 1.2em; }
+  .sty-refs { margin: 0 0 12px; padding-left: 1.2em; display: grid; gap: 6px; font-size: .88rem; overflow-wrap: anywhere; }
+  .sty-refs a { text-decoration: underline; }
+</style>

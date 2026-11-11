@@ -318,6 +318,9 @@ export const PUBLIC_NAV: NavItem[] = [
     href: '/shotokan', label: 'The sport', primary: true,
     children: [
       { href: '/shotokan', label: 'Shotokan' },
+      // Karate is more than Shotokan: every major style, each profile published
+      // only after a named reviewer approves it (src/db/styles.ts).
+      { href: '/styles', label: 'Karate styles', note: 'Gōjū-ryū, Shitō-ryū, Wadō-ryū, Kyokushin and more' },
       { href: '/shotokan/kihon', label: 'Kihon library', note: 'Stances, punches, blocks, strikes and kicks' },
       // FOUR PAGES THAT WERE BUILT AND LINKED FROM NOWHERE.
       //
@@ -486,6 +489,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/live-classes', label: 'Live classes', action: 'content:write' },
       // Knowledge Centre articles: written, reviewed by a second person, published with references.
       { href: '/admin/knowledge', label: 'Knowledge Centre articles', action: 'content:write' },
+      // Karate style profiles: drafted with AI assistance, public only once a named reviewer approves each one.
+      { href: '/admin/styles', label: 'Karate style profiles', action: 'content:write' },
       // Certificates issued before this system: imported with their original numbers.
       { href: '/admin/legacy-certificates', label: 'Belt & certificate records', action: 'certificate:issue' },
       { href: '/admin/programs', label: 'Programmes', action: 'program:read' },

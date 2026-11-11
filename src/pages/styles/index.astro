@@ -1,0 +1,184 @@
+---
+// /styles — the directory of karate styles (src/data/karate-styles.ts).
+//
+// Every style is listed by name, so a reader sees the whole field at once. A
+// style's summary, founder and profile link appear only once a named reviewer
+// has approved that profile (src/db/styles.ts); until then the card says the
+// profile is in review. The overview sections follow the same rule.
+//
+// An editor (content:write) can add ?preview=1 to see every profile as it
+// would appear; that view is never indexed.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { KARATE_STYLES, STYLES_OVERVIEW, TRADITIONS, type Tradition } from '@/data/karate-styles';
+import { publishedStyleReviews, type PublishedReview } from '@/db/styles';
+
+export const prerender = false;
+
+let published = new Map<string, PublishedReview>();
+try { if (isConfigured()) published = await publishedStyleReviews(db()); } catch { published = new Map(); }
+const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
+const mayEdit = Boolean(identity?.principal && canAnywhere(identity.principal, 'content:write'));
+const preview = mayEdit && Astro.url.searchParams.get('preview') === '1';
+const visible = (slug: string) => preview || published.has(slug);
+
+const order: Tradition[] = ['okinawan', 'japanese', 'full-contact', 'historical'];
+const groups = order.map((t) => ({ key: t, ...TRADITIONS[t], styles: KARATE_STYLES.filter((s) => s.tradition === t) })).filter((g) => g.styles.length);
+const liveCount = KARATE_STYLES.filter((s) => published.has(s.slug)).length;
+const overviewLive = visible(STYLES_OVERVIEW.slug);
+const founders = (s: (typeof KARATE_STYLES)[number]) => s.founders.map((f) => f.name).join(', ');
+
+const itemList = liveCount ? {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: 'Karate styles',
+  itemListElement: KARATE_STYLES.filter((s) => published.has(s.slug)).map((s, i) => ({
+    '@type': 'ListItem', position: i + 1, name: s.name, url: `https://www.mmakf.in/styles/${s.slug}`,
+  })),
+} : null;
+---
+
+<Base
+  title="Karate styles: Shotokan, Gōjū-ryū, Shitō-ryū, Wadō-ryū — MMAKF"
+  description="The major styles of karate and how they relate: Okinawan, Japanese and full-contact traditions, their founders, kata and training. Each profile is published with its sources after review."
+  breadcrumbs={[{ name: 'Karate styles', url: '/styles' }]}
+  noindex={preview}
+>
+  {itemList && !preview && <script type="application/ld+json" set:html={JSON.stringify(itemList)} />}
+
+  <PageHero
+    eyebrow="Karate styles"
+    title={`Karate is <em class="r">many</em> traditions.`}
+    lead="The major styles of karate: where each came from, who founded it, its kata and how it trains. MMAKF teaches Shotokan; this directory describes the others too, for anyone learning about karate."
+    pills={[`${KARATE_STYLES.length} styles`, 'Sources cited', 'Each profile reviewed before publication']}
+  />
+
+  {preview && (
+    <div class="container">
+      <p class="sty-preview" role="status">Preview: you are seeing every profile, including those not yet approved. Approve them on <a href="/admin/styles">Karate style profiles</a>.</p>
+    </div>
+  )}
+
+  {overviewLive && (
+    <section>
+      <div class="container">
+        <div class="eyebrow">How the traditions relate</div>
+        <h2 class="display-2" style="margin-top:16px">{STYLES_OVERVIEW.title}</h2>
+        <div class="rule"></div>
+        <div class="sty-overview">
+          {STYLES_OVERVIEW.sections.map((sec) => (
+            <div class="sty-ov">
+              <h3 class="sty-ov-h">{sec.heading}</h3>
+              {sec.paragraphs.map((p) => <p class="body-txt">{p}</p>)}
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )}
+
+  <section class="bg2">
+    <div class="container">
+      <div class="eyebrow">The directory</div>
+      <h2 class="display-2" style="margin-top:16px">Find a style.</h2>
+      <div class="rule"></div>
+      <div class="sty-find">
+        <label for="sty-q" class="input-label">Search by name, founder or kata</label>
+        <input id="sty-q" class="input" type="search" placeholder="Goju, Mabuni, Sanchin…" autocomplete="off" />
+        <p class="sty-count" role="status" aria-live="polite" data-sty-count></p>
+      </div>
+
+      {groups.map((g) => (
+        <div class="sty-group" data-sty-group>
+          <h3 class="sty-group-h">{g.label}</h3>
+          <p class="sty-group-p">{g.blurb}</p>
+          <ul class="sty-grid">
+            {g.styles.map((s) => {
+              const live = visible(s.slug);
+              const terms = [s.name, ...s.alsoKnownAs, s.nameJa ?? '', ...(live ? [founders(s), ...s.kata] : [])].join(' ').toLowerCase();
+              return (
+                <li class="sty-card" data-sty-terms={terms}>
+                  <p class="sty-name">{live ? <a href={`/styles/${s.slug}${preview ? '?preview=1' : ''}`}>{s.name}</a> : s.name}{s.nameJa && <span class="sty-ja" lang="ja"> {s.nameJa}</span>}</p>
+                  {live ? (
+                    <>
+                      {s.founders.length > 0 && <p class="sty-meta">{founders(s)}{s.founded ? ` · ${s.founded}` : ''}</p>}
+                      <p class="sty-sum">{s.summary}</p>
+                      {s.mmakf === 'taught' && <p class="sty-taught">Taught by MMAKF</p>}
+                    </>
+                  ) : (
+                    <p class="sty-review">Profile in review</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="two-col">
+        <div>
+          <div class="eyebrow">MMAKF and these styles</div>
+          <h2 class="display-2" style="margin-top:16px">What MMAKF teaches.</h2>
+          <div class="rule"></div>
+          <p class="body-txt">MMAKF teaches Shotokan. The other profiles here are general education about karate: MMAKF does not teach those styles, and the organisations they name are listed for reference only.</p>
+          <p class="body-txt">Every profile names its sources. It is published only after a reviewer, named on the page with their qualification, has checked it against them, and any later change to the text takes it down until it is checked again.</p>
+        </div>
+        <aside class="panel">
+          <div class="eyebrow">Train in Shotokan</div>
+          <h3 class="panel-h">Courses, kata and techniques.</h3>
+          <p class="panel-p">MMAKF's Shotokan courses run online and in person, from a first lesson to the black belt and beyond.</p>
+          <a class="btn btn-ghost" href="/courses">See the courses &rarr;</a>
+          <a class="btn btn-ghost" href="/shotokan" style="margin-top:8px">The Shotokan library &rarr;</a>
+        </aside>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  const q = document.getElementById('sty-q') as HTMLInputElement | null;
+  const count = document.querySelector<HTMLElement>('[data-sty-count]');
+  const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-sty-terms]'));
+  const groups = Array.from(document.querySelectorAll<HTMLElement>('[data-sty-group]'));
+  const fold = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  q?.addEventListener('input', () => {
+    const term = fold(q.value.trim());
+    let shown = 0;
+    for (const c of cards) {
+      const hit = !term || fold(c.dataset.styTerms || '').includes(term);
+      c.hidden = !hit;
+      if (hit) shown++;
+    }
+    for (const g of groups) g.hidden = !g.querySelector('[data-sty-terms]:not([hidden])');
+    if (count) count.textContent = term ? `${shown} of ${cards.length} styles match.` : '';
+  });
+</script>
+
+<style>
+  .sty-preview { margin: 16px 0 0; padding: 10px 14px; border-left: 3px solid var(--gold); background: var(--bg-2); font-size: .9rem; }
+  .sty-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 18px 28px; }
+  .sty-ov { min-width: 0; }
+  .sty-ov-h { margin: 0 0 6px; font-size: 1.05rem; }
+  .sty-find { display: grid; gap: 6px; max-width: 520px; margin: 0 0 24px; }
+  .sty-count { margin: 0; font-size: .88rem; color: var(--muted); }
+  .sty-count:empty { display: none; }
+  .sty-group { margin: 0 0 28px; }
+  .sty-group-h { margin: 0; font-size: 1.15rem; }
+  .sty-group-p { margin: 4px 0 12px; color: var(--muted); font-size: .92rem; }
+  .sty-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+  .sty-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--card, transparent); display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .sty-name { margin: 0; font-weight: 700; font-size: 1.02rem; }
+  .sty-name a { text-decoration: underline; text-underline-offset: 3px; }
+  .sty-ja { font-weight: 400; color: var(--muted); }
+  .sty-meta { margin: 0; font-size: .84rem; color: var(--muted); }
+  .sty-sum { margin: 0; font-size: .9rem; line-height: 1.5; }
+  .sty-taught { margin: 0; font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--gold); }
+  .sty-review { margin: 0; font-size: .84rem; color: var(--muted); font-style: italic; }
+</style>

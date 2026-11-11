@@ -303,6 +303,17 @@ async function categoryRoutes(): Promise<string[]> {
  * database failure, as clubRoutes() does.
  */
 /** Knowledge Centre articles whose reviewed copy is live (src/db/knowledge.ts). */
+/** Style profiles a named reviewer has approved, whose text is unchanged since (src/db/styles.ts). */
+async function styleRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const { publishedStyleReviews } = await import('@/db/styles');
+    return [...(await publishedStyleReviews(db())).keys()].filter((slug) => slug !== 'overview').map((slug) => `/styles/${slug}`);
+  } catch {
+    return [];
+  }
+}
+
 async function articleRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -350,6 +361,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
   if (routes.includes('/karate/[state]')) paths.push(...(await stateRoutes()));
   if (routes.includes('/knowledge/[slug]')) paths.push(...(await articleRoutes()));
+  if (routes.includes('/styles/[slug]')) paths.push(...(await styleRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
   // The academy: grades, schools and careers — fixed editorial sets (src/data/academy-catalogue.ts).

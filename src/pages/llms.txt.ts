@@ -32,6 +32,7 @@ const PAGES: Array<[string, string, string]> = [
   ['/kata', 'Kata library', 'the Shotokan kata, one page each'],
   ['/shotokan', 'Shotokan technical library', 'techniques, stances, kumite and terminology'],
   ['/knowledge', 'Knowledge Centre', 'articles by federation instructors, each reviewed by a second person and published with its references'],
+  ['/styles', 'Karate styles', 'profiles of the major karate styles (history, founders, kata and training), each published only after a named reviewer has checked it against its sources; MMAKF itself teaches Shotokan'],
   ['/dojos', 'Affiliated clubs by state', 'every affiliated club and dojo, with a page for each state that has one'],
   ['/documents', 'Documents', 'the constitution, regulations and policies, with the version in force'],
   ['/teachers', 'Teaching faculty', 'instructors who teach through MMAKF, with verified grades'],

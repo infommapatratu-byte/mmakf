@@ -52,7 +52,7 @@ export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'
  * Directories under src/pages whose contents are public. Declaring these is
  * what makes an undeclared directory an error rather than a silent publication.
  */
-export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge'] as const;
+export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge', '/styles'] as const;
 
 /**
  * Public URLs that exist and are deliberately NOT advertised, with the reason.
@@ -62,6 +62,7 @@ export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/
 export const EXCLUSIONS: Record<string, string> = {
   '/404': 'The error page. Indexing it puts a "page not found" result in search for the federation.',
   '/offline': 'What the installed app shows when there is no connection and the page asked for was never stored. It carries noindex and means nothing to a search engine.',
+  '/scoreboard': 'The live scoreboard for a competition in progress. Between events it is nearly empty (48 words in the crawl of 11 November 2026), and during one its scores change by the second, so an indexed copy is always wrong. Results are published on /competitions and /rankings.',
   '/seller/apply':
     'The marketplace application. It takes no identifier — the applicant is whoever is signed in — ' +
     'so to a signed-out visitor it can only render a sign-in explanation, and to a crawler it is a ' +
@@ -131,6 +132,7 @@ export const EXCLUSIONS: Record<string, string> = {
  * publishes records the federation did not agree to publish in bulk.
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
+  '/styles/[slug]': 'Expanded from publishedStyleReviews() in src/db/styles.ts: every karate style profile (src/data/karate-styles.ts) that a named reviewer has approved and whose text has not changed since. An unreviewed profile answers 404 and is never advertised.',
   '/people/[slug]': 'Expanded from the leadership register. These profiles are published content and are already linked from /governance.',
   '/athlete/[id]': 'NOT expanded. The public register is a LOOKUP — one identifier, one person. Many of its subjects are children (docs/PRIVACY.md), and turning it into a bulk crawl of every athlete is a decision for the federation, not for this endpoint. The profiles remain reachable and linked from /athletes.',
   '/learn/[audience]': 'Expanded from AUDIENCES in src/data/audiences.ts. These are the six substantive pages describing what MMAKF does for schools, corporates, universities, government bodies, communities and individuals — they are how an institution finds the federation at all, and PART AN is explicit that discovery content must not sit behind a login or out of the index. The set is small, fixed and editorial, which is what makes expanding it safe: unlike /athlete/[id] there is no register of real people behind it.',
@@ -208,6 +210,48 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
  *  page, which would then be missing from search with nobody able to say why. */
 export function isPrivatePath(p: string): boolean {
   return PRIVATE_PREFIXES.some((prefix) => p === prefix || p.startsWith(prefix + '/'));
+}
+
+/**
+ * The <title> a search result can show in full. Pages build titles as
+ * "Subject — Section — MMAKF"; past about 65 characters a result cuts them off,
+ * usually through the subject. The live crawl of 11 November 2026 found 36
+ * such titles, up to 98 characters. Shortened in order, stopping as soon as
+ * the title fits: drop the middle sections, then a trailing parenthesis in
+ * the subject, then the middle parts of a "·"-separated tail, and only then
+ * cut the subject at a word. The full title still goes to og:title.
+ */
+export const TITLE_MAX = 65;
+/** Split "A — B — C" into its sections, ignoring a dash inside parentheses. */
+function titleSections(t: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && t.startsWith(' — ', i)) { parts.push(cur); cur = ''; i += 2; continue; }
+    cur += c;
+  }
+  parts.push(cur);
+  return parts;
+}
+export function seoTitle(title: string, max = TITLE_MAX): string {
+  const t = title.trim();
+  if (t.length <= max) return t;
+  const parts = titleSections(t);
+  let head = parts[0];
+  let tail = parts.length > 1 ? parts[parts.length - 1] : '';
+  const join = () => (tail ? `${head} — ${tail}` : head);
+  if (parts.length > 2 && join().length <= max) return join();
+  const bare = head.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (bare && bare !== head) { head = bare; if (join().length <= max) return join(); }
+  const dots = tail.split(' · ');
+  if (dots.length > 2) { tail = `${dots[0]} · ${dots[dots.length - 1]}`; if (join().length <= max) return join(); }
+  if (tail && /MMAKF$/.test(tail) && `${head} — MMAKF`.length <= max) { tail = 'MMAKF'; return join(); }
+  // Last resort: cut the whole title at a word, inside the limit.
+  return `${join().slice(0, max - 1).replace(/[\s—·,:;]+\S*$/, '').trimEnd()}…`;
 }
 
 /** True when the route still contains an unfilled segment, `[slug]` or `[...rest]`. */

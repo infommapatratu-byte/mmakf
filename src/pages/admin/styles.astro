@@ -1,0 +1,167 @@
+---
+// Karate style profiles: the review queue (src/db/styles.ts).
+//
+// The profiles in src/data/karate-styles.ts were drafted with AI assistance and
+// are not public until a named reviewer approves each one here. Approval
+// records the reviewer's name and qualification, which the public page shows,
+// and covers the text as it stands: a later change to a profile takes it down
+// until it is approved again.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { STYLE_BY_SLUG } from '@/data/karate-styles';
+import {
+  StyleReviewError, styleReviewQueue, recordEditorialCheck, approveStyleProfile, withdrawStyleProfile,
+  type StyleReviewRow, type StyleReviewState,
+} from '@/db/styles';
+
+export const prerender = false;
+
+const SELF = '/admin/styles';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = Boolean(principal && canAnywhere(principal, 'content:write'));
+const mayPublish = Boolean(principal && canAnywhere(principal, 'content:publish'));
+
+let message = '';
+let messageOk = false;
+if (Astro.request.method === 'POST' && principal && mayWrite) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) {
+      throw new StyleReviewError('forbidden', 'The request came from another site and was refused. Reload the page and try again.');
+    }
+    const limit = await rateLimit(Astro.request, 'style-review', 30, 60);
+    if (!limit.ok) throw new StyleReviewError('rate_limited', `Too many changes at once. Try again in ${limit.retryAfterSeconds} seconds.`);
+    const f = await readSubmission(Astro.request);
+    const action = String(f.get('action') ?? '');
+    const slug = f.get('slug');
+    if (action === 'check') {
+      await recordEditorialCheck(db(), { principal }, { slug, editorName: f.get('editorName') });
+      message = 'Editorial check recorded. The profile is not public until it is approved.';
+    } else if (action === 'approve') {
+      await approveStyleProfile(db(), { principal }, { slug, reviewerName: f.get('reviewerName'), reviewerQualification: f.get('reviewerQualification'), confirmed: f.get('confirmed') });
+      message = 'Approved and published. The profile is now on /styles.';
+    } else if (action === 'withdraw') {
+      await withdrawStyleProfile(db(), { principal }, { slug, reason: f.get('reason') });
+      message = 'Withdrawn. The profile is no longer public.';
+    } else {
+      throw new StyleReviewError('invalid', 'Unknown action.');
+    }
+    messageOk = true;
+  } catch (e: any) {
+    message = e instanceof StyleReviewError ? e.message
+      : e?.name === 'ForbiddenError' ? 'Your role cannot do that: approving needs the publishing role.'
+      : 'The change could not be saved.';
+    messageOk = false;
+  }
+}
+
+let rows: StyleReviewRow[] = [];
+let loadFailed = false;
+if (principal && isConfigured() && mayWrite) {
+  try { rows = await styleReviewQueue(db()); } catch { loadFailed = true; }
+}
+const STATE: Record<StyleReviewState, { label: string; cls: string }> = {
+  draft: { label: 'Not reviewed', cls: 'st-draft' },
+  in_review: { label: 'Checked, awaiting approval', cls: 'st-review' },
+  published: { label: 'Published', cls: 'st-live' },
+  changed: { label: 'Text changed since approval: not public', cls: 'st-changed' },
+  archived: { label: 'Withdrawn', cls: 'st-draft' },
+};
+const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '';
+const live = rows.filter((r) => r.state === 'published').length;
+const previewHref = (slug: string) => slug === 'overview' ? '/styles?preview=1' : `/styles/${slug}?preview=1`;
+---
+
+<AdminShell
+  title="Karate style profiles"
+  requires="content:write"
+  intro="Profiles of the major karate styles, drafted with AI assistance from the sources each one cites. None is public until a reviewer approves it here, and the public page names the reviewer and their qualification. Read the preview, check it against its references, then approve."
+>
+  {!isConfigured() && <p class="msg msg-bad" role="alert">Reviews are not available on this deployment.</p>}
+  {loadFailed && <p class="msg msg-bad" role="alert">The review list could not be read just now. Please try again in a minute.</p>}
+  {message && <p class:list={['msg', messageOk ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <p class="st-summary"><strong>{live}</strong> of {rows.length} published · <a href="/styles?preview=1">Preview the directory</a> · <a href="/styles">See the public page</a></p>
+  {!mayPublish && <p class="st-note">You can record an editorial check. Approving and publishing needs the publishing role (Media Officer, Education Officer, Technical Director or national administrator).</p>}
+
+  <div class="st-wrap" tabindex="0" role="region" aria-label="Style profiles and their review state">
+    <table class="st-table">
+      <thead><tr><th scope="col">Profile</th><th scope="col">State</th><th scope="col">Editorial check</th><th scope="col">Reviewer</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {rows.map((r) => {
+          const style = STYLE_BY_SLUG.get(r.slug);
+          return (
+            <tr>
+              <td><strong>{r.title}</strong>{style?.depth === 'brief' && <span class="st-meta"> · short profile</span>}<br /><a href={previewHref(r.slug)}>Preview</a></td>
+              <td><span class:list={['st-chip', STATE[r.state].cls]}>{STATE[r.state].label}</span></td>
+              <td>{r.editorName ? `${r.editorName}, ${day(r.editorCheckedAt)}` : '—'}</td>
+              <td>{r.reviewerName ? `${r.reviewerName} (${r.reviewerQualification}), ${day(r.publishedAt)}` : '—'}</td>
+              <td class="st-actions">
+                <details>
+                  <summary>Record an editorial check</summary>
+                  <form method="post" action={SELF}>
+                    <input type="hidden" name="action" value="check" />
+                    <input type="hidden" name="slug" value={r.slug} />
+                    <label for={`ed-${r.slug}`}>Your name</label>
+                    <input id={`ed-${r.slug}`} name="editorName" required maxlength="120" />
+                    <button class="btn btn-sm btn-ghost">Record check</button>
+                  </form>
+                </details>
+                {mayPublish && r.state !== 'published' && (
+                  <details>
+                    <summary>Approve and publish</summary>
+                    <form method="post" action={SELF}>
+                      <input type="hidden" name="action" value="approve" />
+                      <input type="hidden" name="slug" value={r.slug} />
+                      <label for={`rn-${r.slug}`}>Reviewer's name</label>
+                      <input id={`rn-${r.slug}`} name="reviewerName" required maxlength="120" />
+                      <label for={`rq-${r.slug}`}>Reviewer's qualification (shown on the page)</label>
+                      <input id={`rq-${r.slug}`} name="reviewerQualification" required maxlength="200" placeholder="e.g. 5th Dan Shotokan, MMAKF chief instructor" />
+                      <label class="st-check" for={`rc-${r.slug}`}><input id={`rc-${r.slug}`} type="checkbox" name="confirmed" value="1" required /> I have read this profile and checked it against its references.</label>
+                      <button class="btn btn-sm btn-primary">Approve and publish</button>
+                    </form>
+                  </details>
+                )}
+                {mayPublish && r.state === 'published' && (
+                  <details>
+                    <summary>Withdraw</summary>
+                    <form method="post" action={SELF}>
+                      <input type="hidden" name="action" value="withdraw" />
+                      <input type="hidden" name="slug" value={r.slug} />
+                      <label for={`wr-${r.slug}`}>Reason</label>
+                      <input id={`wr-${r.slug}`} name="reason" required maxlength="500" />
+                      <button class="btn btn-sm btn-ghost">Withdraw</button>
+                    </form>
+                  </details>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+</AdminShell>
+
+<style>
+  .st-summary { margin: 0 0 8px; }
+  .st-note { margin: 0 0 12px; font-size: .9rem; color: var(--muted); }
+  .st-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+  .st-table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: .9rem; }
+  .st-table th, .st-table td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .st-meta { color: var(--muted); font-size: .84rem; }
+  .st-chip { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: .78rem; font-weight: 700; }
+  .st-draft { background: var(--bg-2); color: var(--muted); }
+  .st-review { background: color-mix(in srgb, var(--gold) 18%, transparent); }
+  .st-live { background: color-mix(in srgb, #1d6b3a 18%, transparent); }
+  .st-changed { background: color-mix(in srgb, #a3261e 18%, transparent); }
+  .st-actions form { display: grid; gap: 6px; margin: 8px 0; max-width: 340px; }
+  .st-actions input:not([type=checkbox]) { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 40px; }
+  .st-check { display: flex; gap: 8px; align-items: flex-start; font-size: .86rem; }
+  .st-check input { margin-top: 3px; }
+</style>
