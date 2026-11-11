@@ -43,7 +43,7 @@ export const isAccountError = (e: unknown): e is AccountError => e instanceof Ac
 
 /** Every account type the office can create, grouped as people think of them. */
 export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; role: Role | null; scope: ScopeType[]; hint: string }> = [
-  { group: 'Members', key: 'member', label: 'Member / athlete / parent', role: null, scope: [], hint: 'Signs in to their own record: courses, fees, certificates, family. No office access.' },
+  { group: 'Students and members', key: 'member', label: 'Student / learner / athlete / parent', role: null, scope: [], hint: 'A learner\'s own account: courses, fees, receipts, belt record, certificates, family. No office access.' },
   { group: 'Teaching and officiating', key: 'instructor', label: 'Instructor / coach', role: 'INSTRUCTOR', scope: ['dojo', 'district', 'state', 'national'], hint: 'Their club\'s members, classes, registers and gradings.' },
   { group: 'Teaching and officiating', key: 'examiner', label: 'Examiner', role: 'EXAMINER', scope: ['state', 'national', 'district'], hint: 'Grading panels and scoring.' },
   { group: 'Teaching and officiating', key: 'referee', label: 'Referee', role: 'REFEREE', scope: ['national', 'state', 'district'], hint: 'Competition results entry.' },
@@ -268,8 +268,29 @@ export async function setStatus(db: DB, ctx: AuditContext, userId: number, statu
 }
 
 /** Accounts for the office list: search by email or linked name, filter by role. */
-export async function listAccounts(db: DB, opts: { q?: string; role?: string; limit?: number } = {}) {
+/**
+ * Why an account looks like a test or placeholder: a reserved or throwaway
+ * email domain, or "test", "demo", "dummy" and the like in the email or name,
+ * or no real name. A hint for the office to review, never acted on by itself.
+ */
+export function testAccountSigns(a: { email?: string | null; fullName?: string | null }): string[] {
+  const email = String(a.email ?? '').toLowerCase();
+  const name = String(a.fullName ?? '').trim();
+  const signs: string[] = [];
+  if (/@([a-z0-9-]+\.)*(example\.(com|org|net|in)|test|invalid|example|local|localhost)$/.test(email)
+    || /@(mailinator|yopmail|guerrillamail|tempmail|10minutemail|trashmail|sharklasers)\./.test(email)) signs.push('test email address');
+  const local = email.split('@')[0] ?? '';
+  if (/(^|[^a-z])(test|testing|demo|dummy|sample|probe|e2e|qa|fake|asdf|qwerty|temp)([^a-z]|$)/.test(local)
+    || /^(test|demo|dummy|sample|probe|fake|temp)/.test(local)) signs.push('test word in the email');
+  if (/(^|\s)(test|testing|demo|dummy|sample|fake|asdf|qwerty|abc|xyz)(\s|$)/i.test(name)) signs.push('test word in the name');
+  // Two letters in a row in any script: "Om" and "ওম" are names; "1", "." and "x" are not.
+  if (name && !/\p{L}{2}/u.test(name)) signs.push('no real name');
+  return signs;
+}
+
+export async function listAccounts(db: DB, opts: { q?: string; role?: string; limit?: number; includeDisabled?: boolean } = {}) {
   const conds: any[] = [];
+  if (opts.includeDisabled === false) conds.push(sql`${s.users.status} <> 'disabled'`);
   const q = String(opts.q ?? '').trim();
   if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(s.persons.federationId, `%${q}%`)));
   if (opts.role && (ROLES as readonly string[]).includes(opts.role)) {

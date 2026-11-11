@@ -9,7 +9,7 @@ import AdminShell from '@/components/AdminShell.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere, canGrantRole } from '@/lib/rbac';
-import { ACCOUNT_TYPES, ROLE_LABEL, listAccounts, scopeNames } from '@/db/accounts';
+import { ACCOUNT_TYPES, ROLE_LABEL, listAccounts, scopeNames, testAccountSigns } from '@/db/accounts';
 
 export const prerender = false;
 
@@ -17,12 +17,17 @@ const identity = await identify(Astro.request.headers.get('cookie'));
 const mayWrite = !!identity && !identity.shared && canAnywhere(identity.principal, 'user:write');
 const q = (Astro.url.searchParams.get('q') || '').slice(0, 80).trim();
 const roleFilter = (Astro.url.searchParams.get('role') || '').trim();
+// Disabled accounts are kept (their history is evidence) but out of the way.
+const showDisabled = Astro.url.searchParams.get('show') === 'all';
+const testOnly = roleFilter === 'test';
 let accounts: any[] = [];
 let names: any = { state: [], district: [], dojo: [], institution: [] };
 let loadError: string | null = null;
 if (isConfigured() && identity && canAnywhere(identity.principal, 'user:read')) {
   try {
-    accounts = await listAccounts(db(), { q, role: roleFilter || undefined, limit: 150 });
+    accounts = await listAccounts(db(), { q, role: testOnly ? undefined : roleFilter || undefined, limit: testOnly ? 1000 : 150, includeDisabled: showDisabled });
+    accounts = accounts.map((a: any) => ({ ...a, testSigns: testAccountSigns(a) }));
+    if (testOnly) accounts = accounts.filter((a: any) => a.testSigns.length > 0 && a.id !== identity?.userId);
     names = await scopeNames(db());
   } catch (err: any) { loadError = String(err?.message ?? err).slice(0, 300); }
 }
@@ -100,22 +105,34 @@ const scopeOptions = JSON.stringify(names);
         <input name="q" value={q} placeholder="Email, name or member ID" aria-label="Search accounts" />
         <select name="role" aria-label="Filter by role">
           <option value="">Any role</option>
-          <option value="none" selected={roleFilter === 'none'}>No role (members)</option>
+          <option value="none" selected={roleFilter === 'none'}>Students and members (no office role)</option>
+          <option value="test" selected={testOnly}>Looks like a test account</option>
           {Object.entries(ROLE_LABEL).map(([r, l]) => <option value={r} selected={roleFilter === r}>{l}</option>)}
         </select>
+        <label class="acc-show"><input type="checkbox" name="show" value="all" checked={showDisabled} /> Show disabled</label>
         <button class="btn btn-sm" type="submit">Search</button>
       </form>
     </div>
+    {testOnly && mayWrite && accounts.length > 0 && (
+      <form class="acc-bulk" data-bulk-disable={JSON.stringify(accounts.filter((a: any) => a.status === 'active').map((a: any) => a.id))}>
+        <p>These accounts look like tests or placeholders. Untick any real person, then disable the ticked ones: they can no longer sign in, they leave this list, and their history is kept. Your own account is never included.</p>
+        <input name="reason" required maxlength="300" value="Test or placeholder account, removed by the office" aria-label="Reason" />
+        <button class="btn btn-sm btn-primary" type="submit">Disable the ticked accounts</button>
+      </form>
+    )}
     {accounts.length === 0 ? <p class="acc-hint">No account matches.</p> : (
       <ul class="acc-list">
         {accounts.map((a) => (
           <li class="acc-item" data-user={a.id}>
             <div class="acc-who">
-              <strong>{a.fullName ?? a.email}</strong>
+              {testOnly && mayWrite && a.status === 'active' ? (
+                <label class="acc-tick"><input type="checkbox" data-bulk-id={a.id} checked /> <strong>{a.fullName ?? a.email}</strong></label>
+              ) : <strong>{a.fullName ?? a.email}</strong>}
               <span>{a.fullName ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
               <span class="acc-meta">
                 <span class:list={['acc-st', { 'acc-st-off': a.status !== 'active' }]}>{a.status}</span>
                 {a.mustChangePassword === 'yes' && <span class="acc-st">must set password</span>}
+                {a.testSigns?.length > 0 && <span class="acc-st acc-st-test" title={a.testSigns.join(', ')}>looks like a test: {a.testSigns.join(', ')}</span>}
                 <span>last sign-in {fmt(a.lastLoginAt)}</span>
               </span>
             </div>
@@ -270,6 +287,30 @@ const scopeOptions = JSON.stringify(names);
     if (ok) { showResults([{ ok: true, ...body }], 'New temporary password, shown only now. Every session of that account has been signed out.'); b.textContent = 'Done'; }
     else say(body?.error ?? 'Not reset.', false);
   }));
+  // Disable every listed test-looking account, one request each, so every one
+  // is checked and audited exactly as a single disable is.
+  document.querySelector<HTMLFormElement>('form[data-bulk-disable]')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget as HTMLFormElement;
+    const listed: number[] = JSON.parse(f.dataset.bulkDisable || '[]');
+    const ticked = new Set(Array.from(document.querySelectorAll<HTMLInputElement>('input[data-bulk-id]:checked')).map((x) => Number(x.dataset.bulkId)));
+    const ids = listed.filter((id) => ticked.has(id));
+    const reason = new FormData(f).get('reason');
+    if (!ids.length || !confirm(`Disable ${ids.length} accounts? They will not be able to sign in.`)) return;
+    const btn = f.querySelector('button') as HTMLButtonElement;
+    btn.disabled = true;
+    let done = 0; const failed: string[] = [];
+    for (const id of ids) {
+      const { ok, body } = await post({ action: 'status', userId: id, status: 'disabled', reason });
+      if (ok) done++; else failed.push(`#${id}: ${body?.error ?? 'refused'}`);
+      btn.textContent = `Disabling… ${done} of ${ids.length}`;
+      // The accounts API takes 40 changes a minute; a long list is paced under it.
+      if (ids.length > 35) await new Promise((r) => setTimeout(r, 1600));
+    }
+    say(failed.length ? `${done} disabled; not disabled: ${failed.join('; ')}` : `${done} accounts disabled.`, failed.length === 0);
+    if (!failed.length) setTimeout(() => location.reload(), 900);
+  });
+
   document.querySelectorAll<HTMLFormElement>('form[data-status]').forEach((f) => f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { ok, body } = await post({ action: 'status', userId: f.dataset.id, status: f.dataset.status, reason: new FormData(f).get('reason') });
@@ -296,7 +337,12 @@ const scopeOptions = JSON.stringify(names);
   .acc-bulk textarea { width: 100%; margin-top: 6px; font-family: inherit; }
   .acc-form label.acc-check { display: flex; gap: 10px; align-items: center; font-size: .92rem; }
   .acc-form label.acc-check input { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; flex: none; }
-  .acc-search { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acc-search { display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  /* A select is as wide as its longest option; on a phone that was wider than
+     the card and pushed the page sideways. */
+  .acc-card { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .acc-row > * { min-width: 0; max-width: 100%; }
+  .acc-search input, .acc-search select { min-width: 0; max-width: 100%; }
   .acc-list { list-style: none; margin: 0; padding: 0; display: grid; }
   .acc-item { display: grid; grid-template-columns: minmax(220px, 1.2fr) 2fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }
   .acc-who { display: grid; gap: 2px; }
@@ -304,6 +350,13 @@ const scopeOptions = JSON.stringify(names);
   .acc-meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: .76rem !important; }
   .acc-st { padding: 0 7px; border-radius: 4px; background: #e8f5e9; color: #1b5e20; }
   .acc-st-off { background: #fdecea; color: #8c1d18; }
+  .acc-st-test { background: #fff4d6; color: #7a5600; }
+  .acc-tick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .acc-tick input { width: 20px; height: 20px; flex: none; }
+  .acc-show { display: inline-flex; align-items: center; gap: 6px; font-size: .88rem; }
+  .acc-bulk { display: grid; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid #e8c766; border-radius: 10px; background: #fffaf0; }
+  .acc-bulk p { margin: 0; font-size: .9rem; }
+  .acc-bulk input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; max-width: 100%; box-sizing: border-box; }
   .acc-roles { display: flex; flex-wrap: wrap; gap: 6px; }
   .acc-chip { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; padding: 4px 10px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); }
   .acc-chip-plain { opacity: .7; }
