@@ -19,21 +19,22 @@ const { fees, current, as = 'h2' } = Astro.props;
 const list = { groups: [{ key: 'all', title: '', blurb: null, fees }] } as unknown as PublicFeeList;
 const fee = (code: string) => findFee(list, code);
 
+// The two stages are the academy's own (src/data/academy-catalogue.ts):
+// Foundation is White Belt to Shodan; the advanced black belt grades follow.
 const STEPS = [
   {
-    no: '01', stage: 'Foundation', belts: ['white', 'yellow'], from: 'White belt', to: 'Yellow belt',
-    courses: [{ code: 'course.shotokan.01-taste-the-discipline', name: 'Taste the Discipline', line: 'Your first grade, with a structured start.' }],
-  },
-  {
-    no: '02', stage: 'The Black Belt', belts: ['white', 'yellow', 'orange', 'green', 'blue', 'brown', 'black'], from: 'White belt', to: 'Shodan (I Dan)',
-    courses: [{ code: 'course.shotokan.02-the-black-belt', name: 'The Black Belt', line: 'Every kyu grade to your first black belt, over 54 months, with the online student kit.' }],
-  },
-  {
-    no: '03', stage: 'Advanced Black Belt', belts: ['black', 'black-2', 'black-3'], from: 'Shodan (I Dan)', to: 'Sandan (III Dan)',
+    no: '1', stage: 'Foundation', belts: ['white', 'yellow', 'orange', 'green', 'blue', 'brown', 'black'], from: 'White belt', to: 'Shodan, your first black belt',
     courses: [
-      { code: 'course.shotokan.03a-shodan-to-nidan', name: '03A · Shodan to Nidan', line: 'Advanced kata and bunkai, tactical kumite, teaching under a senior instructor.' },
-      { code: 'course.shotokan.03b-nidan-to-sandan', name: '03B · Nidan to Sandan', line: 'Towards instructor, judge and referee pathways.' },
-      { code: 'course.shotokan.advanced-black-belt', name: '03A and 03B together', line: 'Shodan to Sandan in one enrolment.' },
+      { code: 'course.shotokan.01-taste-the-discipline', name: 'Course 01 · Taste the Discipline', line: 'White to yellow belt: a short first course.' },
+      { code: 'course.shotokan.02-the-black-belt', name: 'Course 02 · The Black Belt', line: 'White belt to Shodan over 54 months, with the online student kit.' },
+    ],
+  },
+  {
+    no: '2', stage: 'Advanced Black Belt', belts: ['black', 'black-2', 'black-3'], from: 'Shodan (I Dan)', to: 'Sandan (III Dan)',
+    courses: [
+      { code: 'course.shotokan.03a-shodan-to-nidan', name: 'Course 03A · Shodan to Nidan', line: 'Advanced kata and bunkai, tactical kumite, teaching under a senior instructor.' },
+      { code: 'course.shotokan.03b-nidan-to-sandan', name: 'Course 03B · Nidan to Sandan', line: 'From Nidan, the coaching, refereeing and judging pathways open.' },
+      { code: 'course.shotokan.advanced-black-belt', name: 'Complete Advanced Black Belt', line: '03A and 03B together: Shodan to Sandan in one enrolment.' },
     ],
   },
 ].map((s) => ({ ...s, courses: s.courses.map((c) => ({ ...c, fee: fee(c.code) })).filter((c) => c.fee) }))
@@ -45,7 +46,7 @@ const Title = as;
     <div class="bp-head">
       <p class="eyebrow">The Shotokan path</p>
       <Title class="bp-title" id="bp-title">From your first class to Advanced Black Belt</Title>
-      <p class="bp-lead">Three courses, one after another. Start at the beginning, or join at the grade you already hold.</p>
+      <p class="bp-lead">Foundation takes you from your first class to Shodan, your first black belt. Advanced Black Belt takes you on to Sandan.</p>
     </div>
     <ol class="bp-steps">
       {STEPS.map((s) => (
@@ -68,7 +69,7 @@ const Title = as;
         </li>
       ))}
     </ol>
-    <p class="bp-foot">Prefer to train month by month? <a href="/courses/programmes/karate-training">Karate Training</a> follows the same syllabus, one month at a time. Each belt examination has its own fee.</p>
+    <p class="bp-foot">Already hold a belt? <a href="/belt-record">Add it to your record</a> and continue from your grade. Prefer to train month by month? <a href="/courses/programmes/karate-training">Karate Training</a> follows the same syllabus. Each belt examination has its own fee.</p>
   </section>
 )}
 
@@ -77,10 +78,10 @@ const Title = as;
   .bp-head { margin-bottom: 16px; }
   .bp-title { font-family: var(--font-display); font-size: clamp(1.35rem, 3.6vw, 1.9rem); line-height: 1.2; color: var(--white); margin: 4px 0 6px; }
   .bp-lead { color: var(--off-white); margin: 0; max-width: 62ch; }
-  .bp-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: none; }
+  .bp-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bp-step { position: relative; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 16px; min-width: 0; }
   /* The arrow between stages, outside each card on the right. */
-  .bp-step:not(:last-child)::after { content: ''; position: absolute; top: 50%; right: -12px; width: 10px; height: 10px; border-top: 2px solid var(--gold-2, var(--gold)); border-right: 2px solid var(--gold-2, var(--gold)); transform: translateY(-50%) rotate(45deg); }
+  .bp-step:not(:last-child)::after { content: ''; position: absolute; top: 50%; right: -16px; width: 10px; height: 10px; border-top: 2px solid var(--gold-2, var(--gold)); border-right: 2px solid var(--gold-2, var(--gold)); transform: translateY(-50%) rotate(45deg); }
   .bp-here { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 2px var(--gold-dim, rgba(160, 124, 30, .25)); }
   .bp-belts { display: flex; gap: 3px; height: 8px; margin-bottom: 4px; }
   .bp-belt { flex: 1; border-radius: 2px; border: 1px solid rgba(0, 0, 0, .14); }
