@@ -176,11 +176,19 @@ try {
 
   for (const name of files) {
     const body = readFileSync(`drizzle/${name}`, 'utf8');
-    const checksum = createHash('sha256').update(body).digest('hex').slice(0, 16);
+    // LINE ENDINGS ARE NOT AN EDIT. A Windows checkout (core.autocrlf) has
+    // CRLF; `git archive`, which the deploy uploads, has LF. Migrations applied
+    // from one were refused from the other as "altered" (11 November 2026).
+    // New records use the LF form; an existing record matches in either form.
+    // Any change to the text itself still fails.
+    const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+    const lf = body.replace(/\r\n/g, '\n');
+    const checksum = hash(lf);
+    const sameText = new Set([checksum, hash(lf.replace(/\n/g, '\r\n')), hash(body)]);
     const previous = applied.get(name);
 
     if (previous) {
-      if (previous !== checksum) {
+      if (!sameText.has(previous)) {
         throw new Error(
           `MIGRATION ALTERED AFTER APPLY: ${name}\n` +
           `  recorded ${previous}, file is now ${checksum}\n` +
