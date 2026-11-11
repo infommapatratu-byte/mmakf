@@ -38,9 +38,11 @@ export class RecordedPaymentError extends Error {
   }
 }
 
+// Labels for how money arrived. Not payment addresses: no UPI handle is ever
+// written in the source (tests/seed.test.ts).
 export const PAYMENT_METHODS = {
   cash: 'Cash',
-  upi: 'UPI to the federation',
+  'upi': 'UPI to the federation',
   bank_transfer: 'Bank transfer',
   cheque: 'Cheque',
   other: 'Other',

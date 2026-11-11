@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
-import { beginPayment, OrderError } from '@/db/orders';
+import { beginPayment, formatINR, OrderError } from '@/db/orders';
 import { startFeePayment, isFeePaymentError } from '@/db/public-fees';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
@@ -126,7 +126,7 @@ export const POST: APIRoute = async ({ request }) => {
       amountPaise: started.totalPaise,
       description: (started.quantity > 1 ? `${started.label} × ${started.quantity} months` : started.label)
         + (started.admissionPaise > 0 ? ' + one-time admission' : '')
-        + (started.reductions?.length ? ` (${started.reductions.map((r) => `${r.label} −₹${(r.amountPaise / 100).toLocaleString('en-IN')}`).join(', ')})` : ''),
+        + (started.reductions?.length ? ` (${started.reductions.map((r) => `${r.label} −${formatINR(r.amountPaise)}`).join(', ')})` : ''),
       reductions: started.reductions ?? [],
       admissionPaise: started.admissionPaise,
       prepay: started.prepay,

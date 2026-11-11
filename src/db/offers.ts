@@ -22,6 +22,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import * as s from './schema';
 import { assertCanAnywhere, type Principal } from '../lib/rbac';
 import { allocateFederationId, writeAudit } from './federation';
+import { formatINR } from './orders';
 
 type DB = any;
 interface Ctx { principal: Principal }
@@ -163,7 +164,7 @@ export async function orderReductions(
       const scope = (row.r.conditions?.scope ?? 'all') as CouponScope;
       const base = lines.filter((l) => lineInScope(scope, l)).reduce((a, l) => a + l.totalPaise, 0);
       if (base === 0) refused.push(`${code}: it does not apply to anything in this payment (${COUPON_SCOPES[scope] ?? scope}).`);
-      else if (row.r.minSubtotalMinor != null && base < row.r.minSubtotalMinor) refused.push(`${code}: it needs at least ₹${(row.r.minSubtotalMinor / 100).toLocaleString('en-IN')} of ${COUPON_SCOPES[scope]?.toLowerCase() ?? 'eligible items'}.`);
+      else if (row.r.minSubtotalMinor != null && base < row.r.minSubtotalMinor) refused.push(`${code}: it needs at least ${formatINR(row.r.minSubtotalMinor)} of ${COUPON_SCOPES[scope]?.toLowerCase() ?? 'eligible items'}.`);
       else {
         const off = reductionOn(base, row.r);
         if (off > 0) coupon = { kind: 'coupon', label: `Coupon ${code}`, code, codeId: row.c.id, amountPaise: off, stackable: !!row.r.stackable };
@@ -422,7 +423,6 @@ export function describeReduction(r: { basis?: string | null; awardedBasis?: str
   const ppm = r.percentPpm ?? r.awardedPercentPpm;
   const amt = r.amountMinor ?? r.awardedAmountMinor;
   const cap = r.maxReductionMinor ?? r.awardedMaxReductionMinor;
-  const inr = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-  const main = basis === 'percentage' ? `${Number(ppm) / 10_000}% off` : `${inr(Number(amt))} off`;
-  return cap != null ? `${main} (at most ${inr(Number(cap))})` : main;
+  const main = basis === 'percentage' ? `${Number(ppm) / 10_000}% off` : `${formatINR(Number(amt))} off`;
+  return cap != null ? `${main} (at most ${formatINR(Number(cap))})` : main;
 }

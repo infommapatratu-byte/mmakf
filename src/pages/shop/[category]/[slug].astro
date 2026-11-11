@@ -10,6 +10,7 @@ import { isConfigured, db } from '@/db';
 import { shopProduct, type ShopProductView } from '@/db/shop-categories';
 import { SHOP_CATEGORIES, isShopCategory } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
+import { schemaPrice } from '@/lib/seo';
 
 export const prerender = false;
 
@@ -40,7 +41,7 @@ const jsonLd = p ? {
       '@type': 'Offer',
       name: v.label,
       sku: v.sku,
-      price: (v.pricePaise / 100).toFixed(2),
+      price: schemaPrice(v.pricePaise),
       priceCurrency: 'INR',
       availability: p.fulfilment === 'made_to_order' ? 'https://schema.org/MadeToOrder' : 'https://schema.org/InStock',
       url,
