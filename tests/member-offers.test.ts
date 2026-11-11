@@ -20,6 +20,8 @@ import { activationBacklog } from '../src/db/entitlements';
 import { createCoupon, setCouponStatus, awardScholarship, endScholarship, orderReductions, listCoupons, listScholarships } from '../src/db/offers';
 import { recordEarlierPayment } from '../src/db/recorded-payments';
 import { testAccountSigns } from '../src/db/accounts';
+import { feesDueFor, addMonths } from '../src/db/fees-due';
+import { federationToday } from '../src/db/orders';
 
 process.env.DATABASE_URL = 'postgresql://member-offers-test/pglite';
 let db: any;
@@ -206,11 +208,27 @@ describe('payments recorded by the office', () => {
 
   it('are receipts, not activations waiting: training recorded here is not listed as stuck', async () => {
     const e = await person('Monthly Desk Student');
-    const r = await recordEarlierPayment(db, finance, { member: e.federationId, feeCode: TRAINING, description: 'Training, April to June 2026', amountRupees: '4500', paidOn: '2026-04-02', method: 'upi', reference: 'UPI 4410 2231' });
+    const r = await recordEarlierPayment(db, finance, { member: e.federationId, feeCode: TRAINING, months: '3', description: 'Training, April to June 2026', amountRupees: '4500', paidOn: '2026-04-02', method: 'upi', reference: 'UPI 4410 2231' });
     const backlog = await activationBacklog(db, finance.principal, 500);
     expect(backlog.map((x: any) => x.orderId)).not.toContain(r.order.id);
     const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, r.order.id));
-    expect(line).toMatchObject({ kind: 'training', description: 'Training, April to June 2026', refType: 'recorded_payment' });
+    expect(line).toMatchObject({ kind: 'training', description: 'Training, April to June 2026', refType: 'recorded_payment', quantity: 3, unitPricePaise: 150000, totalPaise: 450000 });
+  });
+
+  it('a monthly fee counts the months it paid for, so the paid-until date and reminders are right', async () => {
+    const h = await person('Quarter Paid Student');
+    const paidOn = addMonths(federationToday(), -1);
+    await expect(recordEarlierPayment(db, finance, { member: h.federationId, feeCode: TRAINING, months: '0', amountRupees: '4500', paidOn, method: 'cash' })).rejects.toMatchObject({ code: 'invalid' });
+    const r = await recordEarlierPayment(db, finance, { member: h.federationId, feeCode: TRAINING, months: '3', amountRupees: '4500', paidOn, method: 'cash' });
+    const [due] = await feesDueFor(db, h.id);
+    expect(due).toMatchObject({ feeCode: TRAINING, dueOn: addMonths(paidOn, 3), status: 'paid' });
+    const [inv] = await db.select().from(s.invoices).where(eq(s.invoices.orderId, r.order.id));
+    expect(inv.snapshot).toMatchObject({ recorded: { months: 3 }, lines: [{ quantity: 3, totalPaise: 450000 }] });
+    // An amount the months do not divide is kept exactly; the per-month figure is whole paise.
+    const k = await person('Odd Amount Student');
+    const odd = await recordEarlierPayment(db, finance, { member: k.federationId, feeCode: TRAINING, months: '3', amountRupees: '4000', paidOn, method: 'cash' });
+    const [oddLine] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, odd.order.id));
+    expect(oddLine).toMatchObject({ quantity: 3, unitPricePaise: 133333, totalPaise: 400000 });
   });
 
   it('the office can open the receipt to print; another member cannot', async () => {

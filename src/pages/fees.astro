@@ -280,6 +280,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
       <p id="pay-prepay" class="pay-line" hidden>The course is not open yet. You are enrolled automatically, without paying again, when the office opens it, and the office confirms your start date.</p>
 
       <p class="pay-total">Total <strong id="pay-total"></strong></p>
+      <p class="pay-note">A coupon or scholarship is taken off by the federation's system; the amount you pay is shown in the payment window before you confirm.</p>
       <p id="pay-error" class="pay-error" role="alert" hidden></p>
       <div class="pay-actions">
         <button type="submit" class="btn btn-primary" id="pay-submit">Continue to payment</button>
@@ -493,6 +494,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   .pay-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 520px) { .pay-two { grid-template-columns: 1fr; } }
   .pay-total { margin: 18px 0 0; font-size: 1.05rem; }
+  .pay-note { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
   .pay-error { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius); background: #fdecea; color: #8e1212; font-size: .9rem; }
   .pay-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
   .pay-small { margin: 14px 0 0; font-size: .78rem; color: var(--muted); }

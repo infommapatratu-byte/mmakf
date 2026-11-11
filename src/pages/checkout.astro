@@ -353,7 +353,8 @@ const payNote = pay.automatic
               </div>
               <div>
                 <label class="input-label" for="co-coupon">Coupon code (optional)</label>
-                <input class="input" id="co-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <input class="input" id="co-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="co-coupon-note" />
+                <p class="co-coupon-note" id="co-coupon-note">The reduced total is shown in the payment window before you confirm.</p>
               </div>
               <div class="full">
                 <label class="input-label" for="co-line1">Delivery address — line 1</label>
@@ -663,6 +664,7 @@ const payNote = pay.automatic
     text-transform: uppercase;
     color: var(--red-2);
   }
+  .co-coupon-note { margin: 4px 0 0; font-size: .8rem; color: var(--muted); }
 </style>
 
 <script>

@@ -217,7 +217,7 @@ const captured = (found?.payments ?? []).find((p: any) => p.status === 'captured
 
             {snap?.recorded && (
               <p class="inv-recorded">
-                Received by the federation office on {when(snap.recorded.paidOn)} by {String(snap.recorded.method).toLowerCase()}{snap.recorded.reference ? ` (reference ${snap.recorded.reference})` : ''}, and recorded on {when(found.invoice.issuedAt)}.
+                Received by the federation office on {when(snap.recorded.paidOn)} by {String(snap.recorded.method).replace(/^([A-Z])(?=[a-z])/, (c: string) => c.toLowerCase())}{snap.recorded.reference ? ` (reference ${snap.recorded.reference})` : ''}{snap.recorded.months ? `, for ${snap.recorded.months} month${snap.recorded.months === 1 ? '' : 's'}` : ''}, and recorded on {when(found.invoice.issuedAt)}.
               </p>
             )}
             <p class="muted small">

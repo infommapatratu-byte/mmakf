@@ -27,7 +27,7 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
     const limit = await rateLimit(Astro.request, 'recorded-payments', 30, 60);
     if (!limit.ok) throw new RecordedPaymentError('rate_limited', `Too many at once. Try again in ${limit.retryAfterSeconds} seconds.`);
     const f = await readSubmission(Astro.request);
-    const r = await recordEarlierPayment(db(), { principal }, Object.fromEntries(['member', 'feeCode', 'description', 'amountRupees', 'paidOn', 'method', 'reference', 'note'].map((k) => [k, f.get(k)])));
+    const r = await recordEarlierPayment(db(), { principal }, Object.fromEntries(['member', 'feeCode', 'months', 'description', 'amountRupees', 'paidOn', 'method', 'reference', 'note'].map((k) => [k, f.get(k)])));
     receipt = { invoiceNo: r.invoiceNo, name: r.person.fullName };
     message = `Recorded for ${r.person.fullName} (${r.person.federationId}): receipt ${r.invoiceNo}, order ${r.order.orderNo}.`;
     messageOk = true;
@@ -63,11 +63,12 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
             <option value="">Something else (describe it below)</option>
             {groups.map((g) => (
               <optgroup label={g}>
-                {RECORDABLE_FEES.filter((f) => f.group === g).map((f) => <option value={f.code}>{f.label}</option>)}
+                {RECORDABLE_FEES.filter((f) => f.group === g).map((f) => <option value={f.code} data-monthly={f.monthly ? '1' : undefined}>{f.label}</option>)}
               </optgroup>
             ))}
           </select>
         </label>
+        <label data-rp-months hidden>Months paid for <span class="rp-opt">(counted from the date received)</span><input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
         <label class="rp-wide">Description on the receipt <span class="rp-opt">(optional when a fee is chosen; say the months, e.g. "Training, April to June 2026")</span><input name="description" maxlength="200" /></label>
         <label>Amount received (₹)<input name="amountRupees" required inputmode="decimal" maxlength="12" placeholder="1500" /></label>
         <label>Date received<input name="paidOn" type="date" required max={todayIst} /></label>
@@ -110,6 +111,15 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
   </section>
 </AdminShell>
 
+<script>
+  // Months matter only for a monthly fee: shown when one is chosen.
+  const fee = document.querySelector<HTMLSelectElement>('.rp-form select[name=feeCode]');
+  const months = document.querySelector<HTMLElement>('[data-rp-months]');
+  const sync = () => { if (fee && months) months.hidden = !fee.selectedOptions[0]?.dataset.monthly; };
+  fee?.addEventListener('change', sync);
+  sync();
+</script>
+
 <style>
   .rp-card { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; margin: 0 0 18px; }
   .rp-card h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 12px; color: var(--white); }
@@ -117,6 +127,8 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
   .rp-form label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; color: var(--off-white); }
   .rp-form input, .rp-form select { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--white); min-height: 44px; }
   .rp-wide { grid-column: 1 / -1; }
+  /* display:grid above would otherwise outrank [hidden]. */
+  .rp-form label[hidden] { display: none; }
   .rp-opt { font-weight: 400; color: var(--muted); font-size: .84rem; }
   .rp-hint { color: var(--muted); font-size: .88rem; margin: 0; }
   .rp-n { color: var(--muted); font-weight: 400; }

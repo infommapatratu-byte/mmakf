@@ -27,6 +27,7 @@ import { writeAudit } from './federation';
 import { issueInvoice, nextOrderNo } from './orders';
 import { personByRef } from './offers';
 import { FEE_MASTER } from '../data/fee-master-2026';
+import { isPerMonth } from './public-fees';
 
 type DB = any;
 interface Ctx { principal: Principal }
@@ -48,11 +49,13 @@ export const PAYMENT_METHODS = {
   other: 'Other',
 } as const;
 export type PaymentMethod = keyof typeof PAYMENT_METHODS;
+/** "Cash" → "cash", "UPI to the federation" stays as it is: for use mid-sentence. */
+export const methodPhrase = (label: string) => label.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase());
 
 /** The register's fees an office may name on a recorded payment. */
 export const RECORDABLE_FEES = FEE_MASTER
   .filter((f) => ['training', 'course', 'membership', 'grading', 'certificate', 'admission'].includes(String(f.kind)) || f.code.startsWith('admission.'))
-  .map((f) => ({ code: f.code, label: f.label, group: f.group }));
+  .map((f) => ({ code: f.code, label: f.label, group: f.group, monthly: isPerMonth(f.code, f.label) }));
 
 const LINE_KIND: Record<string, string> = { training: 'training', course: 'course', membership: 'membership', grading: 'grading', certificate: 'certificate' };
 
@@ -63,7 +66,17 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const feeCode = String(input.feeCode ?? '').trim();
   const fee = feeCode ? FEE_MASTER.find((f) => f.code === feeCode) : null;
   if (feeCode && !fee) throw new RecordedPaymentError('invalid', 'Choose the fee from the list, or leave it empty and describe the payment.');
-  const description = (String(input.description ?? '').trim() || fee?.label || '').slice(0, 200);
+  // A monthly fee says how many months the money paid for. The student's
+  // "paid until" date, and every fee reminder, is counted from these months
+  // (src/db/fees-due.ts reads the line quantity), so a quarter recorded as one
+  // month would have them reminded, wrongly, two months early.
+  const monthly = !!fee && isPerMonth(fee.code, fee.label);
+  const monthsText = String(input.months ?? '').trim();
+  const months = monthly && monthsText ? Number(monthsText) : 1;
+  if (monthly && !(Number.isInteger(months) && months >= 1 && months <= 36)) throw new RecordedPaymentError('invalid', 'Months paid for must be a whole number from 1 to 36.');
+  const plainLabel = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '') : '';
+  const description = (String(input.description ?? '').trim()
+    || (monthly ? `${plainLabel}, ${months} month${months === 1 ? '' : 's'}` : fee?.label) || '').slice(0, 200);
   if (description.length < 3) throw new RecordedPaymentError('invalid', 'Say what the payment was for.');
 
   const amountText = String(input.amountRupees ?? '').trim().replace(/[₹,\s]/g, '');
@@ -106,11 +119,14 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
       orderNo, personId: person.id, buyerName: person.fullName, email: person.email ?? null,
       status: 'paid', subtotalPaise: amountPaise, taxPaise: 0, shippingPaise: 0, totalPaise: amountPaise,
       fulfilment: 'not_required', paidAt, expiresAt: null,
-      notes: `Recorded payment: received by ${PAYMENT_METHODS[method].toLowerCase()} on ${paidOn}${reference ? ` (ref. ${reference})` : ''}, recorded by ${ctx.principal.label}.${note ? ` ${note}` : ''}`,
+      notes: `Recorded payment: received by ${methodPhrase(PAYMENT_METHODS[method])} on ${paidOn}${reference ? ` (ref. ${reference})` : ''}, recorded by ${ctx.principal.label}.${note ? ` ${note}` : ''}`,
     }).returning();
+    // The total is exactly what was received. Per month it is whole paise,
+    // rounded down by integer arithmetic where the months do not divide it.
+    const unit = (amountPaise - (amountPaise % months)) / months;
     const [line] = await tx.insert(s.orderLines).values({
       orderId: order.id, kind, feeCode: fee?.code ?? null, refType: 'recorded_payment',
-      description, quantity: 1, unitPricePaise: amountPaise, taxRateBps: 0, taxPaise: 0, totalPaise: amountPaise,
+      description, quantity: months, unitPricePaise: unit, taxRateBps: 0, taxPaise: 0, totalPaise: amountPaise,
     }).returning();
     const [payment] = await tx.insert(s.payments).values({
       orderId: order.id, provider: 'recorded', providerOrderId: orderNo,
@@ -122,13 +138,13 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
     // (cash or the federation's bank), never as gateway money to be settled.
     await tx.insert(s.ledgerEntries).values([
       { account: `income.${kind}`, direction: 'credit', amountPaise, orderId: order.id, orderLineId: line.id, paymentId: payment.id, description, occurredOn: paidOn },
-      { account: 'assets.office_receipts', direction: 'debit', amountPaise, orderId: order.id, paymentId: payment.id, description: `Received by ${PAYMENT_METHODS[method].toLowerCase()} — ${orderNo}`, occurredOn: paidOn },
+      { account: 'assets.office_receipts', direction: 'debit', amountPaise, orderId: order.id, paymentId: payment.id, description: `Received by ${methodPhrase(PAYMENT_METHODS[method])} — ${orderNo}`, occurredOn: paidOn },
     ]);
     // The receipt says how and when the money came in, frozen with the rest.
-    const invoice = await issueInvoice(tx, order.id, { recorded: { paidOn, method: PAYMENT_METHODS[method], reference: reference || null } });
+    const invoice = await issueInvoice(tx, order.id, { recorded: { paidOn, method: PAYMENT_METHODS[method], reference: reference || null, ...(monthly ? { months } : {}) } });
     await writeAudit(tx, ctx as any, {
       entityType: 'order', entityId: order.id, action: 'create',
-      newValue: { event: 'recorded_payment', orderNo, personId: person.id, amountPaise, paidOn, method, reference: reference || null, feeCode: fee?.code ?? null, paymentId: payment.id, invoiceNo: invoice.invoiceNo },
+      newValue: { event: 'recorded_payment', orderNo, personId: person.id, amountPaise, paidOn, method, reference: reference || null, feeCode: fee?.code ?? null, months, paymentId: payment.id, invoiceNo: invoice.invoiceNo },
     });
     return { order, invoiceNo: invoice.invoiceNo as string, person };
   });
