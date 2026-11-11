@@ -522,8 +522,15 @@ const DOTS = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ r, c })));
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--ivory);
+    color-scheme: dark;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(215, 180, 94, .4) transparent;
     pointer-events: none;
   }
+  /* `display: flex` above outranks the browser's own rule for [hidden], so the
+     closed panel stayed laid out; its items, waiting 12px below their places,
+     overflowed it and a pale scrollbar stood beside the dot. Closed is gone. */
+  .dock-panel[hidden] { display: none; }
   .dock[data-dir="down"] .dock-panel { flex-direction: column-reverse; padding: 7px 14px 16px; }
   .dock[data-state="open"] .dock-panel { pointer-events: auto; }
 

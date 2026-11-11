@@ -1,0 +1,112 @@
+---
+// The Shotokan course ladder, Foundation to Advanced Black Belt, as one path:
+// what each course takes a student from and to, and its fee from the register.
+// Nothing here is priced by the page: a course the register cannot price says
+// so in the register's own words (priceText), and a course missing from the
+// register is left out rather than guessed.
+import { findFee, priceText, type PublicFee, type PublicFeeList } from '@/db/public-fees';
+import { programmeHref } from '@/lib/course-tiers';
+
+interface Props {
+  /** The register's fees (all groups). */
+  fees: PublicFee[];
+  /** The course being viewed, highlighted on the path. */
+  current?: string;
+  /** Heading level for the title: 'h2' on a page, 'h3' inside a section. */
+  as?: 'h2' | 'h3';
+}
+const { fees, current, as = 'h2' } = Astro.props;
+const list = { groups: [{ key: 'all', title: '', blurb: null, fees }] } as unknown as PublicFeeList;
+const fee = (code: string) => findFee(list, code);
+
+const STEPS = [
+  {
+    no: '01', stage: 'Foundation', belts: ['white', 'yellow'], from: 'White belt', to: 'Yellow belt',
+    courses: [{ code: 'course.shotokan.01-taste-the-discipline', name: 'Taste the Discipline', line: 'Your first grade, with a structured start.' }],
+  },
+  {
+    no: '02', stage: 'The Black Belt', belts: ['white', 'yellow', 'orange', 'green', 'blue', 'brown', 'black'], from: 'White belt', to: 'Shodan (I Dan)',
+    courses: [{ code: 'course.shotokan.02-the-black-belt', name: 'The Black Belt', line: 'Every kyu grade to your first black belt, over 54 months, with the online student kit.' }],
+  },
+  {
+    no: '03', stage: 'Advanced Black Belt', belts: ['black', 'black-2', 'black-3'], from: 'Shodan (I Dan)', to: 'Sandan (III Dan)',
+    courses: [
+      { code: 'course.shotokan.03a-shodan-to-nidan', name: '03A · Shodan to Nidan', line: 'Advanced kata and bunkai, tactical kumite, teaching under a senior instructor.' },
+      { code: 'course.shotokan.03b-nidan-to-sandan', name: '03B · Nidan to Sandan', line: 'Towards instructor, judge and referee pathways.' },
+      { code: 'course.shotokan.advanced-black-belt', name: '03A and 03B together', line: 'Shodan to Sandan in one enrolment.' },
+    ],
+  },
+].map((s) => ({ ...s, courses: s.courses.map((c) => ({ ...c, fee: fee(c.code) })).filter((c) => c.fee) }))
+ .filter((s) => s.courses.length > 0);
+const Title = as;
+---
+{STEPS.length > 0 && (
+  <section class="bp" aria-labelledby="bp-title">
+    <div class="bp-head">
+      <p class="eyebrow">The Shotokan path</p>
+      <Title class="bp-title" id="bp-title">From your first class to Advanced Black Belt</Title>
+      <p class="bp-lead">Three courses, one after another. Start at the beginning, or join at the grade you already hold.</p>
+    </div>
+    <ol class="bp-steps">
+      {STEPS.map((s) => (
+        <li class:list={['bp-step', { 'bp-here': s.courses.some((c) => c.code === current) }]}>
+          <div class="bp-belts" aria-hidden="true">{s.belts.map((b) => <span class={`bp-belt bp-${b}`} />)}</div>
+          <p class="bp-no">Stage {s.no}</p>
+          <h3 class="bp-stage">{s.stage}</h3>
+          <p class="bp-span">{s.from}{' '}<span aria-hidden="true">→</span><span class="bp-sr">to</span>{' '}{s.to}</p>
+          <ul class="bp-courses">
+            {s.courses.map((c) => (
+              <li>
+                <a href={programmeHref(c.code)} aria-current={c.code === current ? 'page' : undefined}>
+                  <span class="bp-cname">{c.name}</span>
+                  <span class="bp-cline">{c.line}</span>
+                  <span class="bp-price">{priceText(c.fee!)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ol>
+    <p class="bp-foot">Prefer to train month by month? <a href="/courses/programmes/karate-training">Karate Training</a> follows the same syllabus, one month at a time. Each belt examination has its own fee.</p>
+  </section>
+)}
+
+<style>
+  .bp { margin: 0 0 8px; }
+  .bp-head { margin-bottom: 16px; }
+  .bp-title { font-family: var(--font-display); font-size: clamp(1.35rem, 3.6vw, 1.9rem); line-height: 1.2; color: var(--white); margin: 4px 0 6px; }
+  .bp-lead { color: var(--off-white); margin: 0; max-width: 62ch; }
+  .bp-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: none; }
+  .bp-step { position: relative; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 16px; min-width: 0; }
+  /* The arrow between stages, outside each card on the right. */
+  .bp-step:not(:last-child)::after { content: ''; position: absolute; top: 50%; right: -12px; width: 10px; height: 10px; border-top: 2px solid var(--gold-2, var(--gold)); border-right: 2px solid var(--gold-2, var(--gold)); transform: translateY(-50%) rotate(45deg); }
+  .bp-here { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 2px var(--gold-dim, rgba(160, 124, 30, .25)); }
+  .bp-belts { display: flex; gap: 3px; height: 8px; margin-bottom: 4px; }
+  .bp-belt { flex: 1; border-radius: 2px; border: 1px solid rgba(0, 0, 0, .14); }
+  .bp-white { background: #f4f4f2; }
+  .bp-yellow { background: #e6c619; }
+  .bp-orange { background: #e07820; }
+  .bp-green { background: #2e8b3a; }
+  .bp-blue { background: #2456b0; }
+  .bp-brown { background: #5c3820; }
+  .bp-black, .bp-black-2, .bp-black-3 { background: #16130f; }
+  .bp-black-2 { box-shadow: inset 4px 0 0 #c9a54b; }
+  .bp-black-3 { box-shadow: inset 4px 0 0 #c9a54b, inset 8px 0 0 #16130f, inset 12px 0 0 #c9a54b; }
+  .bp-no { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-2, var(--gold)); }
+  .bp-stage { font-family: var(--font-display); font-size: 1.2rem; color: var(--white); margin: 0; }
+  .bp-span { margin: 0; color: var(--off-white); font-weight: 600; font-size: .95rem; }
+  .bp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .bp-courses { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+  .bp-courses a { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); text-decoration: none; color: inherit; background: var(--bg-2, transparent); }
+  .bp-courses a:hover, .bp-courses a[aria-current='page'] { border-color: var(--gold-2, var(--gold)); }
+  .bp-cname { font-weight: 700; color: var(--white); }
+  .bp-cline { font-size: .86rem; color: var(--muted); }
+  .bp-price { font-weight: 700; color: var(--white); margin-top: 2px; }
+  .bp-foot { margin: 12px 0 0; color: var(--muted); font-size: .92rem; }
+  .bp-foot a { color: var(--gold-2, var(--gold)); }
+  @media (max-width: 860px) {
+    .bp-steps { grid-template-columns: 1fr; gap: 18px; }
+    .bp-step:not(:last-child)::after { top: auto; bottom: -15px; right: 50%; transform: translateX(50%) rotate(135deg); }
+  }
+</style>

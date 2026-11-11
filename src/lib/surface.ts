@@ -342,7 +342,7 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/shotokan/competition', label: 'WKF competition rules', note: 'The kumite ruleset MMAKF competes under' },
       { href: '/shotokan/stances', label: 'Stances', note: 'Dachi-waza, compared side by side' },
       { href: '/shotokan/terminology', label: 'Terminology' },
-      { href: '/shotokan/videos', label: 'Video source register', note: 'What was found, checked, and whether we may show it' },
+      { href: '/shotokan/videos', label: 'Videos', note: 'Kata, kihon and kumite recordings' },
       { href: '/shotokan/live', label: 'Live technical sessions', note: 'How a live class is reviewed and mapped into the curriculum' },
       { href: '/belt-system', label: 'Grades and belts' },
       { href: '/regulations', label: 'Regulations' },

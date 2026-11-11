@@ -66,7 +66,10 @@ export interface CourseFamily {
   quoted?: Partial<Record<Tier, string>>;
 }
 
-const ON_SITE_RULE = 'Runs where at least 50 paid students train at one location; below 50, the group trains online.';
+// The minimum group size for an in-person batch is the federation's own
+// planning rule (src/data/fee-master-2026.ts); the public is told where the
+// batch is taught, not the threshold.
+const ON_SITE_RULE = 'At your school, club or venue, arranged with the federation office';
 
 export const FAMILIES: Record<string, CourseFamily> = {
   training: {

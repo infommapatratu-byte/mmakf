@@ -13,6 +13,7 @@
 // unchanged: each card leads to its course page, which enrols and takes payment.
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import BeltPath from '@/components/BeltPath.astro';
 import { isConfigured, db } from '@/db';
 import { publicCatalogue, catalogueCategories, CATEGORY_LABEL, type CatalogueCourse } from '@/db/course-catalogue';
 import { DELIVERY_LABEL } from '@/db/course-delivery';
@@ -98,6 +99,7 @@ const faqLd = faqGraph(faqs);
         <div class="rule"></div>
         <p class="lead">Every course with its fee. Register, pay online and start — the one-time admission is added to your first payment.</p>
       </div>
+      {fees && <div class="ac-path"><BeltPath fees={fees.groups.flatMap((g) => g.fees)} as="h3" /></div>}
       {offers.length > 1 && (
         <nav class="cc-filter" aria-label="Course groups">
           {offers.map((g) => <a class="pill" href={`#courses-${g.key}`}>{g.title}</a>)}
@@ -268,6 +270,7 @@ const faqLd = faqGraph(faqs);
 <style>
   .bg2 { background: var(--bg-2); }
   .ac-section { padding-top: 64px; padding-bottom: 64px; scroll-margin-top: 80px; }
+  .ac-path { margin: 0 0 32px; }
   .ac-jump { display: flex; gap: 22px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 0; font-family: var(--font-display); font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; }
   .ac-jump a { color: var(--off-white); text-decoration: none; border-bottom: 1px solid transparent; }
   .ac-jump a:hover { border-bottom-color: var(--gold); }

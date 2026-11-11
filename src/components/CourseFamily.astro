@@ -7,9 +7,10 @@ import { payLink, isPayableNow, priceText, type PublicFee } from '@/db/public-fe
 import { programmesForFee } from '@/data/academy-catalogue';
 import { MODE_LABEL, MODE_NOTE, TIER_LABEL, type FamilyOffer, type TierOption } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
+import BeltPath from '@/components/BeltPath.astro';
 
-interface Props { offer: FamilyOffer; signedIn: boolean; admissionText: string | null }
-const { offer, signedIn, admissionText } = Astro.props;
+interface Props { offer: FamilyOffer; signedIn: boolean; admissionText: string | null; /** Every register fee, for the belt path on Karate Training. */ pathFees?: PublicFee[] }
+const { offer, signedIn, admissionText, pathFees = [] } = Astro.props;
 const fam = offer.family;
 const outcomes = [...new Set(offer.fees.flatMap((f) => programmesForFee(f.code).programmes.flatMap((p) => p.outcomes)))].slice(0, 6);
 const schoolOf = offer.fees.map((f) => programmesForFee(f.code).programmes[0]?.school).find(Boolean) ?? null;
@@ -40,6 +41,8 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
     </dl>
     <div class="cf-share"><ShareButton title={`${fam.title} — MMAKF`} text={fam.summary} /></div>
   </header>
+
+  {fam.key === 'training' && pathFees.length > 0 && <div class="cf-sec"><BeltPath fees={pathFees} /></div>}
 
   <section class="cf-sec" aria-labelledby="cf-covers">
     <h2 class="cf-h2" id="cf-covers">What the course covers</h2>

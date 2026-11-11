@@ -16,6 +16,7 @@ import { viewerFor } from '@/lib/viewer';
 import { schemaPrice } from '@/lib/seo';
 import CourseFamily from '@/components/CourseFamily.astro';
 import ShareButton from '@/components/ShareButton.astro';
+import BeltPath from '@/components/BeltPath.astro';
 import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
 
 export const prerender = false;
@@ -79,7 +80,7 @@ const familyLd = familyView && familyView.fees.length ? {
 >
   <section class="pg">
     <div class="container pg-wrap">
-      <CourseFamily offer={familyView} signedIn={signedIn} admissionText={admissionText} />
+      <CourseFamily offer={familyView} signedIn={signedIn} admissionText={admissionText} pathFees={allFees} />
     </div>
   </section>
   {familyLd && <script type="application/ld+json" set:html={JSON.stringify(familyLd)} />}
@@ -112,6 +113,8 @@ const familyLd = familyView && familyView.fees.length ? {
               {programmes[0] && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${programmes[0].school.slug}`}>{programmes[0].school.name}</a></dd></div>}
               {stages[0] && <div><dt>Stage of the journey</dt><dd><a class="text-gold" href={`/courses#stage-${stages[0].key}`}>{stages[0].order}. {stages[0].name}</a></dd></div>}
             </dl>
+
+            {code.startsWith('course.shotokan.') && <div class="pg-sec"><BeltPath fees={allFees} current={code} /></div>}
 
             {(stage || school) && (
               <section class="pg-sec" aria-labelledby="pg-about">

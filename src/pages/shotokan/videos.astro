@@ -1,6 +1,11 @@
 ---
 /**
- * The video source register. §21, §22, §23, §41, §42 and §50.
+ * Shotokan videos (the video source register). §21, §22, §23, §41, §42, §50.
+ *
+ * The page leads with what a student wants: MMAKF's own footage, then every
+ * recording with its kata and length. How the list was researched (sources,
+ * empty sources, the coverage matrix) is folded away at the bottom, at the
+ * owner's request of 11 November 2026: the method was crowding the page.
  *
  * This page is the one that could most easily have been a lie, so it is the one
  * written most carefully.
@@ -27,10 +32,10 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import TechnicalPlayer from '@/components/TechnicalPlayer.astro';
 import {
-  SOURCES, BARREN_SOURCES, VIDEOS, CHECK_METHOD, REGISTER_CHECKED_ON,
-  researchMatrix, libraryStats, sourceByKey,
+  SOURCES, BARREN_SOURCES, VIDEOS, REGISTER_CHECKED_ON,
+  researchMatrix, libraryStats,
 } from '@/data/shotokan';
-import { FEDERATION_KATA_FOOTAGE, VIDEO_POSITION } from '@/data/kata';
+import { FEDERATION_KATA_FOOTAGE } from '@/data/kata';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -44,27 +49,10 @@ const matrix = researchMatrix();
 /** Sources ordered by the seed authority rank, most authoritative first. */
 const sources = [...SOURCES].sort((a, b) => a.authorityRank - b.authorityRank);
 
-const CONTENT_LABELS: Record<string, string> = {
-  kata_demonstration: 'Kata demonstration',
-  kihon_reference: 'Kihon reference',
-  kumite_reference: 'Kumite reference',
-  teaching_breakdown: 'Teaching breakdown',
-  competition_performance: 'Competition reference',
-  seminar: 'Seminar or camp',
-  technical_demonstration: 'Technical demonstration',
-};
-
-const byType = Object.entries(
-  VIDEOS.reduce<Record<string, number>>((acc, v) => {
-    acc[v.contentType] = (acc[v.contentType] ?? 0) + 1;
-    return acc;
-  }, {})
-).sort((a, b) => b[1] - a[1]);
-
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebPage',
-  name: 'Shotokan video source register',
+  name: 'Shotokan videos',
   url: canonicalFor(surface, '/shotokan/videos'),
   description:
     'Every external Shotokan recording the MMAKF technical library knows about, with the source it was found through, the check that was performed on it, and its rights standing.',
@@ -73,98 +61,35 @@ const jsonLd = {
 ---
 
 <Base
-  title="Shotokan video source register — MMAKF technical library"
-  description={`${stats.videosRegistered} external Shotokan recordings, each checked against the platform and recorded with its source, its rights standing and its technical classification. ${stats.videosAwaitingRights} are held pending a technical-committee rights decision.`}
+  title="Shotokan videos: kata, kihon and kumite — MMAKF technical library"
+  description={`${stats.videosRegistered} Shotokan kata, kihon and kumite recordings, with MMAKF's own training footage and a link to every other recording where its owner published it.`}
   breadcrumbs={[
     { name: 'Shotokan', url: '/shotokan' },
-    { name: 'Video source register', url: '/shotokan/videos' },
+    { name: 'Videos', url: '/shotokan/videos' },
   ]}
 >
   <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
 
   <PageHero
-    eyebrow="Source register"
-    title={`<em class="r">${stats.videosRegistered}</em> recordings, and the evidence for each.`}
-    lead="What the federation has looked at, where it found it, what the check returned, and whether MMAKF has any right to show it."
-    pills={[
-      `${sources.length} sources searched`,
-      `${stats.videosPublishable} citable`,
-      `${stats.videosAwaitingRights} awaiting rights review`,
-    ]}
+    eyebrow="Shotokan videos"
+    title={`Watch and <em class="r">learn</em>.`}
+    lead="Kata, kihon and kumite recordings: MMAKF's own footage plays here, and every other recording opens on YouTube, where its owner published it."
+    pills={[`${stats.videosRegistered} recordings`, `${matrix.length} kata covered`]}
   />
-
-  {/* ═══════ THE POSITION ═══════ */}
-  <section>
-    <div class="container">
-      <div class="two-col">
-        <div class="fade">
-          <div class="eyebrow">What this register is</div>
-          <h2 class="display-2" style="margin-top:16px">Not a playlist. <em class="r">A record.</em></h2>
-          <div class="rule"></div>
-          <p class="body-txt">
-            Every source page named in the federation&rsquo;s technical directive was fetched. Every YouTube
-            id embedded on those pages was extracted and then checked individually against the platform: the
-            title, the channel and the channel address were taken from YouTube rather than from the caption
-            on the page, and the duration, the upload date and the playability were read from the watch page.
-          </p>
-          <p class="body-txt">
-            A negative control was run in the same pass &mdash; an id of eleven <code>A</code> characters
-            &mdash; and nothing was written unless that control failed as it should. A check that cannot fail
-            is not a check, and this project has published a link with fabricated evidence once already.
-          </p>
-          <p class="body-txt text-muted" style="font-size:.9rem">
-            <strong>Method.</strong> {CHECK_METHOD} Last run {REGISTER_CHECKED_ON}.
-          </p>
-        </div>
-
-        <aside class="fade panel" aria-labelledby="rights-position">
-          <div class="eyebrow">The rights position</div>
-          <h3 id="rights-position" class="panel-h">Finding it is not permission to show it.</h3>
-          <p class="panel-p">
-            {stats.videosAwaitingRights} of the {stats.videosRegistered} recordings were uploaded by a
-            <strong> third party</strong> and then embedded by the organisation whose page they were found
-            on. That includes the best technical material in the whole register.
-          </p>
-          <p class="panel-p">
-            Another organisation&rsquo;s editorial judgement is not a rights clearance, and it is certainly
-            not MMAKF&rsquo;s. Those recordings are listed here with full attribution and are
-            <strong> not embedded</strong>, pending a technical-committee decision. Nothing is downloaded and
-            nothing is rehosted.
-          </p>
-        </aside>
-      </div>
-    </div>
-  </section>
 
   {/* ═══════ MMAKF'S OWN ═══════ */}
   <section class="bg2">
     <div class="container">
       <div class="section-head fade">
-        <div class="eyebrow">MMAKF material</div>
-        <h2 class="display-2">The federation&rsquo;s <em class="r">own</em> footage.</h2>
+        <div class="eyebrow">MMAKF</div>
+        <h2 class="display-2">Our <em class="r">own</em> footage.</h2>
         <div class="rule"></div>
-        <p class="lead">{VIDEO_POSITION}</p>
+        <p class="lead">Training recorded on MMAKF&rsquo;s own channels.</p>
       </div>
       {FEDERATION_KATA_FOOTAGE.length === 0 ? (
         <div class="panel fade"><p class="panel-p">No federation footage has been checked and published yet.</p></div>
       ) : (
         <>
-          <div class="panel fade" style="max-width:72ch;margin-bottom:28px">
-            <div class="eyebrow">Why these play and the rest do not</div>
-            <p class="panel-p">
-              These are the federation&rsquo;s own recordings, on the federation&rsquo;s own channels, so
-              MMAKF has the standing to show them. Everything else in the register is cited and linked
-              instead. That distinction is enforced in one place &mdash; the player refuses to embed a
-              recording whose rights are not cleared, whichever page asks it to.
-            </p>
-            <p class="panel-p">
-              <strong>No chapters have been entered for any of them.</strong> Chapters come from a reviewer
-              who has watched the recording; none is generated from a title or a duration, because §30 of
-              the federation&rsquo;s directive forbids inventing a timestamp and a wrong one sends a
-              student to the wrong part of a form.
-            </p>
-          </div>
-
           <div class="grid grid-2">
             {FEDERATION_KATA_FOOTAGE.map((f) => (
               <TechnicalPlayer
@@ -177,7 +102,7 @@ const jsonLd = {
                 publishedOn={f.publishedOn}
                 cameraAngle="unknown"
                 chapters={[]}
-                caption="Training footage from a federation channel. Deliberately not attributed to a named kata — the channels describe it as practice, and naming a form it might not be would be exactly the guess this register exists to avoid."
+                caption="Training footage from an MMAKF channel."
               />
             ))}
           </div>
@@ -186,159 +111,26 @@ const jsonLd = {
     </div>
   </section>
 
-  {/* ═══════ SOURCES SEARCHED ═══════ */}
+  {/* ═══════ EVERY RECORDING ═══════ */}
   <section>
     <div class="container">
       <div class="section-head fade">
-        <div class="eyebrow">{sources.length} productive, {BARREN_SOURCES.length} empty</div>
-        <h2 class="display-2">Where the federation <em class="r">looked</em>.</h2>
+        <div class="eyebrow">{VIDEOS.length} recordings</div>
+        <h2 class="display-2">Every <em class="r">recording</em>.</h2>
         <div class="rule"></div>
-        <p class="lead">
-          The authority order below is a starting position, not a doctrine. It is administrator-configurable,
-          because a permanent hierarchy of other organisations is not something to encode in software.
-        </p>
-      </div>
-
-      <div class="grid grid-2">
-        {sources.map((s) => (
-          <div class="card fade">
-            <div class="card-eyebrow">{s.kind.replace(/_/g, ' ')}</div>
-            <div class="card-title" style="font-size:1rem">{s.organisation}</div>
-            <div class="card-body">{s.note}</div>
-            <div class="card-body">
-              <a href={s.url} rel="noopener nofollow">{s.url.replace(/^https?:\/\//, '')}</a>
-            </div>
-            <div class="kata-card-foot">
-              <span class="text-muted">
-                {s.candidatesVerified} of {s.candidatesFound} verified &middot; fetched {s.fetchedOn}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div class="section-head fade" style="margin-top:48px">
-        <div class="eyebrow">Checked, and empty</div>
-        <h3 class="display-2" style="font-size:1.4rem">Sources that yielded nothing</h3>
-        <div class="rule"></div>
-        <p class="lead">
-          Kept and published, because &ldquo;we looked there&rdquo; is information &mdash; and because one of
-          these is the best argument on this page for why link health is checked per recording rather than
-          per page.
-        </p>
-      </div>
-      <div class="grid grid-2">
-        {BARREN_SOURCES.map((b) => (
-          <div class="card fade">
-            <div class="card-eyebrow">No usable recordings</div>
-            <div class="card-title" style="font-size:1rem">{b.organisation}</div>
-            <div class="card-body">{b.outcome}</div>
-            <div class="card-body">
-              <a href={b.url} rel="noopener nofollow">{b.url.replace(/^https?:\/\//, '')}</a>
-              <span class="text-muted"> &middot; fetched {b.fetchedOn}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ THE RESEARCH MATRIX ═══════ */}
-  <section class="bg2">
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">Coverage</div>
-        <h2 class="display-2">The research matrix</h2>
-        <div class="rule"></div>
-        <p class="lead">
-          §50 of the directive asks for coverage to be tracked rather than assumed. Every kata in the canon
-          has at least one registered recording; almost none of them has one MMAKF may show.
-        </p>
-      </div>
-
-      <div class="tablewrap fade">
-        <table class="matrix">
-          <caption class="sr-only">
-            Registered recordings for each kata, by source, with how many are citable without a rights decision.
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Kata</th>
-              {sources.map((s) => <th scope="col">{s.key}</th>)}
-              <th scope="col">Total</th>
-              <th scope="col">Citable</th>
-              <th scope="col">Techniques linked</th>
-            </tr>
-          </thead>
-          <tbody>
-            {matrix.map((row) => (
-              <tr>
-                <th scope="row"><a href={h(`/kata/${row.kataSlug}`)}>{row.kataName}</a></th>
-                {sources.map((s) => (
-                  <td class={row.bySource[s.key] ? '' : 'zero'}>{row.bySource[s.key] ?? '—'}</td>
-                ))}
-                <td>{row.total}</td>
-                <td class={row.publishable ? '' : 'zero'}>{row.publishable || '—'}</td>
-                <td class={row.techniques ? '' : 'zero'}>{row.techniques || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ WHAT WAS FOUND ═══════ */}
-  <section>
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">By kind</div>
-        <h2 class="display-2">What the search <em class="r">turned up</em>.</h2>
-        <div class="rule"></div>
-      </div>
-      <div class="grid grid-3">
-        {byType.map(([kind, count]) => (
-          <div class="card fade">
-            <div class="card-eyebrow">{count} {count === 1 ? 'recording' : 'recordings'}</div>
-            <div class="card-title" style="font-size:1rem">{CONTENT_LABELS[kind] ?? kind}</div>
-            {kind === 'competition_performance' && (
-              <div class="card-body">
-                Labelled as reference, never as a teaching standard. A winning performance shows what won on
-                that day under those rules; it is not automatically the canonical version of the form.
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ THE FULL REGISTER ═══════ */}
-  <section class="bg2">
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">{VIDEOS.length} entries</div>
-        <h2 class="display-2">The register in full</h2>
-        <div class="rule"></div>
-        <p class="lead">
-          Every recording, its source, its rights standing and its classification. Titles and channels are
-          as the platform reports them, not as the source page captioned them.
-        </p>
+        <p class="lead">Each title opens on YouTube. Pick a kata to see it with its technique notes.</p>
       </div>
 
       <div class="tablewrap fade">
         <table class="matrix reg">
-          <caption class="sr-only">The full video source register.</caption>
+          <caption class="sr-only">Every recording, with its channel, kata and length.</caption>
           <thead>
             <tr>
               <th scope="col">Title</th>
-              <th scope="col">Channel</th>
-              <th scope="col">Found via</th>
-              <th scope="col">Kind</th>
               <th scope="col">Kata</th>
+              <th scope="col">Channel</th>
               <th scope="col">Length</th>
-              <th scope="col">Published</th>
-              <th scope="col">Standing</th>
+              <th scope="col">Shown</th>
             </tr>
           </thead>
           <tbody>
@@ -347,20 +139,92 @@ const jsonLd = {
                 <th scope="row" class="reg-title">
                   <a href={`https://www.youtube.com/watch?v=${v.id}`} rel="noopener nofollow">{v.title}</a>
                 </th>
-                <td><a href={v.channelUrl} rel="noopener nofollow">{v.channel}</a></td>
-                <td>{sourceByKey(v.discoveredVia)?.organisation ?? v.discoveredVia}</td>
-                <td>{CONTENT_LABELS[v.contentType] ?? v.contentType}</td>
                 <td>{v.kata ? <a href={h(`/kata/${v.kata}`)}>{v.kata}</a> : '—'}</td>
+                <td><a href={v.channelUrl} rel="noopener nofollow">{v.channel}</a></td>
                 <td>{v.durationSeconds ? `${Math.floor(v.durationSeconds / 60)}:${String(v.durationSeconds % 60).padStart(2, '0')}` : '—'}</td>
-                <td>{v.publishedOn ?? '—'}</td>
                 <td class={v.channelIsSourceOrganisation ? 'ok' : 'held'}>
-                  {v.channelIsSourceOrganisation ? 'Source’s own channel' : 'Third-party upload — rights review'}
+                  {v.channelIsSourceOrganisation ? 'Owner’s channel' : 'Third-party upload: link only'}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  {/* ═══════ HOW THE LIST WAS MADE (folded) ═══════ */}
+  <section class="bg2">
+    <div class="container">
+      <details class="vr-more">
+        <summary>How this list was put together</summary>
+        <p class="body-txt">Each recording was checked on YouTube itself: title, channel, length and whether it still plays. Links last checked {REGISTER_CHECKED_ON}. Recordings uploaded by someone other than their owner are linked, never shown on this site, until MMAKF has the rights to show them.</p>
+        <h3 class="vr-h">Where the recordings were found</h3>
+
+        <div class="grid grid-2">
+          {sources.map((s) => (
+            <div class="card fade">
+              <div class="card-eyebrow">{s.kind.replace(/_/g, ' ')}</div>
+              <div class="card-title" style="font-size:1rem">{s.organisation}</div>
+              <div class="card-body">{s.note}</div>
+              <div class="card-body">
+                <a href={s.url} rel="noopener nofollow">{s.url.replace(/^https?:\/\//, '')}</a>
+              </div>
+              <div class="kata-card-foot">
+                <span class="text-muted">
+                  {s.candidatesVerified} of {s.candidatesFound} verified &middot; fetched {s.fetchedOn}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <h3 class="vr-h">Looked at, nothing usable</h3>
+        <div class="grid grid-2">
+          {BARREN_SOURCES.map((b) => (
+            <div class="card fade">
+              <div class="card-eyebrow">No usable recordings</div>
+              <div class="card-title" style="font-size:1rem">{b.organisation}</div>
+              <div class="card-body">{b.outcome}</div>
+              <div class="card-body">
+                <a href={b.url} rel="noopener nofollow">{b.url.replace(/^https?:\/\//, '')}</a>
+                <span class="text-muted"> &middot; fetched {b.fetchedOn}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <h3 class="vr-h">Recordings for each kata</h3>
+
+        <div class="tablewrap fade">
+          <table class="matrix">
+            <caption class="sr-only">
+              Registered recordings for each kata, by source, with how many are citable without a rights decision.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Kata</th>
+                {sources.map((s) => <th scope="col">{s.key}</th>)}
+                <th scope="col">Total</th>
+                <th scope="col">Citable</th>
+                <th scope="col">Techniques linked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {matrix.map((row) => (
+                <tr>
+                  <th scope="row"><a href={h(`/kata/${row.kataSlug}`)}>{row.kataName}</a></th>
+                  {sources.map((s) => (
+                    <td class={row.bySource[s.key] ? '' : 'zero'}>{row.bySource[s.key] ?? '—'}</td>
+                  ))}
+                  <td>{row.total}</td>
+                  <td class={row.publishable ? '' : 'zero'}>{row.publishable || '—'}</td>
+                  <td class={row.techniques ? '' : 'zero'}>{row.techniques || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -378,6 +242,9 @@ const jsonLd = {
 <style>
   /* Wide tables scroll inside their own box; the page body never does. */
   .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .vr-more > summary { cursor: pointer; font-weight: 600; color: var(--gold-2, var(--gold)); padding: 6px 0; }
+  .vr-more[open] > summary { margin-bottom: 12px; }
+  .vr-h { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); margin: 28px 0 12px; }
   .matrix { border-collapse: collapse; width: 100%; font-size: .88rem; }
   .matrix th, .matrix td {
     text-align: left;

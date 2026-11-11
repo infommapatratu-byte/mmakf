@@ -133,11 +133,7 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
       <span class="tp-time" data-role="time" aria-live="off">0:00</span>
     </div>
 
-    <p class="tp-note">
-      The step controls move by a fixed short interval. They are <strong>not</strong> frame-accurate —
-      the player interface exposes no frame boundary, and a control labelled &ldquo;frame&rdquo; that
-      does not move one frame would be worse than none.
-    </p>
+    <p class="tp-note">The ◀◀ and ▶▶ buttons step a fraction of a second; they are close to, not exactly, one frame.</p>
 
     {chapters.length > 0 ? (
       <ol class="tp-chapters" aria-label="Chapters">
@@ -153,10 +149,7 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
       </ol>
     ) : (
       <p class="tp-empty">
-        <strong>No chapters have been recorded for this recording.</strong> Chapters are entered by a
-        reviewer who has watched it. None are generated from the title, the description or the
-        duration, because a timestamp nobody checked is a timestamp that sends a student to the wrong
-        part of a form.
+        No chapters have been recorded for this recording yet.
       </p>
     )}
 

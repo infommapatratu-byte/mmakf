@@ -120,7 +120,8 @@ const GROUP_INFO: Record<FeeGroup, { key: string; title: string; blurb: string |
 };
 const OTHER_GROUP = { key: 'other', title: 'Other fees', blurb: null };
 
-const ON_SITE_NOTE = 'On-site batches run where at least 50 paid students train at one location; below that, the group trains online.';
+// The group-size threshold for an on-site batch is internal (fee master notes).
+const ON_SITE_NOTE = 'Taught in person at your school, club or venue, arranged with the federation office.';
 
 /** What the public is told about a fee: the useful facts, none of the governance wording. */
 const PUBLIC_NOTES: Record<string, string> = {

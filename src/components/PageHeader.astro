@@ -469,9 +469,12 @@ const uid = 'ph-' + (phInstances++).toString(36) + '-' + Math.abs(
     letter-spacing: var(--tracking-tight);
     color: var(--white);
     /* A long register name must wrap rather than push the primary action off
-       the right edge of a narrow screen. */
+       the right edge of a narrow screen. Between words: `anywhere` also let
+       the flex row squeeze the title to one letter per line on a phone
+       ("Wha / t / nee / ds"), because it lowers the title's minimum width to a
+       single character. `break-word` still breaks a word too long for a line. */
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .ph-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 
@@ -573,6 +576,10 @@ const uid = 'ph-' + (phInstances++).toString(36) + '-' + Math.abs(
   .ph-more[open] .ph-chev { transform: rotate(180deg); }
   .ph-chev { transition: transform var(--dur-fast) var(--ease-out); }
 
+  /* Opens towards the side with room: from the right edge of More, or (set by
+     the script when that would run off the left of the screen, which is where
+     More sits once the actions have wrapped below the title) from its left. */
+  .ph-more-left .ph-more-list { right: auto; left: 0; }
   .ph-more-list {
     position: absolute;
     right: 0;
@@ -687,8 +694,11 @@ const uid = 'ph-' + (phInstances++).toString(36) + '-' + Math.abs(
     .ph-inline-act { display: none; }
     .ph-dupe { display: block; }
     .ph-more-narrow { display: block; }
-    /* Title and primary action keep the row; everything else has folded away. */
-    .ph-bar { flex-wrap: nowrap; align-items: center; }
+    /* Title and primary action share the row while there is room for both;
+       when the title needs the width, the actions move to the line below it
+       instead of crushing it. */
+    .ph-bar { flex-wrap: wrap; align-items: center; }
+    .ph-id { flex: 1 1 14rem; }
     .ph-actions { flex-wrap: nowrap; }
     .ph-primary-off { align-items: flex-start; }
     .ph-why { text-align: left; }
@@ -734,6 +744,13 @@ const uid = 'ph-' + (phInstances++).toString(36) + '-' + Math.abs(
       Array.from(
         d.querySelectorAll<HTMLElement>('.ph-more-list li > a, .ph-more-list li > button')
       ).filter((el) => el.offsetParent !== null);
+
+    d.addEventListener('toggle', () => {
+      if (!d.open) return;
+      d.classList.remove('ph-more-left');
+      const list = d.querySelector<HTMLElement>('.ph-more-list');
+      if (list && list.getBoundingClientRect().left < 8) d.classList.add('ph-more-left');
+    });
 
     const close = (restoreFocus: boolean) => {
       if (!d.open) return;

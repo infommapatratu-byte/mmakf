@@ -568,14 +568,20 @@ const orgSchema = {
          The separator is a CSS ::before on all but the first item rather than a
          character in the markup, so a screen reader announces "MMAKF, Training,
          For schools" and not "MMAKF slash Training slash For schools". */
-      .crumbs { padding: 96px 0 0; }
+      /* `main` already clears the masthead, so the trail needs only a little
+         air of its own. It used to carry the masthead's height again (96px, and
+         78px on phones), which left an empty band under the header, and its
+         `padding: … 0 0` erased the container's side gutters on phones. Only
+         the top is set now. */
+      .crumbs { padding-top: 14px; }
       .crumbs ol {
         list-style: none; margin: 0; padding: 0;
-        display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px;
-        font-size: .82rem;
+        font-size: .82rem; line-height: 1.6;
       }
-      .crumbs li { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-      .crumbs li + li::before { content: '·'; color: var(--gold-dim); }
+      /* Inline, so a long last item wraps like a sentence instead of dropping
+         to a new line with its separator stranded on the left. */
+      .crumbs li { display: inline; color: var(--muted); }
+      .crumbs li + li::before { content: '·'; color: var(--gold-dim); margin: 0 6px; }
       .crumbs a { color: var(--muted); text-decoration: none; }
       .crumbs a:hover { color: var(--gold-2); text-decoration: underline; }
       .crumbs [aria-current='page'] { color: var(--gold-2); }
@@ -583,7 +589,8 @@ const orgSchema = {
          rather than adding to it. */
       .crumbs + * > .container:first-child,
       .crumbs ~ * > header:first-child { padding-top: 24px; }
-      @media (max-width: 640px) { .crumbs { padding-top: 78px; } }
+      /* A page hero after the trail keeps its own space below, not above. */
+      main > .crumbs + .page-hero:not(.has-img) { padding-top: 12px; }
 
       .nav-links { display: flex; align-items: center; gap: 2px; }
 
