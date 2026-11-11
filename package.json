@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",
-    "prebuild": "node scripts/clean-vercel-output.mjs",
+    "prebuild": "node scripts/clean-vercel-output.mjs && node scripts/migrate-on-deploy.mjs",
     "build": "astro build && node scripts/vercel-surface-routes.mjs",
     "postbuild": "node scripts/disarm-build-sentinel.mjs",
     "preview": "astro preview",

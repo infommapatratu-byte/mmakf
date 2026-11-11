@@ -319,3 +319,17 @@ applied history is how environments silently diverge.
 | **No error tracking** | Failures reach the Vercel function log and nowhere else. `src/lib/observability.ts` emits structured JSON ready for an aggregator; none is configured |
 | **No uptime monitoring** | `/api/health` is built to be polled and nothing polls it |
 | **Backups are manual** | See `BACKUP-RESTORE.md` |
+
+## Migrations run themselves on a production deploy (since 11 November 2026)
+
+`npm run build` runs `scripts/migrate-on-deploy.mjs` first (the `prebuild`
+script). On a production build on Vercel (`VERCEL_ENV=production`) it applies
+any pending migrations with `scripts/migrate.mjs`, using the project's own
+`DATABASE_URL`, which Vercel gives to builds but never back to the CLI.
+Preview and local builds skip it. A failed migration fails the build, so the
+deploy stops and the live version keeps running. Only the database host is
+printed. For an emergency redeploy of older code, set the build environment
+variable `MMAKF_SKIP_MIGRATIONS=1`.
+
+So a release is now one command: `.\scripts\deploy.ps1`. Running
+`npm run db:migrate` by hand is no longer needed (it still works).
