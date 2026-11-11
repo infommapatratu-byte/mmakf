@@ -142,12 +142,14 @@ describe('courses and the shop come first, and a phone has them one tap away', (
     expect(PUBLIC_NAV.slice(0, 2).map((n) => n.href)).toEqual(['/courses', '/shop']);
     expect(PUBLIC_ACTIONS.map((a) => a.href)).toEqual(['/register', '/courses', '/shop', '/affiliate-register']);
   });
-  it('every public page carries the bottom bar, and the WhatsApp button reads its number from the environment', () => {
+  it('every public page carries the quick menu, and WhatsApp reads its number from the environment', () => {
+    // Since 11 November 2026 the quick menu is the floating dock, not a fixed bottom bar.
     const base = readFileSync('src/layouts/Base.astro', 'utf8');
-    expect(base).toContain('class="tabbar"');
-    for (const href of ['/courses', '/shop', '/fees', '/clubs', '/my']) expect(base).toContain(`href="${href}"`);
+    const dock = readFileSync('src/components/FloatingDock.astro', 'utf8');
+    expect(base).toContain('<FloatingDock currentPath={currentPath} signedIn={Boolean(viewer)} waNumber={waNumber} />');
+    for (const href of ['/courses', '/shop', '/fees', '/clubs', '/my', '/events']) expect(dock).toContain(`href: '${href}'`);
     expect(base).toContain('displayNumber()');
-    expect(base).not.toMatch(/wa\.me\/\d/);
+    expect(base + dock).not.toMatch(/wa\.me\/\d/);
   });
 });
 

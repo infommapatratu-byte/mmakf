@@ -1,0 +1,614 @@
+---
+// The MMAKF floating dock: one small charcoal-and-gold dot that opens into the
+// site's quick menu. It replaces the fixed bottom bar and the separate
+// WhatsApp button (brief of 11 November 2026).
+//
+// Motion and geometry live in src/lib/dock-physics.ts and are unit-tested.
+// No animation library: a damped spring drives the morph, CSS does everything
+// the compositor can (the breathing glow, the staggered items, the presses).
+//
+// Without JavaScript the dock stays hidden rather than showing a button that
+// does nothing; the header menu carries the same links.
+interface Props {
+  currentPath: string;
+  signedIn: boolean;
+  /** WhatsApp number in international form, read from the environment; null when unset. */
+  waNumber: string | null;
+}
+const { currentPath, signedIn, waNumber } = Astro.props;
+const under = (...prefixes: string[]) => prefixes.some((p) => currentPath === p || currentPath.startsWith(p + '/'));
+
+const ICONS: Record<string, string> = {
+  courses: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H20v14H5.5A1.5 1.5 0 0 0 4 19.5z"/><path d="M4 19.5A1.5 1.5 0 0 0 5.5 21H20"/>',
+  shop: '<path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 8V7a3 3 0 0 1 6 0v1"/>',
+  pay: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/><path d="M7 15h3"/>',
+  clubs: '<path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  me: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  events: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="M8 13.5h2.5M13.5 13.5H16M8 17h2.5"/>',
+};
+
+const ITEMS = [
+  { href: '/courses', label: 'Courses', icon: 'courses', on: under('/courses', '/academy', '/programs') },
+  { href: '/shop', label: 'Shop', icon: 'shop', on: under('/shop') },
+  { href: '/fees', label: 'Pay', icon: 'pay', on: under('/fees', '/pay', '/checkout') },
+  { href: '/clubs', label: 'Clubs', icon: 'clubs', on: under('/clubs', '/affiliation', '/dojos', '/karate') || currentPath === '/affiliate-register' },
+  { href: '/my', label: signedIn ? 'My MMAKF' : 'Sign in', icon: 'me', on: under('/my') },
+  { href: '/events', label: 'Events', icon: 'events', on: under('/events', '/calendar', '/competitions') },
+];
+const DOTS = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ r, c })));
+---
+
+<div class="dock" data-dock data-state="closed" data-side="right" data-dir="up">
+  <div class="dock-skin" data-dock-skin aria-hidden="true"></div>
+
+  <nav class="dock-panel" id="dock-panel" aria-label="MMAKF quick menu" data-dock-panel hidden>
+    <ul class="dock-grid" role="list">
+      {ITEMS.map((it, i) => (
+        <li class="dock-in" style={`--i:${i}`}>
+          <a class="dock-item" href={it.href} aria-current={it.on ? 'page' : undefined} data-dock-link>
+            <svg viewBox="0 0 24 24" aria-hidden="true" set:html={ICONS[it.icon]} />
+            <span>{it.label}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+
+    <div class="dock-talk dock-in" style="--i:6">
+      <p class="dock-talk-h">Talk to MMAKF</p>
+      <div class="dock-talk-row">
+        {waNumber && (
+          <a class="dock-pill" href={`https://wa.me/${waNumber}?text=${encodeURIComponent('Hello MMAKF')}`} target="_blank" rel="noopener" data-dock-link>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.2 20.8l4.5-1.2A8.8 8.8 0 1 0 12 3.2z" /></svg>
+            WhatsApp<span class="dock-sr"> (opens WhatsApp)</span>
+          </a>
+        )}
+        <a class="dock-pill" href="/contact" data-dock-link>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2" /><path d="m4 7 8 6 8-6" /></svg>
+          Contact
+        </a>
+      </div>
+    </div>
+
+    <div class="dock-foot dock-in" style="--i:7">
+      <span class="dock-brand" aria-hidden="true">MMAKF</span>
+      <button type="button" class="dock-move" data-dock-move>Move to the left</button>
+    </div>
+  </nav>
+
+  <button type="button" class="dock-orb" data-dock-orb aria-expanded="false" aria-controls="dock-panel" aria-label="Open the MMAKF menu">
+    <span class="dock-glow" aria-hidden="true"></span>
+    <svg class="dock-dots" viewBox="0 0 24 24" aria-hidden="true">
+      {DOTS.map(({ r, c }) => <circle class={`d d${r}${c}`} cx={6 + c * 6} cy={6 + r * 6} r="1.75" style={`--ring:${Math.abs(r - 1) + Math.abs(c - 1)}`} />)}
+      <path class="dock-x" d="M7.5 7.5l9 9M16.5 7.5l-9 9" pathLength="1" />
+    </svg>
+  </button>
+</div>
+
+<script>
+  import {
+    readDockPref, writeDockPref, positionFor, prefFor, dockBounds, elasticClamp, isDrag, springStep, springSettled,
+    morphRadii, stretchFromVelocity, expandDirection, nearestFreeY, SPRINGS, DOCK_PREF_KEY,
+    type DockPref, type SpringConfig, type Viewport,
+  } from '@/lib/dock-physics';
+
+  // Things the dot must not sit on: buttons, form fields, sticky bars marked for it.
+  const AVOID = '.btn, button, input:not([type="hidden"]), select, textarea, [role="button"], [data-dock-avoid], #offlineBanner:not(:empty)';
+  const TYPING = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="range"]), textarea, select, [contenteditable="true"]';
+
+  const dock = document.querySelector<HTMLElement>('[data-dock]');
+  if (dock) startDock(dock);
+
+  function startDock(dock: HTMLElement) {
+    const orb = dock.querySelector<HTMLButtonElement>('[data-dock-orb]')!;
+    const panel = dock.querySelector<HTMLElement>('[data-dock-panel]')!;
+    const skin = dock.querySelector<HTMLElement>('[data-dock-skin]')!;
+    const moveBtn = dock.querySelector<HTMLButtonElement>('[data-dock-move]');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    let pref: DockPref = loadPref();
+    let x = 0;
+    let y = 0;
+    let state: 'closed' | 'opening' | 'open' | 'closing' = 'closed';
+    let frame = 0;
+    let dims = { s: 58, w: 0, h: 0 };
+
+    function loadPref(): DockPref {
+      try { return readDockPref(window.localStorage.getItem(DOCK_PREF_KEY)); } catch { return readDockPref(null); }
+    }
+    function savePref(p: DockPref) {
+      try { window.localStorage.setItem(DOCK_PREF_KEY, writeDockPref(p)); } catch { /* private mode: the position simply is not remembered */ }
+    }
+    function emit(type: string, extra: Record<string, unknown> = {}) {
+      // For the first-party analytics layer to subscribe to once it exists; nothing is sent anywhere.
+      window.dispatchEvent(new CustomEvent('mmakf:dock', { detail: { type, side: pref.side, ...extra } }));
+    }
+    const size = () => orb.offsetWidth || 58;
+    function viewport(): Viewport {
+      const cs = getComputedStyle(dock);
+      const n = (v: string) => parseFloat(cs.getPropertyValue(v)) || 0;
+      return { width: document.documentElement.clientWidth, height: window.innerHeight, insets: { top: n('--sat'), right: n('--sar'), bottom: n('--sab'), left: n('--sal') } };
+    }
+    function place(nx: number, ny: number) {
+      x = nx; y = ny;
+      dock.style.setProperty('--dx', `${nx.toFixed(1)}px`);
+      dock.style.setProperty('--dy', `${ny.toFixed(1)}px`);
+    }
+    function run(from: number, to: number, cfg: SpringConfig, onUpdate: (p: number, v: number) => void, onDone?: () => void) {
+      cancelAnimationFrame(frame);
+      let p = from;
+      let v = 0;
+      let last = performance.now();
+      const tick = (now: number) => {
+        const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000));
+        last = now;
+        for (let k = 0; k < 2; k++) [p, v] = springStep(p, v, to, cfg, dt / 2);
+        if (springSettled(p, v, to)) { onUpdate(to, 0); onDone?.(); return; }
+        onUpdate(p, v);
+        frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+    }
+    function glide(tx: number, ty: number) {
+      const fx = x;
+      const fy = y;
+      if (reduced.matches) { place(tx, ty); return; }
+      run(0, 1, SPRINGS.snap, (p) => place(fx + (tx - fx) * p, fy + (ty - fy) * p));
+    }
+
+    // ── The morph ─────────────────────────────────────────────────────────
+    function shape(p: number, vel: number) {
+      const { s, w: W, h: H } = dims;
+      const w = s + (W - s) * p;
+      const h = s + (H - s) * p;
+      skin.style.width = `${Math.max(s * 0.86, w).toFixed(1)}px`;
+      skin.style.height = `${Math.max(s * 0.86, h).toFixed(1)}px`;
+      skin.style.borderRadius = morphRadii(p, s).map((r) => `${r.toFixed(1)}px`).join(' ');
+      const { sx, sy } = stretchFromVelocity(vel);
+      skin.style.transform = `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+    }
+    function resetShape() {
+      skin.style.width = skin.style.height = skin.style.borderRadius = skin.style.transform = '';
+    }
+    function setState(next: typeof state) {
+      state = next;
+      dock.dataset.state = next;
+    }
+
+    function open() {
+      if (state === 'open' || state === 'opening') return;
+      cancelAnimationFrame(frame);
+      const vp = viewport();
+      const s = size();
+      panel.hidden = false;
+      panel.style.maxHeight = '';
+      const W = panel.offsetWidth;
+      let H = panel.offsetHeight;
+      const dir = expandDirection(y, s, H, vp);
+      dock.dataset.dir = dir;
+      const room = dir === 'up' ? y + s - (76 + vp.insets.top) : vp.height - vp.insets.bottom - y - 8;
+      if (H > room) { H = Math.max(180, room); panel.style.maxHeight = `${H}px`; }
+      dims = { s, w: W, h: H };
+      orb.setAttribute('aria-expanded', 'true');
+      orb.setAttribute('aria-label', 'Close the MMAKF menu');
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('keydown', onKey);
+      emit('open');
+      if (reduced.matches) {
+        shape(1, 0);
+        setState('open');
+        focusFirst();
+        return;
+      }
+      setState('opening');
+      shape(0, 0);
+      let revealed = false;
+      run(0, 1, SPRINGS.open, (p, v) => {
+        shape(p, v);
+        // The items start to arrive while the surface is still growing.
+        if (!revealed && p > 0.32) { revealed = true; dock.dataset.state = 'open'; }
+      }, () => { setState('open'); focusFirst(); });
+    }
+
+    function close(returnFocus = false, instant = false) {
+      if (state === 'closed' || state === 'closing') return;
+      cancelAnimationFrame(frame);
+      orb.setAttribute('aria-expanded', 'false');
+      orb.setAttribute('aria-label', 'Open the MMAKF menu');
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onKey);
+      emit('close');
+      const finish = () => {
+        setState('closed');
+        panel.hidden = true;
+        panel.style.maxHeight = '';
+        resetShape();
+        if (returnFocus) orb.focus();
+        requestAnimationFrame(avoid);
+      };
+      if (instant || reduced.matches) { finish(); return; }
+      setState('closing');
+      // The items retract first; then the surface contracts back into the dot.
+      window.setTimeout(() => {
+        if (state !== 'closing') return;
+        run(1, 0, SPRINGS.close, (p, v) => shape(Math.max(0, p), v), finish);
+      }, 120);
+    }
+
+    function focusFirst() {
+      const first = panel.querySelector<HTMLElement>('a, button');
+      first?.focus({ preventScroll: true });
+    }
+    function onOutside(e: Event) {
+      if (!dock.contains(e.target as Node)) close(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    }
+    dock.addEventListener('focusout', (e) => {
+      const to = (e as FocusEvent).relatedTarget as Node | null;
+      if (state === 'open' && to && !dock.contains(to)) close(false);
+    });
+
+    panel.addEventListener('click', (e) => {
+      const link = (e.target as Element).closest<HTMLAnchorElement>('[data-dock-link]');
+      if (!link) return;
+      emit('select', { href: link.getAttribute('href') });
+      if (link.target === '_blank') return;
+      // Same page: just close. Another page: let the panel fold while it loads.
+      if (new URL(link.href, location.href).pathname === location.pathname) close(false);
+      else dock.dataset.state = 'closing';
+    });
+
+    // ── Dragging ──────────────────────────────────────────────────────────
+    let press: { px: number; py: number; x: number; y: number; id: number } | null = null;
+    let dragging = false;
+    let swallowClick = false;
+
+    orb.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      dock.dataset.press = '';
+      // Captured at once: a fast flick can leave the dot before the first
+      // move is reported, and without capture that drag would be lost.
+      try { orb.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+      if (state !== 'closed') return;
+      press = { px: e.clientX, py: e.clientY, x, y, id: e.pointerId };
+    });
+    orb.addEventListener('pointermove', (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      const dx = e.clientX - press.px;
+      const dy = e.clientY - press.py;
+      if (!dragging && isDrag(dx, dy)) {
+        dragging = true;
+        cancelAnimationFrame(frame);
+        delete dock.dataset.press;
+        dock.dataset.drag = '';
+      }
+      if (!dragging) return;
+      e.preventDefault();
+      const b = dockBounds(viewport(), size());
+      place(elasticClamp(press.x + dx, b.minX, b.maxX, 110), elasticClamp(press.y + dy, b.minY, b.maxY, 110));
+    });
+    const release = (e: PointerEvent) => {
+      delete dock.dataset.press;
+      if (!press || e.pointerId !== press.id) return;
+      press = null;
+      if (!dragging) return;
+      dragging = false;
+      swallowClick = true;
+      delete dock.dataset.drag;
+      const vp = viewport();
+      const s = size();
+      pref = prefFor(x, y, vp, s);
+      savePref(pref);
+      dock.dataset.side = pref.side;
+      labelMove();
+      const to = positionFor(pref, vp, s);
+      glide(to.x, to.y);
+      emit('move');
+    };
+    orb.addEventListener('pointerup', release);
+    orb.addEventListener('pointercancel', release);
+    orb.addEventListener('lostpointercapture', (e) => release(e as PointerEvent));
+    orb.addEventListener('click', (e) => {
+      if (swallowClick) { swallowClick = false; e.preventDefault(); return; }
+      if (state === 'closed') open(); else close(false);
+    });
+
+    // A keyboard and single-tap alternative to dragging (WCAG 2.5.7).
+    function labelMove() {
+      if (moveBtn) moveBtn.textContent = pref.side === 'right' ? 'Move to the left' : 'Move to the right';
+    }
+    moveBtn?.addEventListener('click', () => {
+      pref = { ...pref, side: pref.side === 'right' ? 'left' : 'right' };
+      savePref(pref);
+      labelMove();
+      close(false, true);
+      dock.dataset.side = pref.side;
+      const to = positionFor(pref, viewport(), size());
+      glide(to.x, to.y);
+      emit('move');
+      orb.focus();
+    });
+
+    // ── Staying out of the way ────────────────────────────────────────────
+    function covers(atY: number): boolean {
+      const s = size();
+      const points: Array<[number, number]> = [[x + s / 2, atY + s / 2], [x + 8, atY + 8], [x + s - 8, atY + 8], [x + 8, atY + s - 8], [x + s - 8, atY + s - 8]];
+      for (const [px, py] of points) {
+        for (const el of document.elementsFromPoint(px, py)) {
+          if (dock.contains(el)) continue;
+          if (el.closest(AVOID)) return true;
+          break;
+        }
+      }
+      return false;
+    }
+    function avoid() {
+      if (state !== 'closed' || dragging || dock.hasAttribute('data-hide')) return;
+      const vp = viewport();
+      const s = size();
+      const home = positionFor(pref, vp, s);
+      const ty = nearestFreeY(home.y, dockBounds(vp, s), (cy) => !covers(cy));
+      if (Math.abs(ty - y) > 1 || Math.abs(home.x - x) > 1) glide(home.x, ty);
+    }
+    let scrollTimer = 0;
+    window.addEventListener('scroll', () => {
+      window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(avoid, 160);
+    }, { passive: true });
+    let resizeQueued = false;
+    window.addEventListener('resize', () => {
+      if (resizeQueued) return;
+      resizeQueued = true;
+      requestAnimationFrame(() => {
+        resizeQueued = false;
+        if (state !== 'closed') close(false, true);
+        const to = positionFor(pref, viewport(), size());
+        place(to.x, to.y);
+        window.clearTimeout(scrollTimer);
+        scrollTimer = window.setTimeout(avoid, 160);
+      });
+    });
+    // Out of the way while someone types: the keyboard is up and the form matters more.
+    document.addEventListener('focusin', (e) => {
+      const t = e.target as Element;
+      if (!dock.contains(t) && t.matches?.(TYPING)) dock.dataset.hide = '';
+    });
+    document.addEventListener('focusout', () => {
+      window.setTimeout(() => {
+        const a = document.activeElement;
+        if (!a || !a.matches?.(TYPING)) { delete dock.dataset.hide; avoid(); }
+      }, 0);
+    });
+    // Coming back through the browser's back button: closed and in place.
+    window.addEventListener('pageshow', (e) => {
+      if ((e as PageTransitionEvent).persisted) { close(false, true); avoid(); }
+    });
+
+    // ── Start ─────────────────────────────────────────────────────────────
+    dock.dataset.side = pref.side;
+    labelMove();
+    const start = positionFor(pref, viewport(), size());
+    place(start.x, start.y);
+    dock.dataset.ready = '';
+    window.setTimeout(avoid, 350);
+    emit('impression');
+  }
+</script>
+
+<style>
+  .dock {
+    /* MMAKF palette (brief of 11 November 2026). The dock is always dark,
+       whatever the page theme: it is an object resting on the page. */
+    --char: #171411;
+    --graph: #24211d;
+    --warm-black: #100f0e;
+    --gold: #d7b45e;
+    --gold-2: #a98743;
+    --ivory: #f4f0e8;
+    --orb: 58px;
+    --sat: env(safe-area-inset-top, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 390;
+    width: var(--orb);
+    height: var(--orb);
+    transform: translate3d(var(--dx, -400px), var(--dy, -400px), 0);
+    /* Hidden, not removed, until the script has placed it: it keeps its size
+       for measuring, and without JavaScript it never shows a dead button. */
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity .35s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dock[data-ready] { visibility: visible; opacity: 1; }
+  .dock[data-hide] { opacity: 0; pointer-events: none; }
+  @media (min-width: 861px) { .dock { --orb: 56px; } }
+
+  /* ── The dot ─────────────────────────────────────────────────────────── */
+  .dock-orb {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: var(--orb);
+    height: var(--orb);
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(215, 180, 94, .62);
+    background: radial-gradient(circle at 34% 28%, #302b25 0%, var(--char) 62%, var(--warm-black) 100%);
+    color: var(--gold);
+    cursor: grab;
+    touch-action: none;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .09),
+      inset 0 -7px 12px rgba(0, 0, 0, .5),
+      0 10px 24px rgba(0, 0, 0, .42),
+      0 0 0 4px rgba(215, 180, 94, .07);
+    transition: transform .5s cubic-bezier(.34, 1.56, .64, 1), box-shadow .3s ease, border-color .3s ease;
+    animation: dock-idle 6.4s ease-in-out infinite;
+  }
+  .dock-glow {
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(215, 180, 94, .34) 0%, rgba(215, 180, 94, .1) 45%, rgba(215, 180, 94, 0) 70%);
+    pointer-events: none;
+    animation: dock-breathe 6.4s ease-in-out infinite;
+  }
+  .dock-dots { position: relative; width: 26px; height: 26px; display: block; margin: auto; overflow: visible; }
+  .dock-dots .d { fill: var(--gold); transform-box: fill-box; transform-origin: center; transition: transform .45s cubic-bezier(.34, 1.56, .64, 1), opacity .25s ease; }
+  /* Rubber: a press squashes the dot wider and flatter; a drag holds it compressed. */
+  .dock[data-press] .dock-orb { transform: scale(1.08, .86); transition-duration: .12s; }
+  .dock[data-drag] .dock-orb {
+    transform: scale(.92);
+    cursor: grabbing;
+    border-color: rgba(215, 180, 94, .85);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), inset 0 -7px 12px rgba(0, 0, 0, .5), 0 16px 34px rgba(0, 0, 0, .5), 0 0 0 6px rgba(215, 180, 94, .14), 0 0 30px rgba(215, 180, 94, .32);
+  }
+  /* Open: the dot is the close control. Its nine dots draw in towards the
+     centre, outer ring first, and a fine gold cross is drawn in their place. */
+  .dock:is([data-state="opening"], [data-state="open"]) .dock-orb { animation: none; border-color: rgba(215, 180, 94, .9); }
+  .dock:is([data-state="opening"], [data-state="open"]) .dock-glow { animation: none; opacity: .7; }
+  .dock-dots .d { transition-delay: calc((2 - var(--ring)) * 40ms); }
+  .dock:is([data-state="opening"], [data-state="open"]) .dock-dots .d { opacity: 0; transform: scale(.15); transition-delay: calc(var(--ring) * 0ms); }
+  .dock-x { fill: none; stroke: var(--gold); stroke-width: 1.9; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; transition: stroke-dashoffset .3s cubic-bezier(.4, 0, .2, 1), opacity .15s ease; }
+  .dock:is([data-state="opening"], [data-state="open"]) .dock-x { stroke-dashoffset: 0; opacity: 1; transition-delay: .08s; }
+  .dock-orb:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+
+  @keyframes dock-idle { 0%, 100% { scale: 1; } 50% { scale: 1.035; } }
+  @keyframes dock-breathe { 0%, 100% { opacity: .38; transform: scale(.94); } 50% { opacity: .72; transform: scale(1.06); } }
+
+  /* ── The surface the dot becomes ─────────────────────────────────────── */
+  .dock-skin, .dock-panel { position: absolute; }
+  .dock[data-side="right"] :is(.dock-skin, .dock-panel) { right: 0; }
+  .dock[data-side="left"] :is(.dock-skin, .dock-panel) { left: 0; }
+  .dock[data-dir="up"] :is(.dock-skin, .dock-panel) { bottom: 0; }
+  .dock[data-dir="down"] :is(.dock-skin, .dock-panel) { top: 0; }
+  .dock[data-side="right"][data-dir="up"] .dock-skin { transform-origin: 100% 100%; }
+  .dock[data-side="left"][data-dir="up"] .dock-skin { transform-origin: 0 100%; }
+  .dock[data-side="right"][data-dir="down"] .dock-skin { transform-origin: 100% 0; }
+  .dock[data-side="left"][data-dir="down"] .dock-skin { transform-origin: 0 0; }
+  .dock-skin {
+    width: var(--orb);
+    height: var(--orb);
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    border: 1px solid rgba(215, 180, 94, .5);
+    background:
+      radial-gradient(130% 90% at 18% 0%, rgba(244, 240, 232, .075) 0%, rgba(244, 240, 232, 0) 55%),
+      linear-gradient(162deg, var(--graph) 0%, var(--char) 52%, var(--warm-black) 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .07),
+      inset 0 -18px 34px rgba(0, 0, 0, .42),
+      0 24px 52px rgba(0, 0, 0, .5),
+      0 0 32px rgba(215, 180, 94, .15);
+    will-change: width, height, border-radius, transform;
+  }
+  .dock:not([data-state="closed"]) .dock-skin { opacity: 1; }
+
+  .dock-panel {
+    z-index: 1;
+    width: min(312px, calc(100vw - 28px));
+    box-sizing: border-box;
+    padding: 16px 14px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    color: var(--ivory);
+    pointer-events: none;
+  }
+  .dock[data-dir="down"] .dock-panel { flex-direction: column-reverse; padding: 7px 14px 16px; }
+  .dock[data-state="open"] .dock-panel { pointer-events: auto; }
+
+  /* Staggered arrival: each element rises, slightly compressed, and settles
+     on a spring curve; on closing they leave in reverse, faster. */
+  .dock-in {
+    opacity: 0;
+    transform: translateY(var(--rise, 12px)) scale(.84);
+    transition: opacity .14s ease, transform .18s cubic-bezier(.4, 0, 1, 1);
+    transition-delay: calc((7 - var(--i)) * 16ms);
+  }
+  .dock[data-dir="down"] .dock-in { --rise: -12px; }
+  .dock[data-state="open"] .dock-in {
+    opacity: 1;
+    transform: none;
+    transition: opacity .26s ease, transform calc(.44s + var(--i) * 22ms) cubic-bezier(.34, 1.56, .64, 1);
+    transition-delay: calc(40ms + var(--i) * 40ms);
+  }
+
+  .dock-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .dock-item {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 6px;
+    min-height: 74px;
+    padding: 10px 4px 9px;
+    border-radius: 18px;
+    border: 1px solid rgba(215, 180, 94, .13);
+    background: linear-gradient(180deg, #2b2722 0%, #1f1c18 100%);
+    color: var(--ivory);
+    text-decoration: none;
+    font-size: .78rem;
+    font-weight: 600;
+    letter-spacing: .01em;
+    line-height: 1.15;
+    text-align: center;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 -3px 8px rgba(0, 0, 0, .35), 0 3px 8px rgba(0, 0, 0, .28);
+    transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), border-color .2s ease, box-shadow .2s ease, color .2s ease;
+  }
+  .dock-item svg, .dock-pill svg { width: 22px; height: 22px; fill: none; stroke: var(--gold); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .dock-item:hover { border-color: rgba(215, 180, 94, .42); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 -3px 8px rgba(0, 0, 0, .35), 0 3px 10px rgba(0, 0, 0, .3), 0 0 14px rgba(215, 180, 94, .12); }
+  .dock-item:active { transform: scale(.93); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .5), 0 0 18px rgba(215, 180, 94, .22); }
+  .dock-item[aria-current="page"] { color: var(--gold); border-color: rgba(215, 180, 94, .6); }
+  .dock-item[aria-current="page"]::after { content: ''; position: absolute; top: 7px; right: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 6px rgba(215, 180, 94, .7); }
+
+  .dock-talk { display: grid; gap: 7px; }
+  .dock-talk-h { margin: 0; font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-2); }
+  .dock-talk-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(215, 180, 94, .3);
+    background: rgba(36, 33, 29, .9);
+    color: var(--ivory);
+    font-size: .82rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: border-color .2s ease, transform .2s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .dock-pill svg { width: 17px; height: 17px; }
+  .dock-pill:hover { border-color: rgba(215, 180, 94, .7); }
+  .dock-pill:active { transform: scale(.95); }
+
+  /* The row the dot sits beside: kept clear on the dot's side. */
+  .dock-foot { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  .dock[data-side="right"] .dock-foot { padding-right: calc(var(--orb) - 6px); justify-content: space-between; }
+  .dock[data-side="left"] .dock-foot { padding-left: calc(var(--orb) - 6px); flex-direction: row-reverse; justify-content: space-between; }
+  .dock-brand { font-family: var(--font-display, inherit); font-size: .74rem; font-weight: 700; letter-spacing: .3em; color: rgba(215, 180, 94, .55); }
+  .dock-move { border: 0; background: none; color: rgba(244, 240, 232, .72); font: inherit; font-size: .78rem; text-decoration: underline; text-underline-offset: 3px; padding: 8px 4px; min-height: 40px; cursor: pointer; }
+  .dock-move:hover { color: var(--ivory); }
+  .dock-item:focus-visible, .dock-pill:focus-visible, .dock-move:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .dock-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  /* Reduced motion: no breathing, no rubber; a short fade instead. */
+  @media (prefers-reduced-motion: reduce) {
+    .dock-orb, .dock-glow { animation: none !important; }
+    .dock-orb, .dock-dots .d, .dock-item, .dock-pill { transition-duration: .01ms !important; }
+    .dock-in, .dock[data-state="open"] .dock-in { transform: none !important; transition: opacity .16s ease !important; transition-delay: 0s !important; }
+    .dock-skin { transition: opacity .16s ease; }
+  }
+  @media print { .dock { display: none !important; } }
+</style>
