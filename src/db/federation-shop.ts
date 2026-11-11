@@ -85,6 +85,14 @@ export function percentFromBps(bps: number | null | undefined): string {
 /** The opening stock given to each imported item; the office corrects it in Shop: products and stock. */
 export const OPENING_STOCK = 20;
 
+/** Whether the office has counted this variant's stock (drizzle/0077). Only a counted variant is offered for sale. */
+export function isStockCounted(v: { stockCountedAt?: Date | string | null }): boolean {
+  return v.stockCountedAt != null;
+}
+function isTicked(value: unknown): boolean {
+  return value === true || value === 'on' || value === '1' || value === 'true';
+}
+
 /**
  * The federation's published catalogue, put on sale — once.
  *
@@ -120,7 +128,8 @@ export async function ensureShopCatalogue(
       await tx.insert(s.productVariants).values({
         productId: product.id, sku: `${sku}-STD`, label: 'Standard', pricePaise,
         comparePricePaise: wasPaise && wasPaise > pricePaise ? wasPaise : null,
-        stockQty: OPENING_STOCK, status: 'active' as const,
+        // A placeholder, not a count: never offered until the office counts it.
+        stockQty: OPENING_STOCK, stockCountedAt: null, status: 'active' as const,
       });
       imported++;
     }
@@ -188,7 +197,10 @@ export async function saveFederationVariant(db: DB, ctx: Context, input: Record<
     const existing = (await db.select().from(s.productVariants).where(and(eq(s.productVariants.id, variantId), eq(s.productVariants.productId, productId))).limit(1))[0];
     if (!existing) throw new FederationShopError('not_found', 'Variant not found for this product.');
     if (stockQty < existing.reservedQty) throw new FederationShopError('reserved_stock', 'Stock cannot be lower than stock already reserved for customer orders.');
-    return (await db.update(s.productVariants).set({ sku, label, pricePaise, comparePricePaise, stockQty, status }).where(eq(s.productVariants.id, variantId)).returning())[0];
+    // A new quantity, or the "Counted" box, is the office confirming the
+    // shelf. Saving a price alone leaves an uncounted placeholder uncounted.
+    const counted = stockQty !== existing.stockQty || isTicked(input.stockCounted);
+    return (await db.update(s.productVariants).set({ sku, label, pricePaise, comparePricePaise, stockQty, status, ...(counted ? { stockCountedAt: new Date() } : {}) }).where(eq(s.productVariants.id, variantId)).returning())[0];
   } catch (e: any) { if (String(e?.constraint ?? e?.cause?.constraint).includes('product_variants_sku_uk')) throw new FederationShopError('duplicate_sku', 'That variant SKU is already in use.'); throw e; }
 }
 

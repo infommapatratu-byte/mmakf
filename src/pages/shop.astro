@@ -55,6 +55,8 @@ interface ShopVariant {
   label: string;
   pricePaise: number;
   available: number;
+  /** The office has counted this stock (drizzle/0077); an uncounted quantity is never shown or sold. */
+  counted: boolean;
 }
 interface ShopItem {
   key: string;
@@ -66,7 +68,9 @@ interface ShopItem {
   priceLabel: string;
   compareLabel: string | null;
   variants: ShopVariant[];
-  /** Total available across variants — decides whether the item is orderable. */
+  /** The variants offered for sale: those whose stock has been counted. */
+  offered: ShopVariant[];
+  /** Total available across offered variants — decides whether the item is orderable. */
   available: number;
   /** The largest single-variant availability — the ceiling for the qty picker. */
   maxQty: number;
@@ -100,9 +104,13 @@ if (dbReady) {
               label: v.label,
               pricePaise: v.pricePaise,
               // Available is stock less what unpaid orders are holding, so the
-              // last gi is not sold twice inside the same minute.
-              available: Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)),
+              // last gi is not sold twice inside the same minute. A quantity
+              // nobody has counted (the import's placeholder) is not stock:
+              // it is neither shown nor sold.
+              available: v.stockCountedAt != null ? Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)) : 0,
+              counted: v.stockCountedAt != null,
             }));
+          const offered = vs.filter((v) => v.counted);
 
           // The card carries one figure, so it must be the lowest and it must
           // say so when the variants are not all the same price — a bare
@@ -131,8 +139,9 @@ if (dbReady) {
             // different variants, so it is only shown on a single-price item.
             compareLabel: !varies && compare ? formatINR(compare.comparePricePaise) : null,
             variants: vs,
-            available: vs.reduce((n, v) => n + v.available, 0),
-            maxQty: Math.min(9, Math.max(0, ...vs.map((v) => v.available))),
+            offered,
+            available: offered.reduce((n, v) => n + v.available, 0),
+            maxQty: Math.min(9, Math.max(0, ...offered.map((v) => v.available))),
           };
         })
         .filter((i) => i.variants.length > 0);
@@ -157,6 +166,7 @@ const published: ShopItem[] = cmsProducts.map((p: any) => ({
   priceLabel: formatINR(paise(Number(p.p) || 0)),
   compareLabel: p.m ? formatINR(paise(Number(p.m))) : null,
   variants: [],
+  offered: [],
   available: 0,
   maxQty: 0,
 }));
@@ -423,17 +433,24 @@ const heroPills = orderable
                   {i.compareLabel && <span class="prod-orig">{i.compareLabel}</span>}
                 </div>
 
-                {orderable && i.available === 0 && (
+                {/* Stock nobody has counted is not shown as available, nor as
+                    out of stock: either would be a claim about a shelf no one
+                    has checked (drizzle/0077). */}
+                {orderable && i.offered.length === 0 && (
+                  <div class="prod-tbc">Availability being confirmed. Ask at the dojo desk or contact the federation office.</div>
+                )}
+
+                {orderable && i.offered.length > 0 && i.available === 0 && (
                   <div class="prod-oos">Out of stock</div>
                 )}
 
                 {orderable && i.available > 0 && (
                   <div class="prod-add">
-                    {i.variants.length > 1 ? (
+                    {i.offered.length > 1 ? (
                       <div class="prod-field">
                         <label class="input-label" for={`opt-${i.key}`}>Option</label>
                         <select class="input prod-variant" id={`opt-${i.key}`}>
-                          {i.variants.map((v) => (
+                          {i.offered.map((v) => (
                             <option value={v.id} data-avail={v.available} disabled={v.available === 0}>
                               {v.label} — {formatINR(v.pricePaise)}{v.available === 0 ? ' (out of stock)' : ''}
                             </option>
@@ -444,8 +461,8 @@ const heroPills = orderable
                       <input
                         type="hidden"
                         class="prod-variant"
-                        value={i.variants[0].id}
-                        data-avail={i.variants[0].available}
+                        value={i.offered[0].id}
+                        data-avail={i.offered[0].available}
                       />
                     )}
 
@@ -677,6 +694,7 @@ const heroPills = orderable
     text-transform: uppercase;
     color: var(--muted);
   }
+  .prod-tbc { font-size: 0.8rem; line-height: 1.45; color: var(--muted); }
   .prod-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
   .prod-field { flex: 1 1 100%; min-width: 0; }
   .prod-qty-field { flex: 0 0 84px; }

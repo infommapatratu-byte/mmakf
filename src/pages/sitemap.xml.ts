@@ -357,7 +357,11 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/courses/programmes/[code]')) {
     const { publicFeeList, courseOffers } = await import('@/db/public-fees');
     const { programmePaths } = await import('@/lib/course-tiers');
-    paths.push(...programmePaths(courseOffers(await publicFeeList(null)).flatMap((g) => g.fees).map((f) => f.code)));
+    // The same list the page reads (with the database), or the sitemap lists
+    // pages that answer 404 — it listed programme.yellow-belt.3-months.
+    let list = null;
+    try { list = await publicFeeList(isConfigured() ? db() : null); } catch { list = await publicFeeList(null); }
+    paths.push(...programmePaths(courseOffers(list).flatMap((g) => g.fees).map((f) => f.code)));
   }
   if (routes.includes('/courses/schools/[slug]')) paths.push(...SCHOOLS.map((s) => `/courses/schools/${s.slug}`));
   if (routes.includes('/courses/careers/[slug]')) paths.push(...PATHWAYS.map((p) => `/courses/careers/${p.slug}`));

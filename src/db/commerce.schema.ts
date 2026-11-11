@@ -129,6 +129,9 @@ export const productVariants = pgTable('product_variants', {
   // Without this, two people pay for the last gi within the same minute.
   reservedQty: integer('reserved_qty').notNull().default(0),
   status: productStatus('status').notNull().default('active'),
+  // When the office last confirmed the quantity (drizzle/0077). NULL = never
+  // counted — the catalogue import's placeholder — and never offered for sale.
+  stockCountedAt: timestamp('stock_counted_at', { withTimezone: true }).defaultNow(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   skuIdx: uniqueIndex('product_variants_sku_uk').on(t.sku),

@@ -336,6 +336,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     if (line.variantId != null) {
       const v = (await db.select().from(s.productVariants).where(eq(s.productVariants.id, line.variantId)).limit(1))[0];
       if (!v || v.status !== 'active') throw new OrderError('unavailable', 'That item is not available');
+      // A quantity nobody has counted is not stock (drizzle/0077).
+      if (v.stockCountedAt == null) throw new OrderError('stock_not_counted', `${v.label}: availability is being confirmed, so it cannot be ordered online yet. Ask at the dojo desk or contact the federation office.`);
       if (v.stockQty - v.reservedQty < qty) throw new OrderError('out_of_stock', `Only ${Math.max(0, v.stockQty - v.reservedQty)} left of ${v.label}`);
 
       const product = (await db.select().from(s.products).where(eq(s.products.id, v.productId)).limit(1))[0];

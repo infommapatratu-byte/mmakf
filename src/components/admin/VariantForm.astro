@@ -15,6 +15,13 @@ const { p, v } = Astro.props as { p: any; v?: any };
     <label>Price (₹)<input required name="priceRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(v?.pricePaise)} placeholder="1500" /></label>
     <label>Was price (₹, optional)<input name="comparePriceRupees" inputmode="decimal" maxlength="12" value={rupeesFromPaise(v?.comparePricePaise)} /></label>
     <label>In stock<input required type="number" min="0" name="stockQty" value={v?.stockQty ?? 0} /></label>
+    {/* The shop offers a variant only once its stock is counted (drizzle/0077).
+        A changed quantity counts as a count; the box is for a count that
+        found the same number. */}
+    {v && (
+      <label class="sc-check"><input type="checkbox" name="stockCounted" value="1" />
+        Counted: this is the quantity on the shelf{v.stockCountedAt ? '' : ' (not counted yet — not offered for sale)'}</label>
+    )}
     <label>Status
       <select name="status">
         <option value="draft" selected={!v || v.status === 'draft'}>Draft</option>
