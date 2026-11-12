@@ -5,10 +5,17 @@
 // form builds the personalisation (src/lib/shop-personalisation.ts) and puts
 // the lines in the same basket as the rest of the shop; the server checks
 // every one again when the order is placed.
+//
+// The options follow the athlete (drizzle/0082): a kit asks female or male and
+// the age group, and from those sets the Gi cut, limits a child to children's
+// sizes, and asks a chest measurement only where a female chest protector is
+// in the kit. Officials choose men's or women's tailoring and are asked the
+// measurements that tailoring uses.
 import Base from '@/layouts/Base.astro';
+import ShopIllustration from '@/components/ShopIllustration.astro';
 import { isConfigured, db } from '@/db';
 import { shopProduct, type ShopProductView } from '@/db/shop-categories';
-import { SHOP_CATEGORIES, isShopCategory } from '@/lib/shop-personalisation';
+import { SHOP_CATEGORIES, isShopCategory, illustrationFor } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
 import { schemaPrice } from '@/lib/seo';
 
@@ -26,15 +33,37 @@ const url = p ? `https://www.mmakf.in/shop/${p.category}/${p.slug}` : '';
 const sections = p ? [...new Set(p.bom.map((b) => b.section || 'Contents'))] : [];
 const hasCompetition = Boolean(p?.bom.some((b) => b.use === 'competition'));
 const qtyText = (q: unknown) => (q == null || q === '' ? 'Included' : String(q));
-const dispatch = p?.leadTimeDays ? `Made to order and dispatched within ${p.leadTimeDays} days of your order.` : 'Made to order. The dispatch time is published before ordering opens.';
+const days = p?.leadTimeDays ?? null;
+const dispatch = days ? `Dispatched within ${days} days of payment.` : 'The dispatch time is published before ordering opens.';
+const priceLine = p ? (p.variants.length > 1 ? p.variants.map((v) => `${v.label}: ${formatINR(v.pricePaise)}`).join('; ') : p.fromPaise != null ? formatINR(p.fromPaise) : 'price on request') : '';
+const kind = p ? illustrationFor(p.category, p.sku) : 'gi';
+/** A kit item only one sex receives, named as such in the contents ("Female chest protector"). */
+const bomFor = (item: string) => (/\bfemale\b/i.test(item) ? 'Female' : /\bmale\b/i.test(item) ? 'Male' : undefined);
+const what = p?.category === 'karate-gi' ? 'uniform' : 'kit';
 
-const jsonLd = p ? {
+// Answers built from the product's own record, for buyers and for search and
+// answer engines alike. Nothing here is written for the page alone.
+const faq: Array<{ q: string; a: string }> = p ? [
+  { q: `How much does the ${p.name} cost?`, a: `${priceLine}. Delivery is free anywhere in India; no delivery charge is added at checkout.` },
+  ...(days ? [{ q: 'When is it dispatched?', a: `Within ${days} days of payment. You receive the order number and receipt by email at once.` }] : []),
+  ...(p.bom.length ? [{ q: `What is in the ${what}?`, a: `${p.bom.length} items in ${sections.length} group${sections.length === 1 ? '' : 's'}: ${sections.map((sec) => `${sec.replace(/^[A-Z]\.\s*/, '')} (${p.bom.filter((b) => (b.section || 'Contents') === sec).length})`).join(', ')}. Every item and its quantity is listed on this page.` }] : []),
+  ...(p.personalisation?.kind === 'gi' ? [{ q: 'Which size should I choose?', a: "The size is the wearer's height in centimetres. Choose the men's, women's or children's cut; the children's cut comes in sizes up to 160 cm. A name can be embroidered on each uniform." }] : []),
+  ...(p.personalisation?.kind === 'sizes' ? [{ q: 'How is the kit sized for the athlete?', a: "You choose female or male and the age group. That sets the Karate-Gi cut, and a child is offered children's sizes. Height and weight size the protective equipment" + ((p.personalisation as any).genderMeasurements?.Female ? ', and for a female athlete the chest measurement sizes the female chest protector' : '') + '.' }] : []),
+  ...(p.personalisation?.kind === 'official' ? [{ q: 'How is the dress tailored?', a: "Choose men's or women's tailoring and give the measurements the page asks for: bust for women's tailoring, chest and collar for men's, with height, waist, hips, sleeve, inside leg and shoe size." }] : []),
+  ...(p.bom.some((b) => b.wkf) ? [{ q: 'Is the equipment WKF-approved?', a: 'Each competition item shows its status. "WKF approval to be verified" means the exact manufacturer and model are being checked against the WKF list of approved equipment; the page is updated when each is verified.' }] : []),
+  ...(p.category === 'referee-judge-kits' ? [{ q: 'Does the kit make me a referee or judge?', a: 'Accreditation comes from your federation’s referee courses and examinations. The kit is the dress and equipment you officiate in.' }] : []),
+  { q: 'Can I order from outside India?', a: 'Yes, through the federation office: shipping, and any customs duties or taxes payable on arrival, are quoted to you before you pay.' },
+] : [];
+
+const jsonLd = p ? [{
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: p.name,
   sku: p.sku,
-  description: p.summary ?? p.description ?? undefined,
+  description: [p.summary, p.description].filter(Boolean).join(' ') || undefined,
   category: category!.title,
+  brand: { '@type': 'Brand', name: 'MMAKF' },
+  url,
   ...(p.photos.length ? { image: p.photos.map((ph) => ph.url) } : {}),
   ...(p.ready && p.fromPaise != null ? {
     offers: p.variants.map((v) => ({
@@ -43,27 +72,34 @@ const jsonLd = p ? {
       sku: v.sku,
       price: schemaPrice(v.pricePaise),
       priceCurrency: 'INR',
+      itemCondition: 'https://schema.org/NewCondition',
       availability: p.fulfilment === 'made_to_order' ? 'https://schema.org/MadeToOrder' : 'https://schema.org/InStock',
       url,
+      seller: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India' },
       shippingDetails: {
         '@type': 'OfferShippingDetails',
         shippingRate: { '@type': 'MonetaryAmount', value: '0', currency: 'INR' },
         shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'IN' },
+        ...(days ? { deliveryTime: { '@type': 'ShippingDeliveryTime', handlingTime: { '@type': 'QuantitativeValue', minValue: 0, maxValue: days, unitCode: 'DAY' } } } : {}),
       },
     })),
   } : {}),
-} : null;
+}, {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+}] : null;
 ---
 
 <Base
-  title={p ? `${p.name} — MMAKF Shop` : 'Product not found — MMAKF'}
-  description={p ? `${p.summary ?? p.name} ${p.fromPaise != null ? formatINR(p.fromPaise) + '.' : ''} Free delivery across India.`.trim() : 'This product is not in the shop.'}
+  title={p ? `${p.name}: ${p.variants.length > 1 ? `from ${formatINR(p.fromPaise!)}` : p.fromPaise != null ? formatINR(p.fromPaise) : 'price on request'}, free delivery in India — MMAKF Shop` : 'Product not found — MMAKF'}
+  description={p ? `${p.summary ?? p.name} ${p.fromPaise != null ? (p.variants.length > 1 ? 'From ' : '') + formatINR(p.fromPaise) + '.' : ''} Free delivery anywhere in India${days ? `; dispatched within ${days} days` : ''}.`.trim() : 'This product is not in the shop.'}
   ogType={p ? 'product' : 'website'}
   ogImage={p?.photos[0]?.url ?? null}
   breadcrumbs={p ? [{ name: 'Shop', url: '/shop' }, { name: category!.title, url: `/shop/${category!.key}` }, { name: p.name, url: `/shop/${p.category}/${p.slug}` }] : []}
   noindex={!p}
 >
-  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
 
   {!p ? (
     <section><div class="container"><h1 class="display-2">This product is not in the shop.</h1><p class="body-txt"><a class="text-gold" href="/shop">Back to the shop</a></p></div></section>
@@ -76,7 +112,7 @@ const jsonLd = p ? {
               {p.photos.map((ph, i) => <img src={ph.url} alt={ph.alt} loading={i === 0 ? 'eager' : 'lazy'} />)}
             </div>
           ) : (
-            <div class="pd-nophoto"><p>Photographs of this product are being taken.</p><p class="pd-small">Ordering online opens once they are published.</p></div>
+            <ShopIllustration kind={kind} label={p.name} />
           )}
         </div>
 
@@ -93,7 +129,7 @@ const jsonLd = p ? {
           {p.notices.map((n) => <p class="pd-notice">{n}</p>)}
 
           <form class="pd-form" data-shop-form novalidate>
-            <script type="application/json" data-shop-config set:html={JSON.stringify({ variants: p.variants, personalisation: p.personalisation, ready: p.ready, name: p.name })} />
+            <script type="application/json" data-shop-config set:html={JSON.stringify({ variants: p.variants, personalisation: p.personalisation, ready: p.ready, name: p.name }).replace(/</g, '\\u003c')} />
             <div data-shop-fields></div>
             <p class="pd-total" data-shop-total aria-live="polite"></p>
             <p class="pd-error" data-shop-error role="alert"></p>
@@ -111,7 +147,7 @@ const jsonLd = p ? {
       <div class="container pd-more">
         {p.description && (
           <div class="pd-block">
-            <h2 class="pd-h2">About this {p.category === 'karate-gi' ? 'uniform' : 'kit'}</h2>
+            <h2 class="pd-h2">About this {what}</h2>
             <p class="body-txt">{p.description}</p>
           </div>
         )}
@@ -121,14 +157,14 @@ const jsonLd = p ? {
             <h2 class="pd-h2">What is in the kit</h2>
             {hasCompetition && <p class="pd-small">Competition equipment is marked; everything else is for training. "WKF approval to be verified" means the exact manufacturer and model are still being checked against the WKF list.</p>}
             {sections.map((sec) => (
-              <div class="pd-tablewrap" tabindex="0" role="region" aria-label={sec}>
+              <div class="pd-tablewrap" role="region" aria-label={sec}>
                 <table class="pd-table">
                   <caption>{sec}</caption>
-                  <thead><tr><th scope="col">Equipment</th><th scope="col">Quantity</th>{hasCompetition && <th scope="col">Use</th>}</tr></thead>
+                  <thead><tr><th scope="col">Equipment</th><th scope="col">Qty</th>{hasCompetition && <th scope="col">Use</th>}</tr></thead>
                   <tbody>
                     {p.bom.filter((b) => (b.section || 'Contents') === sec).map((b) => (
-                      <tr class:list={[{ 'pd-hl': b.highlight }]}>
-                        <td>{b.item}{b.highlight && <strong class="pd-tag">Included</strong>}{b.wkf === 'to-verify' && <span class="pd-wkf">WKF approval to be verified</span>}{b.wkf === 'verified' && <span class="pd-wkf pd-wkf-ok">WKF-approved model verified</span>}</td>
+                      <tr class:list={[{ 'pd-hl': b.highlight }]} data-bom-for={bomFor(b.item)}>
+                        <td>{b.item}{b.highlight && <strong class="pd-tag">Included</strong>}{b.wkf === 'to-verify' && <span class="pd-wkf">WKF approval to be verified</span>}{b.wkf === 'verified' && <span class="pd-wkf pd-wkf-ok">WKF-approved model verified</span>}<span class="pd-bomnote" data-bom-note></span></td>
                         <td>{qtyText(b.qty)}</td>
                         {hasCompetition && <td>{b.use === 'competition' ? 'Competition' : 'Training'}</td>}
                       </tr>
@@ -156,16 +192,29 @@ const jsonLd = p ? {
         {p.personalisation?.kind === 'official' && (
           <div class="pd-block">
             <h2 class="pd-h2">Measurements</h2>
-            <p class="body-txt">Measure over a shirt with a soft tape, or ask a tailor. Chest at the fullest point, waist at the natural waistline, sleeve from the shoulder seam to the wrist bone, inside leg from the crotch to the ankle, collar around the neck where the collar sits. Shoe size in UK sizes.</p>
+            <p class="body-txt">Measure over a shirt with a soft tape, or ask a tailor. Chest or bust at the fullest point, waist at the natural waistline, hips at the widest point, sleeve from the shoulder seam to the wrist bone, inside leg from the crotch to the ankle, and (men's tailoring) the collar around the neck where the collar sits. Shoe size in UK sizes.</p>
           </div>
         )}
+
+        <div class="pd-block pd-faq">
+          <h2 class="pd-h2">Questions buyers ask</h2>
+          {faq.map((f) => (
+            <details class="pd-q">
+              <summary>{f.q}</summary>
+              <p>{f.a}</p>
+            </details>
+          ))}
+        </div>
       </div>
     </section>
   )}
 </Base>
 
 <script>
-  import { validatePersonalisation, uniformsFor, personalisationSummary, PersonalisationError } from '@/lib/shop-personalisation';
+  import {
+    validatePersonalisation, uniformsFor, personalisationSummary, PersonalisationError,
+    giSizesFor, kitItemOptions, kitGiCut, officialMeasurements,
+  } from '@/lib/shop-personalisation';
   import { formatMinor } from '@/lib/inr';
 
   const form = document.querySelector<HTMLFormElement>('[data-shop-form]');
@@ -180,10 +229,22 @@ const jsonLd = p ? {
     const P = cfg.personalisation;
     const variants: Array<{ id: number; sku: string; label: string; pricePaise: number }> = cfg.variants || [];
     const esc = (s: unknown) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const opts = (options: string[], keep = '') => `<option value="">Choose</option>${options.map((o) => `<option${o === keep ? ' selected' : ''}>${esc(o)}</option>`).join('')}`;
     const select = (id: string, label: string, options: string[], extra = '') =>
-      `<label class="pd-l" for="${id}">${esc(label)}</label><select class="input" id="${id}" ${extra}><option value="">Choose</option>${options.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
+      `<label class="pd-l" for="${id}">${esc(label)}</label><select class="input" id="${id}" ${extra}>${opts(options)}</select>`;
     const input = (id: string, label: string, attrs = '') => `<label class="pd-l" for="${id}">${esc(label)}</label><input class="input" id="${id}" ${attrs} />`;
+    /** Big, thumb-sized choices for the questions that change the rest of the form. */
+    const choice = (name: string, legend: string, options: Array<[string, string]>) =>
+      `<fieldset class="pd-fs pd-choice"><legend>${esc(legend)}</legend><div class="pd-seg">${options.map(([v, l]) => `<label class="pd-seg-o"><input type="radio" name="${name}" value="${esc(v)}" /><span>${esc(l)}</span></label>`).join('')}</div></fieldset>`;
     const val = (id: string) => (form.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`)?.value ?? '').trim();
+    const radio = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value ?? '';
+    /** Refill a select, keeping the choice when it is still offered. */
+    const refill = (id: string, options: string[]) => {
+      const el = form.querySelector<HTMLSelectElement>(`#${id}`);
+      if (!el) return;
+      const keep = options.includes(el.value) ? el.value : '';
+      el.innerHTML = opts(options, keep);
+    };
 
     // ── The Karate-Gi: single, double set or several, one block per uniform ──
     let mode: 'single' | 'double' | 'multiple' = 'single';
@@ -213,6 +274,45 @@ const jsonLd = p ? {
       return out;
     }
 
+    // ── A kit: who it is for decides the cut, the sizes and the extra measurement ──
+    const genderLabel: Record<string, string> = { Female: 'Female athlete', Male: 'Male athlete' };
+    function kitUpdate() {
+      const gender = radio('kit-gender');
+      const age = val('kit-age');
+      for (const it of P.items) refill(`sz-${it.key}`, kitItemOptions(P, it.key, age));
+      const cut = form.querySelector<HTMLElement>('[data-kit-cut]');
+      const c = kitGiCut(P, gender, age);
+      if (cut) { cut.hidden = !c; cut.textContent = c ? `Karate-Gi: ${c}${age && P.childAgeGroup === age && P.childSizes?.length ? `, sizes up to ${P.childSizes[P.childSizes.length - 1]}` : ''}` : ''; }
+      const extra = form.querySelector<HTMLElement>('[data-kit-extra]');
+      if (extra) {
+        const want = (P.genderMeasurements?.[gender] ?? []) as Array<{ key: string; label: string; min: number; max: number }>;
+        const kept: Record<string, string> = {};
+        for (const m of want) kept[m.key] = val(`km-${m.key}`);
+        extra.innerHTML = want.map((m) => `<div>${input(`km-${m.key}`, m.label, `type="number" step="0.5" min="${m.min}" max="${m.max}" inputmode="decimal" value="${esc(kept[m.key] ?? '')}"`)}</div>`).join('');
+        extra.hidden = want.length === 0;
+      }
+      // The contents follow too: an item only one sex receives says so.
+      document.querySelectorAll<HTMLElement>('[data-bom-for]').forEach((row) => {
+        const forWhom = row.dataset.bomFor!;
+        const note = row.querySelector<HTMLElement>('[data-bom-note]');
+        const out = Boolean(gender) && gender !== forWhom;
+        row.classList.toggle('pd-na', out);
+        row.classList.toggle('pd-yes', Boolean(gender) && gender === forWhom);
+        if (note) note.textContent = !gender ? `For a ${forWhom.toLowerCase()} athlete` : out ? `Not needed for a ${gender.toLowerCase()} athlete` : `Included for your athlete`;
+      });
+    }
+
+    // ── An official: the tailoring decides which measurements are asked ──
+    function officialUpdate() {
+      const box = form.querySelector<HTMLElement>('[data-meas]');
+      if (!box) return;
+      const tailoring = P.tailoring?.length ? radio('tail') : '';
+      if (P.tailoring?.length && !tailoring) { box.innerHTML = `<p class="pd-small">Choose men’s or women’s tailoring to see the measurements it needs.</p>`; return; }
+      const kept: Record<string, string> = {};
+      box.querySelectorAll<HTMLInputElement>('input[data-mkey]').forEach((el) => (kept[el.dataset.mkey!] = el.value));
+      box.innerHTML = `<div class="pd-row pd-meas">${officialMeasurements(P, tailoring).map((m) => `<div>${input(`m-${m.key}`, m.label, `type="number" step="0.5" min="${m.min}" max="${m.max}" inputmode="decimal" data-mkey="${m.key}" value="${esc(kept[m.key] ?? '')}"`)}</div>`).join('')}</div>`;
+    }
+
     function render() {
       if (!P) { fields.innerHTML = ''; return; }
       if (P.kind === 'gi') {
@@ -225,21 +325,25 @@ const jsonLd = p ? {
         const n = mode === 'single' ? 1 : mode === 'double' ? 2 : count;
         fields.innerHTML = modes + Array.from({ length: n }, (_, i) => uniformBlock(i, mode === 'double')).join('');
       } else if (P.kind === 'sizes') {
-        fields.innerHTML = `<fieldset class="pd-fs"><legend>For the athlete</legend>
-          ${P.genders?.length ? `<div class="pd-row"><div>${select('gender', 'The kit is for a', P.genders)}</div></div>` : ''}
-          <div class="pd-row">${P.items.map((it: any) => `<div>${select(`sz-${it.key}`, it.label, it.options)}</div>`).join('')}</div>
-          ${P.bodyMetrics ? `<div class="pd-row"><div>${input('h', 'Height (cm)', 'type="number" min="90" max="230" inputmode="numeric"')}</div><div>${input('w', 'Weight (kg)', 'type="number" min="15" max="200" inputmode="numeric"')}</div></div><p class="pd-small">Height and weight are used only to size the protective equipment.</p>` : ''}
-        </fieldset>`;
+        fields.innerHTML = `${P.genders?.length ? choice('kit-gender', 'Who is the kit for?', P.genders.map((g: string) => [g, genderLabel[g] ?? g])) : ''}
+          <fieldset class="pd-fs"><legend>Sizes</legend>
+            ${P.ageGroups?.length ? `<div>${select('kit-age', 'Age group', P.ageGroups)}</div>` : ''}
+            <p class="pd-cut" data-kit-cut hidden></p>
+            <div class="pd-row">${P.items.map((it: any) => `<div>${select(`sz-${it.key}`, it.label, it.options)}</div>`).join('')}</div>
+            <div class="pd-row" data-kit-extra hidden></div>
+            ${P.bodyMetrics ? `<div class="pd-row"><div>${input('h', 'Height (cm)', 'type="number" min="90" max="230" inputmode="numeric"')}</div><div>${input('w', 'Weight (kg)', 'type="number" min="15" max="200" inputmode="numeric"')}</div></div><p class="pd-small">Height and weight size the protective equipment.</p>` : ''}
+          </fieldset>`;
+        kitUpdate();
       } else if (P.kind === 'official') {
-        fields.innerHTML = `<fieldset class="pd-fs"><legend>For the official</legend>
-          <div class="pd-row"><div>${input('desig', 'Designation (for example Referee, Judge)', 'maxlength="80"')}</div>${P.tailoring?.length ? `<div>${select('tail', 'Tailoring', P.tailoring)}</div>` : ''}</div>
-          ${P.international ? `<div class="pd-row"><div>${input('country', 'Country you officiate for', 'maxlength="60" autocomplete="country-name"')}</div><div>${input('fed', 'Federation or continental body', 'maxlength="120"')}</div></div>
-            <label class="pd-l" for="rules">Official dress regulations that apply to you</label><textarea class="input" id="rules" maxlength="400" rows="2"></textarea>
-            ${input('insignia', 'National insignia you are authorised to wear (or "none")', 'maxlength="200"')}` : ''}
-        </fieldset>
-        <fieldset class="pd-fs"><legend>Measurements</legend><div class="pd-row pd-meas">
-          ${P.measurements.map((m: any) => `<div>${input(`m-${m.key}`, m.label, `type="number" step="0.5" min="${m.min}" max="${m.max}" inputmode="decimal"`)}</div>`).join('')}
-        </div></fieldset>`;
+        fields.innerHTML = `${P.tailoring?.length ? choice('tail', 'Tailoring', P.tailoring.map((t: string) => [t, t])) : ''}
+          <fieldset class="pd-fs"><legend>For the official</legend>
+            <div>${input('desig', 'Designation (for example Referee, Judge)', 'maxlength="80"')}</div>
+            ${P.international ? `<div class="pd-row"><div>${input('country', 'Country you officiate for', 'maxlength="60" autocomplete="country-name"')}</div><div>${input('fed', 'Federation or continental body', 'maxlength="120"')}</div></div>
+              <div><label class="pd-l" for="rules">Official dress regulations that apply to you</label><textarea class="input" id="rules" maxlength="400" rows="2"></textarea></div>
+              <div>${input('insignia', 'National insignia you are authorised to wear (or "none")', 'maxlength="200"')}</div>` : ''}
+          </fieldset>
+          <fieldset class="pd-fs"><legend>Measurements</legend><div data-meas></div></fieldset>`;
+        officialUpdate();
       }
       if (!cfg.ready) fields.querySelectorAll('input, select, textarea').forEach((el) => ((el as HTMLInputElement).disabled = true));
       paintTotal();
@@ -257,11 +361,14 @@ const jsonLd = p ? {
       if (P.kind === 'sizes') {
         const sizes: Record<string, string> = {};
         for (const it of P.items) sizes[it.key] = val(`sz-${it.key}`);
-        return [{ v: v.id, q: 1, p: { kind: 'sizes', sizes, gender: val('gender') || undefined, heightCm: val('h'), weightKg: val('w') } }];
+        const gender = radio('kit-gender');
+        const measurements: Record<string, string> = {};
+        for (const m of (P.genderMeasurements?.[gender] ?? [])) measurements[m.key] = val(`km-${m.key}`);
+        return [{ v: v.id, q: 1, p: { kind: 'sizes', sizes, gender: gender || undefined, ageGroup: val('kit-age') || undefined, measurements, heightCm: val('h'), weightKg: val('w') } }];
       }
       const measurements: Record<string, string> = {};
-      for (const m of P.measurements) measurements[m.key] = val(`m-${m.key}`);
-      return [{ v: v.id, q: 1, p: { kind: 'official', designation: val('desig'), tailoring: val('tail') || undefined, country: val('country'), federation: val('fed'), dressRules: val('rules'), insignia: val('insignia'), measurements } }];
+      form.querySelectorAll<HTMLInputElement>('input[data-mkey]').forEach((el) => (measurements[el.dataset.mkey!] = el.value.trim()));
+      return [{ v: v.id, q: 1, p: { kind: 'official', designation: val('desig'), tailoring: radio('tail') || undefined, country: val('country'), federation: val('fed'), dressRules: val('rules'), insignia: val('insignia'), measurements } }];
     }
 
     function paintTotal() {
@@ -275,6 +382,11 @@ const jsonLd = p ? {
       const t = e.target as HTMLInputElement;
       if (t.name === 'gi-mode') { mode = t.value as typeof mode; render(); return; }
       if (t.id === 'gi-count') { count = Math.max(2, Math.min(20, Math.round(Number(t.value) || 2))); render(); return; }
+      // The Gi's cut decides its sizes: the children's cut stops at the largest child size.
+      const fit = /^fit-(\d+)$/.exec(t.id);
+      if (fit && P?.kind === 'gi') refill(`size-${fit[1]}`, giSizesFor(P, t.value));
+      if (t.name === 'kit-gender' || t.id === 'kit-age') kitUpdate();
+      if (t.name === 'tail') officialUpdate();
       paintTotal();
     });
     fields.addEventListener('input', (e) => {
@@ -318,47 +430,72 @@ const jsonLd = p ? {
   }
 </script>
 
-<style>
+<style is:global>
+  /* Global, because the form is built by the script after the page loads and
+     scoped styles do not reach elements added that way: on a phone the fields
+     rendered as an unstyled browser fieldset, narrower than the page. Every
+     rule is under .pd so nothing else on the site is touched. */
   .pd { padding-top: 24px; }
-  .pd-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
-  @media (max-width: 860px) { .pd-grid { grid-template-columns: minmax(0, 1fr); } }
-  .pd-gallery { display: grid; gap: 10px; }
-  .pd-gallery img { width: 100%; border-radius: 14px; object-fit: cover; aspect-ratio: 4 / 3; background: var(--bg-2); }
-  .pd-nophoto { aspect-ratio: 4 / 3; border-radius: 14px; border: 1px dashed var(--border); display: grid; place-content: center; text-align: center; padding: 16px; color: var(--muted); }
-  .pd-nophoto p { margin: 0; }
-  .pd-eyebrow { margin: 0 0 6px; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
-  .pd-eyebrow a { color: var(--gold-2, inherit); }
-  .pd-title { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; }
-  .pd-sum { margin: 0 0 10px; color: var(--muted); }
-  .pd-price { margin: 0 0 12px; font-size: 1.6rem; font-weight: 700; }
-  .pd-facts { margin: 0 0 12px; padding-left: 1.1em; display: grid; gap: 4px; font-size: .92rem; }
-  .pd-notice { margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--gold); background: var(--bg-2); font-size: .88rem; }
-  .pd-form { display: grid; gap: 10px; margin-top: 8px; }
-  .pd-fs { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 0; display: grid; gap: 8px; min-width: 0; }
-  .pd-fs legend { font-weight: 700; padding: 0 4px; }
-  .pd-modes label { display: flex; gap: 8px; align-items: center; font-size: .92rem; }
-  .pd-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px 12px; }
-  .pd-l { display: block; font-size: .82rem; font-weight: 600; margin-bottom: 3px; }
-  .pd-same { margin: 0; font-size: .9rem; color: var(--muted); padding: 10px 0; }
-  .pd-total { margin: 4px 0 0; font-weight: 700; }
-  .pd-error { margin: 0; color: var(--red, #8b1a1a); font-weight: 600; }
-  .pd-error:empty { display: none; }
-  .pd-add { justify-self: start; min-height: 46px; }
-  .pd-wait { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: .9rem; }
-  .pd-done { margin: 0; font-weight: 600; }
-  .pd-small { font-size: .85rem; color: var(--muted); }
-  .pd-more { display: grid; gap: 28px; margin-top: 36px; }
-  .pd-h2 { margin: 0 0 10px; font-size: 1.3rem; }
-  .pd-tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 14px; }
-  .pd-table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 420px; }
-  .pd-table caption { text-align: left; font-weight: 700; padding: 10px 12px 4px; }
-  .pd-table th, .pd-table td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--border); vertical-align: top; }
-  .pd-table th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
-  .pd-hl td { background: color-mix(in srgb, var(--gold) 14%, transparent); font-weight: 700; }
-  .pd-tag { margin-left: 8px; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gold-2, inherit); }
-  .pd-wkf { display: block; font-size: .76rem; color: var(--muted); font-weight: 400; }
-  .pd-wkf-ok { color: #1d6b3a; }
-  .pd-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
-  .pd-dl dt { font-weight: 700; }
-  .pd-dl dd { margin: 0; }
+  .pd .pd-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+  @media (max-width: 860px) { .pd .pd-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+  .pd .pd-media, .pd .pd-buy { min-width: 0; }
+  .pd .pd-gallery { display: grid; gap: 10px; }
+  .pd .pd-gallery img { width: 100%; border-radius: 14px; object-fit: cover; aspect-ratio: 4 / 3; background: var(--bg-2); }
+  .pd .pd-eyebrow { margin: 0 0 6px; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
+  .pd .pd-eyebrow a { color: var(--gold-2, inherit); }
+  .pd .pd-title { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; }
+  .pd .pd-sum { margin: 0 0 10px; color: var(--muted); }
+  .pd .pd-price { margin: 0 0 12px; font-size: 1.6rem; font-weight: 700; }
+  .pd .pd-facts { margin: 0 0 12px; padding-left: 1.1em; display: grid; gap: 4px; font-size: .92rem; }
+  .pd .pd-notice { margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--gold); background: var(--bg-2); font-size: .88rem; }
+  .pd .pd-form { display: grid; gap: 12px; margin-top: 8px; min-width: 0; }
+  .pd .pd-form [data-shop-fields] { display: grid; gap: 12px; min-width: 0; }
+  .pd .pd-fs { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; width: 100%; box-sizing: border-box; background: var(--card, transparent); }
+  .pd .pd-fs legend { font-weight: 700; padding: 0 6px; margin-left: -4px; font-size: .95rem; }
+  .pd .pd-fs .input, .pd .pd-fs select, .pd .pd-fs textarea { width: 100%; box-sizing: border-box; max-width: 100%; min-height: 46px; }
+  .pd .pd-modes label { display: flex; gap: 8px; align-items: center; font-size: .92rem; min-height: 36px; }
+  .pd .pd-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px 12px; }
+  .pd .pd-row[hidden], .pd .pd-emb[hidden] { display: none; }
+  .pd .pd-l { display: block; font-size: .82rem; font-weight: 600; margin-bottom: 4px; }
+  .pd .pd-same { margin: 0; font-size: .9rem; color: var(--muted); padding: 10px 0; }
+  /* The choices that change the rest of the form: two big buttons. */
+  .pd .pd-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 8px; }
+  .pd .pd-seg-o { position: relative; display: block; cursor: pointer; }
+  .pd .pd-seg-o input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .pd .pd-seg-o span { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 8px 12px; border: 1.5px solid var(--border); border-radius: 10px; font-weight: 600; text-align: center; }
+  .pd .pd-seg-o input:checked + span { border-color: var(--gold-2, var(--gold)); background: color-mix(in srgb, var(--gold) 16%, transparent); }
+  .pd .pd-seg-o input:focus-visible + span { outline: 2px solid var(--gold-2, var(--gold)); outline-offset: 2px; }
+  .pd .pd-cut { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--bg-2); font-weight: 600; font-size: .9rem; }
+  .pd .pd-cut[hidden] { display: none; }
+  .pd .pd-total { margin: 4px 0 0; font-weight: 700; }
+  .pd .pd-error { margin: 0; color: var(--red, #8b1a1a); font-weight: 600; }
+  .pd .pd-error:empty { display: none; }
+  .pd .pd-add { justify-self: stretch; min-height: 50px; }
+  @media (min-width: 861px) { .pd .pd-add { justify-self: start; } }
+  .pd .pd-wait { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: .9rem; }
+  .pd .pd-done { margin: 0; font-weight: 600; }
+  .pd .pd-small { font-size: .85rem; color: var(--muted); margin: 0; }
+  .pd .pd-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 36px; }
+  .pd .pd-block { min-width: 0; }
+  .pd .pd-h2 { margin: 0 0 10px; font-size: 1.3rem; }
+  .pd .pd-tablewrap { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 14px; }
+  .pd .pd-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .pd .pd-table caption { text-align: left; font-weight: 700; padding: 10px 12px 4px; }
+  .pd .pd-table th, .pd .pd-table td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  .pd .pd-table th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .pd .pd-table td:nth-child(2), .pd .pd-table th:nth-child(2) { white-space: nowrap; overflow-wrap: normal; }
+  .pd .pd-hl td { background: color-mix(in srgb, var(--gold) 14%, transparent); font-weight: 700; }
+  .pd .pd-tag { margin-left: 8px; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gold-2, inherit); }
+  .pd .pd-wkf, .pd .pd-bomnote { display: block; font-size: .76rem; color: var(--muted); font-weight: 400; }
+  .pd .pd-bomnote:empty { display: none; }
+  .pd .pd-wkf-ok { color: #1d6b3a; }
+  .pd .pd-na td { opacity: .5; }
+  .pd .pd-na td:first-child { text-decoration: line-through; }
+  .pd .pd-yes td { background: color-mix(in srgb, var(--gold) 10%, transparent); }
+  .pd .pd-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+  .pd .pd-dl dt { font-weight: 700; }
+  .pd .pd-dl dd { margin: 0; }
+  .pd .pd-q { border-top: 1px solid var(--border); padding: 10px 0; }
+  .pd .pd-q summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+  .pd .pd-q p { margin: 8px 0 0; color: var(--off-white, inherit); line-height: 1.6; }
 </style>

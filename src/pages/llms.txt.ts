@@ -123,6 +123,30 @@ export const GET: APIRoute = async ({ site }) => {
     out.push('');
   }
 
+  // The four-category shop, from the catalogue itself: what each item is, its
+  // price, delivery and dispatch time.
+  if (database) {
+    try {
+      const { categoryProducts } = await import('@/db/shop-categories');
+      const { SHOP_CATEGORIES } = await import('@/lib/shop-personalisation');
+      const groups = await Promise.all(SHOP_CATEGORIES.map(async (c) => ({ c, items: await categoryProducts(database, c.key) })));
+      if (groups.some((g) => g.items.length)) {
+        out.push("## Shop: karate uniforms, kits and officials' dress", '', 'Sold by MMAKF with free delivery anywhere in India. Buyers outside India contact the office first; shipping and customs charges are quoted before payment.', '');
+        for (const { c, items } of groups) {
+          if (!items.length) continue;
+          out.push(`### ${c.title}`, '', `[${c.title}](${base}/shop/${c.key}): ${c.blurb}`, '');
+          for (const p of items) {
+            const price = p.variants.map((v) => `${v.label} ${rupees(v.pricePaise)}`).join('; ');
+            const contents = p.bom.length ? ` ${p.bom.length} items listed on the page.` : '';
+            const when = p.leadTimeDays ? ` Dispatched within ${p.leadTimeDays} days.` : '';
+            out.push(`- [${p.name}](${base}/shop/${p.category}/${p.slug}): ${price}.${p.summary ? ` ${p.summary}` : ''}${contents}${when}${p.ready ? '' : ' Online ordering not yet open.'}`);
+          }
+          out.push('');
+        }
+      }
+    } catch { /* the shop is optional in this file */ }
+  }
+
   out.push('## Main pages', '');
   for (const [path, title, what] of PAGES) out.push(`- [${title}](${base}${path}): ${what}`);
   out.push('', '## Optional', '', `- [Sitemap](${base}/sitemap.xml): every public page`, `- [Search](${base}/search): search the federation's public records`, '');

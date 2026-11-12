@@ -1,0 +1,113 @@
+---
+// A drawn picture of a shop product, shown until the office adds photographs.
+//
+// Never a photograph, and never presented as one: the caption says it is an
+// illustration. Drawn here rather than borrowed from a stock library because a
+// photograph of somebody else's uniform on MMAKF's product page would be a
+// claim about what the buyer receives (owner's decision, 12 November 2026).
+interface Props {
+  kind: 'gi' | 'practice' | 'kata' | 'kumite' | 'official';
+  label: string;
+  /** Show the caption under the picture (product page) or not (small cards). */
+  caption?: boolean;
+}
+const { kind, label, caption = true } = Astro.props;
+const ink = '#2a2520';
+const cloth = '#fbfaf6';
+const gold = '#c9a54b';
+
+---
+<figure class="si">
+  <svg viewBox="0 0 400 300" role="img" aria-label={`Illustration: ${label}`} class="si-svg">
+    <rect x="0" y="0" width="400" height="300" rx="18" class="si-bg" />
+    {(kind === 'gi' || kind === 'kata' || kind === 'practice') && (
+      <g transform={kind === 'practice' ? 'translate(-58 6) scale(.92)' : 'translate(0 8)'}>
+        {/* Jacket: wide sleeves, crossed fronts, collar band */}
+        <path d="M150 52 L250 52 L322 96 L348 172 L302 188 L276 136 L272 240 L128 240 L124 136 L98 188 L52 172 L78 96 Z" fill={cloth} stroke={ink} stroke-width="3" stroke-linejoin="round" />
+        <path d="M172 52 L199 118 M228 52 L201 118" fill="none" stroke={ink} stroke-width="3" stroke-linecap="round" />
+        <path d="M228 52 L162 170" fill="none" stroke={ink} stroke-width="3" stroke-linecap="round" />
+        <path d="M168 52 L196 120 L206 120 L234 52" fill="none" stroke={ink} stroke-width="1.5" opacity=".5" />
+        <path d="M124 136 L128 240 M276 136 L272 240" fill="none" stroke={ink} stroke-width="1.2" opacity=".25" />
+        {/* Belt with knot and tails */}
+        <rect x="126" y="160" width="148" height="16" rx="3" fill={kind === 'kata' ? '#b3261e' : '#16130f'} />
+        <rect x="191" y="155" width="20" height="26" rx="4" fill={kind === 'kata' ? '#8f1d17' : '#0c0a08'} />
+        <path d="M195 179 L184 226 L195 229 L203 183 Z M207 179 L216 226 L227 223 L212 181 Z" fill={kind === 'kata' ? '#b3261e' : '#16130f'} />
+        {kind !== 'kata' && <path d="M140 168 L180 168 M222 168 L262 168" stroke={gold} stroke-width="1.5" stroke-dasharray="4 4" />}
+      </g>
+    )}
+    {kind === 'kata' && (
+      <g>
+        {/* The second competition belt, blue, folded beside the jacket */}
+        <rect x="300" y="200" width="78" height="14" rx="3" fill="#1f4f9c" />
+        <rect x="300" y="218" width="78" height="14" rx="3" fill="#1f4f9c" opacity=".85" />
+        <path d="M300 207 Q288 216 300 225" fill="none" stroke="#1f4f9c" stroke-width="14" />
+      </g>
+    )}
+    {kind === 'practice' && (
+      <g>
+        {/* Kit bag and a pair of mitts beside the uniform */}
+        <path d="M262 150 Q300 104 338 150" fill="none" stroke={ink} stroke-width="5" stroke-linecap="round" />
+        <rect x="240" y="148" width="122" height="96" rx="20" fill="#24211d" />
+        <rect x="252" y="182" width="98" height="6" rx="3" fill={gold} />
+        <text x="301" y="222" text-anchor="middle" font-family="Oswald, Arial, sans-serif" font-size="20" letter-spacing="3" fill={gold}>MMAKF</text>
+        <g transform="translate(300 40) rotate(14)">
+          <rect x="0" y="0" width="44" height="52" rx="18" fill="#b3261e" />
+          <rect x="-8" y="14" width="14" height="24" rx="7" fill="#b3261e" />
+          <rect x="4" y="44" width="36" height="14" rx="4" fill={cloth} stroke={ink} stroke-width="1.5" />
+        </g>
+        <g transform="translate(352 54) rotate(26)">
+          <rect x="0" y="0" width="40" height="48" rx="16" fill="#1f4f9c" />
+          <rect x="32" y="12" width="13" height="22" rx="6" fill="#1f4f9c" />
+          <rect x="3" y="40" width="34" height="13" rx="4" fill={cloth} stroke={ink} stroke-width="1.5" />
+        </g>
+      </g>
+    )}
+    {kind === 'kumite' && (
+      <g>
+        {/* Red and blue competition mitts, a shin-and-instep guard, a mouthguard */}
+        <g transform="translate(92 70) rotate(-12)">
+          <rect x="0" y="0" width="96" height="112" rx="40" fill="#b3261e" />
+          <rect x="-18" y="30" width="30" height="52" rx="15" fill="#b3261e" />
+          <rect x="8" y="96" width="80" height="34" rx="8" fill={cloth} stroke={ink} stroke-width="2.5" />
+          <path d="M20 30 Q48 18 76 30" fill="none" stroke="#fff" stroke-width="3" opacity=".35" stroke-linecap="round" />
+        </g>
+        <g transform="translate(206 60) rotate(12)">
+          <rect x="0" y="0" width="96" height="112" rx="40" fill="#1f4f9c" />
+          <rect x="84" y="30" width="30" height="52" rx="15" fill="#1f4f9c" />
+          <rect x="8" y="96" width="80" height="34" rx="8" fill={cloth} stroke={ink} stroke-width="2.5" />
+          <path d="M20 30 Q48 18 76 30" fill="none" stroke="#fff" stroke-width="3" opacity=".35" stroke-linecap="round" />
+        </g>
+        <g transform="translate(150 214)">
+          <path d="M0 10 Q50 -14 100 10 Q50 30 0 10 Z" fill="#e8e3d8" stroke={ink} stroke-width="2.5" />
+          <path d="M20 10 Q50 0 80 10" fill="none" stroke={gold} stroke-width="2" />
+        </g>
+      </g>
+    )}
+    {kind === 'official' && (
+      <g>
+        {/* Blazer, shirt and tie, with the judge's red and blue flags */}
+        <path d="M140 60 L260 60 L300 92 L310 250 L90 250 L100 92 Z" fill="#1d2a4a" stroke={ink} stroke-width="3" stroke-linejoin="round" />
+        <path d="M176 60 L200 132 L224 60 Z" fill={cloth} stroke={ink} stroke-width="2" />
+        <path d="M194 72 L206 72 L210 120 L200 136 L190 120 Z" fill="#7a1d1a" />
+        <path d="M176 60 L160 150 L200 132 M224 60 L240 150 L200 132" fill="none" stroke="#0f1830" stroke-width="3" stroke-linejoin="round" />
+        <circle cx="200" cy="170" r="4" fill={gold} />
+        <circle cx="200" cy="196" r="4" fill={gold} />
+        <rect x="236" y="118" width="26" height="18" rx="3" fill={gold} opacity=".9" />
+        <g>
+          <line x1="70" y1="270" x2="118" y2="40" stroke={ink} stroke-width="5" stroke-linecap="round" />
+          <path d="M116 46 L64 34 L58 86 L106 96 Z" fill="#b3261e" />
+          <line x1="330" y1="270" x2="282" y2="40" stroke={ink} stroke-width="5" stroke-linecap="round" />
+          <path d="M284 46 L336 34 L342 86 L294 96 Z" fill="#1f4f9c" />
+        </g>
+      </g>
+    )}
+  </svg>
+  {caption && <figcaption class="si-cap">Illustration. Photographs of the actual items are being added.</figcaption>}
+</figure>
+
+<style>
+  .si { margin: 0; }
+  .si-svg { display: block; width: 100%; height: auto; }
+  .si-bg { fill: var(--bg-2, #f1ede4); stroke: var(--border, #ddd6c8); stroke-width: 1; }
+  .si-cap { margin: 6px 0 0; font-size: .8rem; color: var(--muted); }
+</style>

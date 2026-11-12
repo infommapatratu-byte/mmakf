@@ -2,9 +2,10 @@
 // /shop/[category]: one of the four primary shop categories (drizzle/0080).
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import ShopIllustration from '@/components/ShopIllustration.astro';
 import { isConfigured, db } from '@/db';
 import { categoryProducts, type ShopProductView } from '@/db/shop-categories';
-import { SHOP_CATEGORIES, isShopCategory } from '@/lib/shop-personalisation';
+import { SHOP_CATEGORIES, isShopCategory, illustrationFor } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
 
 export const prerender = false;
@@ -18,6 +19,16 @@ if (category && isConfigured()) {
 }
 if (!category) Astro.response.status = 404;
 
+const prices = products.flatMap((p) => p.variants.map((v) => v.pricePaise));
+const leads = [...new Set(products.map((p) => p.leadTimeDays).filter((d): d is number => d != null))];
+// One factual paragraph about the category, built from what is listed in it.
+const about = category && products.length ? [
+  `${products.length === 1 ? 'One product' : `${products.length} products`} in this category${prices.length ? `, ${Math.min(...prices) === Math.max(...prices) ? formatINR(prices[0]) : `from ${formatINR(Math.min(...prices))} to ${formatINR(Math.max(...prices))}`}` : ''}.`,
+  'Delivery is free anywhere in India.',
+  leads.length === 1 ? `Every order is dispatched within ${leads[0]} days of payment.` : '',
+  'Buyers outside India contact the office first: shipping and any customs charges are quoted before payment.',
+].filter(Boolean).join(' ') : '';
+
 const itemList = category && products.length ? {
   '@context': 'https://schema.org',
   '@type': 'ItemList',
@@ -28,7 +39,7 @@ const itemList = category && products.length ? {
 
 <Base
   title={category ? `${category.title} — MMAKF Shop` : 'Shop category not found — MMAKF'}
-  description={category ? `${category.blurb} Free delivery anywhere in India.` : 'This shop category does not exist.'}
+  description={category ? `${category.blurb} ${prices.length ? `From ${formatINR(Math.min(...prices))}. ` : ''}Free delivery anywhere in India.` : 'This shop category does not exist.'}
   breadcrumbs={category ? [{ name: 'Shop', url: '/shop' }, { name: category.title, url: `/shop/${category.key}` }] : []}
   noindex={!category}
 >
@@ -49,19 +60,20 @@ const itemList = category && products.length ? {
             <li class="sc-card">
               <a class="sc-card-a" href={`/shop/${p.category}/${p.slug}`}>
                 <div class="sc-photo">
-                  {p.photos[0] ? <img src={p.photos[0].url} alt={p.photos[0].alt} loading="lazy" /> : <span class="sc-nophoto">Photographs to follow</span>}
+                  {p.photos[0] ? <img src={p.photos[0].url} alt={p.photos[0].alt} loading="lazy" /> : <ShopIllustration kind={illustrationFor(p.category, p.sku)} label={p.name} caption={false} />}
                 </div>
                 <div class="sc-body">
                   <h2 class="sc-name">{p.name}</h2>
                   {p.summary && <p class="sc-sum">{p.summary}</p>}
                   <p class="sc-price">{p.fromPaise != null ? (p.variants.length > 1 ? `From ${formatINR(p.fromPaise)}` : formatINR(p.fromPaise)) : 'Price on request'}</p>
-                  <p class="sc-meta">{p.ready ? 'Order online · free delivery in India' : 'Coming soon to online ordering'}</p>
+                  <p class="sc-meta">{p.ready ? `Order online · free delivery in India${p.leadTimeDays ? ` · dispatched within ${p.leadTimeDays} days` : ''}` : 'Coming soon to online ordering'}</p>
                 </div>
               </a>
             </li>
           ))}
         </ul>
       )}
+      {about && <p class="sc-about">{about}{products.some((p) => !p.photos.length) && ' Pictures marked as illustrations are drawings; photographs of the actual items are being added.'}</p>}
       <nav class="sc-other" aria-label="Other shop categories">
         {SHOP_CATEGORIES.filter((c) => c.key !== key).map((c) => <a href={`/shop/${c.key}`}>{c.no} {c.title}</a>)}
         <a href="/shop">All of the shop</a>
@@ -82,6 +94,8 @@ const itemList = category && products.length ? {
   .sc-sum { margin: 0; font-size: .9rem; color: var(--muted); line-height: 1.5; }
   .sc-price { margin: 4px 0 0; font-weight: 700; font-size: 1.15rem; }
   .sc-meta { margin: 0; font-size: .82rem; color: var(--muted); }
+  .sc-photo :global(.si) { width: 100%; }
+  .sc-about { margin: 22px 0 0; max-width: 70ch; color: var(--muted); line-height: 1.6; }
   .sc-other { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 28px; font-size: .9rem; }
   .sc-other a { text-decoration: underline; text-underline-offset: 3px; }
 </style>

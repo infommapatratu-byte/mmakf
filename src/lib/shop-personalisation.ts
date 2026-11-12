@@ -16,6 +16,14 @@ export type ShopCategory = (typeof SHOP_CATEGORIES)[number]['key'];
 export const SHOP_CATEGORY_KEYS: string[] = SHOP_CATEGORIES.map((c) => c.key);
 export const isShopCategory = (k: unknown): k is ShopCategory => typeof k === 'string' && SHOP_CATEGORY_KEYS.includes(k);
 
+/** Which drawing a product gets while it has no photographs (src/components/ShopIllustration.astro). */
+export function illustrationFor(category: string, sku: string): 'gi' | 'practice' | 'kata' | 'kumite' | 'official' {
+  if (category === 'karate-gi') return 'gi';
+  if (category === 'practice-kit') return 'practice';
+  if (category === 'referee-judge-kits') return 'official';
+  return /KATA/i.test(sku) ? 'kata' : 'kumite';
+}
+
 export interface GiConfig {
   kind: 'gi';
   /** Uniforms in one unit of this variant is decided by the variant label, see uniformsFor(). */
@@ -26,7 +34,11 @@ export interface GiConfig {
   colours: string[];
   styles: string[];
   nameMax: number;
+  /** The children's cut comes in these sizes only (drizzle/0082). */
+  childFit?: string;
+  childSizes?: string[];
 }
+export interface Measurement { key: string; label: string; min: number; max: number }
 export interface SizesConfig {
   kind: 'sizes';
   items: Array<{ key: string; label: string; options: string[] }>;
@@ -34,6 +46,14 @@ export interface SizesConfig {
   bodyMetrics: boolean;
   /** The athlete's sex, where it decides equipment (a female chest protector, the right groin guard). */
   genders?: string[];
+  /** The athlete's age group; the child group is limited to childSizes and the children's cut. */
+  ageGroups?: string[];
+  childAgeGroup?: string;
+  childSizes?: string[];
+  /** The cut of the kit's Karate-Gi: by sex ("Female", "Male"), and "child" for the child group. */
+  giCuts?: Record<string, string>;
+  /** Measurements asked only for one sex, e.g. the chest for a female chest protector. */
+  genderMeasurements?: Record<string, Measurement[]>;
 }
 export interface OfficialConfig {
   kind: 'official';
@@ -41,7 +61,8 @@ export interface OfficialConfig {
   international: boolean;
   /** Men's or women's tailoring. */
   tailoring?: string[];
-  measurements: Array<{ key: string; label: string; min: number; max: number }>;
+  /** onlyFor: asked only for these tailorings; labelFor: the label a tailoring uses (bust, not chest). */
+  measurements: Array<Measurement & { onlyFor?: string[]; labelFor?: Record<string, string> }>;
 }
 export type PersonalisationConfig = GiConfig | SizesConfig | OfficialConfig;
 
@@ -55,6 +76,30 @@ export class PersonalisationError extends Error {
 /** How many uniforms one unit of a gi variant contains: the double set has two. */
 export function uniformsFor(variantSku: string): number {
   return /-DOUBLE$/i.test(variantSku) ? 2 : 1;
+}
+
+/** The Gi sizes a cut comes in: the children's cut stops at the largest child size. */
+export function giSizesFor(config: GiConfig, fit: string): string[] {
+  return config.childFit && fit === config.childFit && config.childSizes?.length ? config.childSizes : config.sizes;
+}
+/** Whether a kit's athlete is in the child age group. */
+export const isChildGroup = (config: SizesConfig, ageGroup: string) => Boolean(config.childAgeGroup && ageGroup === config.childAgeGroup);
+/** The cut of a kit's Karate-Gi, decided by the athlete's sex and age group. */
+export function kitGiCut(config: SizesConfig, gender: string, ageGroup: string): string | null {
+  if (isChildGroup(config, ageGroup)) return config.giCuts?.child ?? null;
+  return config.giCuts?.[gender] ?? null;
+}
+/** The sizes offered for a kit item: a child's Gi is limited to the children's sizes. */
+export function kitItemOptions(config: SizesConfig, itemKey: string, ageGroup: string): string[] {
+  const item = config.items.find((i) => i.key === itemKey);
+  if (!item) return [];
+  return itemKey === 'gi' && isChildGroup(config, ageGroup) && config.childSizes?.length ? config.childSizes : item.options;
+}
+/** The measurements an official gives for a tailoring, with that tailoring's labels. */
+export function officialMeasurements(config: OfficialConfig, tailoring: string): Measurement[] {
+  return config.measurements
+    .filter((m) => !m.onlyFor || !tailoring || m.onlyFor.includes(tailoring))
+    .map((m) => ({ key: m.key, label: (tailoring && m.labelFor?.[tailoring]) || m.label, min: m.min, max: m.max }));
 }
 
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
@@ -79,10 +124,12 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
     const list = Array.isArray(p.uniforms) ? p.uniforms : [];
     if (list.length !== want) throw new PersonalisationError(want === 2 ? 'A double set needs the details of both uniforms.' : 'Give the size of the uniform.');
     const uniforms: GiUniform[] = list.map((u: any, i: number) => {
-      const size = text(u?.size, 20);
-      if (!config.sizes.includes(size)) throw new PersonalisationError(`Choose a size for uniform ${i + 1}.`);
       const fit = text(u?.fit, 40);
       if (!config.fits.includes(fit)) throw new PersonalisationError(`Choose the cut (men's, women's or children's) for uniform ${i + 1}.`);
+      const size = text(u?.size, 20);
+      if (!config.sizes.includes(size)) throw new PersonalisationError(`Choose a size for uniform ${i + 1}.`);
+      const sizes = giSizesFor(config, fit);
+      if (!sizes.includes(size)) throw new PersonalisationError(`The ${fit.toLowerCase()} comes in sizes up to ${sizes[sizes.length - 1]}: choose one for uniform ${i + 1}, or the women's or men's cut.`);
       const name = text(u?.name, config.nameMax);
       if (!EMBROIDERY_OK.test(name)) throw new PersonalisationError(`The name on uniform ${i + 1} can use letters, spaces, full stops, hyphens and apostrophes only.`);
       if (!name) return { size, fit, name: '', position: '', colour: '', style: '' };
@@ -99,17 +146,42 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
   }
 
   if (config.kind === 'sizes') {
+    const out: Record<string, unknown> = { kind: 'sizes' };
+    let gender = '';
+    if (config.genders?.length) {
+      gender = text(p.gender, 20);
+      if (!config.genders.includes(gender)) throw new PersonalisationError('Say whether the kit is for a female or a male athlete, so the protective equipment fits.');
+      out.gender = gender;
+    }
+    let ageGroup = '';
+    if (config.ageGroups?.length) {
+      ageGroup = text(p.ageGroup, 40);
+      if (!config.ageGroups.includes(ageGroup)) throw new PersonalisationError('Choose the athlete’s age group, so the equipment is the right size.');
+      out.ageGroup = ageGroup;
+    }
     const sizes: Record<string, string> = {};
     for (const item of config.items) {
       const v = text(p.sizes?.[item.key], 20);
-      if (!item.options.includes(v)) throw new PersonalisationError(`Choose the ${item.label.toLowerCase()}.`);
+      const options = kitItemOptions(config, item.key, ageGroup);
+      if (!options.includes(v)) {
+        throw new PersonalisationError(item.key === 'gi' && isChildGroup(config, ageGroup) && item.options.includes(v)
+          ? `A child’s Karate-Gi comes in sizes up to ${options[options.length - 1]}.`
+          : `Choose the ${item.label.toLowerCase()}.`);
+      }
       sizes[item.key] = v;
     }
-    const out: Record<string, unknown> = { kind: 'sizes', sizes };
-    if (config.genders?.length) {
-      const gender = text(p.gender, 20);
-      if (!config.genders.includes(gender)) throw new PersonalisationError('Say whether the kit is for a female or a male athlete, so the protective equipment fits.');
-      out.gender = gender;
+    out.sizes = sizes;
+    const cut = kitGiCut(config, gender, ageGroup);
+    if (cut) out.giCut = cut;
+    const extra = config.genderMeasurements?.[gender] ?? [];
+    if (extra.length) {
+      const m: Record<string, number> = {};
+      for (const x of extra) {
+        const v = Number(p.measurements?.[x.key]);
+        if (!Number.isFinite(v) || v < x.min || v > x.max) throw new PersonalisationError(`Give the ${x.label.replace(/^./, (c) => c.toLowerCase())} (${x.min}–${x.max}).`);
+        m[x.key] = Math.round(v * 10) / 10;
+      }
+      out.measurements = m;
     }
     if (config.bodyMetrics) {
       const h = Number(p.heightCm);
@@ -143,7 +215,7 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
     Object.assign(out, { country, federation, dressRules, insignia });
   }
   const measurements: Record<string, number> = {};
-  for (const m of config.measurements) {
+  for (const m of officialMeasurements(config, String(out.tailoring ?? ''))) {
     const v = Number(p.measurements?.[m.key]);
     if (!Number.isFinite(v) || v < m.min || v > m.max) throw new PersonalisationError(`Give your ${m.label.toLowerCase()} (${m.min}–${m.max}).`);
     measurements[m.key] = Math.round(v * 10) / 10;
@@ -162,8 +234,12 @@ export function personalisationSummary(p: Record<string, any> | null | undefined
     }).join('; ');
   }
   if (p.kind === 'sizes') {
-    const parts = Object.entries(p.sizes as Record<string, string>).map(([k, v]) => `${k} ${v}`);
-    if (p.gender) parts.unshift(`${p.gender} athlete`);
+    const parts: string[] = [];
+    if (p.gender) parts.push(`${p.gender} athlete`);
+    if (p.ageGroup) parts.push(p.ageGroup);
+    if (p.giCut) parts.push(p.giCut);
+    parts.push(...Object.entries(p.sizes as Record<string, string>).map(([k, v]) => `${k} ${v}`));
+    if (p.measurements) parts.push(...Object.entries(p.measurements as Record<string, number>).map(([k, v]) => `${k} ${v} cm`));
     if (p.heightCm) parts.push(`${p.heightCm} cm`, `${p.weightKg} kg`);
     return parts.join(', ');
   }
@@ -176,15 +252,21 @@ export function personalisationSummary(p: Record<string, any> | null | undefined
   return '';
 }
 
+/** Whether the office has added any photograph of the product. */
+export function hasPhotos(product: { gallery?: unknown; imageUrl?: string | null }): boolean {
+  return (Array.isArray(product.gallery) ? product.gallery.length : 0) + (product.imageUrl ? 1 : 0) > 0;
+}
+
 /**
  * Whether a product can be ordered online yet, and what is missing. A buyer
- * must see a photograph, what is in the box, and when it will be dispatched
- * before paying (Consumer Protection (E-Commerce) Rules 2020, r.6).
+ * must see what is in the box and when it will be dispatched before paying.
+ *
+ * A photograph is not required: the owner opened ordering on 12 November 2026
+ * before photographs were taken. Until the office adds them, the page shows a
+ * drawn illustration, captioned as one, never a photograph of something else.
  */
 export function orderReadiness(product: { gallery?: unknown; imageUrl?: string | null; bom?: unknown; fulfilment?: string | null; leadTimeDays?: number | null; shopCategory?: string | null }): { ready: boolean; missing: string[] } {
   const missing: string[] = [];
-  const photos = (Array.isArray(product.gallery) ? product.gallery.length : 0) + (product.imageUrl ? 1 : 0);
-  if (photos === 0) missing.push('a product photograph');
   const kit = product.shopCategory && product.shopCategory !== 'karate-gi';
   if (kit && !(Array.isArray(product.bom) && product.bom.length > 0)) missing.push('the itemised contents list');
   if (product.fulfilment === 'made_to_order' && !(Number.isInteger(product.leadTimeDays) && (product.leadTimeDays as number) > 0)) missing.push('the dispatch time');

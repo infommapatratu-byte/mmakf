@@ -97,31 +97,64 @@ describe('personalisation, checked by the server', () => {
     expect(() => validatePersonalisation(cfg, { uniforms: [one, { ...one, size: '160 cm' }] }, { variantSku: 'MMAKF-GI-DOUBLE', quantity: 1 })).toThrow(/same size/);
     expect(() => validatePersonalisation(cfg, { uniforms: [one] }, { variantSku: 'MMAKF-GI-DOUBLE', quantity: 1 })).toThrow(/both uniforms/);
     expect(() => validatePersonalisation(cfg, { uniforms: [one] }, { variantSku: 'MMAKF-GI-SINGLE', quantity: 3 })).toThrow(/one at a time/);
+    // The children's cut stops at 160 cm; an adult cut takes any size.
+    expect(() => validatePersonalisation(cfg, { uniforms: [{ size: '180 cm', fit: "Children's cut", name: '' }] }, { variantSku: 'MMAKF-GI-SINGLE', quantity: 1 })).toThrow(/up to 160 cm/);
+    expect(validatePersonalisation(cfg, { uniforms: [{ size: '180 cm', fit: "Women's cut", name: '' }] }, { variantSku: 'MMAKF-GI-SINGLE', quantity: 1 })).toMatchObject({ uniforms: [{ size: '180 cm' }] });
   });
 
-  it('kits ask whether the athlete is female or male; officials choose tailoring; international officials give country, federation, rules and insignia', async () => {
+  it('kits follow the athlete: sex and age group set the Gi cut and sizes; a female chest protector needs the chest', async () => {
     const kit = (await product('MMAKF-KIT-WKF-KUMITE')).personalisation;
-    expect(() => validatePersonalisation(kit, { sizes: { gi: '160 cm' }, heightCm: 160, weightKg: 55 }, { variantSku: 'X', quantity: 1 })).toThrow(/female or a male/);
-    const k = validatePersonalisation(kit, { sizes: { gi: '160 cm' }, gender: 'Female', heightCm: 160, weightKg: 55 }, { variantSku: 'X', quantity: 1 });
-    expect(personalisationSummary(k as any)).toBe('Female athlete, gi 160 cm, 160 cm, 55 kg');
+    const X = { variantSku: 'X', quantity: 1 };
+    const adult = 'Adult (18 and over)';
+    const sizes = { gi: '160 cm', shoe: 'UK 5' };
+    expect(() => validatePersonalisation(kit, { sizes, ageGroup: adult, heightCm: 160, weightKg: 55 }, X)).toThrow(/female or a male/);
+    expect(() => validatePersonalisation(kit, { sizes, gender: 'Female', heightCm: 160, weightKg: 55 }, X)).toThrow(/age group/);
+    expect(() => validatePersonalisation(kit, { sizes, gender: 'Female', ageGroup: adult, heightCm: 160, weightKg: 55 }, X)).toThrow(/chest/);
+    const k = validatePersonalisation(kit, { sizes, gender: 'Female', ageGroup: adult, measurements: { chest: 82 }, heightCm: 160, weightKg: 55 }, X);
+    expect(personalisationSummary(k as any)).toBe("Female athlete, Adult (18 and over), Women's cut, gi 160 cm, shoe UK 5, chest 82 cm, 160 cm, 55 kg");
+    // A male athlete is not asked for the chest; his Gi is the men's cut.
+    expect(validatePersonalisation(kit, { sizes, gender: 'Male', ageGroup: adult, heightCm: 172, weightKg: 70 }, X)).toMatchObject({ giCut: "Men's cut" });
+    // A child: the children's cut, and children's sizes only.
+    const child = 'Child (under 14)';
+    expect(() => validatePersonalisation(kit, { sizes: { gi: '170 cm', shoe: 'Kids 13' }, gender: 'Male', ageGroup: child, heightCm: 140, weightKg: 35 }, X)).toThrow(/up to 160 cm/);
+    expect(validatePersonalisation(kit, { sizes: { gi: '140 cm', shoe: 'Kids 13' }, gender: 'Male', ageGroup: child, heightCm: 140, weightKg: 35 }, X)).toMatchObject({ giCut: "Children's cut" });
+    // The kata kit has no instep guards, so no shoe size is asked.
+    const kata = (await product('MMAKF-KIT-WKF-KATA')).personalisation;
+    expect(validatePersonalisation(kata, { sizes: { gi: '160 cm' }, gender: 'Female', ageGroup: adult, heightCm: 160, weightKg: 55 }, X)).toMatchObject({ sizes: { gi: '160 cm' }, giCut: "Women's cut" });
+  });
+
+  it('officials choose tailoring and give the measurements it uses; international officials give country, federation, rules and insignia', async () => {
+    const X = { variantSku: 'X', quantity: 1 };
     const intl = (await product('MMAKF-OFFICIAL-INTERNATIONAL')).personalisation;
-    const meas = { height: 170, chest: 96, waist: 82, hips: 98, sleeve: 62, inseam: 78, neck: 39, shoe: 8 };
-    const base = { designation: 'Referee', tailoring: "Women's tailoring", country: 'Kenya', federation: 'Kenya Karate Federation', dressRules: 'Standard WKF', insignia: 'none', measurements: meas };
-    expect(validatePersonalisation(intl, base, { variantSku: 'X', quantity: 1 })).toMatchObject({ tailoring: "Women's tailoring", country: 'Kenya', insignia: 'none' });
-    expect(() => validatePersonalisation(intl, { ...base, insignia: '' }, { variantSku: 'X', quantity: 1 })).toThrow(/insignia/);
-    expect(() => validatePersonalisation(intl, { ...base, measurements: { ...meas, chest: 400 } }, { variantSku: 'X', quantity: 1 })).toThrow(/chest/i);
+    const women = { height: 165, chest: 92, waist: 74, hips: 98, sleeve: 58, inseam: 76, shoe: 5 };
+    const base = { designation: 'Referee', tailoring: "Women's tailoring", country: 'Kenya', federation: 'Kenya Karate Federation', dressRules: 'Standard WKF', insignia: 'none', measurements: women };
+    // Women's tailoring: the bust, and no collar size.
+    expect(validatePersonalisation(intl, base, X)).toMatchObject({ tailoring: "Women's tailoring", country: 'Kenya', insignia: 'none' });
+    expect(() => validatePersonalisation(intl, { ...base, insignia: '' }, X)).toThrow(/insignia/);
+    expect(() => validatePersonalisation(intl, { ...base, measurements: { ...women, chest: 400 } }, X)).toThrow(/bust/i);
+    // Men's tailoring: the chest, and the collar is required.
+    const men = { ...base, tailoring: "Men's tailoring", measurements: { ...women, chest: 100 } };
+    expect(() => validatePersonalisation(intl, men, X)).toThrow(/collar/i);
+    expect(validatePersonalisation(intl, { ...men, measurements: { ...men.measurements, neck: 40 } }, X)).toMatchObject({ measurements: { chest: 100, neck: 40 } });
   });
 });
 
 describe('ordering', () => {
-  it('nothing is orderable until it has a photograph and a dispatch time', async () => {
-    const v = await variant('MMAKF-KIT-PRACTICE-STD');
-    const line = { kind: 'product' as const, description: 'x', variantId: v.id, personalisation: { sizes: { gi: '170 cm' }, gender: 'Male', heightCm: 172, weightKg: 70 } };
-    await expect(createOrder(db, null, { email: 'buyer@example.in', lines: [line] })).rejects.toMatchObject({ code: 'not_ready' });
-    expect(orderReadiness(await product('MMAKF-KIT-PRACTICE')).missing).toEqual(['a product photograph', 'the dispatch time']);
+  it('orderable once a buyer can see the contents and the dispatch time; a photograph is added later', async () => {
+    // The owner's dispatch times (drizzle/0082): 7 days for a Gi, 15 for every kit.
+    expect((await product('MMAKF-GI')).leadTimeDays).toBe(7);
+    for (const sku of ['MMAKF-KIT-PRACTICE', 'MMAKF-KIT-WKF-KATA', 'MMAKF-KIT-WKF-KUMITE', 'MMAKF-OFFICIAL-NATIONAL', 'MMAKF-OFFICIAL-INTERNATIONAL']) expect((await product(sku)).leadTimeDays, sku).toBe(15);
     const p = (await categoryProducts(db, 'practice-kit'))[0];
-    expect(p.ready).toBe(false);
+    expect(p).toMatchObject({ ready: true, photos: [], leadTimeDays: 15 });
     expect(Object.keys(p)).not.toContain('costPaise');
+    // Without a dispatch time, or a kit without its contents, it still waits.
+    const kit = await product('MMAKF-KIT-PRACTICE');
+    expect(orderReadiness({ ...kit, leadTimeDays: null }).missing).toEqual(['the dispatch time']);
+    expect(orderReadiness({ ...kit, bom: [] }).missing).toEqual(['the itemised contents list']);
+    // And the page is honest that a picture is drawn, not photographed.
+    const page = readFileSync('src/pages/shop/[category]/[slug].astro', 'utf8');
+    expect(page).toContain('<ShopIllustration');
+    expect(readFileSync('src/components/ShopIllustration.astro', 'utf8')).toContain('Illustration. Photographs of the actual items are being added.');
   });
 
   it('once ready: ₹75,000 exactly, free delivery, personalisation kept, no shelf stock touched', async () => {
@@ -130,11 +163,11 @@ describe('ordering', () => {
     await saveShopDetails(db, office, p.id, { shopCategory: 'practice-kit', slug: 'complete-practice-kit', fulfilment: 'made_to_order', leadTimeDays: '21', gallery: 'https://store.example.public.blob.vercel-storage.com/kit.jpg | The complete practice kit laid out', bom: bomText(p.bom), personalisation: JSON.stringify(p.personalisation) });
     expect((await shopProduct(db, 'practice-kit', 'complete-practice-kit'))?.ready).toBe(true);
     const v = await variant('MMAKF-KIT-PRACTICE-STD');
-    const order = await createOrder(db, null, { email: 'buyer@example.in', lines: [{ kind: 'product', description: 'x', variantId: v.id, personalisation: { sizes: { gi: '170 cm' }, gender: 'Male', heightCm: 172, weightKg: 70 } }] as any });
+    const order = await createOrder(db, null, { email: 'buyer@example.in', lines: [{ kind: 'product', description: 'x', variantId: v.id, personalisation: { sizes: { gi: '170 cm', shoe: 'UK 9' }, gender: 'Male', ageGroup: 'Adult (18 and over)', heightCm: 172, weightKg: 70 } }] as any });
     expect(order.totalPaise).toBe(7500000);
     expect(order.shippingPaise).toBe(0);
     const [ol] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
-    expect(ol.personalisation).toMatchObject({ kind: 'sizes', gender: 'Male', sizes: { gi: '170 cm' } });
+    expect(ol.personalisation).toMatchObject({ kind: 'sizes', gender: 'Male', giCut: "Men's cut", sizes: { gi: '170 cm', shoe: 'UK 9' } });
     expect(ol.description).toMatch(/Male athlete/);
     expect((await variant('MMAKF-KIT-PRACTICE-STD')).reservedQty).toBe(0);
     await expect(createOrder(db, null, { email: 'buyer@example.in', lines: [{ kind: 'product', description: 'x', variantId: v.id }] as any })).rejects.toMatchObject({ code: 'personalisation' });
