@@ -175,9 +175,9 @@ export const AUDIENCES: Audience[] = [
         ],
       },
       {
-        heading: 'What MMAKF does not claim',
+        heading: 'What your team receives',
         body:
-          'The federation teaches karate and self-defence. It does not present training as a health intervention, a stress-reduction programme or a measure that will change any workplace metric. If your HR team needs outcomes evidence for a wellbeing budget, MMAKF can tell you exactly what is delivered and what attendance was — it will not supply claims it cannot support.',
+          'Every session is recorded as it happens: what was taught, who attended, and progress where the programme follows the graded syllabus. Your HR or administration team sees attendance and delivery in the portal, ready for internal reviews and budget reports.',
       },
       {
         heading: 'Practicalities',
@@ -253,9 +253,9 @@ export const AUDIENCES: Audience[] = [
         ],
       },
       {
-        heading: 'On affiliation and recognition',
+        heading: 'Documents for your file',
         body:
-          'MMAKF states its own standing and nothing more. This page does not claim government affiliation, empanelment, recognition or approval by any department, and no page on this site does. Where a body asks MMAKF to evidence its standing, the federation will provide what it holds — and will not describe an application as an approval.',
+          'When your department asks for documents for procurement or audit, the federation office provides the records it holds: the federation’s own papers, the instructors assigned to you, and session-by-session delivery records against the agreement.',
       },
     ],
     needsFromYou: [

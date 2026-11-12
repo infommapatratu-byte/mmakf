@@ -130,8 +130,10 @@ const others = siblings.filter((a) => a.slug !== audience.slug);
 </article>
 
 <style>
+  /* The breadcrumb trail and the page's own top offset already sit above this;
+     96px more left an empty band under the header on every audience page. */
   .aud-hero {
-    padding: 96px 0 56px;
+    padding: 28px 0 48px;
     border-bottom: 1px solid var(--border);
   }
   .aud-standfirst {
@@ -144,7 +146,9 @@ const others = siblings.filter((a) => a.slug !== audience.slug);
   }
   .aud-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
 
-  .aud-body { padding: 12px 0 0; }
+  /* Top only: this element is also the .container, and `padding: 12px 0 0`
+     erased its side gutters, so on a phone the text ran to the screen edge. */
+  .aud-body { padding-top: 12px; }
 
   /* Asymmetric: a numeral in the margin, prose in a readable measure. Not two
      equal columns, which is a grid wearing a different hat. */
