@@ -21,6 +21,11 @@ export interface CreateOrderInput {
   notes?: Record<string, string>;
   /** Retrying with the same key must never charge twice. */
   idempotencyKey: string;
+  /** The currency's ISO 4217 exponent: 2 for INR and GBP, 0 for JPY. */
+  minorUnit?: number;
+  /** Where a redirect checkout (Stripe, PayPal) returns the buyer, paid or not. */
+  returnUrl?: string;
+  cancelUrl?: string;
 }
 
 export interface CreateOrderResult {
@@ -101,6 +106,19 @@ export interface PaymentProvider {
   /** Verify and parse a webhook. Must never trust an unverified body. */
   verifyWebhook(rawBody: string, headers: Record<string, string>): WebhookResult;
 
+  /**
+   * For a gateway that verifies webhooks by calling back (PayPal). When present
+   * it is used instead of verifyWebhook().
+   */
+  verifyWebhookAsync?(rawBody: string, headers: Record<string, string>): Promise<WebhookResult>;
+
+  /**
+   * For a redirect checkout: confirm with the gateway, on the buyer's return,
+   * whether the payment was taken. The return proves nothing by itself; this
+   * asks the gateway and answers with what it says.
+   */
+  confirmReturn?(params: Record<string, string>, expected: { providerOrderId: string; minorUnit: number }): Promise<VerifiedPayment | null>;
+
   /** Authoritative state, read from the provider rather than from the client. */
   fetchPayment(providerPaymentId: string): Promise<VerifiedPayment>;
 
@@ -118,4 +136,21 @@ export class PaymentProviderError extends Error {
     this.provider = provider;
     this.detail = detail;
   }
+}
+
+/** "6400" minor units at exponent 2 → "64.00", without arithmetic on the amount. */
+export function minorToDecimal(minor: number, minorUnit = 2): string {
+  if (!Number.isSafeInteger(minor) || minor < 0) throw new PaymentProviderError('internal', `Not a whole amount: ${minor}`);
+  if (minorUnit === 0) return String(minor);
+  const digits = String(minor).padStart(minorUnit + 1, '0');
+  return `${digits.slice(0, -minorUnit)}.${digits.slice(-minorUnit)}`;
+}
+
+/** "64.00" → 6400 at exponent 2; refuses more decimals than the currency has. */
+export function decimalToMinor(value: unknown, minorUnit = 2): number {
+  const m = /^(\d{1,15})(?:\.(\d+))?$/.exec(String(value ?? '').trim());
+  if (!m) return Number.NaN;
+  const frac = (m[2] ?? '').replace(/0+$/, '');
+  if (frac.length > minorUnit) return Number.NaN;
+  return Number(m[1] + frac.padEnd(minorUnit, '0'));
 }

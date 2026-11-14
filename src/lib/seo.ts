@@ -95,6 +95,16 @@ export const EXCLUSIONS: Record<string, string> = {
     'PUBLIC_SECTIONS, because the section\'s two other routes are dynamic and already ' +
     'carry their own expansion policies — leaving it undeclared keeps the next static ' +
     'page added under /shop an error until somebody classifies it on purpose.',
+  '/shop/review':
+    'Where a buyer writes a review of something they bought. It opens only with a signed link or for the ' +
+    'buyer signed in, so to a crawler it is a refusal; the reviews themselves appear on the product pages.',
+  '/shop/guides':
+    'The index of the buying guides. Each guide is public only once a named reviewer has approved it, and ' +
+    'the approved guides are listed in the sitemap themselves through /shop/guides/[slug]; until one is ' +
+    'approved this index says so and carries noindex.',
+  '/shop/feed.xml':
+    'The Google Merchant Center product feed: a data file for Merchant Center, not a page, listing products ' +
+    'whose own pages are already in the sitemap.',
   '/shop/compare':
     'Two kits side by side, chosen by two query parameters, so every pair is its own URL. Reached ' +
     'from /shop and from the WKF kit pages; the products it compares are what the sitemap lists.',
@@ -135,6 +145,9 @@ export const EXCLUSIONS: Record<string, string> = {
  * publishes records the federation did not agree to publish in bulk.
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
+  '/shop/order/[no]': 'NOT expanded: one buyer\'s order, opened only with the signed link from their checkout (src/lib/order-token.ts). It is private by nature and carries noindex.',
+  '/shop/guides/[slug]': 'Expanded from publishedGuides() in src/db/shop-guides.ts: only the buying guides a named reviewer has approved, whose approved text is still the text in code. A guide awaiting review answers 404.',
+  '/shop/country/[code]': 'Expanded from publishedCountries() in src/db/shop-international.ts: one page per country the office has published, after delivery and payment for it were confirmed. Each carries that country\'s own prices, currency, delivery and tax disclosure; an unpublished country answers 404, so there is no page for a market MMAKF does not serve.',
   '/shop/[category]': 'Expanded from SHOP_CATEGORIES in src/lib/shop-personalisation.ts: the four primary shop categories, each a page of real products with prices from the database (drizzle/0080).',
   '/shop/[category]/[slug]': 'Expanded from shopCategoryRoutes() in src/db/shop-categories.ts: every ACTIVE product of the four categories that has an address. Prices, contents and photographs come from the database; a product not yet orderable still has a full page saying what it is and what it costs.',
   '/styles/[slug]': 'Expanded from publishedStyleReviews() in src/db/styles.ts: every karate style profile (src/data/karate-styles.ts) that a named reviewer has approved and whose text has not changed since. An unreviewed profile answers 404 and is never advertised.',

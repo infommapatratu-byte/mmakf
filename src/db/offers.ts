@@ -62,7 +62,7 @@ const typeOfPolicyCode = (code: string): ScholarshipType | null => {
 };
 
 /** A line as createOrder prices it. */
-export interface PricedLine { kind: string; feeCode?: string | null; totalPaise: number }
+export interface PricedLine { kind: string; feeCode?: string | null; totalPaise: number; variantId?: number | null; quantity?: number }
 export interface AppliedReduction {
   kind: 'coupon' | 'scholarship';
   /** What the buyer and the receipt see: "Coupon WELCOME10", "Scholarship". */
@@ -166,8 +166,19 @@ export async function orderReductions(
       if (base === 0) refused.push(`${code}: it does not apply to anything in this payment (${COUPON_SCOPES[scope] ?? scope}).`);
       else if (row.r.minSubtotalMinor != null && base < row.r.minSubtotalMinor) refused.push(`${code}: it needs at least ${formatINR(row.r.minSubtotalMinor)} of ${COUPON_SCOPES[scope]?.toLowerCase() ?? 'eligible items'}.`);
       else {
-        const off = reductionOn(base, row.r);
+        let off = reductionOn(base, row.r);
+        // THE MARGIN FLOOR (owner's brief, 12 November 2026: "Do not let
+        // discounts automatically reduce products below the approved margin
+        // floor"). A product whose minimum selling price the office has set
+        // can give up at most its price above that minimum; the coupon is cut
+        // to what the lines can give, and the buyer is told so.
+        const room = await couponRoom(db, lines.filter((l) => lineInScope(scope, l)));
+        if (off > room) {
+          notes.push(`${code} was limited to ${formatINR(room)}: some items cannot be sold below their minimum price.`);
+          off = room;
+        }
         if (off > 0) coupon = { kind: 'coupon', label: `Coupon ${code}`, code, codeId: row.c.id, amountPaise: off, stackable: !!row.r.stackable };
+        else if (room === 0) refused.push(`${code}: the items in this payment are already at their lowest price.`);
       }
     }
   }
@@ -182,6 +193,22 @@ export async function orderReductions(
   }
   applied = applied.map(({ stackable, ...a }: any) => a);
   return { applied, totalPaise: applied.reduce((a, r) => a + r.amountPaise, 0), refused, notes };
+}
+
+/** How much a coupon may take off these lines without selling a product below its minimum price. */
+async function couponRoom(db: DB, lines: PricedLine[]): Promise<number> {
+  let room = 0;
+  for (const l of lines) {
+    if (l.variantId == null) { room += l.totalPaise; continue; }
+    const [p] = await db.select({ min: s.products.minPricePaise }).from(s.productVariants)
+      .innerJoin(s.products, eq(s.products.id, s.productVariants.productId))
+      .where(eq(s.productVariants.id, l.variantId)).limit(1);
+    if (p?.min == null) { room += l.totalPaise; continue; }
+    let floor = 0;
+    for (let i = 0; i < (l.quantity ?? 1); i++) floor += p.min;
+    room += Math.max(0, l.totalPaise - floor);
+  }
+  return room;
 }
 
 async function couponRefusal(db: DB, row: any, ctx: { personId: number | null; email: string | null; now: Date }): Promise<string | null> {

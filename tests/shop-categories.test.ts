@@ -88,7 +88,9 @@ describe('the catalogue as the brief sets it', () => {
 describe('personalisation, checked by the server', () => {
   it('Karate-Gi: a cut and size per uniform, embroidery only when a name is given, a double set in one size', async () => {
     const cfg = (await product('MMAKF-GI')).personalisation;
-    const one = { size: '150 cm', fit: "Women's cut", name: 'Asha Kumari', position: 'Upper back', colour: 'Navy blue', style: 'Block, as typed', confirmed: true };
+    // The first name and surname are asked separately (drizzle/0086); the name
+    // to embroider is the buyer's own spelling and capitals.
+    const one = { size: '150 cm', fit: "Women's cut", name: 'Asha Kumari', firstName: 'Asha', surname: 'Kumari', position: 'Upper back', colour: 'Navy blue', style: 'Block, as typed', confirmed: true };
     expect(validatePersonalisation(cfg, { uniforms: [one] }, { variantSku: 'MMAKF-GI-SINGLE', quantity: 1 })).toEqual({ kind: 'gi', uniforms: [one] });
     // Nothing is embroidered until the buyer has confirmed the spelling and design.
     expect(() => validatePersonalisation(cfg, { uniforms: [{ ...one, confirmed: false }] }, { variantSku: 'MMAKF-GI-SINGLE', quantity: 1 })).toThrow(/Confirm the spelling/);

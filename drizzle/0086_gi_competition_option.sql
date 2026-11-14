@@ -1,0 +1,15 @@
+-- Karate-Gi: the two uniforms of the owner's brief (12 November 2026).
+--
+-- Option A, the training uniform: the name as the buyer spells it, with the
+-- first name and surname asked separately; a club or academy name, the
+-- federation name or a national flag where the buyer is authorised; and an
+-- "other approved placement" the office agrees before stitching.
+-- Option B, the competition format: no personal name, and only the national
+-- flag on the left breast, at most 12 x 8 cm, as the WKF Kata and Kumite
+-- Competition Rules 2026 (Article 2.2.1) require; checked on 14 November 2026.
+--
+-- No embroidery charge is set here. Until the office enters them in
+-- /admin/shop-catalogue, the first embroidery stays included in the uniform's
+-- price, as it has been, and options that would cost extra are not offered.
+-- Applied only while the configuration is exactly as drizzle/0083 left it.
+UPDATE "products" SET "personalisation" = '{"kind":"gi","sizes":["110 cm","120 cm","130 cm","140 cm","150 cm","160 cm","170 cm","180 cm","190 cm","200 cm"],"fits":["Men''s cut","Women''s cut","Children''s cut"],"positions":["Left chest","Right chest","Upper back","Lower jacket","Left sleeve","Other approved placement"],"colours":["Black","Red","Gold","Navy blue"],"styles":["Block capitals","Block, as typed","Script"],"nameMax":20,"childFit":"Children''s cut","childSizes":["110 cm","120 cm","130 cm","140 cm","150 cm","160 cm"],"uses":["training","competition"],"scripts":["Latin"],"federations":["MMAKF"],"flags":true,"askNames":true}'::jsonb, "updated_at" = now() WHERE "sku" = 'MMAKF-GI' AND "personalisation" = '{"kind":"gi","sizes":["110 cm","120 cm","130 cm","140 cm","150 cm","160 cm","170 cm","180 cm","190 cm","200 cm"],"fits":["Men''s cut","Women''s cut","Children''s cut"],"positions":["Left chest","Right chest","Upper back","Lower jacket","Left sleeve"],"colours":["Black","Red","Gold","Navy blue"],"styles":["Block capitals","Block, as typed","Script"],"nameMax":20,"childFit":"Children''s cut","childSizes":["110 cm","120 cm","130 cm","140 cm","150 cm","160 cm"]}'::jsonb;

@@ -45,6 +45,7 @@ import * as s from '@/db/schema';
 // filtered out, and nothing else in /my listed one. A member could be charged
 // by MMAKF and have nowhere to see what for.
 import { myFederationOrders } from '@/db/orders';
+import { reviewableForPerson } from '@/db/shop-reviews';
 
 export const prerender = false;
 
@@ -55,6 +56,8 @@ const principal = identity?.principal ?? null;
 let personId: number | null = null;
 let orders: any[] = [];
 let fedOrders: any[] = [];
+// Products of dispatched shop orders the buyer can review (src/db/shop-reviews.ts).
+let reviewable = new Map<string, Array<{ productId: number; name: string; reviewed: boolean }>>();
 /** Order-line ids this buyer has already reviewed, so the form is not offered twice. */
 let reviewedLines = new Set<number>();
 /** Seller-order ids this buyer has already rated, for the same reason. */
@@ -128,6 +131,7 @@ if (configured && principal?.userId != null) {
       }
 
       fedOrders = await myFederationOrders(db(), personId, 50);
+      try { reviewable = await reviewableForPerson(db(), personId); } catch { reviewable = new Map(); }
     }
   } catch (err: any) {
     console.error('[my/orders]', err);
@@ -461,7 +465,7 @@ const canReturn = (so: any) =>
             <thead>
               <tr>
                 <th scope="col">Order</th><th scope="col">Date</th>
-                <th scope="col">Status</th><th scope="col">Total</th><th scope="col">Receipt</th>
+                <th scope="col">Status</th><th scope="col">Total</th><th scope="col">Receipt</th><th scope="col">Review</th>
               </tr>
             </thead>
             <tbody>
@@ -479,6 +483,13 @@ const canReturn = (so: any) =>
                             ? 'Not issued'
                             : 'Issued once paid'}
                         </span>}
+                  </td>
+                  <td>
+                    {(reviewable.get(f.order.orderNo) ?? []).map((r) => (
+                      r.reviewed
+                        ? <span class="muted">{r.name}: reviewed</span>
+                        : <a href={`/shop/review?order=${encodeURIComponent(f.order.orderNo)}&product=${r.productId}`}>Review the {r.name}</a>
+                    ))}
                   </td>
                 </tr>
               ))}

@@ -46,6 +46,11 @@ export interface ShopProductView {
   fromPaise: number | null;
   ready: boolean;
   missing: string[];
+  /** Office-added search words and the featured flag (drizzle/0084). */
+  tags: string[];
+  featured: boolean;
+  /** Set up for delivery abroad (a packed weight is recorded). */
+  shipsAbroad: boolean;
 }
 
 const PUBLIC_COLUMNS = {
@@ -54,6 +59,7 @@ const PUBLIC_COLUMNS = {
   gallery: s.products.gallery, specs: s.products.specs, bom: s.products.bom, fulfilment: s.products.fulfilment,
   leadTimeDays: s.products.leadTimeDays, personalisation: s.products.personalisation, notices: s.products.notices,
   wkfApproval: s.products.wkfApproval, sizeGuide: s.products.sizeGuide, sortOrder: s.products.sortOrder,
+  tags: s.products.tags, featured: s.products.featured, shippingWeightG: s.products.shippingWeightG,
 };
 
 function view(p: any, variants: any[]): ShopProductView {
@@ -80,6 +86,9 @@ function view(p: any, variants: any[]): ShopProductView {
     // Orderable only when ready AND it has something to buy.
     ready: readiness.ready && vs.length > 0,
     missing: vs.length ? readiness.missing : [...readiness.missing, 'a price'],
+    tags: Array.isArray(p.tags) ? p.tags : [],
+    featured: p.featured === true,
+    shipsAbroad: Number(p.shippingWeightG) > 0,
   };
 }
 

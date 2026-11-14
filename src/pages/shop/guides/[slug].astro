@@ -1,0 +1,88 @@
+---
+// /shop/guides/[slug] — one buying guide (src/data/shop-guides.ts). Public only
+// once a named reviewer has approved its exact text (src/db/shop-guides.ts);
+// before that it is a 404, except to the office with ?preview=1.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { guideBySlug } from '@/data/shop-guides';
+import { publishedGuides } from '@/db/shop-guides';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+
+export const prerender = false;
+const g = guideBySlug(String(Astro.params.slug ?? ''));
+let review: any = null;
+let preview = false;
+if (g && isConfigured()) {
+  try { review = (await publishedGuides(db())).get(g.slug) ?? null; } catch { review = null; }
+  if (!review && Astro.url.searchParams.get('preview') === '1') {
+    const who = await identify(Astro.request.headers.get('cookie'));
+    preview = Boolean(who?.principal && canAnywhere(who.principal, 'content:write'));
+  }
+}
+const visible = Boolean(g && (review || preview));
+if (!visible) Astro.response.status = 404;
+if (preview) Astro.response.headers.set('Cache-Control', 'no-store, private');
+const day = (d: Date | string) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+const url = g ? `https://www.mmakf.in/shop/guides/${g.slug}` : '';
+const ld = visible && review && g ? [{
+  '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.answer, url,
+  datePublished: new Date(review.publishedAt).toISOString().slice(0, 10), dateModified: new Date(review.updatedAt).toISOString().slice(0, 10),
+  author: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India' },
+  publisher: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India' },
+  citation: g.sources.map((s) => s.url),
+}, {
+  '@context': 'https://schema.org', '@type': 'FAQPage',
+  mainEntity: [{ '@type': 'Question', name: g.question, acceptedAnswer: { '@type': 'Answer', text: g.answer } }],
+}] : null;
+---
+<Base
+  title={visible && g ? `${g.title} — MMAKF Shop guide` : 'Guide not found — MMAKF'}
+  description={visible && g ? g.answer.slice(0, 155) : 'This guide is not published.'}
+  breadcrumbs={visible && g ? [{ name: 'Shop', url: '/shop' }, { name: 'Guides', url: '/shop/guides' }, { name: g.title, url: `/shop/guides/${g.slug}` }] : []}
+  noindex={!review}
+>
+  {ld && <script type="application/ld+json" set:html={JSON.stringify(ld).replace(/</g, '\\u003c')} />}
+  <article class="gd">
+    <div class="container gd-in">
+      {!visible || !g ? (
+        <><h1 class="gd-h1">This guide is not published.</h1><p><a href="/shop/guides">All guides</a></p></>
+      ) : (
+        <>
+          {preview && <p class="gd-preview" role="note">Preview: not public until a named reviewer approves it at /admin/shop-guides.</p>}
+          <p class="eyebrow"><a href="/shop/guides">Shop guides</a></p>
+          <h1 class="gd-h1">{g.title}</h1>
+          <p class="gd-answer">{g.answer}</p>
+          {g.sections.map((sec) => (
+            <section>
+              <h2 class="gd-h2">{sec.h}</h2>
+              {sec.p?.map((t) => <p>{t}</p>)}
+              {sec.list && <ul>{sec.list.map((t) => <li>{t}</li>)}</ul>}
+            </section>
+          ))}
+          <h2 class="gd-h2">What this guide does not settle</h2>
+          <p>{g.limits}</p>
+          <h2 class="gd-h2">In the shop</h2>
+          <ul>{g.links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>
+          <h2 class="gd-h2">Sources</h2>
+          <ul>{g.sources.map((s) => <li><a href={s.url} rel="noopener" target="_blank">{s.title}</a></li>)}</ul>
+          <p class="gd-meta">
+            Drafted with AI assistance on {day(g.drafted)}.
+            {review ? <> Reviewed and approved by {review.reviewerName}, {review.reviewerQualification}, on {day(review.publishedAt)}.</> : <> Not yet reviewed.</>}
+          </p>
+        </>
+      )}
+    </div>
+  </article>
+</Base>
+<style>
+  .gd { padding: 28px 0 48px; }
+  .gd-in { max-width: 760px; }
+  .gd-h1 { font-size: clamp(1.6rem, 4vw, 2.3rem); line-height: 1.15; margin: 6px 0 12px; }
+  .gd-h2 { font-size: 1.2rem; margin: 24px 0 8px; }
+  .gd-answer { font-size: 1.08rem; line-height: 1.65; padding: 12px 16px; border-left: 3px solid var(--gold); background: var(--bg-2); }
+  .gd p, .gd li { line-height: 1.7; overflow-wrap: anywhere; }
+  .gd ul { padding-left: 1.2em; display: grid; gap: 4px; }
+  .gd-meta { margin-top: 24px; font-size: .88rem; color: var(--muted); }
+  .gd-preview { padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, #8b1a1a 12%, transparent); font-weight: 600; }
+</style>

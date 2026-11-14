@@ -89,6 +89,11 @@ export const GET: APIRoute = async ({ request }) => {
   });
   // Paid course enrolments the webhook did not get to (interrupted, retried).
   await step(report, 'courseActivation', () => activatePaidCourseEnrolments(db()));
+  // Shop: the one reminder a buyer asked for on an unpaid order, only when the
+  // office has switched automatic reminders on (src/db/shop-merch.ts).
+  await step(report, 'shopReminders', async () => (await import('@/db/shop-merch')).runReminders(db()));
+  // Anonymous shop statistics older than their retention are deleted.
+  await step(report, 'shopEventsPurge', async () => (new Date().getUTCMinutes() < 5 ? (await import('@/db/shop-analytics')).purgeOldEvents(db()) : 0));
   // Programmes paid in advance on /fees: enrolled once their course is published.
   await step(report, 'coursePrepaid', () => enrolPrepaidLearners(db()));
   // Affiliation renewals paid on /affiliation/renew: each extends its charter by a year, once.

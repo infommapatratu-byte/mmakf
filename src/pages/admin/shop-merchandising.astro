@@ -1,0 +1,246 @@
+---
+// /admin/shop-merchandising — what the shop puts first and how (owner's brief,
+// 12 November 2026, section 9): featured products and their order, product
+// tags, the category order, curated pairings, search words, campaigns, the
+// return policy, Karate-Gi embroidery charges, checkout reminders, and the
+// product feed for Google Merchant Center.
+//
+// Discounts are coupons (Offers), and a coupon now stops at each product's
+// minimum selling price (src/db/offers.ts), so no campaign can sell below the
+// margin floor the office set on the product.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import * as s from '@/db/schema';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import { SHOP_CATEGORIES } from '@/lib/shop-personalisation';
+import {
+  MerchError, saveMerch, saveCategoryOrder, categoryOrder, relationsFrom, addRelation, removeRelation, synonymRows, addSynonym, removeSynonym,
+  listCampaigns, saveCampaign, endCampaign, returnPolicy, saveReturnPolicy, reminderSettings, saveReminderSettings, remindable, sendReminder, saveGiSettings, rupeesText,
+} from '@/db/shop-merch';
+import { feedProducts } from '@/db/shop-feed';
+
+export const prerender = false;
+const SELF = '/admin/shop-merchandising';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = Boolean(principal && canAnywhere(principal, 'shop:write'));
+const mayPublish = Boolean(principal && canAnywhere(principal, 'shop:publish'));
+let message = '';
+let ok = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new MerchError('forbidden', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'shop-merch', 40, 60);
+    if (!limit.ok) throw new MerchError('rate_limited', 'Too many changes at once.');
+    const f = await readSubmission(Astro.request);
+    const get = (k: string) => f.get(k);
+    const ctx = { principal };
+    const action = String(get('action') ?? '');
+    if (action === 'merch') { await saveMerch(db(), ctx, Number(get('productId')), { featured: get('featured'), tags: get('tags'), sortOrder: get('sortOrder') }); message = 'Saved.'; }
+    else if (action === 'cat-order') { await saveCategoryOrder(db(), ctx, SHOP_CATEGORIES.map((c) => ({ k: c.key, n: Number(get(`o-${c.key}`)) || 9 })).sort((a, b) => a.n - b.n).map((x) => x.k)); message = 'Category order saved.'; }
+    else if (action === 'relation') { await addRelation(db(), ctx, { from: get('from'), to: get('to'), kind: get('kind'), reason: get('reason'), rank: get('rank') }); message = 'Pairing saved.'; }
+    else if (action === 'relation-remove') { await removeRelation(db(), ctx, Number(get('id'))); message = 'Pairing removed.'; }
+    else if (action === 'synonym') { await addSynonym(db(), ctx, { term: get('term'), means: get('means') }); message = 'Search word saved.'; }
+    else if (action === 'synonym-remove') { await removeSynonym(db(), ctx, Number(get('id'))); message = 'Search word removed.'; }
+    else if (action === 'campaign') { await saveCampaign(db(), ctx, Object.fromEntries(['name', 'message', 'couponCode', 'linkUrl', 'startsAt', 'endsAt', 'countries'].map((k) => [k, get(k)]))); message = 'Campaign saved.'; }
+    else if (action === 'campaign-end') { await endCampaign(db(), ctx, Number(get('id'))); message = 'Campaign ended.'; }
+    else if (action === 'returns') { await saveReturnPolicy(db(), ctx, { days: get('days'), text: get('text'), personalisedExcluded: get('personalisedExcluded'), buyerPaysReturn: get('buyerPaysReturn'), clear: get('clear') }); message = 'Return policy saved.'; }
+    else if (action === 'gi') { await saveGiSettings(db(), ctx, Number(get('productId')), Object.fromEntries(['name', 'large', 'extraPosition', 'logo', 'digitisation', 'flag', 'bulkFrom', 'bulkName', 'scriptJapanese', 'scriptDevanagari', 'useCompetition', 'flags', 'federations'].map((k) => [k, get(k)]))); message = 'Embroidery settings saved.'; }
+    else if (action === 'reminders') { await saveReminderSettings(db(), ctx, get('auto') === 'on'); message = 'Reminder setting saved.'; }
+    else if (action === 'remind') {
+      const [o] = await db().select().from(s.orders).where(eq(s.orders.id, Number(get('orderId')))).limit(1);
+      if (!o || !o.reminderConsent || o.reminderSentAt) throw new MerchError('invalid', 'That order has no reminder to send.');
+      message = (await sendReminder(db(), o)) ? 'Reminder sent.' : 'The reminder could not be sent (email not configured, or nothing to remind about); it is marked so it is not sent twice.';
+    }
+    else throw new MerchError('invalid', 'Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof MerchError ? e.message : e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : 'The change could not be saved.';
+  }
+}
+
+let products: any[] = [];
+let relations: any[] = [];
+let synonyms: any[] = [];
+let campaigns: any[] = [];
+let policy: any = null;
+let reminders = { auto: false };
+let due: any[] = [];
+let catOrder: string[] | null = null;
+let feed: any[] = [];
+if (principal && canAnywhere(principal, 'shop:read') && isConfigured()) {
+  try {
+    const d = db();
+    products = await d.select().from(s.products).where(and(isNotNull(s.products.shopCategory), eq(s.products.status, 'active'))).orderBy(asc(s.products.sortOrder));
+    relations = await relationsFrom(d, products.map((p) => p.id));
+    synonyms = await synonymRows(d);
+    campaigns = await listCampaigns(d);
+    policy = await returnPolicy(d);
+    reminders = await reminderSettings(d);
+    due = await remindable(d);
+    catOrder = await categoryOrder(d);
+    feed = await feedProducts(d);
+  } catch { message ||= 'Part of this page could not be read just now.'; }
+}
+const name = (id: number) => products.find((p) => p.id === id)?.name ?? `#${id}`;
+const gi = products.find((p) => (p.personalisation as any)?.kind === 'gi');
+const giCfg: any = gi?.personalisation ?? null;
+const rupees = rupeesText;
+const local = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 16);
+---
+<AdminShell title="Shop: merchandising" requires="shop:read" intro="What the shop shows first, how buyers find it, the campaigns running, the return policy, embroidery charges, and reminders for unpaid orders.">
+  {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+  <p class="mx-meta">Also: <a href="/admin/shop-catalogue">products, prices, contents and minimum prices</a> · <a href="/admin/offers">coupons</a> · <a href="/admin/shop-international">selling abroad</a> · <a href="/admin/shop-insights">what buyers look for</a> · <a href="/admin/shop-reviews">reviews</a> · <a href="/admin/shop-guides">buying guides</a></p>
+
+  <section class="mx-card">
+    <h2>Products: featured, order and tags</h2>
+    <p class="mx-meta">Featured products come first on /shop and say “Featured”. Lower numbers come first. Tags are extra words buyers search for (comma-separated).</p>
+    <div class="mx-wrap"><table class="mx-t"><thead><tr><th scope="col">Product</th><th scope="col">Featured · order · tags</th></tr></thead><tbody>
+      {products.map((p) => (
+        <tr><td>{p.name}</td><td>
+          <form method="post" action={SELF} class="mx-inline">
+            <input type="hidden" name="action" value="merch" /><input type="hidden" name="productId" value={p.id} />
+            <label class="mx-check"><input type="checkbox" name="featured" checked={p.featured} /> Featured</label>
+            <input name="sortOrder" inputmode="numeric" value={p.sortOrder} aria-label={`Order of ${p.name}`} class="mx-num" />
+            <input name="tags" value={(p.tags ?? []).join(', ')} placeholder="dogi, starter kit" aria-label={`Tags for ${p.name}`} class="mx-tags" />
+            {mayWrite && <button class="btn btn-sm">Save</button>}
+          </form>
+        </td></tr>
+      ))}
+    </tbody></table></div>
+    <form method="post" action={SELF} class="mx-inline">
+      <input type="hidden" name="action" value="cat-order" />
+      <span class="mx-meta">Category order:</span>
+      {SHOP_CATEGORIES.map((c) => <label class="mx-check">{c.title} <input name={`o-${c.key}`} class="mx-num" inputmode="numeric" value={catOrder ? catOrder.indexOf(c.key) + 1 : Number(c.no)} /></label>)}
+      {mayWrite && <button class="btn btn-sm">Save</button>}
+    </form>
+  </section>
+
+  <section class="mx-card">
+    <h2>Pairings</h2>
+    <p class="mx-meta">“Goes well with” pairs appear under a product; “bought together” pairs appear as “Often bought together”. Real pairs from paid orders are added automatically once three orders contain both. Nothing is ever put in a basket for the buyer.</p>
+    {relations.length > 0 && <ul class="mx-list">{relations.map((r) => <li>{name(r.fromProductId)} → {name(r.toProductId)} ({r.kind === 'bundle' ? 'bought together' : 'goes well with'}): “{r.reason}” <form method="post" action={SELF} class="mx-del"><input type="hidden" name="action" value="relation-remove" /><input type="hidden" name="id" value={r.id} />{mayWrite && <button class="btn-link">Remove</button>}</form></li>)}</ul>}
+    <form method="post" action={SELF} class="mx-fields">
+      <input type="hidden" name="action" value="relation" />
+      <label>On the page of<select name="from">{products.map((p) => <option value={p.id}>{p.name}</option>)}</select></label>
+      <label>Suggest<select name="to">{products.map((p) => <option value={p.id}>{p.name}</option>)}</select></label>
+      <label>As<select name="kind"><option value="related">Goes well with</option><option value="bundle">Often bought together</option></select></label>
+      <label>Why, for the buyer<input name="reason" maxlength="160" /></label>
+      {mayWrite && <button class="btn btn-sm">Add</button>}
+    </form>
+  </section>
+
+  <section class="mx-card">
+    <h2>Search words</h2>
+    <p class="mx-meta">Words buyers type that the shop should understand. The shop already knows common ones (mouth guard → mouthguard, refree → referee). <a href="/admin/shop-insights">Searches with no result</a> show what to add.</p>
+    {synonyms.length > 0 && <ul class="mx-list">{synonyms.map((x) => <li>“{x.term}” means “{x.means}” <form method="post" action={SELF} class="mx-del"><input type="hidden" name="action" value="synonym-remove" /><input type="hidden" name="id" value={x.id} />{mayWrite && <button class="btn-link">Remove</button>}</form></li>)}</ul>}
+    <form method="post" action={SELF} class="mx-fields">
+      <input type="hidden" name="action" value="synonym" />
+      <label>When a buyer types<input name="term" maxlength="40" placeholder="dobok" /></label>
+      <label>Search for<input name="means" maxlength="120" placeholder="karate gi" /></label>
+      {mayWrite && <button class="btn btn-sm">Add</button>}
+    </form>
+  </section>
+
+  <section class="mx-card">
+    <h2>Campaigns</h2>
+    <p class="mx-meta">A message across the top of /shop for a set time, for everyone or for buyers in named countries, with a coupon code if there is one. What a coupon takes off is set under Offers, and stops at each product’s minimum price.</p>
+    {campaigns.length > 0 && <ul class="mx-list">{campaigns.map((c) => <li><strong>{c.name}</strong>: {c.message} · {new Date(c.startsAt).toLocaleDateString('en-IN')} to {new Date(c.endsAt).toLocaleDateString('en-IN')}{c.couponCode ? ` · ${c.couponCode}` : ''}{c.countries?.length ? ` · ${c.countries.join(', ')}` : ''} · {c.active ? 'on' : 'ended'} {c.active && <form method="post" action={SELF} class="mx-del"><input type="hidden" name="action" value="campaign-end" /><input type="hidden" name="id" value={c.id} />{mayWrite && <button class="btn-link">End now</button>}</form>}</li>)}</ul>}
+    <form method="post" action={SELF} class="mx-fields">
+      <input type="hidden" name="action" value="campaign" />
+      <label>Name<input name="name" maxlength="80" /></label>
+      <label class="mx-wide">Message buyers see<input name="message" maxlength="200" /></label>
+      <label>Coupon code (optional)<input name="couponCode" maxlength="30" /></label>
+      <label>Link on this site (optional)<input name="linkUrl" maxlength="200" placeholder="/shop/karate-gi" /></label>
+      <label>Starts<input name="startsAt" type="datetime-local" value={local(new Date())} /></label>
+      <label>Ends<input name="endsAt" type="datetime-local" /></label>
+      <label>Only for countries (codes, optional)<input name="countries" placeholder="IN, GB" /></label>
+      {mayWrite && <button class="btn btn-sm">Save the campaign</button>}
+    </form>
+  </section>
+
+  <section class="mx-card" id="returns">
+    <h2>Return policy</h2>
+    <p class="mx-meta">Shown on every product page and given to search engines. Until it is written, the shop shows no return policy and says nothing about returns.</p>
+    {policy && <p><strong>Now:</strong> {policy.days > 0 ? `${policy.days} days` : 'no returns'}{policy.personalisedExcluded ? ', personalised items excluded' : ''}{policy.buyerPaysReturn ? ', buyer pays return delivery' : ', free returns'}. {policy.text}</p>}
+    <form method="post" action={SELF} class="mx-fields">
+      <input type="hidden" name="action" value="returns" />
+      <label>Days to return after delivery (0: no returns)<input name="days" inputmode="numeric" value={policy?.days ?? ''} /></label>
+      <label class="mx-check"><input type="checkbox" name="personalisedExcluded" checked={policy?.personalisedExcluded ?? true} /> Embroidered and made-to-measure items cannot be returned</label>
+      <label class="mx-check"><input type="checkbox" name="buyerPaysReturn" checked={policy?.buyerPaysReturn ?? true} /> The buyer pays for return delivery</label>
+      <label class="mx-wide">The policy, as buyers read it<textarea name="text" rows="3" maxlength="800">{policy?.text ?? ''}</textarea></label>
+      {policy && <label class="mx-check"><input type="checkbox" name="clear" /> Remove the policy</label>}
+      {mayPublish && <button class="btn btn-sm">Save the policy</button>}
+    </form>
+  </section>
+
+  {gi && (
+    <section class="mx-card" id="embroidery">
+      <h2>Karate-Gi embroidery</h2>
+      <p class="mx-meta">Charges are added on their own line, on top of the uniform price, and shown before checkout. An empty charge is “not set”: the first embroidery stays included in the uniform price, and an option that would cost extra (large lettering, a further position, a logo) is not offered until its charge is set (0 makes it free).</p>
+      <form method="post" action={SELF} class="mx-fields">
+        <input type="hidden" name="action" value="gi" /><input type="hidden" name="productId" value={gi.id} />
+        <label>Basic name embroidery, per uniform (₹)<input name="name" inputmode="decimal" value={rupees(giCfg?.charges?.name)} placeholder="included" /></label>
+        <label>Large lettering (₹)<input name="large" inputmode="decimal" value={rupees(giCfg?.charges?.large)} placeholder="not offered" /></label>
+        <label>Each further position (₹)<input name="extraPosition" inputmode="decimal" value={rupees(giCfg?.charges?.extraPosition)} placeholder="not offered" /></label>
+        <label>Club logo, per uniform (₹)<input name="logo" inputmode="decimal" value={rupees(giCfg?.charges?.logo)} placeholder="not offered" /></label>
+        <label>Logo digitisation, once per order (₹)<input name="digitisation" inputmode="decimal" value={rupees(giCfg?.charges?.digitisation)} /></label>
+        <label>Flag on the competition uniform (₹)<input name="flag" inputmode="decimal" value={rupees(giCfg?.charges?.flag)} placeholder="included" /></label>
+        <label>Bulk rate from (uniforms)<input name="bulkFrom" inputmode="numeric" value={giCfg?.charges?.bulkFrom ?? ''} /></label>
+        <label>Bulk name embroidery, per uniform (₹)<input name="bulkName" inputmode="decimal" value={rupees(giCfg?.charges?.bulkName)} /></label>
+        <label class="mx-check"><input type="checkbox" name="useCompetition" checked={(giCfg?.uses ?? []).includes('competition')} /> Offer the competition format (no name, flag only)</label>
+        <label class="mx-check"><input type="checkbox" name="flags" checked={giCfg?.flags !== false} /> Offer national flags</label>
+        <label class="mx-check"><input type="checkbox" name="scriptJapanese" checked={(giCfg?.scripts ?? []).includes('Japanese')} /> The embroiderer can stitch Japanese characters</label>
+        <label class="mx-check"><input type="checkbox" name="scriptDevanagari" checked={(giCfg?.scripts ?? []).includes('Devanagari')} /> The embroiderer can stitch Devanagari (Hindi)</label>
+        <label class="mx-wide">Federation names buyers may choose, if authorised (one per line)<textarea name="federations" rows="2">{(giCfg?.federations ?? []).join('\n')}</textarea></label>
+        {mayPublish && <button class="btn btn-sm btn-primary">Save embroidery settings</button>}
+      </form>
+    </section>
+  )}
+
+  <section class="mx-card" id="reminders">
+    <h2>Reminders for unpaid orders</h2>
+    <p class="mx-meta">Only for buyers who ticked “email me one reminder” at checkout; one email per order, between an hour and three days after it was left unpaid, and never if they have paid since. With automatic sending off, send them here by hand.</p>
+    <form method="post" action={SELF} class="mx-inline">
+      <input type="hidden" name="action" value="reminders" />
+      <label class="mx-check"><input type="checkbox" name="auto" checked={reminders.auto} /> Send automatically</label>
+      {mayWrite && <button class="btn btn-sm">Save</button>}
+    </form>
+    {due.length === 0 ? <p class="mx-meta">No reminder is due.</p> : (
+      <ul class="mx-list">{due.map((o) => <li>{o.orderNo} · {new Date(o.createdAt).toLocaleString('en-IN')} · {o.status} <form method="post" action={SELF} class="mx-del"><input type="hidden" name="action" value="remind" /><input type="hidden" name="orderId" value={o.id} />{mayWrite && <button class="btn-link">Send the reminder</button>}</form></li>)}</ul>
+    )}
+  </section>
+
+  <section class="mx-card">
+    <h2>Google Merchant Center product feed</h2>
+    <p class="mx-meta">Feed address: <code>https://www.mmakf.in/shop/feed.xml</code>. Google lists a product only with a photograph of the product itself, so a product whose pictures are all marked “representative” stays out of the feed until a real photograph is added on the catalogue page.</p>
+    <p>{feed.length} product{feed.length === 1 ? '' : 's'} in the feed{feed.length ? `: ${feed.map((f) => f.title).join(', ')}` : '.'}</p>
+  </section>
+</AdminShell>
+<style is:global>
+  .mx-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; min-width: 0; }
+  .mx-card h2 { margin: 0; font-size: 1.1rem; }
+  .mx-meta { color: var(--muted); font-size: .88rem; margin: 0; line-height: 1.55; }
+  .mx-wrap { overflow-x: auto; }
+  .mx-t { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .mx-t th, .mx-t td { text-align: left; padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
+  .mx-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mx-inline input, .mx-fields input, .mx-fields select, .mx-fields textarea { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; min-height: 38px; box-sizing: border-box; }
+  .mx-num { width: 70px; }
+  .mx-tags { min-width: 200px; flex: 1 1 200px; }
+  .mx-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; align-items: end; }
+  .mx-fields label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .mx-fields .mx-wide { grid-column: 1 / -1; }
+  .mx-fields input, .mx-fields select, .mx-fields textarea { width: 100%; }
+  .mx-check { display: flex !important; gap: 8px; align-items: center; font-weight: 400 !important; }
+  .mx-check input[type=checkbox] { width: 18px; height: 18px; min-height: 0; }
+  .mx-list { display: grid; gap: 6px; padding-left: 1.1em; margin: 0; font-size: .9rem; }
+  .mx-del { display: inline; }
+  .mx-del .btn-link { background: none; border: 0; color: var(--gold-2, inherit); cursor: pointer; font: inherit; text-decoration: underline; padding: 0; }
+</style>

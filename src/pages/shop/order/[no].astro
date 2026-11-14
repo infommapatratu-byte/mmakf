@@ -1,0 +1,84 @@
+---
+// /shop/order/[no]?t=… — one order's state, for the buyer who placed it.
+//
+// Reached from a signed link (src/lib/order-token.ts): the redirect checkout's
+// return, and the checkout page after a payment. It says whether the payment
+// has been confirmed by the gateway, what was charged and in which currency,
+// and what happens next. Nothing here takes or changes anything.
+import Base from '@/layouts/Base.astro';
+import { eq } from 'drizzle-orm';
+import { isConfigured, db } from '@/db';
+import * as s from '@/db/schema';
+import { formatINR, expectedCharge } from '@/db/orders';
+import { formatMoney } from '@/db/currency';
+import { checkOrderToken } from '@/lib/order-token';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, private');
+
+const no = String(Astro.params.no ?? '');
+const t = Astro.url.searchParams.get('t') ?? '';
+let order: any = null;
+let lines: any[] = [];
+if (isConfigured() && checkOrderToken(no, t)) {
+  try {
+    [order] = await db().select().from(s.orders).where(eq(s.orders.orderNo, no)).limit(1);
+    if (order) lines = await db().select({ d: s.orderLines.description, q: s.orderLines.quantity, r: s.orderLines.refType }).from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
+  } catch { order = null; }
+}
+if (!order) Astro.response.status = 404;
+const p: any = order?.presentment ?? null;
+const charge = order ? expectedCharge(order) : null;
+const total = order && charge ? (p ? formatMoney(charge.amountMinor, { code: charge.currency, minorUnit: charge.minorUnit, symbol: p.symbol }) : formatINR(order.totalPaise)) : '';
+const paid = order && ['paid', 'fulfilled'].includes(order.status);
+const closed = order && ['cancelled', 'expired', 'refunded'].includes(order.status);
+const STATUS: Record<string, string> = {
+  paid: 'Paid. Your receipt has been issued.',
+  fulfilled: 'Paid and dispatched.',
+  awaiting_payment: 'Waiting for the payment to be confirmed by the payment provider. This page updates when it is.',
+  cancelled: 'Not paid. The order was closed.',
+  expired: 'Not paid in time. The order was closed; nothing was charged.',
+  refunded: 'Refunded.',
+  partially_refunded: 'Partly refunded.',
+};
+---
+<Base title={order ? `Order ${order.orderNo} — MMAKF Shop` : 'Order not found — MMAKF'} description="Your MMAKF shop order." noindex>
+  <section class="od">
+    <div class="container">
+      {!order ? (
+        <>
+          <h1 class="od-h1">Order not found</h1>
+          <p class="body-txt">This link is not valid for any order. If you placed an order, the confirmation email has the right link, or <a href="/contact">contact the office</a>.</p>
+        </>
+      ) : (
+        <>
+          <p class="eyebrow">Shop · order</p>
+          <h1 class="od-h1">Order {order.orderNo}</h1>
+          <p class:list={['od-state', paid ? 'od-ok' : closed ? 'od-bad' : 'od-wait']} role="status">{STATUS[order.status] ?? order.status}</p>
+          <dl class="od-dl">
+            <dt>Total{p ? ` (${p.currency})` : ''}</dt><dd>{total}</dd>
+            {p && <><dt>Delivery to</dt><dd>{p.countryName}, by {p.shipping?.carrier}, {p.shipping?.transitDaysMin}–{p.shipping?.transitDaysMax} days after dispatch</dd></>}
+            {p && <><dt>Duties and taxes</dt><dd>{p.disclosure}</dd></>}
+          </dl>
+          <h2 class="od-h2">What you ordered</h2>
+          <ul class="od-list">{lines.filter((l) => l.r !== 'import_tax').map((l) => <li>{l.q > 1 ? `${l.q} × ` : ''}{l.d}</li>)}</ul>
+          {!paid && !closed && <p class="body-txt"><a href={Astro.url.pathname + Astro.url.search}>Check again</a></p>}
+          <p class="body-txt"><a class="btn btn-gold" href="/shop">Back to the shop</a> {paid && <a class="btn-link" href="/my/orders">My orders</a>}</p>
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+<style>
+  .od { padding: 28px 0 48px; }
+  .od-h1 { font-size: clamp(1.5rem, 4vw, 2.1rem); margin: 6px 0 12px; }
+  .od-h2 { font-size: 1.15rem; margin: 22px 0 8px; }
+  .od-state { padding: 10px 14px; border-radius: 10px; font-weight: 600; margin: 0 0 14px; }
+  .od-ok { background: color-mix(in srgb, #1d6b3a 14%, transparent); }
+  .od-wait { background: var(--bg-2); }
+  .od-bad { background: color-mix(in srgb, #8b1a1a 12%, transparent); }
+  .od-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+  .od-dl dt { font-weight: 700; }
+  .od-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .od-list { padding-left: 1.1em; display: grid; gap: 4px; overflow-wrap: anywhere; }
+</style>

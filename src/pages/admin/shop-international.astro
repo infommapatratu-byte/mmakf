@@ -1,0 +1,323 @@
+---
+// /admin/shop-international — selling abroad (owner's brief, 12 November 2026):
+// regional multipliers inside approved ranges, countries, exchange rates,
+// country prices, delivery, import taxes, and the payment methods that may
+// take each currency.
+//
+// Nothing is sold in a country until it is published, and publishing refuses
+// until a named person has confirmed delivery and payment for it and every
+// figure it needs is on record (src/db/shop-international.ts, sellingGaps()).
+// Every price, rate and charge here is entered by the office: none is in code.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import * as s from '@/db/schema';
+import { eq, isNotNull, and, asc } from 'drizzle-orm';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import { formatMoney } from '@/db/currency';
+import { providerById } from '@/lib/payments';
+import { countryOptions, SHOP_REGIONS, SUGGESTED_COUNTRIES } from '@/lib/countries';
+import {
+  InternationalError, listRegions, listCountries, sellingGaps, saveRegion, addCountry, addSuggestedCountries, saveCountry,
+  confirmFeasibility, publishCountry, pauseCountry, setCountryPrice, recordInrRate, fetchReferenceRates, latestRates,
+  paymentMethodRows, savePaymentMethod, saveShippingProfile, decimalFromPpm, priceContext, localUnitPrice, INTERNATIONAL_PROVIDERS,
+} from '@/db/shop-international';
+
+export const prerender = false;
+const SELF = '/admin/shop-international';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayRead = Boolean(principal && canAnywhere(principal, 'shop:read'));
+const mayPrice = Boolean(principal && canAnywhere(principal, 'shop:publish'));
+const mayFinance = Boolean(principal && canAnywhere(principal, 'finance:write'));
+
+let message = '';
+let ok = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new InternationalError('forbidden', 'The request came from another site and was refused. Reload the page and try again.');
+    const limit = await rateLimit(Astro.request, 'shop-international', 40, 60);
+    if (!limit.ok) throw new InternationalError('rate_limited', `Too many changes at once. Try again in ${limit.retryAfterSeconds} seconds.`);
+    const f = await readSubmission(Astro.request);
+    const get = (k: string) => f.get(k);
+    const ctx = { principal };
+    const action = String(get('action') ?? '');
+    const code = String(get('code') ?? '');
+    if (action === 'region') { await saveRegion(db(), ctx, code, { multiplier: get('multiplier'), min: get('min'), max: get('max') }); message = 'Region saved.'; }
+    else if (action === 'rate') { await recordInrRate(db(), ctx, { currency: get('currency'), inrPerUnit: get('inrPerUnit'), source: get('source'), sourceRef: get('sourceRef'), effectiveOn: get('effectiveOn') }); message = 'Exchange rate recorded.'; }
+    else if (action === 'fetch-rates') { const r = await fetchReferenceRates(db(), ctx); message = r.date ? `Recorded the ECB reference rates of ${r.date} for ${r.recorded.join(', ') || 'no currency'}.${r.missing.length ? ` Not published by the ECB, record by hand: ${r.missing.join(', ')}.` : ''}` : 'No country is set up yet, so no rate was fetched.'; }
+    else if (action === 'method') { await savePaymentMethod(db(), ctx, String(get('provider')), { enabled: get('enabled'), currencies: get('currencies'), testedNote: get('testedNote') }); message = 'Payment method saved.'; }
+    else if (action === 'suggested') { const n = await addSuggestedCountries(db(), ctx); message = n ? `${n} countries added as drafts. Nothing is sold in a draft country.` : 'Those countries are already set up.'; }
+    else if (action === 'add-country') { await addCountry(db(), ctx, { code: get('country'), region: get('region'), currency: get('currency') }); message = 'Country added as a draft.'; }
+    else if (action === 'country') {
+      const r = await saveCountry(db(), ctx, code, Object.fromEntries(['multiplier', 'fxBufferPercent', 'priceStepMinor', 'incoterm', 'importTaxPercent', 'taxNote', 'shippingBaseRupees', 'shippingPerKgRupees', 'insurancePercent', 'carrier', 'transitDaysMin', 'transitDaysMax', 'postalPattern', 'faq'].map((k) => [k, get(k)]).concat([['providers', f.getAll('providers')]])));
+      message = r.paused ? 'Saved. The country was published but no longer has everything it needs, so it has been paused.' : 'Country saved.';
+    }
+    else if (action === 'confirm') { await confirmFeasibility(db(), ctx, code, get('which') === 'payment' ? 'payment' : 'shipping', get('note')); message = 'Confirmation recorded.'; }
+    else if (action === 'publish') { await publishCountry(db(), ctx, code); message = 'Published: buyers can now choose this country and pay in its currency.'; }
+    else if (action === 'pause') { await pauseCountry(db(), ctx, code); message = 'Paused: the country is no longer offered.'; }
+    else if (action === 'price') { await setCountryPrice(db(), ctx, code, Number(get('variantId')), get('price')); message = 'Country price saved.'; }
+    else if (action === 'weight') { await saveShippingProfile(db(), ctx, Number(get('productId')), { weightKg: get('weightKg'), l: get('l'), w: get('w'), h: get('h') }); message = 'Delivery details saved.'; }
+    else throw new InternationalError('invalid', 'Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof InternationalError || e?.name === 'CurrencyError' ? e.message : e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : 'The change could not be saved.';
+    ok = false;
+  }
+}
+
+let regions: any[] = [];
+let countries: any[] = [];
+let gaps: Record<string, string[]> = {};
+let rates: Record<string, any> = {};
+let methods: any[] = [];
+let products: any[] = [];
+let variants: any[] = [];
+let currencies: any[] = [];
+let overrides: any[] = [];
+const previews: Record<string, Record<number, string>> = {};
+if (principal && mayRead && isConfigured()) {
+  try {
+    const d = db();
+    regions = await listRegions(d);
+    countries = await listCountries(d);
+    for (const c of countries) gaps[c.code] = await sellingGaps(d, c.code);
+    rates = await latestRates(d, [...new Set(countries.map((c) => c.currencyCode))]);
+    methods = await paymentMethodRows(d);
+    products = await d.select().from(s.products).where(and(isNotNull(s.products.shopCategory), eq(s.products.status, 'active'))).orderBy(asc(s.products.sortOrder));
+    variants = await d.select().from(s.productVariants).where(eq(s.productVariants.status, 'active'));
+    variants = variants.filter((v) => products.some((p) => p.id === v.productId));
+    currencies = await d.select().from(s.currencies).orderBy(asc(s.currencies.code));
+    overrides = await d.select().from(s.shopCountryPrices);
+    for (const c of countries) {
+      try {
+        const ctx = await priceContext(d, c.code, new Date(), { draft: true });
+        previews[c.code] = Object.fromEntries(variants.map((v) => [v.id, formatMoney(localUnitPrice(ctx, v.pricePaise, v.id).unitMinor, ctx.currency)]));
+      } catch { /* no preview until the figures are there */ }
+    }
+  } catch (e) { message ||= 'Part of this page could not be read just now.'; }
+}
+const regionName = (code: string) => SHOP_REGIONS.find((r) => r.code === code)?.name ?? code;
+const STATUS: Record<string, string> = { draft: 'Draft — not sold', published: 'Published — selling', paused: 'Paused — not sold' };
+const variantLabel = (v: any) => `${products.find((p) => p.id === v.productId)?.name ?? ''} — ${v.label}`;
+const usedCurrencies = [...new Set(countries.map((c) => c.currencyCode))];
+const minorOf = (code: string) => currencies.find((c) => c.code === code)?.minorUnit ?? 2;
+/** "1 GBP = 106.2016 INR", for reading; the stored figure is the ppm rate. */
+const rateText = (code: string) => { const r = rates[code]; return r ? `1 ${code} = ${(10 ** (minorOf(code) + 4) / r.ratePpm).toFixed(4)} INR` : '—'; };
+/** A stored country price in the currency's major units, for the edit box. */
+const majorText = (minor: number, code: string) => { const mu = minorOf(code); return mu ? (minor / 10 ** mu).toFixed(mu) : String(minor); };
+---
+<AdminShell title="Shop: selling abroad" requires="shop:read" intro="Country prices, currencies, delivery, import taxes and payment methods for buyers outside India. A country sells nothing until it is published, and publishing needs delivery and payment confirmed for it by a named person.">
+  {!isConfigured() && <p class="msg msg-bad" role="alert">Not available on this deployment.</p>}
+  {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <section class="ix-card">
+    <h2>How a country price is made</h2>
+    <p class="ix-meta">The approved India price × the country’s multiplier (or its region’s) → converted at the latest recorded exchange rate, no older than 7 days → plus the currency buffer → rounded up to the country’s price step. A fixed country price for an item, below, replaces the calculation for that item, and can never be lower than the India price. Delivery is the base charge plus the charge per kg of the heavier of actual and volumetric weight, plus insurance; import taxes are either collected at checkout (DDP) or paid by the buyer on delivery (DAP), and the buyer is told which before paying.</p>
+  </section>
+
+  <section class="ix-card">
+    <h2>Regions</h2>
+    <p class="ix-meta">Enter the planning range MMAKF approved for each region, then the multiplier inside it. A multiplier outside the range, or below 1.00, is refused.</p>
+    <div class="ix-table-wrap"><table class="ix-table">
+      <thead><tr><th scope="col">Region</th><th scope="col">Lowest</th><th scope="col">Highest</th><th scope="col">Multiplier</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {regions.filter((r) => r.code !== 'india').map((r) => (
+          <tr>
+            <td>{r.name}</td>
+            <td colspan="4">
+              <form method="post" action={SELF} class="ix-inline">
+                <input type="hidden" name="action" value="region" /><input type="hidden" name="code" value={r.code} />
+                <input name="min" inputmode="decimal" placeholder="1.00" value={decimalFromPpm(r.minMultiplierPpm)} aria-label={`Lowest multiplier for ${r.name}`} />
+                <input name="max" inputmode="decimal" placeholder="1.25" value={decimalFromPpm(r.maxMultiplierPpm)} aria-label={`Highest multiplier for ${r.name}`} />
+                <input name="multiplier" inputmode="decimal" placeholder="—" value={decimalFromPpm(r.multiplierPpm)} aria-label={`Multiplier for ${r.name}`} />
+                {mayPrice && <button class="btn btn-sm">Save</button>}
+              </form>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="ix-card">
+    <h2>Exchange rates (rupees to each currency)</h2>
+    {usedCurrencies.length === 0 ? <p class="ix-meta">Add a country first.</p> : (
+      <div class="ix-table-wrap"><table class="ix-table">
+        <thead><tr><th scope="col">Currency</th><th scope="col">Latest rate</th><th scope="col">Source</th><th scope="col">Applies from</th></tr></thead>
+        <tbody>{usedCurrencies.map((c) => <tr><td>{c}</td><td>{rateText(c)}</td><td>{rates[c]?.source ?? '—'}</td><td>{rates[c]?.effectiveOn ?? 'none recorded'}</td></tr>)}</tbody>
+      </table></div>
+    )}
+    {mayFinance && (
+      <div class="ix-two">
+        <form method="post" action={SELF} class="ix-fields">
+          <input type="hidden" name="action" value="rate" />
+          <label>Currency<select name="currency">{currencies.filter((c) => c.code !== 'INR').map((c) => <option value={c.code}>{c.code} — {c.name}</option>)}</select></label>
+          <label>Rupees for one unit<input name="inrPerUnit" inputmode="decimal" placeholder="106.20" required /></label>
+          <label>Source<input name="source" placeholder="rbi_reference, bank_advice, manual_entry" /></label>
+          <label>Reference (bulletin, URL)<input name="sourceRef" maxlength="300" /></label>
+          <label>Applies from<input name="effectiveOn" type="date" /></label>
+          <button class="btn btn-sm btn-primary">Record the rate</button>
+        </form>
+        <form method="post" action={SELF} class="ix-fields">
+          <input type="hidden" name="action" value="fetch-rates" />
+          <p class="ix-meta">Fetch today’s European Central Bank reference rates (published free by Frankfurter, no account) for the currencies above and record each with its date. The ECB does not publish every currency; the rest are reported for entry by hand.</p>
+          <button class="btn btn-sm">Fetch ECB reference rates</button>
+        </form>
+      </div>
+    )}
+  </section>
+
+  <section class="ix-card">
+    <h2>Payment methods abroad</h2>
+    <p class="ix-meta">A method is offered to buyers only when its credentials are set, a real test payment has been recorded here, it is switched on, the currency is listed, and the country chooses it. Rupee orders always use the domestic method.</p>
+    {INTERNATIONAL_PROVIDERS.map((id) => {
+      const p = providerById(id);
+      const row = methods.find((m) => m.provider === id);
+      const note = p?.readinessNote?.() ?? null;
+      return (
+        <form method="post" action={SELF} class="ix-method">
+          <input type="hidden" name="action" value="method" /><input type="hidden" name="provider" value={id} />
+          <h3>{p?.label ?? id} <span class:list={['ix-st', p?.isConfigured() ? 'ix-ok' : 'ix-wait']}>{p?.isConfigured() ? 'Credentials set' : 'Not connected'}</span></h3>
+          {note && <p class="ix-meta">{note}</p>}
+          <p class="ix-meta">{row?.testedAt ? `Test payment recorded ${new Date(row.testedAt).toLocaleDateString('en-IN')}: ${row.testedNote}` : 'No test payment recorded yet.'}</p>
+          <div class="ix-fields">
+            <label>Currencies it takes (codes)<input name="currencies" value={(row?.currencies ?? []).join(', ')} placeholder="USD, GBP, EUR" /></label>
+            <label>Record a test payment (what, currency, gateway reference)<input name="testedNote" maxlength="300" /></label>
+            <label class="ix-check"><input type="checkbox" name="enabled" checked={row?.enabled} /> Switched on</label>
+          </div>
+          {mayFinance && <button class="btn btn-sm">Save</button>}
+        </form>
+      );
+    })}
+  </section>
+
+  <section class="ix-card">
+    <h2>Countries</h2>
+    {mayPrice && (
+      <div class="ix-two">
+        <form method="post" action={SELF}>
+          <input type="hidden" name="action" value="suggested" />
+          <p class="ix-meta">The brief names {SUGGESTED_COUNTRIES.length} countries, each with the currency to show. Add them as drafts in one step.</p>
+          <button class="btn btn-sm">Add the brief’s countries as drafts</button>
+        </form>
+        <form method="post" action={SELF} class="ix-fields">
+          <input type="hidden" name="action" value="add-country" />
+          <label>Country<select name="country">{countryOptions().filter((c) => c.code !== 'IN').map((c) => <option value={c.code}>{c.name}</option>)}</select></label>
+          <label>Priced in region<select name="region">{SHOP_REGIONS.filter((r) => r.code !== 'india').map((r) => <option value={r.code}>{r.name}</option>)}</select></label>
+          <label>Currency<select name="currency">{currencies.filter((c) => c.code !== 'INR').map((c) => <option value={c.code}>{c.code}</option>)}</select></label>
+          <button class="btn btn-sm">Add as draft</button>
+        </form>
+      </div>
+    )}
+    {countries.length === 0 && <p class="ix-meta">No country is set up. Buyers outside India are asked to contact the office.</p>}
+    {countries.map((c) => (
+      <details class="ix-country">
+        <summary><strong>{c.name}</strong> · {c.currencyCode} · {regionName(c.regionCode)} <span class:list={['ix-st', c.status === 'published' ? 'ix-ok' : 'ix-wait']}>{STATUS[c.status] ?? c.status}</span>{gaps[c.code]?.length ? <span class="ix-meta"> · {gaps[c.code].length} thing{gaps[c.code].length === 1 ? '' : 's'} missing</span> : null}</summary>
+        {gaps[c.code]?.length > 0 && <ul class="ix-gaps">{gaps[c.code].map((g) => <li>{g}</li>)}</ul>}
+        <form method="post" action={SELF} class="ix-fields">
+          <input type="hidden" name="action" value="country" /><input type="hidden" name="code" value={c.code} />
+          <label>Multiplier (blank: the region’s)<input name="multiplier" inputmode="decimal" value={decimalFromPpm(c.multiplierPpm)} /></label>
+          <label>Currency buffer (%)<input name="fxBufferPercent" inputmode="decimal" value={c.fxBufferBps ? (c.fxBufferBps / 100).toString() : ''} /></label>
+          <label>Price step (minor units; blank: whole units)<input name="priceStepMinor" inputmode="numeric" value={c.priceStepMinor ?? ''} /></label>
+          <label>Import taxes
+            <select name="incoterm"><option value="DAP" selected={c.incoterm !== 'DDP'}>Paid by the buyer on delivery (DAP)</option><option value="DDP" selected={c.incoterm === 'DDP'}>Collected at checkout (DDP)</option></select>
+          </label>
+          <label>Import tax collected (%; DDP only)<input name="importTaxPercent" inputmode="decimal" value={c.importTaxBps != null ? (c.importTaxBps / 100).toString() : ''} /></label>
+          <label class="ix-wide">What buyers are told about duties and taxes<textarea name="taxNote" rows="2" maxlength="600">{c.taxNote ?? ''}</textarea></label>
+          <label>Delivery: base charge (₹)<input name="shippingBaseRupees" inputmode="decimal" value={c.shippingBasePaise != null ? (c.shippingBasePaise / 100).toFixed(2) : ''} /></label>
+          <label>Delivery: per kg (₹)<input name="shippingPerKgRupees" inputmode="decimal" value={c.shippingPerKgPaise != null ? (c.shippingPerKgPaise / 100).toFixed(2) : ''} /></label>
+          <label>Insurance (% of goods)<input name="insurancePercent" inputmode="decimal" value={c.insuranceBps ? (c.insuranceBps / 100).toString() : ''} /></label>
+          <label>Carrier<input name="carrier" maxlength="80" value={c.carrier ?? ''} /></label>
+          <label>Delivery days, shortest<input name="transitDaysMin" inputmode="numeric" value={c.transitDaysMin ?? ''} /></label>
+          <label>Delivery days, longest<input name="transitDaysMax" inputmode="numeric" value={c.transitDaysMax ?? ''} /></label>
+          <label>Postal code pattern (optional)<input name="postalPattern" maxlength="120" value={c.postalPattern ?? ''} placeholder="^[0-9]{5}$" /></label>
+          <fieldset class="ix-wide ix-providers"><legend>Payment methods for this country</legend>{INTERNATIONAL_PROVIDERS.map((id) => <label class="ix-check"><input type="checkbox" name="providers" value={id} checked={(c.providers ?? []).includes(id)} /> {providerById(id)?.label ?? id}</label>)}</fieldset>
+          <label class="ix-wide">Questions for this country’s page, one per line: “Question | Answer”<textarea name="faq" rows="3">{(Array.isArray(c.faq) ? c.faq : []).map((x: any) => `${x.q} | ${x.a}`).join('\n')}</textarea></label>
+          {mayPrice && <button class="btn btn-sm btn-primary">Save {c.name}</button>}
+        </form>
+        <div class="ix-two">
+          {(['shipping', 'payment'] as const).map((which) => (
+            <form method="post" action={SELF} class="ix-fields">
+              <input type="hidden" name="action" value="confirm" /><input type="hidden" name="code" value={c.code} /><input type="hidden" name="which" value={which} />
+              <p class="ix-meta">{which === 'shipping' ? (c.shippingConfirmedAt ? `Delivery confirmed ${new Date(c.shippingConfirmedAt).toLocaleDateString('en-IN')}: ${c.shippingConfirmedNote}` : 'Delivery not confirmed.') : (c.paymentConfirmedAt ? `Payment confirmed ${new Date(c.paymentConfirmedAt).toLocaleDateString('en-IN')}: ${c.paymentConfirmedNote}` : 'Payment not confirmed.')}</p>
+              <label>{which === 'shipping' ? 'Confirm delivery is feasible (carrier, rate card, date)' : 'Confirm payment is feasible (gateway, currency, test reference)'}<input name="note" maxlength="300" /></label>
+              {mayPrice && <button class="btn btn-sm">Record confirmation</button>}
+            </form>
+          ))}
+        </div>
+        {mayPrice && (
+          <div class="ix-inline">
+            {c.status !== 'published' && <form method="post" action={SELF}><input type="hidden" name="action" value="publish" /><input type="hidden" name="code" value={c.code} /><button class="btn btn-sm btn-primary" disabled={gaps[c.code]?.length > 0}>Publish {c.name}</button></form>}
+            {c.status === 'published' && <form method="post" action={SELF}><input type="hidden" name="action" value="pause" /><input type="hidden" name="code" value={c.code} /><button class="btn btn-sm">Pause</button></form>}
+          </div>
+        )}
+        <h3>Prices in {c.currencyCode}</h3>
+        <div class="ix-table-wrap"><table class="ix-table">
+          <thead><tr><th scope="col">Item</th><th scope="col">India</th><th scope="col">Calculated</th><th scope="col">Fixed country price</th></tr></thead>
+          <tbody>{variants.map((v) => {
+            const o = overrides.find((x) => x.countryCode === c.code && x.variantId === v.id);
+            return (
+              <tr>
+                <td>{variantLabel(v)}</td><td>{formatINR(v.pricePaise)}</td><td>{previews[c.code]?.[v.id] ?? '—'}</td>
+                <td><form method="post" action={SELF} class="ix-inline"><input type="hidden" name="action" value="price" /><input type="hidden" name="code" value={c.code} /><input type="hidden" name="variantId" value={v.id} /><input name="price" inputmode="decimal" placeholder="none" value={o ? majorText(Number(o.priceMinor), c.currencyCode) : ''} aria-label={`Fixed price in ${c.currencyCode} for ${variantLabel(v)}`} />{mayPrice && <button class="btn btn-sm">Save</button>}</form></td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      </details>
+    ))}
+  </section>
+
+  <section class="ix-card">
+    <h2>Delivery details of each product</h2>
+    <p class="ix-meta">The packed weight and size decide the delivery charge abroad. A product without a weight is not offered for delivery outside India.</p>
+    <div class="ix-table-wrap"><table class="ix-table">
+      <thead><tr><th scope="col">Product</th><th scope="col">Packed weight (kg) and size (cm)</th></tr></thead>
+      <tbody>{products.map((p) => (
+        <tr><td>{p.name}</td><td>
+          <form method="post" action={SELF} class="ix-inline">
+            <input type="hidden" name="action" value="weight" /><input type="hidden" name="productId" value={p.id} />
+            <input name="weightKg" inputmode="decimal" placeholder="kg" value={p.shippingWeightG ? (p.shippingWeightG / 1000).toString() : ''} aria-label={`Packed weight of ${p.name} in kg`} />
+            <input name="l" inputmode="numeric" placeholder="L" value={p.packageCm?.l ?? ''} aria-label="Length cm" />
+            <input name="w" inputmode="numeric" placeholder="W" value={p.packageCm?.w ?? ''} aria-label="Width cm" />
+            <input name="h" inputmode="numeric" placeholder="H" value={p.packageCm?.h ?? ''} aria-label="Height cm" />
+            <button class="btn btn-sm">Save</button>
+          </form>
+        </td></tr>
+      ))}</tbody>
+    </table></div>
+  </section>
+</AdminShell>
+
+<style is:global>
+  .ix-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card, #fff); padding: 18px 20px; margin: 0 0 16px; display: grid; gap: 12px; min-width: 0; }
+  .ix-card h2, .ix-card h3 { margin: 0; }
+  .ix-meta { color: var(--muted); font-size: .88rem; margin: 0; line-height: 1.55; }
+  .ix-table-wrap { overflow-x: auto; max-width: 100%; }
+  .ix-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .ix-table th, .ix-table td { text-align: left; padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
+  .ix-table th { font-size: .8rem; color: var(--muted); border-top: 0; }
+  .ix-inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .ix-inline input { width: 90px; min-height: 38px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+  .ix-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 14px; align-items: end; }
+  .ix-fields label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .ix-fields input, .ix-fields select, .ix-fields textarea { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-height: 40px; width: 100%; box-sizing: border-box; }
+  .ix-fields .ix-wide { grid-column: 1 / -1; }
+  .ix-check { display: flex !important; gap: 8px; align-items: center; font-weight: 400 !important; }
+  .ix-check input { width: 18px; height: 18px; min-height: 0 !important; }
+  .ix-providers { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .ix-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
+  .ix-method { border-top: 1px solid var(--border); padding-top: 12px; display: grid; gap: 8px; }
+  .ix-country { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; display: grid; gap: 12px; }
+  .ix-country summary { cursor: pointer; }
+  .ix-country[open] { padding-bottom: 16px; }
+  .ix-gaps { margin: 0; padding-left: 1.2em; color: #8b1a1a; font-size: .88rem; }
+  .ix-st { font-size: .76rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); margin-left: 6px; white-space: nowrap; }
+  .ix-ok { background: #e8f5e9; border-color: #a5d6a7; color: #1b5e20; }
+  .ix-wait { background: var(--bg-2); color: var(--muted); }
+</style>

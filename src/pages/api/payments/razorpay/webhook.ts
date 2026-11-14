@@ -63,7 +63,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { db, isConfigured } from '@/db';
 import * as s from '@/db/schema';
-import { confirmPayment, federationToday, markWebhookProcessed, recordWebhook } from '@/db/orders';
+import { confirmPayment, expectedCharge, federationToday, markWebhookProcessed, recordWebhook } from '@/db/orders';
 import { writeAudit, type AuditContext } from '@/db/federation';
 import { createTask } from '@/db/tasks';
 import { razorpay, type VerifiedPayment } from '@/lib/payments';
@@ -258,6 +258,12 @@ async function expectationFor(dbi: any, verified: VerifiedPayment): Promise<Expe
     .where(eq(s.invoices.orderId, order.id)).limit(1))[0];
   const snapshot: any = invoice?.snapshot ?? null;
 
+  // An order paid in another currency is matched on what it was charged in
+  // that currency (drizzle/0084), not on the rupee value the books keep.
+  if (order.presentment) {
+    const charge = expectedCharge(order);
+    return { payment, order, amountPaise: charge.amountMinor, currency: charge.currency, label: invoice ? `invoice ${invoice.invoiceNo}` : `order ${order.orderNo}` };
+  }
   const fromInvoice = Number.isInteger(snapshot?.totalPaise);
   return {
     payment,

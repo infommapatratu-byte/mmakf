@@ -1,0 +1,34 @@
+---
+// /shop/guides — the buying guides a named reviewer has approved. Until one
+// is, the page says so and asks search engines not to index it.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { SHOP_GUIDES } from '@/data/shop-guides';
+import { publishedGuides } from '@/db/shop-guides';
+
+export const prerender = false;
+let live = new Map<string, any>();
+try { if (isConfigured()) live = await publishedGuides(db()); } catch { live = new Map(); }
+const guides = SHOP_GUIDES.filter((g) => live.has(g.slug));
+---
+<Base title="Karate equipment guides — MMAKF Shop" description="What karate equipment you need, how to size a karate-gi, what WKF competition rules require, and more: guides from the MMAKF shop." breadcrumbs={[{ name: 'Shop', url: '/shop' }, { name: 'Guides', url: '/shop/guides' }]} noindex={guides.length === 0}>
+  <section class="gl">
+    <div class="container">
+      <p class="eyebrow">Shop</p>
+      <h1 class="gl-h1">Karate equipment guides</h1>
+      {guides.length === 0 ? (
+        <p class="body-txt">The guides are being reviewed and appear here once approved. Meanwhile, <a href="/shop">see the shop</a> or <a href="/contact">ask the office</a>.</p>
+      ) : (
+        <ul class="gl-list" role="list">{guides.map((g) => <li><a href={`/shop/guides/${g.slug}`}><strong>{g.title}</strong><span>{g.answer.slice(0, 160)}{g.answer.length > 160 ? '…' : ''}</span></a></li>)}</ul>
+      )}
+    </div>
+  </section>
+</Base>
+<style>
+  .gl { padding: 28px 0 48px; }
+  .gl-h1 { font-size: clamp(1.6rem, 4vw, 2.3rem); margin: 6px 0 16px; }
+  .gl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+  .gl-list a { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; }
+  .gl-list a:hover { border-color: var(--gold); }
+  .gl-list span { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+</style>

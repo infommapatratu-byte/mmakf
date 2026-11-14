@@ -16,7 +16,7 @@ import type { VerifiedPayment } from '@/lib/payments';
 // The single sanctioned tax rounding. Inlining `Math.round((total * bps) /
 // 10_000)` here was a second implementation of the same arithmetic in float —
 // see the note on taxOnMinor() for why that is a liability even while it agrees.
-import { taxOnMinor } from './fees';
+import { applyFactor, taxOnMinor } from './fees';
 import { classifyScheduledFee } from './student-rule';
 import { validatePersonalisation, personalisationSummary, orderReadiness, PersonalisationError, type PersonalisationConfig } from '../lib/shop-personalisation';
 
@@ -163,6 +163,36 @@ export interface DraftOrder {
   shippingPaise?: number;
   /** Coupon codes the buyer typed. Never an amount: src/db/offers.ts computes what they take off. */
   discountCodes?: string[];
+  /**
+   * The country the order is delivered to (ISO 3166 alpha-2). Absent or IN: an
+   * Indian order in rupees, exactly as before. Anything else is priced by
+   * src/db/shop-international.ts in that country's currency and frozen on the
+   * order as its presentment (drizzle/0084).
+   */
+  country?: string | null;
+  /** The buyer asked for one reminder if this order is left unpaid. */
+  reminderConsent?: boolean;
+}
+
+/**
+ * What the gateway must be asked for, and what a capture must match: the
+ * order's own total in rupees, or, for an order paid in another currency, the
+ * total frozen in its presentment. One answer, used by beginPayment(),
+ * confirmPayment() and the webhooks, so the three cannot disagree.
+ */
+export function expectedCharge(order: { totalPaise: number; currency: string; presentment?: unknown }): { amountMinor: number; currency: string; minorUnit: number } {
+  const p: any = order.presentment;
+  if (p && typeof p === 'object' && Number.isSafeInteger(p.totalMinor) && p.totalMinor > 0 && typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency)) {
+    return { amountMinor: p.totalMinor, currency: p.currency, minorUnit: Number.isInteger(p.minorUnit) ? p.minorUnit : 2 };
+  }
+  return { amountMinor: order.totalPaise, currency: order.currency, minorUnit: 2 };
+}
+
+/** Paise for the books from an amount in an order's own currency, at the rate frozen on it. */
+export function bookPaiseFor(order: { presentment?: unknown }, minor: number, currency: string): number {
+  const p: any = order.presentment;
+  if (currency === 'INR' || !p?.fx?.inversePpm) return minor;
+  return applyFactor(minor, Number(p.fx.inversePpm));
 }
 
 /** A made-to-order product holds no shelf stock: nothing is reserved or taken off when it sells. */
@@ -200,6 +230,10 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   const priced: any[] = [];
   // Variants made to order hold no shelf stock (drizzle/0080).
   const madeToOrderVariants = new Set<number>();
+  // Karate-Gi lines, for the embroidery charges and the approved design.
+  const giLines: Array<{ at: number; config: any; uniforms: any[]; productName: string; taxRateBps: number }> = [];
+  // Which product each priced line is, for delivery weights abroad.
+  const productOfLine = new Map<number, number>();
   let subtotal = 0;
   let tax = 0;
 
@@ -348,6 +382,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     let description = String(line.description ?? '').slice(0, 300);
     let taxRateBps = 0;
     let linePersonalisation: Record<string, unknown> | null = null;
+    let giInfo: { config: any; uniforms: any[]; productName: string; taxRateBps: number } | null = null;
+    let lineProductId: number | null = null;
 
     if (line.variantId != null) {
       const v = (await db.select().from(s.productVariants).where(eq(s.productVariants.id, line.variantId)).limit(1))[0];
@@ -382,6 +418,10 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
       }
       unit = v.pricePaise;
       taxRateBps = product.taxRateBps ?? 0;
+      lineProductId = product.id;
+      if ((product.personalisation as any)?.kind === 'gi' && linePersonalisation) {
+        giInfo = { config: product.personalisation, uniforms: (linePersonalisation as any).uniforms ?? [], productName: product.name, taxRateBps };
+      }
       description = `${product.name} — ${v.label}`;
       if (linePersonalisation) description = `${description} (${personalisationSummary(linePersonalisation)})`.slice(0, 300);
 
@@ -538,6 +578,42 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
       taxRateBps, taxPaise: lineTax, totalPaise: lineTotal + lineTax,
       personalisation: linePersonalisation,
     });
+    if (lineProductId != null) productOfLine.set(priced.length - 1, lineProductId);
+    if (giInfo) giLines.push({ ...giInfo, at: priced.length - 1 });
+  }
+
+  // ── Karate-Gi embroidery: the approved design, and what it costs ──
+  //
+  // The drawing the buyer approved is saved with the line, from the same
+  // function that drew it on the page (src/lib/gi-embroidery.ts), so the office
+  // stitches what was approved. Charges the office has set go on their OWN
+  // line, so the uniform's price stays the uniform's price (owner's brief, 12
+  // November 2026); with no charge set, the embroidery is included as before.
+  if (giLines.length) {
+    const { embroideryCharges, embroideryParts, previewSvg } = await import('../lib/gi-embroidery');
+    const bulkCount = giLines.reduce((n, g) => n + g.uniforms.filter((u) => embroideryParts(u).length > 0).length, 0);
+    let digitise = true;
+    let uniformNo = 1;
+    const extra: any[] = [];
+    for (const g of giLines) {
+      const line = priced[g.at];
+      line.personalisation = { ...line.personalisation, previews: g.uniforms.map((u) => (embroideryParts(u).length ? previewSvg(u) : null)) };
+      const ch = embroideryCharges(g.config, g.uniforms, { bulkCount, digitise, firstUniform: uniformNo });
+      uniformNo += g.uniforms.length;
+      if (ch.items.some((it) => it.label.startsWith('Logo digitisation'))) digitise = false;
+      if (ch.totalPaise > 0) {
+        const chargeTax = taxOnMinor(ch.totalPaise, g.taxRateBps);
+        subtotal += ch.totalPaise;
+        tax += chargeTax;
+        extra.push({
+          kind: 'product', variantId: null, feeCode: null, refType: 'embroidery', refId: line.variantId,
+          description: `Embroidery for the ${g.productName}: ${ch.items.map((it) => `${it.label} ${formatINR(it.paise)}`).join('; ')}`.slice(0, 300),
+          quantity: 1, unitPricePaise: ch.totalPaise, taxRateBps: g.taxRateBps, taxPaise: chargeTax, totalPaise: ch.totalPaise + chargeTax,
+          personalisation: { kind: 'embroidery', items: ch.items },
+        });
+      }
+    }
+    priced.push(...extra);
   }
 
   // Shipping is the ONE amount a caller still hands in, and it was accepted on
@@ -546,14 +622,72 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   // asked for, and `total <= 0` does not catch it because a big enough basket
   // stays positive all the way down to ₹1. Bounded here, at the only place a
   // caller can reach it.
-  const shipping = Number.isInteger(draft.shippingPaise) ? draft.shippingPaise! : 0;
+  let shipping = Number.isInteger(draft.shippingPaise) ? draft.shippingPaise! : 0;
   if (shipping < 0) throw new OrderError('bad_amount', 'Shipping cannot be negative');
+
+  // ── Delivery outside India: priced in the country's currency, frozen ──
+  //
+  // Everything above priced the order in rupees. For another country,
+  // src/db/shop-international.ts turns each line into that country's price
+  // (the multiplier or the country's own price, the recorded rate, the buffer,
+  // the price step), adds delivery and, where collected at checkout, import
+  // taxes; this order keeps the rupee value of each for the books and freezes
+  // what the buyer is charged as its presentment.
+  const country = typeof draft.country === 'string' ? draft.country.trim().toUpperCase() : '';
+  let presentment: Record<string, unknown> | null = null;
+  if (country && country !== 'IN') {
+    if (quotePriced || priced.some((l) => l.kind !== 'product')) {
+      throw new OrderError('intl_unsupported', 'Only shop items can be ordered for delivery outside India. For anything else, contact the office.');
+    }
+    if ((draft.discountCodes ?? []).some((c) => String(c ?? '').trim())) {
+      throw new OrderError('coupon', 'Coupons apply to orders paid in rupees for delivery in India.');
+    }
+    const intl = await import('./shop-international');
+    let q;
+    try {
+      q = await intl.quoteInternational(db, country, priced.map((l, i) => ({
+        description: l.description, qty: l.quantity, inrPaise: l.unitPricePaise, variantId: l.variantId, productId: productOfLine.get(i) ?? null,
+      })));
+    } catch (e) {
+      if (intl.isInternationalError(e)) throw new OrderError(e.code, e.message);
+      throw e;
+    }
+    // Exports carry no Indian GST here; the rupee value of each line is what the books keep.
+    subtotal = 0;
+    tax = 0;
+    priced.forEach((l, i) => {
+      const ql = q.lines[i];
+      l.unitPricePaise = ql.unitBookPaise;
+      l.taxRateBps = 0;
+      l.taxPaise = 0;
+      l.totalPaise = ql.bookPaise;
+      subtotal += ql.bookPaise;
+    });
+    if (q.taxMinor > 0) {
+      priced.push({
+        kind: 'other', variantId: null, feeCode: null, refType: 'import_tax', refId: null,
+        description: `Import taxes and duties for delivery to ${q.countryName}, collected at checkout for the carrier (DDP)`,
+        quantity: 1, unitPricePaise: q.book.taxPaise, taxRateBps: 0, taxPaise: 0, totalPaise: q.book.taxPaise, personalisation: null,
+      });
+      subtotal += q.book.taxPaise;
+    }
+    shipping = q.book.shippingPaise;
+    presentment = {
+      country: q.country, countryName: q.countryName, currency: q.currency, minorUnit: q.minorUnit, symbol: q.symbol,
+      lines: q.lines.map((l) => ({ description: l.description, qty: l.qty, unitMinor: l.unitMinor, totalMinor: l.totalMinor, inrBasePaise: l.inrBasePaise, multiplierPpm: l.multiplierPpm, overrideMinor: l.overrideMinor })),
+      subtotalMinor: q.subtotalMinor, shippingMinor: q.shippingMinor, taxMinor: q.taxMinor, totalMinor: q.totalMinor,
+      shipping: q.shipping, incoterm: q.incoterm, importTaxBps: q.importTaxBps, taxNote: q.taxNote,
+      disclosure: intl.dutyDisclosure(q),
+      fx: { ...q.rate, inversePpm: q.inversePpm, bufferBps: q.fxBufferBps },
+      asOf: q.asOf, quotedAt: q.quotedAt,
+    };
+  }
 
   // Coupons and scholarships (src/db/offers.ts): computed from the office's
   // own rows, never from the request. Not on a quotation: an institution's
   // price is the accepted quote.
   const { orderReductions, recordOrderReductions } = await import('./offers');
-  const reductions = quotePriced
+  const reductions = quotePriced || presentment
     ? { applied: [], totalPaise: 0, refused: [] as string[] }
     : await orderReductions(db, { personId: draft.personId ?? null, email: draft.email ?? null, lines: priced, codes: draft.discountCodes });
   // A coupon the buyer asked for and cannot have is said, not silently dropped:
@@ -598,6 +732,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
     discountPaise: discount,
     totalPaise: total,
     reductions: reductions.applied.length ? reductions.applied : null,
+    presentment,
+    reminderConsent: draft.reminderConsent === true,
     shipTo: draft.shipTo ?? null,
     fulfilment: needsShipping ? 'pending' : 'not_required',
     // Unpaid orders release their stock reservation after 45 minutes, so an
@@ -645,7 +781,8 @@ export async function beginPayment(
   if (order.status === 'paid' || order.status === 'fulfilled') {
     throw new OrderError('already_paid', 'This order has already been paid');
   }
-  if (input.amountPaise !== order.totalPaise) {
+  const expected = expectedCharge(order);
+  if (input.amountPaise !== expected.amountMinor) {
     throw new OrderError('amount_mismatch', 'Payment amount does not match the order total');
   }
 
@@ -653,7 +790,9 @@ export async function beginPayment(
     orderId,
     provider: input.provider,
     providerOrderId: input.providerOrderId,
+    // In the currency the gateway is asked for: rupees, or the order's presentment currency.
     amountPaise: input.amountPaise,
+    currency: expected.currency,
     status: 'created',
     idempotencyKey: input.idempotencyKey,
   }).returning();
@@ -729,17 +868,18 @@ export async function confirmPayment(
 
   // A captured amount that does not match is never quietly accepted: it is an
   // integration fault or an attack, and a human must look at it.
-  if (verified.amountPaise !== order.totalPaise || verified.currency !== order.currency) {
+  const charge = expectedCharge(order);
+  if (verified.amountPaise !== charge.amountMinor || verified.currency !== charge.currency) {
     await db.update(s.payments).set({
       status: 'failed',
       providerPaymentId: verified.providerPaymentId,
-      failureReason: `Amount or currency mismatch: provider reported ${verified.amountPaise} ${verified.currency}, order is ${order.totalPaise} ${order.currency}`,
+      failureReason: `Amount or currency mismatch: provider reported ${verified.amountPaise} ${verified.currency}, order is ${charge.amountMinor} ${charge.currency}`,
       updatedAt: new Date(),
     }).where(eq(s.payments.id, payment.id));
     if (ctx) {
       await writeAudit(db, ctx, {
         entityType: 'payment', entityId: payment.id, action: 'update',
-        oldValue: { expected: order.totalPaise }, newValue: { received: verified.amountPaise, flagged: true },
+        oldValue: { expected: charge.amountMinor, currency: charge.currency }, newValue: { received: verified.amountPaise, flagged: true },
       });
     }
     // PUBLISHED BEFORE THE THROW, and from the authoritative comparison rather
@@ -756,7 +896,7 @@ export async function confirmPayment(
     await publishPaymentMismatch(db, {
       orderId: order.id,
       paymentId: payment.id,
-      expectedMinor: order.totalPaise,
+      expectedMinor: charge.amountMinor,
       receivedMinor: verified.amountPaise,
       currency: String(verified.currency ?? order.currency ?? 'INR'),
     }, ctx?.principal ?? null);
@@ -993,6 +1133,21 @@ async function postLedger(db: DB, order: any, payment: any, verified: VerifiedPa
     });
   }
 
+  // Delivery charged to the buyer is income too (drizzle/0084: international
+  // delivery). Without this line a charged delivery would leave the receivable
+  // larger than the income and the entries would not balance.
+  if (Number(order.shippingPaise) > 0) {
+    await db.insert(s.ledgerEntries).values({
+      account: 'income.shipping',
+      direction: 'credit',
+      amountPaise: Number(order.shippingPaise),
+      orderId: order.id,
+      paymentId: payment.id,
+      description: `Delivery — ${order.orderNo}`,
+      occurredOn: today,
+    });
+  }
+
   // A coupon or scholarship: the income above is the full price, so what was
   // given away is recorded beside it and the entries still balance.
   if (Number(order.discountPaise) > 0) {
@@ -1017,8 +1172,10 @@ async function postLedger(db: DB, order: any, payment: any, verified: VerifiedPa
     occurredOn: today,
   });
 
-  // The gateway's cut is an expense, not a discount on income.
-  if (verified.feePaise) {
+  // The gateway's cut is an expense, not a discount on income. Only a fee
+  // reported in rupees is posted: a fee in another currency is reconciled from
+  // the gateway's settlement report, never posted as if it were paise.
+  if (verified.feePaise && String(verified.currency ?? 'INR') === 'INR') {
     await db.insert(s.ledgerEntries).values({
       account: 'expense.gateway_fees',
       direction: 'debit',
@@ -1061,6 +1218,8 @@ export async function issueInvoice(db: DB, orderId: number, extra?: Record<strin
       reductions: Array.isArray(order.reductions) ? order.reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
       totalPaise: order.totalPaise,
       currency: order.currency,
+      // What the buyer was charged in their own currency, when it was not rupees.
+      ...(order.presentment ? { presentment: order.presentment } : {}),
       issuedAt: new Date().toISOString(),
       // Facts known only to the caller at issue, e.g. how a recorded payment
       // was received (src/db/recorded-payments.ts). Frozen with the rest.
@@ -1301,10 +1460,13 @@ export async function completeRefund(
     // The reversal, posted as its own pair rather than by deleting the original
     // entries. An accounts trail that can be edited is not a trail (§78).
     const today = federationToday(now);
+    // A refund of a payment taken in another currency is reversed at the rate
+    // frozen on the order, so the books take back what they recorded.
+    const refundBook = bookPaiseFor(order, refund.amountPaise, String(payment.currency ?? 'INR'));
     await tx.insert(s.ledgerEntries).values({
       account: 'income.refunds',
       direction: 'debit',
-      amountPaise: refund.amountPaise,
+      amountPaise: refundBook,
       orderId: order.id, paymentId: payment.id, refundId: refund.id,
       description: `Refund — ${order.orderNo}`,
       occurredOn: today,
@@ -1312,7 +1474,7 @@ export async function completeRefund(
     await tx.insert(s.ledgerEntries).values({
       account: 'assets.gateway_receivable',
       direction: 'credit',
-      amountPaise: refund.amountPaise,
+      amountPaise: refundBook,
       orderId: order.id, paymentId: payment.id, refundId: refund.id,
       description: `Refund paid out — ${order.orderNo}`,
       occurredOn: today,

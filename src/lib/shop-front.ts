@@ -14,6 +14,9 @@ export type ShopView = {
   bom: Array<{ section?: string; item: string; qty: string | number | null; use?: string; highlight?: boolean }>;
   variants: Array<{ id: number; sku: string; label: string; pricePaise: number }>;
   leadTimeDays: number | null; ready: boolean; personalisation: any;
+  /** Words the office added for search and filters (drizzle/0084). */
+  tags?: string[];
+  featured?: boolean;
 };
 
 /** Where the shop's filters put a product: discipline, level and who it is for. */
@@ -25,7 +28,7 @@ export function productTags(p: ShopView): { discipline: 'kata' | 'kumite' | 'all
 
 /** One card per purchasable configuration: the Gi's single uniform and double set are two. */
 export interface Configuration {
-  key: string; productId: number; name: string; category: string; categoryTitle: string;
+  key: string; productId: number; variantId: number; name: string; category: string; categoryTitle: string;
   pricePaise: number; priceNote: string | null; href: string; summary: string | null;
   photo: { url: string; alt: string } | null; keyItems: string[]; leadTimeDays: number | null; ready: boolean;
   tags: ReturnType<typeof productTags>;
@@ -62,7 +65,7 @@ export function configurations(products: ShopView[]): Configuration[] {
       for (const v of p.variants) {
         const two = uniformsFor(v.sku) === 2;
         out.push({
-          ...base, key: v.sku, pricePaise: v.pricePaise,
+          ...base, key: v.sku, variantId: v.id, pricePaise: v.pricePaise,
           name: two ? 'Double Karate-Gi Set' : 'Single Karate-Gi',
           priceNote: two ? 'two uniforms, same size' : 'or several, the same price each, sizes can differ',
           href: `${href}?set=${two ? 'double' : 'single'}`,
@@ -71,7 +74,7 @@ export function configurations(products: ShopView[]): Configuration[] {
       }
       continue;
     }
-    out.push({ ...base, key: p.sku, name: p.name, pricePaise: p.variants[0]?.pricePaise ?? 0, priceNote: null, href });
+    out.push({ ...base, key: p.sku, variantId: p.variants[0]?.id ?? 0, name: p.name, pricePaise: p.variants[0]?.pricePaise ?? 0, priceNote: null, href });
   }
   return out.filter((c) => c.pricePaise > 0);
 }
@@ -133,6 +136,18 @@ export const SYNONYMS: Record<string, string[]> = {
 const STOP = new Set(['karate', 'for', 'a', 'an', 'the', 'and', 'of', 'with', 'kit', 'kits', 'equipment', 'buy', 'online', 'set', 'in', 'my', 'i', 'need', 'to', 'where', 'applicable', 'required', 'approved']);
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * The office's own search words (drizzle/0084, /admin/shop-merchandising):
+ * "dobok" → "karate gi". Applied before the built-in synonyms.
+ */
+export function withOfficeWords(q: string, office: Record<string, string> = {}): string {
+  let t = ` ${q.toLowerCase()} `;
+  for (const [term, means] of Object.entries(office).sort((a, b) => b[0].length - a[0].length)) {
+    t = t.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(term)}(?=[^\\p{L}\\p{N}]|$)`, 'gu'), `$1${means}`);
+  }
+  return t.trim();
+}
+
 /** Lower-case words, each synonym folded to the catalogue's own word, filler words dropped. */
 export function normaliseQuery(q: string): string[] {
   let t = ` ${q.toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N} -]+/gu, ' ').replace(/-/g, ' ').replace(/\s+/g, ' ').trim()} `;
@@ -160,14 +175,18 @@ export function wordMatches(have: string, want: string): boolean {
   return edits + (have.length - i) + (want.length - j) <= 1;
 }
 
-export interface SearchDoc { key: string; text: string; items: string[] }
+export interface SearchDoc { key: string; text: string; items: string[]; sku?: string }
 
 /**
  * Every query word must be found in the configuration or in its contents.
  * Matched contents are named, so "mouth guard" finds the kit the Mouthguard is in.
  */
-export function searchConfigurations(docs: SearchDoc[], query: string): Array<{ key: string; score: number; matched: string[] }> {
-  const words = normaliseQuery(query);
+export function searchConfigurations(docs: SearchDoc[], query: string, office: Record<string, string> = {}): Array<{ key: string; score: number; matched: string[] }> {
+  // A product code typed whole finds its product first.
+  const code = query.trim().toUpperCase();
+  const bySku = /^[A-Z0-9-]{5,}$/.test(code) ? docs.filter((d) => d.sku && (d.sku === code || d.key === code || d.sku.startsWith(code))) : [];
+  if (bySku.length) return bySku.map((d) => ({ key: d.key, score: 100, matched: [] }));
+  const words = normaliseQuery(withOfficeWords(query, office));
   if (!words.length) return [];
   const out: Array<{ key: string; score: number; matched: string[] }> = [];
   for (const d of docs) {
@@ -199,8 +218,8 @@ export function searchDocs(configs: Configuration[], products: ShopView[]): Sear
     if (p?.personalisation?.genders) extra.push('female', 'male');
     if (p?.personalisation?.ageGroups) extra.push('child');
     if (p?.category === 'practice-kit') extra.push('beginner', 'complete');
-    const tags = [c.tags.discipline, c.tags.level, ...c.tags.audience];
-    return { key: c.key, text: [c.name, c.categoryTitle, c.summary ?? '', ...tags, ...extra].join(' '), items: p?.bom.map((b) => b.item) ?? [] };
+    const tags = [c.tags.discipline, c.tags.level, ...c.tags.audience, ...(p?.tags ?? [])];
+    return { key: c.key, sku: p?.sku, text: [c.name, c.categoryTitle, c.summary ?? '', ...tags, ...extra].join(' '), items: p?.bom.map((b) => b.item) ?? [] };
   });
 }
 
@@ -226,4 +245,32 @@ export function compareContents(a: ShopView, b: ShopView): {
   }
   const onlyB = b.bom.filter((y) => !seen.has(key(y.item))).map((y) => ({ item: y.item, qty: q(y.qty) }));
   return { onlyA, onlyB, both };
+}
+
+/**
+ * Suggestions as a buyer types: product names first, then categories, then
+ * equipment found inside the kits ("Mouthguard — in the Professional WKF Kumite
+ * Kit"). From the catalogue only; nothing about other buyers.
+ */
+export function suggest(configs: Array<Pick<Configuration, 'key' | 'name' | 'href' | 'categoryTitle'>>, docs: SearchDoc[], query: string, max = 6): Array<{ label: string; hint: string; href: string }> {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+  const words = normaliseQuery(q);
+  const starts = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)) || text.toLowerCase().includes(q);
+  const out: Array<{ label: string; hint: string; href: string }> = [];
+  const seen = new Set<string>();
+  for (const c of configs) if (starts(c.name) && !seen.has(c.href)) { out.push({ label: c.name, hint: c.categoryTitle, href: c.href }); seen.add(c.href); }
+  for (const c of configs) if (!seen.has(c.href) && starts(c.categoryTitle)) { out.push({ label: c.name, hint: c.categoryTitle, href: c.href }); seen.add(c.href); }
+  for (const d of docs) {
+    const c = configs.find((x) => x.key === d.key);
+    if (!c) continue;
+    for (const it of d.items) {
+      const iw = normaliseQuery(it);
+      const hit = starts(it) || (words.length > 0 && words.every((w) => iw.some((h) => wordMatches(h, w))));
+      const k = `${it}|${c.href}`;
+      if (hit && !seen.has(k)) { out.push({ label: it, hint: `in the ${c.name}`, href: c.href }); seen.add(k); }
+      if (out.length >= max * 2) break;
+    }
+  }
+  return out.slice(0, max);
 }

@@ -128,6 +128,15 @@ export const products = pgTable('products', {
   costPaise: integer('cost_paise'),
   minPricePaise: integer('min_price_paise'),
   sortOrder: integer('sort_order').notNull().default(0),
+  // ── The international shop (drizzle/0084) ──
+  /** Packed weight in grams, for international delivery. Null: not set up for delivery abroad. */
+  shippingWeightG: integer('shipping_weight_g'),
+  /** Packed dimensions { l, w, h } in centimetres, for volumetric weight. */
+  packageCm: jsonb('package_cm'),
+  /** Words the office adds for search and filters. */
+  tags: text('tags').array().notNull().default([]),
+  /** Shown first, marked "Featured", on /shop. */
+  featured: boolean('featured').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -226,6 +235,16 @@ export const orders = pgTable('orders', {
   notes: text('notes'),
   /** What reduced the total (coupon, scholarship), frozen with the order (drizzle/0081). */
   reductions: jsonb('reductions'),
+  /**
+   * An order paid in another currency (drizzle/0084): what the buyer was shown
+   * and charged, frozen. The *_paise columns hold the rupee value the books
+   * keep; this holds the currency, the amounts in it, the exchange rate and
+   * its date, the multiplier or country price, shipping and tax.
+   */
+  presentment: jsonb('presentment'),
+  /** The buyer asked for one reminder if the order is left unpaid. */
+  reminderConsent: boolean('reminder_consent').notNull().default(false),
+  reminderSentAt: timestamp('reminder_sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

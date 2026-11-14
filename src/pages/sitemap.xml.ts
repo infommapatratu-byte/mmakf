@@ -241,6 +241,28 @@ async function shopRoutes(): Promise<string[]> {
   }
 }
 
+/** Buying guides a named reviewer has approved (src/db/shop-guides.ts). */
+async function guideRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const { publishedGuides } = await import('@/db/shop-guides');
+    return [...(await publishedGuides(db())).keys()].map((slug) => `/shop/guides/${slug}`);
+  } catch {
+    return [];
+  }
+}
+
+/** Countries the office has published for online orders (src/db/shop-international.ts). */
+async function countryRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const { publishedCountries } = await import('@/db/shop-international');
+    return (await publishedCountries(db())).map((c) => `/shop/country/${c.code.toLowerCase()}`);
+  } catch {
+    return [];
+  }
+}
+
 async function productRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -390,6 +412,8 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/courses/careers/[slug]')) paths.push(...PATHWAYS.map((p) => `/courses/careers/${p.slug}`));
   if (routes.includes('/shop/product/[ref]')) paths.push(...(await productRoutes()));
   if (routes.includes('/shop/[category]')) paths.push(...(await shopRoutes()));
+  if (routes.includes('/shop/guides/[slug]')) paths.push(...(await guideRoutes()));
+  if (routes.includes('/shop/country/[code]')) paths.push(...(await countryRoutes()));
   if (routes.includes('/shop/seller/[slug]')) paths.push(...(await storefrontRoutes()));
   if (routes.includes('/shop/category/[...path]')) paths.push(...(await categoryRoutes()));
 

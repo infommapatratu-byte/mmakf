@@ -639,6 +639,14 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // The federation's own shop: products, sizes, prices in rupees, stock, publishing.
       { href: '/admin/shop-catalogue', label: 'Shop: products and stock', action: 'shop:read' },
       { href: '/admin/shop-purchasing', label: 'Shop: suppliers and purchase orders', action: 'shop:read' },
+      // The international shop (drizzle/0084): countries, currencies, delivery,
+      // taxes and payment methods abroad; merchandising; reviews; statistics;
+      // and the buying guides awaiting a named reviewer.
+      { href: '/admin/shop-international', label: 'Shop: selling abroad', action: 'shop:read' },
+      { href: '/admin/shop-merchandising', label: 'Shop: merchandising', action: 'shop:read' },
+      { href: '/admin/shop-reviews', label: 'Shop: reviews and questions', action: 'shop:read' },
+      { href: '/admin/shop-insights', label: 'Shop: what buyers look for', action: 'shop:read' },
+      { href: '/admin/shop-guides', label: 'Shop: buying guides', action: 'content:read' },
       { href: '/admin/marketplace', label: 'Marketplace console', action: 'marketplace:read' },
       { href: '/admin/listings', label: 'Item review', action: 'marketplace:review' },
     ],

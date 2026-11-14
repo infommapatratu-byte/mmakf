@@ -1,0 +1,97 @@
+---
+// /shop/review?order=…&product=…[&t=…] — write a review of something bought.
+//
+// Open only to the buyer: signed in as the person on the order, or holding
+// the signed link the office sends after dispatch (src/db/shop-reviews.ts).
+// The review waits for moderation; nothing is published from this page.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { reviewEligibility, submitReview, ReviewError } from '@/db/shop-reviews';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { eq } from 'drizzle-orm';
+import * as s from '@/db/schema';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, private');
+
+const orderNo = Astro.url.searchParams.get('order') ?? '';
+const productId = Number(Astro.url.searchParams.get('product'));
+const token = Astro.url.searchParams.get('t');
+let personId: number | null = null;
+try {
+  const who = await identify(Astro.request.headers.get('cookie'));
+  if (who?.principal?.userId != null && isConfigured()) {
+    const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, who.principal.userId)).limit(1);
+    personId = u?.personId ?? null;
+  }
+} catch { personId = null; }
+
+let state: 'form' | 'done' | 'refused' = 'refused';
+let message = '';
+let productName = '';
+let productHref = '';
+if (isConfigured() && orderNo && Number.isInteger(productId)) {
+  try {
+    if (Astro.request.method === 'POST') {
+      const origin = Astro.request.headers.get('origin');
+      if (!origin || new URL(origin).origin !== Astro.url.origin) throw new ReviewError('forbidden', 'The review was refused because it did not come from this site. Reload the page and try again.');
+      const rl = await rateLimit(Astro.request, 'shop-review', 10, 3600);
+      if (!rl.ok) throw new ReviewError('rate_limited', 'Too many reviews from this connection. Try again later.');
+      const f = await readSubmission(Astro.request);
+      await submitReview(db(), { orderNo, productId, personId, token, rating: f.get('rating'), title: f.get('title'), body: f.get('body'), displayName: f.get('displayName') });
+      state = 'done';
+    }
+    const e = await reviewEligibility(db(), { orderNo, productId, personId, token });
+    productName = e.product.name;
+    productHref = e.product.slug && e.product.category ? `/shop/${e.product.category}/${e.product.slug}` : '/shop';
+    if (state !== 'done') {
+      state = e.alreadyReviewed ? 'done' : 'form';
+      if (e.alreadyReviewed) message = 'You have already reviewed this product for this order. Thank you.';
+    }
+  } catch (err) {
+    message = err instanceof ReviewError ? err.message : 'The review could not be saved just now.';
+    state = state === 'done' ? 'done' : (err instanceof ReviewError && ['invalid', 'rate_limited', 'forbidden'].includes(err.code) ? 'form' : 'refused');
+  }
+} else {
+  message = 'This review link is incomplete. Use the link in your order email, or open My orders.';
+}
+---
+<Base title="Review your purchase — MMAKF Shop" description="Review a product you bought from the MMAKF shop." noindex>
+  <section class="rv">
+    <div class="container">
+      <p class="eyebrow">Shop · review</p>
+      <h1 class="rv-h1">{productName ? `Review: ${productName}` : 'Review your purchase'}</h1>
+      {message && <p class:list={['rv-msg', state === 'refused' ? 'rv-bad' : '']} role="status">{message}</p>}
+      {state === 'done' && !message && <p class="rv-msg" role="status">Thank you. Your review is with the office and appears on the product page once it has been read.</p>}
+      {state === 'form' && (
+        <form method="post" class="rv-form">
+          <fieldset class="rv-stars">
+            <legend>Your rating</legend>
+            {[5, 4, 3, 2, 1].map((n) => <label><input type="radio" name="rating" value={n} required /> {'★'.repeat(n)}{'☆'.repeat(5 - n)} <span>{n} star{n === 1 ? '' : 's'}</span></label>)}
+          </fieldset>
+          <label>Headline (optional)<input class="input" name="title" maxlength="100" /></label>
+          <label>Your review<textarea class="input" name="body" rows="6" minlength="20" maxlength="2000" required></textarea></label>
+          <label>Name to show with it (a first name is enough)<input class="input" name="displayName" maxlength="40" required /></label>
+          <p class="rv-small">Reviews are read before they appear. Please describe the product and how it served you; personal details and links are removed.</p>
+          <button class="btn btn-primary" type="submit">Send the review</button>
+        </form>
+      )}
+      <p class="rv-small"><a href={productHref || '/shop'}>Back to {productName || 'the shop'}</a></p>
+    </div>
+  </section>
+</Base>
+<style>
+  .rv { padding: 28px 0 48px; }
+  .rv-h1 { font-size: clamp(1.4rem, 4vw, 2rem); margin: 6px 0 12px; }
+  .rv-msg { padding: 10px 14px; border-radius: 10px; background: var(--bg-2); font-weight: 600; }
+  .rv-bad { background: color-mix(in srgb, #8b1a1a 12%, transparent); }
+  .rv-form { display: grid; gap: 14px; max-width: 620px; }
+  .rv-form label { display: grid; gap: 4px; font-weight: 600; font-size: .9rem; }
+  .rv-form .input { width: 100%; box-sizing: border-box; }
+  .rv-stars { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 6px; }
+  .rv-stars label { display: flex; gap: 8px; align-items: center; font-weight: 400; color: var(--gold-2, inherit); }
+  .rv-stars span { color: var(--muted); font-size: .85rem; }
+  .rv-small { font-size: .85rem; color: var(--muted); }
+</style>

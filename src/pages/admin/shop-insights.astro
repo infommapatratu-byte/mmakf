@@ -1,0 +1,107 @@
+---
+// /admin/shop-insights — what buyers look for and buy (owner's brief, 12
+// November 2026, section 3). Views, searches and filters are anonymous counts
+// (src/db/shop-analytics.ts); orders, revenue, refunds and payment failures are
+// the federation's own records. Every number here is counted, none estimated.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { formatINR } from '@/db/orders';
+import { shopInsights, RETAIN_DAYS, percentText } from '@/db/shop-analytics';
+import { SHOP_CATEGORIES } from '@/lib/shop-personalisation';
+import { countryName } from '@/lib/countries';
+
+export const prerender = false;
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const days = [7, 30, 90].includes(Number(Astro.url.searchParams.get('days'))) ? Number(Astro.url.searchParams.get('days')) : 30;
+let data: Awaited<ReturnType<typeof shopInsights>> | null = null;
+let failed = false;
+if (principal && canAnywhere(principal, 'shop:read') && isConfigured()) {
+  try { data = await shopInsights(db(), principal, days); } catch (e) { failed = true; console.error('[shop-insights]', e); }
+}
+const catTitle = (k: string) => SHOP_CATEGORIES.find((c) => c.key === k)?.title ?? (k === 'other' ? 'Other items' : k);
+const pct = percentText;
+const STAGE: Record<string, string> = { pending: 'Waiting to be packed', packed: 'Packed', dispatched: 'Dispatched', delivered: 'Delivered', returned: 'Returned', not_required: 'No delivery' };
+---
+<AdminShell title="Shop: what buyers look for" requires="shop:read" intro={`Anonymous counts of views, searches and filters (no cookie, no identifier, kept ${RETAIN_DAYS} days), beside the federation's own orders, payments and refunds.`}>
+  {failed && <p class="msg msg-bad" role="alert">The figures could not be read just now.</p>}
+  <nav class="in-days" aria-label="Period">{[7, 30, 90].map((d) => <a href={`?days=${d}`} aria-current={d === days ? 'page' : undefined}>Last {d} days</a>)}</nav>
+  {data && (
+    <>
+      <section class="in-grid">
+        <div class="in-tile"><span>Right now</span><strong>{data.last30}</strong><small>shop events in the last 30 minutes</small></div>
+        <div class="in-tile"><span>Product views</span><strong>{data.funnel.views}</strong></div>
+        <div class="in-tile"><span>Added to basket</span><strong>{data.funnel.adds}</strong><small>{pct(data.funnel.adds, data.funnel.views)} of views</small></div>
+        <div class="in-tile"><span>Checkouts begun</span><strong>{data.funnel.checkouts}</strong></div>
+        <div class="in-tile"><span>Orders placed</span><strong>{data.funnel.ordersPlaced}</strong></div>
+        <div class="in-tile"><span>Orders paid</span><strong>{data.funnel.ordersPaid}</strong><small>{pct(data.funnel.ordersPaid, data.funnel.ordersPlaced)} of orders placed</small></div>
+        <div class="in-tile"><span>Left unpaid</span><strong>{data.funnel.unpaid}</strong><small><a href="/admin/shop-merchandising#reminders">Reminders</a></small></div>
+        <div class="in-tile"><span>Payment failures</span><strong>{data.paymentFailures}</strong></div>
+        <div class="in-tile"><span>Refunds</span><strong>{data.refunds}</strong></div>
+        <div class="in-tile"><span>Repeat customers</span><strong>{data.repeatCustomers}</strong><small>paid two or more times, ever</small></div>
+      </section>
+
+      <section class="in-two">
+        <div class="in-card">
+          <h2>Searches with no result</h2>
+          <p class="in-meta">What buyers wanted and the shop does not show: a product to consider, or a search word to add under Merchandising.</p>
+          {data.zeroResults.length ? <table class="in-t"><tbody>{data.zeroResults.map((r) => <tr><th scope="row">{r.q}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Searches</h2>
+          {data.searches.length ? <table class="in-t"><tbody>{data.searches.map((r) => <tr><th scope="row">{r.q}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Most viewed</h2>
+          {data.topViewed.length ? <table class="in-t"><thead><tr><th scope="col">Product</th><th scope="col">Views</th><th scope="col">Added</th></tr></thead><tbody>{data.topViewed.map((r) => <tr><th scope="row">{r.name}</th><td>{r.views}</td><td>{r.adds}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Revenue by category (paid)</h2>
+          {data.revenueByCategory.length ? <table class="in-t"><tbody>{data.revenueByCategory.map((r) => <tr><th scope="row">{catTitle(r.category)}</th><td>{r.orders} orders</td><td>{formatINR(r.paise)}</td></tr>)}</tbody></table> : <p class="in-meta">No paid shop orders in this period.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Revenue by country (paid, in rupees)</h2>
+          {data.revenueByCountry.length ? <table class="in-t"><tbody>{data.revenueByCountry.map((r) => <tr><th scope="row">{countryName(r.country)}</th><td>{r.orders} orders</td><td>{formatINR(r.paise)}</td></tr>)}</tbody></table> : <p class="in-meta">No paid shop orders in this period.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Interest by country (views)</h2>
+          {data.countries.length ? <table class="in-t"><tbody>{data.countries.map((r) => <tr><th scope="row">{r.country ? countryName(r.country) : 'Unknown'}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Where visits came from</h2>
+          {data.sources.length ? <table class="in-t"><tbody>{data.sources.map((r) => <tr><th scope="row">{r.source}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+          <h3>Landing pages</h3>
+          {data.landings.length ? <table class="in-t"><tbody>{data.landings.map((r) => <tr><th scope="row">{r.path}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Filters and sorting used</h2>
+          {data.filters.length ? <table class="in-t"><tbody>{data.filters.map((r) => <tr><th scope="row">{r.kind === 'sort' ? 'Sort: ' : ''}{r.value}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">None recorded.</p>}
+        </div>
+        <div class="in-card">
+          <h2>Delivery of paid orders</h2>
+          {data.delivery.length ? <table class="in-t"><tbody>{data.delivery.map((r) => <tr><th scope="row">{STAGE[r.stage] ?? r.stage}</th><td>{r.n}</td></tr>)}</tbody></table> : <p class="in-meta">No paid shop orders in this period.</p>}
+        </div>
+      </section>
+    </>
+  )}
+</AdminShell>
+<style is:global>
+  .in-days { display: flex; gap: 12px; margin: 0 0 14px; }
+  .in-days a[aria-current] { font-weight: 700; text-decoration: underline; }
+  .in-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 10px; margin: 0 0 16px; }
+  .in-tile { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: grid; gap: 2px; background: var(--card, #fff); }
+  .in-tile span { font-size: .8rem; color: var(--muted); }
+  .in-tile strong { font-size: 1.5rem; }
+  .in-tile small { font-size: .78rem; color: var(--muted); }
+  .in-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+  .in-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--card, #fff); min-width: 0; }
+  .in-card h2 { margin: 0 0 6px; font-size: 1.05rem; }
+  .in-card h3 { margin: 12px 0 6px; font-size: .95rem; }
+  .in-meta { color: var(--muted); font-size: .85rem; margin: 0 0 8px; }
+  .in-t { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .in-t td, .in-t th { text-align: left; padding: 6px 4px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+  .in-t td { text-align: right; white-space: nowrap; }
+  .in-t th { font-weight: 400; }
+</style>

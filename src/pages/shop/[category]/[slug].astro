@@ -19,6 +19,11 @@ import { relatedTo, thumbUrl } from '@/lib/shop-front';
 import { SHOP_CATEGORIES, isShopCategory, illustrationFor } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
 import { schemaPrice } from '@/lib/seo';
+import { WKF_UNIFORM_RULES, wkfCheckedOnText } from '@/lib/wkf-rules';
+import { chargeList } from '@/lib/gi-embroidery';
+import { approvedReviews, ratingSummary, answeredQuestions, REVIEW_MIN_FOR_AVERAGE, type ShownReview } from '@/db/shop-reviews';
+import { returnPolicy, relationsFrom, boughtTogether, type ReturnPolicy } from '@/db/shop-merch';
+import { localPrices, publishedCountries, money } from '@/db/shop-international';
 
 export const prerender = false;
 
@@ -31,6 +36,54 @@ if (!product) Astro.response.status = 404;
 let others: ShopProductView[] = [];
 try { if (product) others = await allShopProducts(db()); } catch { others = []; }
 const related = product ? relatedTo(product as any, others as any) : [];
+
+// Reviews, questions, the return policy, curated and real "bought together",
+// and the price in the buyer's chosen country. Each is optional: a failure
+// leaves the section out, never a made-up stand-in.
+let reviews: ShownReview[] = [];
+let rating: { count: number; average: number | null } = { count: 0, average: null };
+let questions: any[] = [];
+let policy: ReturnPolicy | null = null;
+let together: Array<{ product: ShopProductView; why: string }> = [];
+let local: { country: string; currency: string; from: string; count: number } | null = null;
+let abroad: Array<{ code: string; currency: string; offers: Array<{ sku: string; label: string; price: string }> }> = [];
+if (product) {
+  try {
+    const d = db();
+    reviews = await approvedReviews(d, product.id);
+    rating = (await ratingSummary(d, [product.id])).get(product.id) ?? rating;
+    questions = await answeredQuestions(d, product.id);
+    policy = await returnPolicy(d);
+    const curated = (await relationsFrom(d, [product.id])).filter((r: any) => r.kind === 'bundle');
+    const real = await boughtTogether(d, product.id);
+    for (const r of curated) { const x = others.find((o) => o.id === r.toProductId); if (x) together.push({ product: x, why: r.reason }); }
+    for (const r of real) { const x = others.find((o) => o.id === r.productId); if (x && !together.some((t) => t.product.id === x.id)) together.push({ product: x, why: `Bought in the same order ${r.n} times` }); }
+    const countries = await publishedCountries(d);
+    const asked = Astro.url.searchParams.get('country');
+    const chosen = String(asked ?? Astro.cookies.get('mmakf_country')?.value ?? '').toUpperCase();
+    if (asked != null && countries.some((c) => c.code === chosen)) Astro.cookies.set('mmakf_country', chosen, { path: '/', maxAge: 60 * 60 * 24 * 180, sameSite: 'lax' });
+    for (const c of countries) {
+      const lp = await localPrices(d, c.code, product.variants);
+      if (!lp) continue;
+      abroad.push({ code: c.code, currency: c.currency, offers: product.variants.map((v) => ({ sku: v.sku, label: v.label, price: String(lp.prices.get(v.id)!.unitMinor) })) });
+      if (c.code === chosen) {
+        const low = Math.min(...product.variants.map((v) => lp.prices.get(v.id)!.unitMinor));
+        local = { country: c.name, currency: c.currency, from: money(lp.ctx, low), count: product.variants.length };
+      }
+    }
+  } catch { /* sections stay out */ }
+}
+const stars = (n: number) => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
+const giConfig: any = product?.personalisation?.kind === 'gi' ? product.personalisation : null;
+const charges = giConfig ? chargeList(giConfig) : [];
+const showWkf = Boolean(product && ((giConfig && (giConfig.uses ?? []).includes('competition')) || product.category === 'wkf-athlete-kits'));
+const wkfStatus = product?.wkfApproval?.status === 'verified'
+  ? `Checked against the WKF list of approved equipment${product.wkfApproval.checkedAt ? ` on ${product.wkfApproval.checkedAt}` : ''}${product.wkfApproval.note ? `: ${product.wkfApproval.note}` : '.'}`
+  : product?.wkfApproval?.status === 'unverified'
+    ? 'The exact manufacturer and model of each competition item are being checked against the WKF list of approved equipment; each item on this page shows its status.'
+    : product?.category === 'karate-gi'
+      ? 'This uniform is not a WKF-approved model. The competition format is set up as the rules require, but WKF events, and events that follow them strictly, also require a Karategi from a WKF-approved manufacturer.'
+      : null;
 const isWkfKit = product?.category === 'wkf-athlete-kits';
 const otherWkf = isWkfKit ? others.find((x) => x.category === 'wkf-athlete-kits' && x.id !== product!.id) : null;
 const compareHref = isWkfKit && otherWkf ? `/shop/compare?a=${/KATA/i.test(product!.sku) ? product!.slug : otherWkf.slug}&b=${/KATA/i.test(product!.sku) ? otherWkf.slug : product!.slug}` : null;
@@ -60,7 +113,7 @@ const faq: Array<{ q: string; a: string }> = p ? [
   ...(p.personalisation?.kind === 'official' ? [{ q: 'How is the dress tailored?', a: "Choose men's or women's tailoring and give the measurements the page asks for: bust for women's tailoring, chest and collar for men's, with height, waist, hips, sleeve, inside leg and shoe size." }] : []),
   ...(p.bom.some((b) => b.wkf) ? [{ q: 'Is the equipment WKF-approved?', a: 'Each competition item shows its status. "WKF approval to be verified" means the exact manufacturer and model are being checked against the WKF list of approved equipment; the page is updated when each is verified.' }] : []),
   ...(p.category === 'referee-judge-kits' ? [{ q: 'Does the kit make me a referee or judge?', a: 'Accreditation comes from your federation’s referee courses and examinations. The kit is the dress and equipment you officiate in.' }] : []),
-  { q: 'Can I order from outside India?', a: 'Yes, through the federation office: shipping, and any customs duties or taxes payable on arrival, are quoted to you before you pay.' },
+  { q: 'Can I order from outside India?', a: 'Yes. Where the shop delivers abroad, choose the country at checkout: the price, delivery and whether import taxes are included are shown in that country’s currency before you pay. For other countries, the federation office quotes shipping and any customs charges before you pay.' },
 ] : [];
 
 const jsonLd = p ? [{
@@ -75,6 +128,9 @@ const jsonLd = p ? [{
   // A representative image shows the kind of item, not the item supplied, so
   // it is not offered to search engines as a photograph of this product.
   ...(p.photos.some((ph) => !ph.representative) ? { image: p.photos.filter((ph) => !ph.representative).map((ph) => abs(ph.url)) } : {}),
+  // Only genuine, approved reviews, and an average only when there are enough.
+  ...(rating.average != null ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: rating.average, reviewCount: rating.count, bestRating: 5, worstRating: 1 } } : {}),
+  ...(rating.average != null && reviews.length ? { review: reviews.slice(0, 5).map((r) => ({ '@type': 'Review', author: { '@type': 'Person', name: r.displayName }, datePublished: new Date(r.createdAt).toISOString().slice(0, 10), reviewBody: r.body, reviewRating: { '@type': 'Rating', ratingValue: r.rating, bestRating: 5, worstRating: 1 } })) } : {}),
   ...(p.ready && p.fromPaise != null ? {
     offers: p.variants.map((v) => ({
       '@type': 'Offer',
@@ -86,13 +142,18 @@ const jsonLd = p ? [{
       availability: p.fulfilment === 'made_to_order' ? 'https://schema.org/MadeToOrder' : 'https://schema.org/InStock',
       url,
       seller: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India' },
+      ...(policy ? { hasMerchantReturnPolicy: { '@type': 'MerchantReturnPolicy', applicableCountry: 'IN', returnPolicyCategory: policy.days > 0 ? 'https://schema.org/MerchantReturnFiniteReturnWindow' : 'https://schema.org/MerchantReturnNotPermitted', ...(policy.days > 0 ? { merchantReturnDays: policy.days, returnMethod: 'https://schema.org/ReturnByMail', returnFees: policy.buyerPaysReturn ? 'https://schema.org/ReturnShippingFees' : 'https://schema.org/FreeReturn' } : {}) } } : {}),
       shippingDetails: {
         '@type': 'OfferShippingDetails',
         shippingRate: { '@type': 'MonetaryAmount', value: '0', currency: 'INR' },
         shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'IN' },
         ...(days ? { deliveryTime: { '@type': 'ShippingDeliveryTime', handlingTime: { '@type': 'QuantitativeValue', minValue: 0, maxValue: days, unitCode: 'DAY' } } } : {}),
       },
-    })),
+    })).concat(abroad.flatMap((a) => a.offers.map((o) => ({
+      '@type': 'Offer', name: `${o.label} (${a.code})`, sku: o.sku, price: o.price, priceCurrency: a.currency,
+      eligibleRegion: { '@type': 'Country', name: a.code }, itemCondition: 'https://schema.org/NewCondition',
+      availability: p.fulfilment === 'made_to_order' ? 'https://schema.org/MadeToOrder' : 'https://schema.org/InStock', url,
+    }) as any))),
   } : {}),
 }, {
   '@context': 'https://schema.org',
@@ -138,10 +199,13 @@ const jsonLd = p ? [{
           <h1 class="pd-title">{p.name}</h1>
           {p.summary && <p class="pd-sum">{p.summary}</p>}
           <p class="pd-price">{p.variants.length > 1 ? `From ${formatINR(p.fromPaise!)}` : p.fromPaise != null ? formatINR(p.fromPaise) : 'Price on request'}</p>
+          {local && <p class="pd-local">Delivered to {local.country}: {local.count > 1 ? 'from ' : ''}{local.from} ({local.currency}). Delivery and any import taxes are shown at checkout.</p>}
+          {rating.count > 0 && <p class="pd-rating"><a href="#reviews">{rating.average != null ? <><span aria-hidden="true">{stars(rating.average)}</span> {rating.average} out of 5 · </> : ''}{rating.count} verified review{rating.count === 1 ? '' : 's'}</a></p>}
           <ul class="pd-facts">
             <li><strong>Free delivery anywhere in India.</strong> No delivery charge is added.</li>
             <li>{dispatch}</li>
-            <li>Outside India: contact the office first. Shipping, and any customs duties or taxes payable on arrival, are quoted to you before you pay.</li>
+            <li>{abroad.length ? 'Delivery abroad to the countries listed at checkout, priced in their currency with delivery and import taxes shown before you pay; elsewhere, contact the office.' : 'Outside India: contact the office first. Shipping, and any customs duties or taxes payable on arrival, are quoted to you before you pay.'}</li>
+            {policy && <li>Returns: {policy.days > 0 ? `within ${policy.days} days of delivery` : 'not accepted'}{policy.personalisedExcluded ? '; embroidered or made-to-measure items cannot be returned' : ''}. <a href="#returns">The policy</a></li>}
           </ul>
           {p.notices.map((n) => <p class="pd-notice">{n}</p>)}
 
@@ -155,6 +219,7 @@ const jsonLd = p ? [{
                 <button type="submit" class="btn btn-gold pd-add" data-shop-add value="add">Add to basket</button>
                 <button type="submit" class="btn btn-primary pd-add" data-shop-buy value="buy">Buy now</button>
               </div>
+              <button type="button" class="pd-save" data-save aria-pressed="false">♡ Save for later</button>
             ) : (
               <p class="pd-wait">Online ordering opens once this product has {p.missing.join(', ')} published. To order now, <a href="/contact">contact the office</a>.</p>
             )}
@@ -210,6 +275,31 @@ const jsonLd = p ? [{
             <p class="body-txt">{p.sizeGuide}</p>
           </div>
         )}
+        {charges.length > 0 && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Embroidery prices</h2>
+            <p class="pd-small">Charged on their own line, on top of the uniform, and shown in the total before you order.</p>
+            <dl class="pd-dl">{charges.map((c) => <><dt>{c.label}</dt><dd>{formatINR(c.paise)}</dd></>)}</dl>
+          </div>
+        )}
+
+        {showWkf && (
+          <div class="pd-block pd-wkfbox" id="wkf">
+            <h2 class="pd-h2">WKF rules for the competition uniform</h2>
+            <p class="pd-small">Quoted from the WKF Kata and Kumite Competition Rules valid from 1 January 2026, checked on {wkfCheckedOnText()}.</p>
+            <ul class="pd-quotes">
+              <li><q>{WKF_UNIFORM_RULES.quotes.karategi}</q></li>
+              <li><q>{WKF_UNIFORM_RULES.quotes.flag}</q></li>
+              <li><q>{WKF_UNIFORM_RULES.quotes.labels}</q></li>
+              <li><q>{WKF_UNIFORM_RULES.quotes.back}</q></li>
+              <li><q>{WKF_UNIFORM_RULES.quotes.shoulders}</q></li>
+            </ul>
+            {giConfig && <p class="body-txt">So the competition-format uniform here carries no personal name and nothing but the national flag, on the left breast, no larger than 12 × 8 cm. A name can go on the training uniform instead.</p>}
+            {wkfStatus && <p class="body-txt">{wkfStatus}</p>}
+            <p class="pd-small">Sources: {WKF_UNIFORM_RULES.sources.map((src, i) => <>{i > 0 && ' · '}<a href={src.url} rel="noopener" target="_blank">{src.title}</a></>)} (from <a href={WKF_UNIFORM_RULES.index} rel="noopener" target="_blank">wkf.net/documents</a>). A competition’s own bulletin can add requirements: check it before the event.</p>
+          </div>
+        )}
+
         {p.personalisation?.kind === 'official' && (
           <div class="pd-block">
             <h2 class="pd-h2">Measurements</h2>
@@ -235,6 +325,65 @@ const jsonLd = p ? [{
           </div>
         )}
 
+        {together.length > 0 && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Often bought together</h2>
+            <ul class="pd-rel" role="list">
+              {together.map((r) => (
+                <li><a href={`/shop/${r.product.category}/${r.product.slug}`}><strong>{r.product.name}</strong><span>{r.why}</span><span class="pd-rel-p">{r.product.fromPaise != null ? formatINR(r.product.fromPaise) : ''}</span></a></li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div class="pd-block" id="reviews">
+          <h2 class="pd-h2">Reviews from buyers</h2>
+          {reviews.length === 0 ? (
+            <p class="body-txt">No reviews yet. Reviews come only from buyers whose order has been dispatched to them, and each is read before it appears.</p>
+          ) : (
+            <>
+              {rating.average != null ? <p class="pd-rating-big"><span aria-hidden="true">{stars(rating.average)}</span> {rating.average} out of 5, from {rating.count} verified reviews</p> : <p class="pd-small">An average is shown once there are {REVIEW_MIN_FOR_AVERAGE} reviews.</p>}
+              <ul class="pd-reviews" role="list">
+                {reviews.map((r) => (
+                  <li class="pd-review">
+                    <p class="pd-review-h"><span aria-label={`${r.rating} out of 5`}>{stars(r.rating)}</span> {r.title && <strong>{r.title}</strong>}</p>
+                    <p class="pd-review-b">{r.body}</p>
+                    <p class="pd-small">{r.displayName} · Verified purchase · {new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                    {r.response && <p class="pd-response"><strong>{r.responseBy || 'MMAKF'}:</strong> {r.response}</p>}
+                    <p class="pd-votes"><button type="button" data-vote="helpful" data-id={r.id}>Helpful{r.helpfulCount ? ` (${r.helpfulCount})` : ''}</button> <button type="button" data-vote="report" data-id={r.id}>Report</button></p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p class="pd-small">Bought this? Review it from <a href="/my/orders">My orders</a> once it has been dispatched, or from the link in your order email.</p>
+        </div>
+
+        <div class="pd-block" id="questions">
+          <h2 class="pd-h2">Questions and answers</h2>
+          {questions.length > 0 ? (
+            <dl class="pd-qa">{questions.map((q) => <><dt>{q.question}</dt><dd>{q.answer}</dd></>)}</dl>
+          ) : <p class="body-txt">No questions answered here yet.</p>}
+          <form class="pd-ask" data-ask={p.id}>
+            <label class="pd-l" for="ask-q">Ask about this product</label>
+            <textarea class="input" id="ask-q" name="question" rows="2" maxlength="500" required></textarea>
+            <div class="pd-row">
+              <div><label class="pd-l" for="ask-n">Your first name (optional)</label><input class="input" id="ask-n" name="name" maxlength="40" /></div>
+              <div><label class="pd-l" for="ask-e">Email for the answer (optional)</label><input class="input" id="ask-e" name="email" type="email" maxlength="254" /></div>
+            </div>
+            <p class="pd-small">The office answers here; the answer is published with the question. An email address is used only to send you the answer, then deleted.</p>
+            <button class="btn btn-sm btn-ghost" type="submit">Send the question</button>
+            <p class="pd-small" data-ask-out role="status"></p>
+          </form>
+        </div>
+
+        {policy && (
+          <div class="pd-block" id="returns">
+            <h2 class="pd-h2">Returns</h2>
+            <p class="body-txt">{policy.text}</p>
+          </div>
+        )}
+
         <div class="pd-block pd-faq">
           <h2 class="pd-h2">Questions buyers ask</h2>
           {faq.map((f) => (
@@ -245,7 +394,7 @@ const jsonLd = p ? [{
           ))}
         </div>
       </div>
-      <script type="application/json" data-recent-entry set:html={JSON.stringify({ href: `/shop/${p.category}/${p.slug}`, name: p.name, price: p.fromPaise != null ? (p.variants.length > 1 ? `From ${formatINR(p.fromPaise)}` : formatINR(p.fromPaise)) : '', img: p.photos[0] ? thumbUrl(p.photos[0].url) : '' }).replace(/</g, '\\u003c')} />
+      <script type="application/json" data-recent-entry set:html={JSON.stringify({ id: p.id, cat: p.category, href: `/shop/${p.category}/${p.slug}`, name: p.name, price: p.fromPaise != null ? (p.variants.length > 1 ? `From ${formatINR(p.fromPaise)}` : formatINR(p.fromPaise)) : '', img: p.photos[0] ? thumbUrl(p.photos[0].url) : '' }).replace(/</g, '\\u003c')} />
     </section>
   )}
 </Base>
@@ -253,8 +402,10 @@ const jsonLd = p ? [{
 <script>
   import {
     validatePersonalisation, uniformsFor, personalisationSummary, PersonalisationError,
-    giSizesFor, kitItemOptions, kitGiCut, officialMeasurements,
+    giSizesFor, kitItemOptions, kitGiCut, officialMeasurements, OTHER_PLACEMENT, COMPETITION_FLAG_POSITION,
   } from '@/lib/shop-personalisation';
+  import { embroideryCharges, embroideryParts, previewSvg, previewCaption } from '@/lib/gi-embroidery';
+  import { countryOptions, countryName } from '@/lib/countries';
   import { formatMinor } from '@/lib/inr';
 
   const form = document.querySelector<HTMLFormElement>('[data-shop-form]');
@@ -274,9 +425,10 @@ const jsonLd = p ? [{
       `<label class="pd-l" for="${id}">${esc(label)}</label><select class="input" id="${id}" ${extra}>${opts(options)}</select>`;
     const input = (id: string, label: string, attrs = '') => `<label class="pd-l" for="${id}">${esc(label)}</label><input class="input" id="${id}" ${attrs} />`;
     /** Big, thumb-sized choices for the questions that change the rest of the form. */
-    const choice = (name: string, legend: string, options: Array<[string, string]>) =>
-      `<fieldset class="pd-fs pd-choice"><legend>${esc(legend)}</legend><div class="pd-seg">${options.map(([v, l]) => `<label class="pd-seg-o"><input type="radio" name="${name}" value="${esc(v)}" /><span>${esc(l)}</span></label>`).join('')}</div></fieldset>`;
+    const choice = (name: string, legend: string, options: Array<[string, string]>, checked = '') =>
+      `<fieldset class="pd-fs pd-choice"><legend>${esc(legend)}</legend><div class="pd-seg">${options.map(([v, l]) => `<label class="pd-seg-o"><input type="radio" name="${name}" value="${esc(v)}"${v === checked ? ' checked' : ''} /><span>${esc(l)}</span></label>`).join('')}</div></fieldset>`;
     const val = (id: string) => (form.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`)?.value ?? '').trim();
+    const ticked = (id: string) => form.querySelector<HTMLInputElement>(`#${id}`)?.checked === true;
     const radio = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value ?? '';
     /** Refill a select, keeping the choice when it is still offered. */
     const refill = (id: string, options: string[]) => {
@@ -293,72 +445,119 @@ const jsonLd = p ? [{
     let count = 2;
     const single = variants.find((v) => uniformsFor(v.sku) === 1);
     const double = variants.find((v) => uniformsFor(v.sku) === 2);
+    const charges: Record<string, number> = P?.kind === 'gi' ? (P.charges ?? {}) : {};
+    const uses: string[] = P?.kind === 'gi' && P.uses?.length ? P.uses : ['training'];
+    const scripts: string[] = P?.kind === 'gi' && P.scripts?.length ? P.scripts : ['Latin'];
+    const extraOk = charges.extraPosition != null;
+    const countrySelectOptions = (keep = '', none = 'Choose the country') =>
+      `<option value="">${esc(none)}</option>${countryOptions().map((c) => `<option value="${c.code}"${c.code === keep ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}`;
+    const plus = (paise: number | undefined) => (paise ? ` (+${formatMinor(paise)})` : '');
+    /** Whether the buyer typed the name to embroider themselves (then first name and surname stop filling it). */
+    const nameTyped: Record<number, boolean> = {};
 
     function uniformBlock(i: number, lockedSize: boolean): string {
+      const both = uses.includes('competition') && uses.includes('training');
+      const use = both ? `<fieldset class="pd-fs pd-choice"><legend>Which uniform?</legend><div class="pd-seg">
+          <label class="pd-seg-o"><input type="radio" name="use-${i}" value="training" checked /><span>Training Gi, with your name</span></label>
+          <label class="pd-seg-o"><input type="radio" name="use-${i}" value="competition" /><span>Competition format, no name</span></label>
+        </div></fieldset>` : '';
+      const train = `<div data-train="${i}">
+          ${P.askNames ? `<div class="pd-row"><div>${input(`first-${i}`, 'First name of the wearer', 'maxlength="40" autocomplete="off" spellcheck="false"')}</div><div>${input(`sur-${i}`, 'Surname (blank if none)', 'maxlength="40" autocomplete="off" spellcheck="false"')}</div></div>` : ''}
+          ${input(`name-${i}`, `Name to embroider, exactly as it should appear (optional, up to ${P.nameMax} characters)`, `maxlength="${P.nameMax}" autocomplete="off" spellcheck="false"`)}
+          <div class="pd-emb" data-emb="${i}" hidden>
+            <div class="pd-row">
+              <div>${select(`pos-${i}`, 'Position (or tap the drawing)', P.positions)}</div>
+              <div>${select(`col-${i}`, 'Thread colour', P.colours)}</div>
+              <div>${select(`sty-${i}`, 'Lettering', P.styles)}</div>
+              ${scripts.length > 1 ? `<div>${select(`scr-${i}`, 'Script', scripts)}</div>` : ''}
+            </div>
+            <div data-other="${i}" hidden>${input(`other-${i}`, 'Describe the placement; the office agrees it with you before stitching', 'maxlength="80"')}</div>
+            ${charges.large != null ? `<label class="pd-check"><input type="checkbox" id="large-${i}" /> Large lettering${plus(charges.large)}</label>` : ''}
+          </div>
+          ${extraOk || charges.logo != null ? `<details class="pd-more" data-more="${i}"><summary>Add a club or academy name, the federation name, a flag or a logo${extraOk ? plus(charges.extraPosition) + ' each' : ''}</summary>
+            ${extraOk ? `<div class="pd-row"><div>${input(`club-${i}`, 'Club or academy name', 'maxlength="40" autocomplete="off"')}</div><div>${select(`clubpos-${i}`, 'Its position', P.positions)}</div></div>
+            <label class="pd-check"><input type="checkbox" id="clubok-${i}" /> I am authorised to use this club or academy name.</label>` : ''}
+            ${extraOk && (P.federations ?? []).length ? `<div class="pd-row"><div>${select(`fed-${i}`, 'Federation name', P.federations)}</div><div>${select(`fedpos-${i}`, 'Its position', P.positions)}</div></div>
+            <label class="pd-check"><input type="checkbox" id="fedok-${i}" /> I am authorised to use this federation name.</label>` : ''}
+            ${extraOk && P.flags !== false ? `<div class="pd-row"><div><label class="pd-l" for="flag-${i}">National flag</label><select class="input" id="flag-${i}">${countrySelectOptions('', 'No flag')}</select></div><div>${select(`flagpos-${i}`, 'Its position', P.positions.filter((p: string) => p !== OTHER_PLACEMENT))}</div></div>` : ''}
+            ${charges.logo != null ? `<div class="pd-row"><div><label class="pd-check"><input type="checkbox" id="logo-${i}" /> Club logo${plus(charges.logo)}</label><p class="pd-small">The office asks you for the logo file and sends a proof before stitching${charges.digitisation ? `; digitising it costs ${formatMinor(charges.digitisation)} once per order` : ''}.</p></div><div>${select(`logopos-${i}`, 'Its position', P.positions.filter((p: string) => p !== OTHER_PLACEMENT))}</div></div>` : ''}
+          </details>` : ''}
+          <div class="pd-row"><div><label class="pd-l" for="nat-${i}">Nationality (optional)</label><select class="input" id="nat-${i}">${countrySelectOptions('', 'Not given')}</select></div></div>
+        </div>`;
+      const comp = uses.includes('competition') ? `<div data-comp="${i}" hidden>
+          ${P.flags !== false ? `<label class="pd-l" for="cflag-${i}">National flag on the left breast (optional)</label><select class="input" id="cflag-${i}">${countrySelectOptions('', 'No flag')}</select>` : ''}
+          <p class="pd-small">Set up the way the WKF competition rules require: no personal name, and the national flag only on the left breast, no larger than 12 × 8 cm${charges.flag ? `; the flag costs ${formatMinor(charges.flag)}` : ''}. See “WKF rules for the competition uniform” below.</p>
+        </div>` : '';
       return `<fieldset class="pd-fs"><legend>Uniform ${i + 1}</legend>
+        ${use}
         <div class="pd-row">
           <div>${select(`fit-${i}`, 'Cut', P.fits)}</div>
           <div>${lockedSize && i > 0 ? `<p class="pd-l">Size</p><p class="pd-same">Same as uniform 1</p>` : select(`size-${i}`, 'Size (wearer’s height)', P.sizes)}</div>
         </div>
-        ${input(`name-${i}`, `Name to embroider, exactly as it should appear (optional, up to ${P.nameMax} characters)`, `maxlength="${P.nameMax}" autocomplete="off" spellcheck="false"`)}
-        <div class="pd-emb" data-emb="${i}" hidden>
-          <div class="pd-row">
-            <div>${select(`pos-${i}`, 'Position', P.positions)}</div>
-            <div>${select(`col-${i}`, 'Thread colour', P.colours)}</div>
-            <div>${select(`sty-${i}`, 'Lettering', P.styles)}</div>
-          </div>
-          ${i > 0 ? `<button type="button" class="pd-copy" data-copy="${i}">Use uniform 1’s position, colour and lettering</button>` : ''}
-          <div class="pd-prev" data-prev="${i}" aria-hidden="true"></div>
-          <p class="pd-prev-cap" data-prev-cap="${i}"></p>
-          <label class="pd-confirm"><input type="checkbox" id="ok-${i}" /> I have checked the spelling, position and colour: embroider it exactly like this.</label>
-        </div>
+        ${train}${comp}
+        ${i > 0 ? `<button type="button" class="pd-copy" data-copy="${i}">Use uniform 1’s design (position, colour, lettering, club, flag; never the name)</button>` : ''}
+        <div class="pd-prev" data-prev="${i}" hidden></div>
+        <p class="pd-prev-cap" data-prev-cap="${i}"></p>
+        <label class="pd-confirm" data-confirm="${i}" hidden><input type="checkbox" id="ok-${i}" /> <span data-confirm-text="${i}">I have checked the spelling, position and colour: embroider it exactly like this.</span></label>
       </fieldset>`;
     }
-    function giUniforms(n: number, sameSize: boolean) {
-      const out = [];
-      for (let i = 0; i < n; i++) {
-        const ok = form.querySelector<HTMLInputElement>(`#ok-${i}`)?.checked === true;
-        out.push({ fit: val(`fit-${i}`), size: sameSize && i > 0 ? val('size-0') : val(`size-${i}`), name: val(`name-${i}`), position: val(`pos-${i}`), colour: val(`col-${i}`), style: val(`sty-${i}`), confirmed: ok });
+
+    /** One uniform as the form now describes it. */
+    function giUniform(i: number, sameSize: boolean) {
+      const use = radio(`use-${i}`) || 'training';
+      const base = { use, fit: val(`fit-${i}`), size: sameSize && i > 0 ? val('size-0') : val(`size-${i}`), confirmed: ticked(`ok-${i}`) };
+      if (use === 'competition') {
+        const flag = val(`cflag-${i}`);
+        return { ...base, name: '', position: '', colour: '', style: '', ...(flag ? { flag: { country: flag, position: COMPETITION_FLAG_POSITION } } : {}) };
       }
-      return out;
+      const club = val(`club-${i}`);
+      const fed = val(`fed-${i}`);
+      const flag = val(`flag-${i}`);
+      return {
+        ...base,
+        firstName: val(`first-${i}`), surname: val(`sur-${i}`),
+        name: val(`name-${i}`), position: val(`pos-${i}`), colour: val(`col-${i}`), style: val(`sty-${i}`),
+        script: val(`scr-${i}`) || 'Latin',
+        large: ticked(`large-${i}`) || undefined,
+        otherPlacement: val(`other-${i}`) || undefined,
+        nationality: val(`nat-${i}`) || undefined,
+        ...(club ? { club: { name: club, position: val(`clubpos-${i}`), authorised: ticked(`clubok-${i}`) } } : {}),
+        ...(fed ? { federation: { name: fed, position: val(`fedpos-${i}`), authorised: ticked(`fedok-${i}`) } } : {}),
+        ...(flag ? { flag: { country: flag, position: val(`flagpos-${i}`) } } : {}),
+        ...(ticked(`logo-${i}`) ? { logo: { position: val(`logopos-${i}`) } } : {}),
+      };
+    }
+    const nUniforms = () => (mode === 'single' ? 1 : mode === 'double' ? 2 : count);
+    function giUniforms(n: number, sameSize: boolean) {
+      return Array.from({ length: n }, (_, i) => giUniform(i, sameSize));
     }
 
-    // ── The embroidery preview: front and back of the jacket, the name where it will go ──
-    const THREAD: Record<string, string> = { Black: '#16130f', Red: '#b3261e', Gold: '#b8902f', 'Navy blue': '#1d2a4a', White: '#ffffff' };
-    function lettering(name: string, style: string) {
-      if (style === 'Block capitals') return { text: name.toUpperCase(), font: "'Oswald', Arial, sans-serif", italic: false };
-      if (style === 'Script') return { text: name, font: "'Brush Script MT', 'Segoe Script', cursive", italic: true };
-      return { text: name, font: "Arial, sans-serif", italic: false };
-    }
+    // ── The preview: the same drawing the order keeps (src/lib/gi-embroidery.ts) ──
     function preview(i: number) {
       const box = form.querySelector<HTMLElement>(`[data-prev="${i}"]`);
       const cap = form.querySelector<HTMLElement>(`[data-prev-cap="${i}"]`);
+      const confirm = form.querySelector<HTMLElement>(`[data-confirm="${i}"]`);
       if (!box) return;
-      const name = val(`name-${i}`);
-      const pos = val(`pos-${i}`) || P.positions[0];
-      const colour = THREAD[val(`col-${i}`)] ?? THREAD.Black;
-      const L = lettering(name, val(`sty-${i}`));
-      // The wearer's left chest is on the right as you look at the front.
-      const spots: Record<string, { view: 'front' | 'back'; x: number; y: number; size: number; rotate?: number }> = {
-        'Left chest': { view: 'front', x: 128, y: 88, size: 9 },
-        'Right chest': { view: 'front', x: 72, y: 88, size: 9 },
-        'Lower jacket': { view: 'front', x: 128, y: 168, size: 9 },
-        'Left sleeve': { view: 'front', x: 176, y: 92, size: 7, rotate: 52 },
-        'Upper back': { view: 'back', x: 100, y: 70, size: 13 },
-      };
-      const spot = spots[pos] ?? spots['Left chest'];
-      const jacket = (x0: number, label: string, front: boolean, txt: string) => `
-        <g transform="translate(${x0} 0)">
-          <path d="M70 22 L130 22 L176 50 L194 104 L166 114 L150 82 L148 196 L52 196 L50 82 L34 114 L6 104 L24 50 Z" fill="#fbfaf6" stroke="#2a2520" stroke-width="2" stroke-linejoin="round"/>
-          ${front ? `<path d="M84 22 L100 62 M116 22 L100 62 M116 22 L72 128" fill="none" stroke="#2a2520" stroke-width="2" stroke-linecap="round"/>` : `<path d="M84 22 Q100 34 116 22" fill="none" stroke="#2a2520" stroke-width="2"/>`}
-          <rect x="50" y="132" width="100" height="10" rx="2" fill="#16130f"/>
-          ${txt}
-          <text x="100" y="214" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#6b6257">${label}</text>
-        </g>`;
-      const t = L.text ? `<text x="${spot.x}" y="${spot.y}" text-anchor="middle" font-family="${L.font}" font-size="${spot.size}" ${L.italic ? 'font-style="italic"' : ''} fill="${colour}" ${colour === '#ffffff' ? 'stroke="#999" stroke-width=".3"' : ''} ${spot.rotate ? `transform="rotate(${spot.rotate} ${spot.x} ${spot.y})"` : ''}>${esc(L.text)}</text>` : '';
-      box.innerHTML = `<svg viewBox="0 0 400 222" role="img" aria-label="Preview">${jacket(0, 'Front', true, spot.view === 'front' ? t : '')}${jacket(200, 'Back', false, spot.view === 'back' ? t : '')}</svg>`;
-      if (cap) cap.textContent = name ? `Preview: “${L.text}” on the ${pos.toLowerCase()}, ${val(`col-${i}`) ? val(`col-${i}`).toLowerCase() + ' thread' : 'choose a thread colour'}. A drawing to check the layout; the stitched size follows the position.` : '';
+      const u: any = giUniform(i, mode === 'double');
+      const competition = u.use === 'competition';
+      form.querySelector<HTMLElement>(`[data-train="${i}"]`)?.toggleAttribute('hidden', competition);
+      form.querySelector<HTMLElement>(`[data-comp="${i}"]`)?.toggleAttribute('hidden', !competition);
+      const emb = form.querySelector<HTMLElement>(`[data-emb="${i}"]`);
+      if (emb) emb.hidden = competition || !u.name;
+      const other = form.querySelector<HTMLElement>(`[data-other="${i}"]`);
+      if (other) other.hidden = ![u.position, u.club?.position, u.federation?.position].includes(OTHER_PLACEMENT);
+      const shown = { ...u, name: u.name || '', position: u.position || (u.name ? P.positions[0] : '') };
+      const any = embroideryParts(shown).length > 0;
+      // The drawing is always shown for the training uniform with a name, so a
+      // position can be chosen by tapping it; otherwise only once there is something on it.
+      box.hidden = !any && !(u.name && !competition);
+      box.innerHTML = box.hidden ? '' : previewSvg(shown, { interactive: !competition && Boolean(u.name) });
+      if (cap) cap.textContent = any ? previewCaption(shown, countryName) : '';
+      if (confirm) confirm.hidden = !any;
+      const text = form.querySelector<HTMLElement>(`[data-confirm-text="${i}"]`);
+      if (text) text.textContent = competition ? 'I have checked the flag and where it goes: stitch it exactly like this.' : 'I have checked the spelling, position and colour: embroider it exactly like this.';
     }
+    const unconfirm = (i: number | string) => { const ok = form.querySelector<HTMLInputElement>(`#ok-${i}`); if (ok) ok.checked = false; };
 
     // ── A kit: who it is for decides the cut, the sizes and the extra measurement ──
     const genderLabel: Record<string, string> = { Female: 'Female athlete', Male: 'Male athlete' };
@@ -408,14 +607,14 @@ const jsonLd = p ? [{
           <label><input type="radio" name="gi-mode" value="multiple" ${mode === 'multiple' ? 'checked' : ''}/> Several uniforms, sizes can differ · ${esc(formatMinor(single!.pricePaise))} each</label>
           ${mode === 'multiple' ? `<div class="pd-count">${input('gi-count', 'How many uniforms', `type="number" min="2" max="20" value="${count}"`)}</div>` : ''}
         </fieldset>`;
-        const n = mode === 'single' ? 1 : mode === 'double' ? 2 : count;
+        const n = nUniforms();
         fields.innerHTML = modes + Array.from({ length: n }, (_, i) => uniformBlock(i, mode === 'double')).join('');
         for (let i = 0; i < n; i++) preview(i);
       } else if (P.kind === 'sizes') {
         fields.innerHTML = `${P.genders?.length ? choice('kit-gender', 'Who is the kit for?', P.genders.map((g: string) => [g, genderLabel[g] ?? g])) : ''}
           <fieldset class="pd-fs"><legend>Sizes</legend>
             ${P.ageGroups?.length ? `<div>${select('kit-age', 'Age group', P.ageGroups)}</div>` : ''}
-            ${P.idName ? `<div>${input('kit-idname', 'Athlete’s name for the personalised identification, bag and backpack', 'maxlength="30" autocomplete="off" spellcheck="false"')}<p class="pd-small">The competition Gi is supplied without a personal name; the name goes on the athlete identification and kit bags.</p></div>` : ''}
+            ${P.idName ? `<div>${input('kit-idname', 'Athlete’s name for the personalised identification, bag and backpack', 'maxlength="30" autocomplete="off" spellcheck="false"')}<p class="pd-small">The competition Gi is supplied without a personal name, as the WKF rules require; the name goes on the athlete identification and kit bags.</p></div>` : ''}
             <p class="pd-cut" data-kit-cut hidden></p>
             <div class="pd-row">${P.items.map((it: any) => `<div>${select(`sz-${it.key}`, it.label, it.options)}</div>`).join('')}</div>
             <div class="pd-row" data-kit-extra hidden></div>
@@ -442,8 +641,7 @@ const jsonLd = p ? [{
       if (!P) return [{ v: variants[0].id, q: 1, p: undefined }];
       if (P.kind === 'gi') {
         if (mode === 'double') return [{ v: double!.id, q: 1, p: { kind: 'gi', uniforms: giUniforms(2, true) } }];
-        const n = mode === 'single' ? 1 : count;
-        return giUniforms(n, false).map((u) => ({ v: single!.id, q: 1, p: { kind: 'gi', uniforms: [u] } }));
+        return giUniforms(nUniforms(), false).map((u) => ({ v: single!.id, q: 1, p: { kind: 'gi', uniforms: [u] } }));
       }
       const v = variants[0];
       if (P.kind === 'sizes') {
@@ -461,49 +659,87 @@ const jsonLd = p ? [{
 
     function paintTotal() {
       const ls = lines();
-      const total = ls.reduce((sum, l) => sum + (variants.find((v) => v.id === l.v)?.pricePaise ?? 0) * l.q, 0);
-      const n = P?.kind === 'gi' ? (mode === 'single' ? 1 : mode === 'double' ? 2 : count) : 1;
-      totalEl.textContent = P?.kind === 'gi' ? `${n} uniform${n === 1 ? '' : 's'} · total ${formatMinor(total)} · free delivery in India` : `Total ${formatMinor(total)} · free delivery in India`;
+      let total = 0;
+      for (const l of ls) total += (variants.find((v) => v.id === l.v)?.pricePaise ?? 0);
+      if (P?.kind !== 'gi') { totalEl.textContent = `Total ${formatMinor(total)} · free delivery in India`; return; }
+      const n = nUniforms();
+      // Embroidery the office charges for, from the same function the order uses.
+      const all = ls.flatMap((l) => l.p.uniforms);
+      const ch = embroideryCharges(P, all, { bulkCount: all.filter((u: any) => embroideryParts(u).length > 0).length, digitise: true });
+      const emb = ch.totalPaise ? ` + embroidery ${formatMinor(ch.totalPaise)}` : ch.included ? ' · name embroidery included' : '';
+      totalEl.textContent = `${n} uniform${n === 1 ? '' : 's'} · ${formatMinor(total)}${emb} · total ${formatMinor(total + ch.totalPaise)} · free delivery in India`;
     }
 
     fields.addEventListener('change', (e) => {
       const t = e.target as HTMLInputElement;
       if (t.name === 'gi-mode') { mode = t.value as typeof mode; render(); return; }
       if (t.id === 'gi-count') { count = Math.max(2, Math.min(20, Math.round(Number(t.value) || 2))); render(); return; }
-      // The Gi's cut decides its sizes: the children's cut stops at the largest child size.
-      const fit = /^fit-(\d+)$/.exec(t.id);
-      if (fit && P?.kind === 'gi') refill(`size-${fit[1]}`, giSizesFor(P, t.value));
-      // A change to the design asks for the confirmation again.
-      const design = /^(pos|col|sty)-(\d+)$/.exec(t.id);
-      if (design && P?.kind === 'gi') { const ok = form.querySelector<HTMLInputElement>(`#ok-${design[2]}`); if (ok) ok.checked = false; preview(Number(design[2])); }
+      if (P?.kind === 'gi') {
+        // The Gi's cut decides its sizes: the children's cut stops at the largest child size.
+        const fit = /^fit-(\d+)$/.exec(t.id);
+        if (fit) refill(`size-${fit[1]}`, giSizesFor(P, t.value));
+        const use = /^use-(\d+)$/.exec(t.name);
+        // Any change to what is stitched asks for the confirmation again.
+        const design = /^(use|pos|col|sty|scr|large|other|club|clubpos|clubok|fed|fedpos|fedok|flag|flagpos|logo|logopos|cflag|nat)-(\d+)$/.exec(t.id || t.name);
+        const i = use?.[1] ?? design?.[2];
+        if (i != null) { if (!/^ok-/.test(t.id)) unconfirm(i); preview(Number(i)); }
+      }
       if (t.name === 'kit-gender' || t.id === 'kit-age') kitUpdate();
       if (t.name === 'tail') officialUpdate();
       paintTotal();
     });
     fields.addEventListener('input', (e) => {
       const t = e.target as HTMLInputElement;
-      const m = /^name-(\d+)$/.exec(t.id);
-      if (m) {
-        const emb = fields.querySelector<HTMLElement>(`[data-emb="${m[1]}"]`);
-        if (emb) emb.hidden = !t.value.trim();
-        const ok = form.querySelector<HTMLInputElement>(`#ok-${m[1]}`);
-        if (ok) ok.checked = false;
-        preview(Number(m[1]));
+      if (P?.kind !== 'gi') return;
+      const name = /^name-(\d+)$/.exec(t.id);
+      const part = /^(first|sur)-(\d+)$/.exec(t.id);
+      const club = /^(club|other)-(\d+)$/.exec(t.id);
+      if (name) nameTyped[Number(name[1])] = t.value.trim() !== '';
+      if (part) {
+        const i = Number(part[2]);
+        const nameEl = form.querySelector<HTMLInputElement>(`#name-${i}`);
+        // The name to embroider follows the first name and surname until the
+        // buyer writes it themselves, in their own spelling and capitals.
+        if (nameEl && !nameTyped[i]) nameEl.value = `${val(`first-${i}`)} ${val(`sur-${i}`)}`.trim().slice(0, P.nameMax);
       }
+      const i = name?.[1] ?? part?.[2] ?? club?.[2];
+      if (i != null) { unconfirm(i); preview(Number(i)); paintTotal(); }
     });
-    // Copy another uniform's design (never its name: every uniform carries its own).
     fields.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-copy]');
+      const el = e.target as Element;
+      // Tap a place on the drawing to put the name there.
+      const spot = el.closest<SVGElement>('[data-spot]');
+      if (spot) {
+        const box = spot.closest<HTMLElement>('[data-prev]');
+        const i = box?.dataset.prev;
+        const sel = i != null ? form.querySelector<HTMLSelectElement>(`#pos-${i}`) : null;
+        if (sel && i != null && [...sel.options].some((o) => o.value === spot.dataset.spot)) {
+          sel.value = spot.dataset.spot!;
+          unconfirm(i);
+          preview(Number(i));
+        }
+        return;
+      }
+      // Copy uniform 1's design (never its name: every uniform carries its own).
+      const b = el.closest<HTMLButtonElement>('[data-copy]');
       if (!b) return;
       const i = b.dataset.copy!;
-      for (const k of ['pos', 'col', 'sty']) {
-        const from = form.querySelector<HTMLSelectElement>(`#${k}-0`);
-        const to = form.querySelector<HTMLSelectElement>(`#${k}-${i}`);
+      const use0 = radio('use-0') || 'training';
+      const useI = form.querySelector<HTMLInputElement>(`input[name="use-${i}"][value="${use0}"]`);
+      if (useI) useI.checked = true;
+      for (const k of ['pos', 'col', 'sty', 'scr', 'other', 'club', 'clubpos', 'fed', 'fedpos', 'flag', 'flagpos', 'logopos', 'cflag', 'nat']) {
+        const from = form.querySelector<HTMLInputElement | HTMLSelectElement>(`#${k}-0`);
+        const to = form.querySelector<HTMLInputElement | HTMLSelectElement>(`#${k}-${i}`);
         if (from && to) to.value = from.value;
       }
-      const ok = form.querySelector<HTMLInputElement>(`#ok-${i}`);
-      if (ok) ok.checked = false;
+      for (const k of ['large', 'clubok', 'fedok', 'logo']) {
+        const from = form.querySelector<HTMLInputElement>(`#${k}-0`);
+        const to = form.querySelector<HTMLInputElement>(`#${k}-${i}`);
+        if (from && to) to.checked = from.checked;
+      }
+      unconfirm(i);
       preview(Number(i));
+      paintTotal();
     });
 
     form.addEventListener('submit', (e) => {
@@ -533,10 +769,10 @@ const jsonLd = p ? [{
         errEl.textContent = 'Your browser would not save the basket. Allow site storage, or contact the office to order.';
         return;
       }
+      window.dispatchEvent(new CustomEvent('mmakf:shop', { detail: { type: 'add', lines: ls.length, summary: ls.map((l) => personalisationSummary(l.p)).join(' | ') } }));
       if (buyNow) { location.href = '/checkout'; return; }
       doneEl.hidden = false;
       doneEl.querySelector('a')?.focus();
-      window.dispatchEvent(new CustomEvent('mmakf:shop', { detail: { type: 'add', lines: ls.length, summary: ls.map((l) => personalisationSummary(l.p)).join(' | ') } }));
     });
 
     render();
@@ -546,13 +782,77 @@ const jsonLd = p ? [{
   // "Recently viewed" on /shop: kept in this browser only, never sent anywhere.
   try {
     const entry = JSON.parse(document.querySelector('[data-recent-entry]')?.textContent || 'null');
-    if (entry?.href) {
+    if (entry?.href && localStorage.getItem('mmakf.shop.private.v1') !== '1') {
       const KEY = 'mmakf.shop.recent.v1';
       const list = JSON.parse(localStorage.getItem(KEY) || '[]');
       const next = [entry, ...(Array.isArray(list) ? list.filter((x: any) => x?.href !== entry.href) : [])].slice(0, 8);
       localStorage.setItem(KEY, JSON.stringify(next));
     }
   } catch { /* storage unavailable */ }
+</script>
+
+<script>
+  // Saved items, reviews' helpful and report buttons, questions, and the
+  // anonymous statistics (src/lib/shop-track.ts). Nothing here identifies anybody.
+  import { track, shopPrivate } from '@/lib/shop-track';
+  const entry = (() => { try { return JSON.parse(document.querySelector('[data-recent-entry]')?.textContent || 'null'); } catch { return null; } })();
+  if (entry?.id) track('view', { productId: entry.id });
+  window.addEventListener('mmakf:shop', (e: any) => { if (e.detail?.type === 'add' && entry?.id) track('add', { productId: entry.id }); });
+  document.addEventListener('change', (e) => {
+    const t = e.target as HTMLElement;
+    if (entry?.id && t.closest('[data-shop-fields]') && /^(pos|use|cflag|flag)-0$/.test((t as HTMLInputElement).id || (t as HTMLInputElement).name)) track('preview', { productId: entry.id });
+  }, { once: true });
+
+  // Save for later: kept in this browser only.
+  const SAVED = 'mmakf.shop.saved.v1';
+  const saveBtn = document.querySelector<HTMLButtonElement>('[data-save]');
+  const readSaved = (): any[] => { try { const v = JSON.parse(localStorage.getItem(SAVED) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const paintSave = () => {
+    if (!saveBtn || !entry) return;
+    const on = readSaved().some((x) => x?.href === entry.href);
+    saveBtn.setAttribute('aria-pressed', String(on));
+    saveBtn.textContent = on ? '♥ Saved' : '♡ Save for later';
+  };
+  saveBtn?.addEventListener('click', () => {
+    if (!entry) return;
+    const list = readSaved();
+    const on = list.some((x) => x?.href === entry.href);
+    try { localStorage.setItem(SAVED, JSON.stringify(on ? list.filter((x) => x?.href !== entry.href) : [entry, ...list].slice(0, 30))); } catch { /* storage off */ }
+    if (!on) track('wish', { productId: entry.id });
+    paintSave();
+  });
+  paintSave();
+
+  // Helpful and report: one each per review per browser.
+  const VOTED = 'mmakf.shop.voted.v1';
+  const voted = (): string[] => { try { const v = JSON.parse(localStorage.getItem(VOTED) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  document.querySelectorAll<HTMLButtonElement>('[data-vote]').forEach((b) => {
+    const key = `${b.dataset.vote}:${b.dataset.id}`;
+    if (voted().includes(key)) b.disabled = true;
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        const res = await fetch('/api/shop/review-vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: Number(b.dataset.id), kind: b.dataset.vote }) });
+        b.textContent = res.ok ? (b.dataset.vote === 'helpful' ? 'Thank you' : 'Reported') : 'Try later';
+        try { localStorage.setItem(VOTED, JSON.stringify([...voted(), key].slice(-200))); } catch { /* storage off */ }
+      } catch { b.disabled = false; }
+    });
+  });
+
+  // Ask a question: shown once the office has answered it.
+  const ask = document.querySelector<HTMLFormElement>('[data-ask]');
+  ask?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = ask.querySelector<HTMLElement>('[data-ask-out]')!;
+    const fd = new FormData(ask);
+    try {
+      const res = await fetch('/api/shop/question', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: Number(ask.dataset.ask), question: fd.get('question'), name: fd.get('name'), email: fd.get('email') }) });
+      const data = await res.json().catch(() => null);
+      out.textContent = res.ok ? 'Thank you. The office answers questions here; if you gave an email address, the answer is sent there too.' : (data?.error || 'The question could not be sent. Try again later.');
+      if (res.ok) ask.reset();
+    } catch { out.textContent = 'The question could not be sent. Check your connection.'; }
+  });
+  void shopPrivate;
 </script>
 
 <style is:global>
@@ -640,4 +940,31 @@ const jsonLd = p ? [{
   .pd .pd-q { border-top: 1px solid var(--border); padding: 10px 0; }
   .pd .pd-q summary { cursor: pointer; font-weight: 600; min-height: 32px; }
   .pd .pd-q p { margin: 8px 0 0; color: var(--off-white, inherit); line-height: 1.6; }
+  .pd .pd-local { margin: -6px 0 10px; font-size: .9rem; font-weight: 600; }
+  .pd .pd-rating { margin: -4px 0 10px; font-size: .9rem; }
+  .pd .pd-rating a, .pd .pd-rating-big { color: var(--gold-2, inherit); }
+  .pd .pd-save { justify-self: start; min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .9rem; cursor: pointer; }
+  .pd .pd-save[aria-pressed="true"] { border-color: var(--gold); }
+  .pd .pd-check { display: flex; gap: 8px; align-items: flex-start; font-size: .88rem; }
+  .pd .pd-check input { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  .pd .pd-more { border: 1px dashed var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 10px; }
+  .pd .pd-more summary { cursor: pointer; font-weight: 600; font-size: .9rem; min-height: 32px; }
+  .pd .pd-more[open] { padding-bottom: 12px; }
+  .pd [data-train][hidden], .pd [data-comp][hidden], .pd [data-other][hidden], .pd .pd-prev[hidden], .pd .pd-confirm[hidden] { display: none; }
+  .pd [data-train], .pd [data-comp] { display: grid; gap: 10px; }
+  .pd .pd-prev .pd-spot { cursor: pointer; }
+  .pd .pd-prev .pd-spot:hover { fill: rgba(184, 144, 47, .15); }
+  .pd .pd-wkfbox { border-left: 3px solid var(--gold); padding-left: 14px; }
+  .pd .pd-quotes { margin: 8px 0; padding-left: 1.1em; display: grid; gap: 6px; font-size: .9rem; }
+  .pd .pd-reviews { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
+  .pd .pd-review { border-top: 1px solid var(--border); padding-top: 10px; }
+  .pd .pd-review-h { margin: 0 0 4px; color: var(--gold-2, inherit); }
+  .pd .pd-review-b { margin: 0 0 4px; line-height: 1.6; white-space: pre-line; }
+  .pd .pd-response { margin: 6px 0 0; padding: 8px 10px; background: var(--bg-2); border-radius: 8px; font-size: .88rem; }
+  .pd .pd-votes button { min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .8rem; cursor: pointer; }
+  .pd .pd-qa { display: grid; gap: 4px 0; margin: 0 0 14px; }
+  .pd .pd-qa dt { font-weight: 700; margin-top: 8px; }
+  .pd .pd-qa dd { margin: 0; color: var(--off-white, inherit); }
+  .pd .pd-ask { display: grid; gap: 8px; max-width: 640px; }
+  .pd .pd-ask textarea, .pd .pd-ask input { width: 100%; box-sizing: border-box; }
 </style>

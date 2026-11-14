@@ -44,7 +44,11 @@ import { browseAll, shopFrontCategories } from '@/db/marketplace-browse';
 import ShopIllustration from '@/components/ShopIllustration.astro';
 import { allShopProducts } from '@/db/shop-categories';
 import { SHOP_CATEGORIES, illustrationFor } from '@/lib/shop-personalisation';
-import { configurations, searchDocs, thumbUrl, type Configuration } from '@/lib/shop-front';
+import { configurations, searchDocs, thumbUrl, relatedTo, productTags, type Configuration } from '@/lib/shop-front';
+import { publishedCountries, localPrices, money } from '@/db/shop-international';
+import { activeCampaign, salesCounts, SALES_MIN, synonymRows, categoryOrder } from '@/db/shop-merch';
+import { ratingSummary } from '@/db/shop-reviews';
+import { popularSearches } from '@/db/shop-analytics';
 
 export const prerender = false;
 
@@ -214,12 +218,55 @@ const email = String(fed?.contact?.email || '');
 // ─── The four categories and seven configurations ────────────────────────────
 let shopProducts: Awaited<ReturnType<typeof allShopProducts>> = [];
 try { if (dbReady) shopProducts = await allShopProducts(db()); } catch (err) { console.error('[shop] catalogue read failed', err); }
-const configs: Configuration[] = configurations(shopProducts as any);
+// Featured products first (/admin/shop-merchandising), then the set order.
+const configs: Configuration[] = configurations(shopProducts as any)
+  .map((c, i) => ({ c, i, f: shopProducts.find((p) => p.id === c.productId)?.featured ? 0 : 1 }))
+  .sort((a, b) => a.f - b.f || a.i - b.i).map((x) => x.c);
 const docs = searchDocs(configs, shopProducts as any);
+
+// ─── Deliver to, campaigns, ratings, real sales, search words ────────────────
+// The delivery country is remembered in a cookie the buyer sets by choosing
+// it (functional, not tracking); every price shown for it is the server's.
+let countries: Array<{ code: string; name: string; currency: string }> = [];
+let country = 'IN';
+let countryLabel = '';
+const localByKey: Record<string, string> = {};
+let campaign: any = null;
+let ratings = new Map<number, { count: number; average: number | null }>();
+let sales = new Map<number, number>();
+let popular: string[] = [];
+let office: Record<string, string> = {};
+let catOrder: string[] | null = null;
+if (dbReady) {
+  try {
+    countries = await publishedCountries(db());
+    const asked = Astro.url.searchParams.get('country');
+    const want = String(asked ?? Astro.cookies.get('mmakf_country')?.value ?? 'IN').toUpperCase();
+    const known = countries.some((c) => c.code === want);
+    if (asked != null) {
+      if (known) Astro.cookies.set('mmakf_country', want, { path: '/', maxAge: 60 * 60 * 24 * 180, sameSite: 'lax' });
+      else Astro.cookies.delete('mmakf_country', { path: '/' });
+    }
+    country = known ? want : 'IN';
+    if (country !== 'IN') {
+      countryLabel = countries.find((c) => c.code === country)?.name ?? country;
+      const lp = await localPrices(db(), country, configs.map((c) => ({ id: c.variantId, pricePaise: c.pricePaise })));
+      if (lp) for (const c of configs) { const x = lp.prices.get(c.variantId); if (x) localByKey[c.key] = money(lp.ctx, x.unitMinor); }
+    }
+  } catch { country = 'IN'; }
+  try { campaign = await activeCampaign(db(), country); } catch { campaign = null; }
+  try { ratings = await ratingSummary(db(), shopProducts.map((p) => p.id)); } catch { /* none shown */ }
+  try { sales = await salesCounts(db()); } catch { /* none shown */ }
+  try { popular = await popularSearches(db()); } catch { popular = []; }
+  try { office = Object.fromEntries((await synonymRows(db())).map((r: any) => [r.term, r.means])); } catch { office = {}; }
+  try { catOrder = await categoryOrder(db()); } catch { catOrder = null; }
+}
+const bestSellingOn = [...sales.values()].some((n) => n >= SALES_MIN);
+const ratedOn = [...ratings.values()].some((r) => r.average != null);
 const cats = shopCategories.map((c) => {
   const first = shopProducts.find((p) => p.category === c.key);
   return { ...c, photo: first?.photos[0] ?? null, kind: illustrationFor(c.key, first?.sku ?? '') };
-});
+}).sort((a, b) => (catOrder ? (catOrder.indexOf(a.key) + 100) % 100 - (catOrder.indexOf(b.key) + 100) % 100 : 0));
 const bySku = (re: RegExp) => shopProducts.find((p) => re.test(p.sku));
 const kata = bySku(/WKF-KATA/);
 const kumite = bySku(/WKF-KUMITE/);
@@ -236,6 +283,7 @@ const giFrom = configs.find((c) => c.category === 'karate-gi')?.pricePaise ?? nu
 /** The filters, each shown only when a product falls under it. */
 const FILTERS = [
   { key: 'all', label: 'All' },
+  { key: 'beginner', label: 'For beginners' },
   { key: 'karate-gi', label: 'Karate-Gi' },
   { key: 'practice-kit', label: 'Practice kits' },
   { key: 'kata', label: 'Kata' },
@@ -251,9 +299,40 @@ function matchesFilter(c: Configuration, key: string): boolean {
     case 'kumite': return c.tags.discipline === 'kumite';
     case 'competition': return c.tags.level === 'competition';
     case 'officials': return c.category === 'referee-judge-kits';
+    case 'beginner': return c.tags.audience.includes('beginners');
     default: return true;
   }
 }
+
+/**
+ * Refinements, each shown only when it narrows the list: it must apply to at
+ * least one product and not to all of them ("Do not display filters that have
+ * no applicable products").
+ */
+const productOf = (c: Configuration) => shopProducts.find((p) => p.id === c.productId);
+const FACETS: Array<{ key: string; label: string; test: (c: Configuration) => boolean }> = [
+  { key: 'embroidery', label: 'Name embroidery', test: (c) => productOf(c)?.personalisation?.kind === 'gi' },
+  { key: 'womens', label: 'Women’s fit available', test: (c) => { const p: any = productOf(c)?.personalisation; return Boolean(p?.fits?.some((f: string) => /women/i.test(f)) || p?.genders?.includes('Female') || p?.tailoring?.some((t: string) => /women/i.test(t))); } },
+  { key: 'children', label: 'Children’s sizes', test: (c) => { const p: any = productOf(c)?.personalisation; return Boolean(p?.childSizes?.length || p?.childAgeGroup); } },
+  { key: 'wkf-verified', label: 'WKF approval verified', test: (c) => productOf(c)?.wkfApproval?.status === 'verified' },
+  { key: 'fast', label: 'Dispatched within 7 days', test: (c) => c.leadTimeDays != null && c.leadTimeDays <= 7 },
+  { key: 'under-10k', label: 'Under ₹10,000', test: (c) => c.pricePaise < 1_000_000 },
+  { key: '10k-1l', label: '₹10,000 to ₹1 lakh', test: (c) => c.pricePaise >= 1_000_000 && c.pricePaise <= 10_000_000 },
+  { key: 'over-1l', label: 'Over ₹1 lakh', test: (c) => c.pricePaise > 10_000_000 },
+  ...(country !== 'IN' ? [{ key: 'ships', label: `Delivers to ${countryLabel}`, test: (c: Configuration) => Boolean(productOf(c)?.shipsAbroad) }] : []),
+  { key: 'rated', label: 'Rated by buyers', test: (c) => ratings.get(c.productId)?.average != null },
+];
+const facets = FACETS.filter((f) => { const n = configs.filter(f.test).length; return n > 0 && n < configs.length; });
+const relationsByKey: Record<string, Array<{ key: string; why: string }>> = Object.fromEntries(configs.map((c) => {
+  const p = productOf(c);
+  const rel = p ? relatedTo(p as any, shopProducts as any) : [];
+  return [c.key, rel.flatMap((r) => configs.filter((x) => x.productId === r.product.id).slice(0, 1).map((x) => ({ key: x.key, why: r.why })))];
+}));
+const clientData = {
+  docs, office, popular, relations: relationsByKey,
+  configs: configs.map((c) => ({ key: c.key, name: c.name, href: c.href, categoryTitle: c.categoryTitle, variantId: c.variantId, priceText: formatINR(c.pricePaise), img: c.photo ? thumbUrl(c.photo.url) : '' })),
+};
+const starsOf = (n: number) => '★★★★★'.slice(0, Math.round(n));
 
 const listLd = configs.length ? {
   '@context': 'https://schema.org',
@@ -282,17 +361,43 @@ const listLd = configs.length ? {
         <p class="sh-lead">Karate-gis with your name embroidered, complete practice kits, WKF kata and kumite kits, and referee and judge dress. Free delivery anywhere in India.</p>
       </header>
 
+      {campaign && (
+        <p class="sh-campaign" role="note">
+          <strong>{campaign.message}</strong>
+          {campaign.couponCode && <span> Use code <code>{campaign.couponCode}</code> at checkout{country === 'IN' ? '' : ' (orders in rupees)'}.</span>}
+          {campaign.linkUrl && <a href={campaign.linkUrl}> See more</a>}
+          <span class="sh-campaign-end"> Until {new Date(campaign.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}.</span>
+        </p>
+      )}
+
       <nav class="sh-nav" aria-label="Shop sections">
         <a href="#all">All products</a>
         {navLinks.map((l) => <a href={l.href}>{l.label}</a>)}
+        <a href="#saved">Saved <span data-saved-count></span></a>
         <a href="/checkout" class="sh-nav-basket">Basket <span data-basket-count></span></a>
         <a href="/my/orders">My orders</a>
       </nav>
 
+      {countries.length > 0 && (
+        <form class="sh-country" method="get" action="/shop">
+          <label for="sh-country">Deliver to</label>
+          <select id="sh-country" name="country" data-country>
+            <option value="IN" selected={country === 'IN'}>India (₹, free delivery)</option>
+            {countries.map((c) => <option value={c.code} selected={country === c.code}>{c.name} ({c.currency})</option>)}
+          </select>
+          <noscript><button class="btn btn-sm btn-ghost" type="submit">Show prices</button></noscript>
+          {country !== 'IN' && <span class="sh-country-note">Prices for {countryLabel} in its own currency; delivery and import taxes are shown at checkout.</span>}
+        </form>
+      )}
+
       <form class="sh-search" role="search" data-shop-search method="get" action="/shop/search">
         <label class="sh-search-l" for="shq">Search the shop</label>
-        <input class="input" id="shq" name="q" type="search" autocomplete="off" maxlength="80" placeholder="Try: gi with my name, mouth guard, kumite gloves, referee" />
+        <div class="sh-search-box">
+          <input class="input" id="shq" name="q" type="search" autocomplete="off" maxlength="80" placeholder="Try: gi with my name, mouth guard, kumite gloves, referee" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sh-suggest" />
+          <ul class="sh-suggest" id="sh-suggest" role="listbox" data-suggest hidden></ul>
+        </div>
         <p class="sh-search-r" data-search-result aria-live="polite"></p>
+        {popular.length > 0 && <p class="sh-popular">Popular searches: {popular.map((q) => <button type="button" data-popular={q}>{q}</button>)}</p>}
       </form>
 
       {cats.length > 0 && (
@@ -313,6 +418,29 @@ const listLd = configs.length ? {
       )}
 
       {configs.length > 0 && (
+        <div class="sh-needs" role="group" aria-label="Shop by need">
+          <button type="button" class="sh-need" data-f="beginner">Beginner essentials<small>Karate-Gi and the complete practice kit</small></button>
+          <button type="button" class="sh-need" data-f="competition">For competitors<small>WKF kata and kumite kits</small></button>
+          <button type="button" class="sh-need" data-f="officials">For referees and judges<small>National and international dress</small></button>
+          <label class="sh-interest">I train in
+            <select data-interest>
+              <option value="">Show everything</option>
+              <option value="kata">Kata</option>
+              <option value="kumite">Kumite</option>
+              <option value="beginner">I am a beginner</option>
+              <option value="officiating">I officiate</option>
+            </select>
+          </label>
+        </div>
+      )}
+
+      <div class="sh-recent" data-rec hidden>
+        <h2 class="sh-h2">Recommended for you</h2>
+        <p class="sh-small">From what you looked at, saved or put in your basket on this device.</p>
+        <ul class="sh-recent-l" role="list" data-rec-list></ul>
+      </div>
+
+      {configs.length > 0 && (
         <div id="all" class="sh-all">
           <div class="sh-tools">
             <h2 class="sh-h2">All products <span class="sh-n" data-shown>{configs.length}</span></h2>
@@ -323,28 +451,43 @@ const listLd = configs.length ? {
             </div>
             <label class="sh-sort">Sort
               <select data-sort>
-                <option value="catalogue">Catalogue order</option>
+                <option value="catalogue">Recommended</option>
                 <option value="price-asc">Price, low to high</option>
                 <option value="price-desc">Price, high to low</option>
                 <option value="dispatch">Fastest dispatch</option>
+                {bestSellingOn && <option value="sales">Best selling</option>}
+                {ratedOn && <option value="rating">Highest rated</option>}
+                {ratedOn && <option value="reviews">Most reviewed</option>}
               </select>
             </label>
           </div>
+          {facets.length > 0 && (
+            <details class="sh-facets">
+              <summary>More filters</summary>
+              <div class="sh-facets-b">{facets.map((f) => <label><input type="checkbox" data-facet={f.key} /> {f.label} <span>({configs.filter(f.test).length})</span></label>)}</div>
+            </details>
+          )}
 
           <ul class="sh-grid" role="list" data-grid>
             {configs.map((c, i) => (
-              <li class="shc" data-key={c.key} data-order={i} data-price={c.pricePaise} data-dispatch={c.leadTimeDays ?? 999} data-filters={FILTERS.filter((f) => f.key !== 'all' && matchesFilter(c, f.key)).map((f) => f.key).join(' ')}>
+              <li class="shc" data-key={c.key} data-order={i} data-price={c.pricePaise} data-dispatch={c.leadTimeDays ?? 999} data-filters={FILTERS.filter((f) => f.key !== 'all' && matchesFilter(c, f.key)).map((f) => f.key).join(' ')}
+                data-facets={FACETS.filter((f) => f.test(c)).map((f) => f.key).join(' ')} data-discipline={c.tags.discipline}
+                data-featured={productOf(c)?.featured ? '1' : '0'} data-sales={sales.get(c.productId) ?? 0}
+                data-rating={ratings.get(c.productId)?.average ?? 0} data-reviews={ratings.get(c.productId)?.count ?? 0}>
                 <a class="shc-img" href={c.href} tabindex="-1" aria-hidden="true">
                   {c.photo ? <img src={thumbUrl(c.photo.url)} alt="" loading={i < 4 ? 'eager' : 'lazy'} width="600" height="400" /> : <ShopIllustration kind={illustrationFor(c.category, c.key)} label={c.name} caption={false} />}
                 </a>
                 <div class="shc-body">
-                  <p class="shc-cat">{c.categoryTitle}</p>
+                  <p class="shc-cat">{productOf(c)?.featured && <span class="shc-feat">Featured · </span>}{c.categoryTitle}</p>
+                  <button type="button" class="shc-save" data-save-card data-href={c.href.replace(/\?.*$/, '')} data-name={c.name} data-price={formatINR(c.pricePaise)} data-img={c.photo ? thumbUrl(c.photo.url) : ''} data-pid={c.productId} aria-pressed="false" aria-label={`Save ${c.name}`}>♡</button>
                   <h3 class="shc-name"><a href={c.href}>{c.name}</a></h3>
                   <p class="shc-price">{formatINR(c.pricePaise)}{c.priceNote && <span class="shc-note"> · {c.priceNote}</span>}</p>
+                  {localByKey[c.key] && <p class="shc-local">{countryLabel}: {localByKey[c.key]}</p>}
+                  {ratings.get(c.productId)?.average != null && <p class="shc-rating"><span aria-hidden="true">{starsOf(ratings.get(c.productId)!.average!)}</span> {ratings.get(c.productId)!.average} from {ratings.get(c.productId)!.count} verified reviews</p>}
                   {c.summary && <p class="shc-sum">{c.summary}</p>}
                   {c.keyItems.length > 0 && <ul class="shc-items">{c.keyItems.map((k) => <li>{k}</li>)}</ul>}
                   <p class="shc-match" data-match hidden></p>
-                  <p class="shc-avail">{c.ready ? `Order online · dispatched within ${c.leadTimeDays} days · free delivery in India` : 'Online ordering opening soon'}</p>
+                  <p class="shc-avail">{c.ready ? `Order online · dispatched within ${c.leadTimeDays} days · ${country === 'IN' ? 'free delivery in India' : `delivery to ${countryLabel} shown at checkout`}` : 'Online ordering opening soon'}</p>
                   <div class="shc-acts">
                     <a class="btn btn-ghost btn-sm" href={c.href}>View details</a>
                     {c.ready && <a class="btn btn-gold btn-sm" href={`${c.href}${c.href.includes('?') ? '&' : '?'}buy=1#buy`}>{c.category === 'karate-gi' || c.category === 'referee-judge-kits' ? 'Choose size and buy' : 'Choose sizes and buy'}</a>}
@@ -362,10 +505,21 @@ const listLd = configs.length ? {
         </div>
       )}
 
+      <div class="sh-recent" id="saved" data-saved hidden>
+        <h2 class="sh-h2">Saved for later</h2>
+        <ul class="sh-recent-l" role="list" data-saved-list></ul>
+      </div>
+
       <div class="sh-recent" data-recent hidden>
         <h2 class="sh-h2">Recently viewed</h2>
         <ul class="sh-recent-l" role="list" data-recent-list></ul>
       </div>
+
+      <details class="sh-privacy">
+        <summary>Your privacy in the shop</summary>
+        <p>Saved items, recently viewed products, your recent searches and the discipline you chose are kept in this browser only and never sent to us. The shop also counts views and searches anonymously, with no cookie and nothing that identifies you, to see what buyers look for. One switch turns all of it off and forgets what this browser remembered (saved items stay until you remove them).</p>
+        <button type="button" class="btn btn-sm btn-ghost" data-private aria-pressed="false">Keep my shop activity private</button>
+      </details>
 
       {configs.length === 0 && (
         <p class="body-txt">{dbReady
@@ -375,7 +529,7 @@ const listLd = configs.length ? {
     </div>
   </section>
 
-  <script type="application/json" id="shop-search-docs" set:html={JSON.stringify(docs).replace(/</g, '\\u003c')}></script>
+  <script type="application/json" id="shop-search-docs" set:html={JSON.stringify(clientData).replace(/</g, '\\u003c')}></script>
 
   {/* ── The federation's other items: shown only when one can be ordered ── */}
   {orderable && items.length > 0 && (
@@ -515,6 +669,43 @@ const listLd = configs.length ? {
 </Base>
 
 <style>
+  .sh-campaign { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); font-size: .92rem; }
+  .sh-campaign code { font-weight: 700; }
+  .sh-campaign-end { color: var(--muted); }
+  .sh-country { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: .9rem; }
+  .sh-country select { min-height: 40px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, transparent); color: inherit; font: inherit; padding: 0 8px; max-width: 100%; }
+  .sh-country-note { color: var(--muted); font-size: .84rem; }
+  .sh-search-box { position: relative; }
+  .sh-suggest { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg, #fff); box-shadow: 0 10px 30px rgba(0,0,0,.18); max-height: 60vh; overflow: auto; }
+  .sh-suggest[hidden] { display: none; }
+  .sh-suggest li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: .92rem; }
+  .sh-suggest li small { color: var(--muted); text-align: right; }
+  .sh-suggest li[aria-selected="true"], .sh-suggest li:hover { background: var(--bg-2); }
+  .sh-suggest .sh-sug-clear button { background: none; border: 0; color: var(--muted); font: inherit; font-size: .82rem; cursor: pointer; padding: 0; }
+  .sh-popular { margin: 6px 0 0; font-size: .84rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .sh-popular button { border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; padding: 2px 10px; cursor: pointer; }
+  .sh-needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px; margin: 0 0 18px; }
+  .sh-need { display: grid; gap: 2px; text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; min-height: 56px; }
+  .sh-need small { font-weight: 400; color: var(--muted); font-size: .82rem; }
+  .sh-need:hover { border-color: var(--gold); }
+  .sh-interest { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
+  .sh-interest select { min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, transparent); color: inherit; font: inherit; padding: 0 8px; width: 100%; min-width: 0; }
+  .sh-facets { margin: 0 0 12px; font-size: .9rem; }
+  .sh-facets summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+  .sh-facets-b { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 0; }
+  .sh-facets-b label { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+  .sh-facets-b span { color: var(--muted); }
+  .shc-body { position: relative; }
+  .shc-save { position: absolute; top: 0; right: 0; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 999px; background: var(--card, transparent); color: var(--gold-2, inherit); font-size: 1.1rem; cursor: pointer; }
+  .shc-save[aria-pressed="true"] { border-color: var(--gold); }
+  .shc-feat { color: var(--gold-2, inherit); font-weight: 700; }
+  .shc-local { margin: -2px 0 6px; font-weight: 600; font-size: .9rem; }
+  .shc-rating { margin: 0 0 6px; font-size: .85rem; color: var(--gold-2, inherit); }
+  .sh-small { font-size: .84rem; color: var(--muted); margin: -6px 0 10px; }
+  .sh-recent-l small { display: block; color: var(--muted); font-size: .78rem; }
+  .sh-privacy { margin: 22px 0 0; font-size: .88rem; color: var(--muted); }
+  .sh-privacy summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+  .sh-privacy p { max-width: 70ch; line-height: 1.6; }
   /* ── The federation shop front ───────────────────────────────────────── */
   .sh { padding: 20px 0 8px; }
   .sh-head { margin: 0 0 14px; }
@@ -810,7 +1001,8 @@ const listLd = configs.length ? {
 </style>
 
 <script>
-  import { searchConfigurations, type SearchDoc } from '@/lib/shop-front';
+  import { searchConfigurations, suggest, type SearchDoc } from '@/lib/shop-front';
+  import { track, shopPrivate, setShopPrivate } from '@/lib/shop-track';
   // ── The marketplace basket bar ────────────────────────────────────────────
   //
   // READS THE MARKETPLACE KEY, which is NOT the federation one. The two
@@ -966,26 +1158,41 @@ const listLd = configs.length ? {
 
   paint();
 
-  // ── The federation shop front: search, filters, sort, basket count, recently viewed ──
+  // ── The federation shop front: search, filters, sort, saved, recommendations ──
   (() => {
     const grid = document.querySelector<HTMLElement>('[data-grid]');
     const cards = Array.from(document.querySelectorAll<HTMLElement>('.shc'));
-    const docs: SearchDoc[] = (() => { try { return JSON.parse(document.getElementById('shop-search-docs')?.textContent || '[]'); } catch { return []; } })();
+    const data = (() => { try { return JSON.parse(document.getElementById('shop-search-docs')?.textContent || '{}'); } catch { return {}; } })();
+    const docs: SearchDoc[] = data.docs ?? [];
+    const configs: any[] = data.configs ?? [];
+    const office: Record<string, string> = data.office ?? {};
+    const popular: string[] = data.popular ?? [];
+    const relations: Record<string, Array<{ key: string; why: string }>> = data.relations ?? {};
     const input = document.querySelector<HTMLInputElement>('#shq');
     const result = document.querySelector<HTMLElement>('[data-search-result]');
+    const listbox = document.querySelector<HTMLElement>('[data-suggest]');
     const shown = document.querySelector<HTMLElement>('[data-shown]');
     const empty = document.querySelector<HTMLElement>('[data-empty]');
     const sort = document.querySelector<HTMLSelectElement>('[data-sort]');
-    const filterBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.sh-f'));
+    const filterBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.sh-f, .sh-need'));
+    const facetBoxes = Array.from(document.querySelectorAll<HTMLInputElement>('[data-facet]'));
+    const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const store = {
+      get: (k: string): any[] => { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } },
+      set: (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage off */ } },
+    };
     let filter = 'all';
     let hits: Map<string, string[]> | null = null;
 
     function apply() {
+      const facets = facetBoxes.filter((b) => b.checked).map((b) => b.dataset.facet!);
       let n = 0;
       for (const c of cards) {
         const inFilter = filter === 'all' || (c.dataset.filters ?? '').split(' ').includes(filter);
+        const has = (c.dataset.facets ?? '').split(' ');
+        const inFacets = facets.every((f) => has.includes(f));
         const inSearch = !hits || hits.has(c.dataset.key!);
-        c.hidden = !(inFilter && inSearch);
+        c.hidden = !(inFilter && inFacets && inSearch);
         if (!c.hidden) n++;
         const m = c.querySelector<HTMLElement>('[data-match]');
         const items = hits?.get(c.dataset.key!) ?? [];
@@ -994,54 +1201,182 @@ const listLd = configs.length ? {
       if (shown) shown.textContent = String(n);
       if (empty) empty.hidden = n > 0;
     }
+    // "Recommended" puts the office's featured products first, then the
+    // discipline the buyer said they train in (kept in this browser only).
+    const interest = () => (shopPrivate() ? '' : (store.get('mmakf.shop.interest.v1')[0] ?? ''));
     function order() {
       if (!grid || !sort) return;
       const by = sort.value;
-      const key = (c: HTMLElement) => by === 'price-asc' ? Number(c.dataset.price) : by === 'price-desc' ? -Number(c.dataset.price) : by === 'dispatch' ? Number(c.dataset.dispatch) * 1e4 + Number(c.dataset.order) : Number(c.dataset.order);
+      const pref = interest();
+      const num = (c: HTMLElement, k: string) => Number(c.dataset[k] ?? 0);
+      const key = (c: HTMLElement): number => {
+        switch (by) {
+          case 'price-asc': return num(c, 'price');
+          case 'price-desc': return -num(c, 'price');
+          case 'dispatch': return num(c, 'dispatch') * 1e4 + num(c, 'order');
+          case 'sales': return -num(c, 'sales') * 1e4 + num(c, 'order');
+          case 'rating': return -num(c, 'rating') * 1e6 - num(c, 'reviews') * 1e2 + num(c, 'order');
+          case 'reviews': return -num(c, 'reviews') * 1e4 + num(c, 'order');
+          default: {
+            const match = pref && (c.dataset.discipline === pref || (pref === 'beginner' && (c.dataset.filters ?? '').includes('beginner'))) ? 0 : 1;
+            return (c.dataset.featured === '1' ? 0 : 1) * 1e6 + match * 1e4 + num(c, 'order');
+          }
+        }
+      };
       [...cards].sort((a, b) => key(a) - key(b)).forEach((c) => grid.appendChild(c));
     }
     filterBtns.forEach((b) => b.addEventListener('click', () => {
       filter = b.dataset.f || 'all';
-      filterBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll<HTMLButtonElement>('.sh-f').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.f === filter)));
       apply();
+      track('filter', { value: filter });
+      if (b.classList.contains('sh-need')) document.getElementById('all')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }));
-    sort?.addEventListener('change', order);
-    // With scripting the results appear as you type; the form only submits without it.
-    document.querySelector<HTMLFormElement>('[data-shop-search]')?.addEventListener('submit', (e) => e.preventDefault());
+    facetBoxes.forEach((b) => b.addEventListener('change', () => { apply(); if (b.checked) track('filter', { value: b.dataset.facet }); }));
+    sort?.addEventListener('change', () => { order(); track('sort', { value: sort.value }); });
+    const prefSel = document.querySelector<HTMLSelectElement>('[data-interest]');
+    if (prefSel) {
+      prefSel.value = interest();
+      prefSel.addEventListener('change', () => { if (!shopPrivate()) store.set('mmakf.shop.interest.v1', prefSel.value ? [prefSel.value] : []); if (sort) sort.value = 'catalogue'; order(); });
+    }
+    order();
+
+    // ── Search: suggestions as you type, your recent searches, popular ones ──
+    const SEARCHES = 'mmakf.shop.searches.v1';
+    let active = -1;
+    let options: Array<{ label: string; hint: string; href?: string; q?: string }> = [];
+    function remember(q: string) {
+      if (shopPrivate() || q.length < 2) return;
+      store.set(SEARCHES, [q, ...store.get(SEARCHES).filter((x: string) => x !== q)].slice(0, 8));
+    }
+    function paintSuggest(q: string) {
+      if (!listbox || !input) return;
+      const recent: string[] = shopPrivate() ? [] : store.get(SEARCHES);
+      options = q
+        ? suggest(configs, docs, q)
+        : [...recent.slice(0, 5).map((r) => ({ label: r, hint: 'Recent search', q: r })), ...popular.filter((p) => !recent.includes(p)).slice(0, 4).map((p) => ({ label: p, hint: 'Popular search', q: p }))];
+      active = -1;
+      listbox.innerHTML = options.map((o, i) => `<li role="option" id="sug-${i}" data-i="${i}"><span>${esc(o.label)}</span><small>${esc(o.hint)}</small></li>`).join('')
+        + (!q && recent.length ? '<li class="sh-sug-clear" data-clear role="presentation"><button type="button">Clear my recent searches</button></li>' : '');
+      listbox.hidden = !options.length;
+      input.setAttribute('aria-expanded', String(!listbox.hidden));
+    }
+    function choose(i: number) {
+      const o = options[i];
+      if (!o || !input) return;
+      if (o.href) { remember(input.value.trim() || o.label); location.href = o.href; return; }
+      input.value = o.q ?? o.label;
+      runSearch(true);
+    }
+    function runSearch(final = false) {
+      if (!input) return;
+      const q = input.value.trim();
+      if (!q) { hits = null; if (result) result.textContent = ''; apply(); order(); return; }
+      const r = searchConfigurations(docs, q, office);
+      hits = new Map(r.map((x) => [x.key, x.matched]));
+      if (result) result.textContent = r.length ? `${r.length} product${r.length === 1 ? '' : 's'} for “${q}”` : `Nothing matches “${q}”.`;
+      // Best match first while searching; the chosen order otherwise.
+      if (grid && r.length) r.slice().reverse().forEach((x) => { const c = cards.find((k) => k.dataset.key === x.key); if (c) grid.prepend(c); });
+      apply();
+      if (final) {
+        remember(q);
+        track(r.length ? 'search' : 'search_zero', { query: q, value: String(r.length) });
+        if (listbox) listbox.hidden = true;
+        document.getElementById('all')?.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    document.querySelector<HTMLFormElement>('[data-shop-search]')?.addEventListener('submit', (e) => { e.preventDefault(); if (active >= 0) choose(active); else runSearch(true); });
     let t = 0;
+    let settle = 0;
     input?.addEventListener('input', () => {
       window.clearTimeout(t);
-      t = window.setTimeout(() => {
-        const q = input.value.trim();
-        if (!q) { hits = null; if (result) result.textContent = ''; apply(); return; }
-        const r = searchConfigurations(docs, q);
-        hits = new Map(r.map((x) => [x.key, x.matched]));
-        if (result) result.textContent = r.length ? `${r.length} product${r.length === 1 ? '' : 's'} for “${q}”` : '';
-        // Best match first while searching; the chosen order otherwise.
-        if (grid && r.length) r.slice().reverse().forEach((x) => { const c = cards.find((k) => k.dataset.key === x.key); if (c) grid.prepend(c); });
-        apply();
-        document.getElementById('all')?.scrollIntoView({ block: 'nearest' });
-      }, 160);
+      window.clearTimeout(settle);
+      t = window.setTimeout(() => { paintSuggest(input.value.trim()); runSearch(false); }, 140);
+      // A search the buyer stopped typing is a search they made.
+      settle = window.setTimeout(() => { if (input.value.trim().length >= 2) runSearch(true); }, 1800);
     });
+    input?.addEventListener('focus', () => paintSuggest(input.value.trim()));
+    input?.addEventListener('keydown', (e) => {
+      if (!listbox || listbox.hidden) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        listbox.querySelectorAll('[role="option"]').forEach((el, i) => el.setAttribute('aria-selected', String(i === active)));
+        input.setAttribute('aria-activedescendant', `sug-${active}`);
+      } else if (e.key === 'Escape') { listbox.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+    });
+    listbox?.addEventListener('mousedown', (e) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('[data-clear]')) { e.preventDefault(); store.set(SEARCHES, []); paintSuggest(''); return; }
+      const li = el.closest<HTMLElement>('[data-i]');
+      if (li) { e.preventDefault(); choose(Number(li.dataset.i)); }
+    });
+    input?.addEventListener('blur', () => window.setTimeout(() => { if (listbox) listbox.hidden = true; input.setAttribute('aria-expanded', 'false'); }, 150));
+    document.querySelectorAll<HTMLButtonElement>('[data-popular]').forEach((b) => b.addEventListener('click', () => { if (input) { input.value = b.dataset.popular!; runSearch(true); } }));
 
     // The basket count, from the same key the product pages and checkout use.
-    try {
-      const lines = JSON.parse(localStorage.getItem('mmakf.basket.v1') || '[]');
-      const n = Array.isArray(lines) ? lines.reduce((a: number, l: any) => a + (Number(l?.q) > 0 ? Number(l.q) : 0), 0) : 0;
-      document.querySelectorAll<HTMLElement>('[data-basket-count]').forEach((el) => (el.textContent = n ? String(n) : ''));
-    } catch { /* storage unavailable */ }
+    const basket = store.get('mmakf.basket.v1');
+    const nBasket = basket.reduce((a: number, l: any) => a + (Number(l?.q) > 0 ? Number(l.q) : 0), 0);
+    document.querySelectorAll<HTMLElement>('[data-basket-count]').forEach((el) => (el.textContent = nBasket ? String(nBasket) : ''));
 
-    // Recently viewed: written by the product pages, kept only in this browser.
-    try {
-      const recent = JSON.parse(localStorage.getItem('mmakf.shop.recent.v1') || '[]');
-      const box = document.querySelector<HTMLElement>('[data-recent]');
-      const list = document.querySelector<HTMLElement>('[data-recent-list]');
-      if (box && list && Array.isArray(recent) && recent.length) {
-        const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-        list.innerHTML = recent.slice(0, 6).filter((r: any) => typeof r?.href === 'string' && r.href.startsWith('/shop/')).map((r: any) =>
-          `<li><a href="${esc(r.href)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy" />` : ''}<span>${esc(r.name)}</span><strong>${esc(r.price)}</strong></a></li>`).join('');
-        box.hidden = !list.children.length;
+    // ── Saved, recently viewed, and recommended: all from this browser only ──
+    const tile = (r: any, why = '') => `<li><a href="${esc(r.href)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy" />` : ''}<span>${esc(r.name)}</span>${why ? `<small>${esc(why)}</small>` : ''}<strong>${esc(r.price ?? '')}</strong></a></li>`;
+    const valid = (r: any) => typeof r?.href === 'string' && r.href.startsWith('/shop/');
+    const SAVED = 'mmakf.shop.saved.v1';
+    function paintSaved() {
+      const box = document.querySelector<HTMLElement>('[data-saved]');
+      const list = document.querySelector<HTMLElement>('[data-saved-list]');
+      const saved = store.get(SAVED).filter(valid);
+      if (box && list) { list.innerHTML = saved.slice(0, 8).map((r) => tile(r)).join(''); box.hidden = !saved.length; }
+      document.querySelectorAll<HTMLElement>('[data-saved-count]').forEach((el) => (el.textContent = saved.length ? String(saved.length) : ''));
+      document.querySelectorAll<HTMLButtonElement>('[data-save-card]').forEach((b) => {
+        const on = saved.some((x) => x.href === b.dataset.href);
+        b.setAttribute('aria-pressed', String(on));
+        b.textContent = on ? '♥' : '♡';
+        b.setAttribute('aria-label', `${on ? 'Remove from' : 'Save to'} saved items: ${b.dataset.name}`);
+      });
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-save-card]').forEach((b) => b.addEventListener('click', () => {
+      const saved = store.get(SAVED).filter(valid);
+      const on = saved.some((x) => x.href === b.dataset.href);
+      const entry = { href: b.dataset.href, name: b.dataset.name, price: b.dataset.price, img: b.dataset.img, id: Number(b.dataset.pid) };
+      store.set(SAVED, on ? saved.filter((x) => x.href !== entry.href) : [entry, ...saved].slice(0, 30));
+      if (!on) track('wish', { productId: entry.id });
+      paintSaved();
+    }));
+    paintSaved();
+
+    const recent = shopPrivate() ? [] : store.get('mmakf.shop.recent.v1').filter(valid);
+    const rbox = document.querySelector<HTMLElement>('[data-recent]');
+    const rlist = document.querySelector<HTMLElement>('[data-recent-list]');
+    if (rbox && rlist && recent.length) { rlist.innerHTML = recent.slice(0, 6).map((r: any) => tile(r)).join(''); rbox.hidden = false; }
+
+    // Recommended for you: what goes with what this browser has looked at,
+    // saved or put in the basket, using the same pairings as the product pages.
+    const recBox = document.querySelector<HTMLElement>('[data-rec]');
+    const recList = document.querySelector<HTMLElement>('[data-rec-list]');
+    if (recBox && recList && !shopPrivate()) {
+      const seenHrefs = new Set([...recent, ...store.get(SAVED)].map((r: any) => r.href.split('?')[0]));
+      const basketKeys = new Set(basket.map((l: any) => String(l?.v)));
+      const fromKeys = configs.filter((c) => seenHrefs.has(c.href.split('?')[0]) || basketKeys.has(String(c.variantId))).map((c) => c.key);
+      const picks: Array<{ c: any; why: string }> = [];
+      for (const k of fromKeys) for (const r of relations[k] ?? []) {
+        const c = configs.find((x) => x.key === r.key);
+        if (c && !seenHrefs.has(c.href.split('?')[0]) && !picks.some((p) => p.c.key === c.key)) picks.push({ c, why: r.why });
       }
-    } catch { /* storage unavailable */ }
+      if (picks.length) {
+        recList.innerHTML = picks.slice(0, 3).map((p) => tile({ href: p.c.href, name: p.c.name, price: p.c.priceText, img: p.c.img }, p.why)).join('');
+        recBox.hidden = false;
+      }
+    }
+
+    // Privacy: one switch for what this browser remembers and the anonymous statistics.
+    const priv = document.querySelector<HTMLButtonElement>('[data-private]');
+    const paintPriv = () => { if (priv) { priv.setAttribute('aria-pressed', String(shopPrivate())); priv.textContent = shopPrivate() ? 'Private: on (nothing remembered or counted)' : 'Keep my shop activity private'; } };
+    priv?.addEventListener('click', () => { setShopPrivate(!shopPrivate()); paintPriv(); if (shopPrivate()) { if (rbox) rbox.hidden = true; if (recBox) recBox.hidden = true; if (prefSel) prefSel.value = ''; } });
+    paintPriv();
+
+    // Deliver to: the server prices every card in the chosen country's currency.
+    document.querySelector<HTMLSelectElement>('[data-country]')?.addEventListener('change', (e) => (e.target as HTMLSelectElement).form?.submit());
   })();
 </script>

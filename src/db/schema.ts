@@ -561,6 +561,12 @@ export * from './practice.schema';
 // than being guessed from a thumbnail.
 export * from './media-angles.schema';
 
+// THE INTERNATIONAL SHOP (0084) — regions and country prices, payment methods
+// per currency, verified-buyer reviews and questions, privacy-safe shop
+// statistics, merchandising, and the buying-guide review record. Lazy
+// references only, so the hoisted re-export is safe.
+export * from './shop-commerce.schema';
+
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the
 // reason practice is kept apart from grading: a job is not an office held under

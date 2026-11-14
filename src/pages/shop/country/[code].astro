@@ -1,0 +1,99 @@
+---
+// /shop/country/[code] — the shop for buyers in one country, once the office
+// has published that country (src/db/shop-international.ts). Every price on
+// it is that country's price in its own currency, and delivery, import taxes
+// and payment methods are that country's own; a country that is not
+// published is a 404, so there is no page for a market MMAKF does not serve
+// ("Do not create duplicate doorway pages").
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { allShopProducts } from '@/db/shop-categories';
+import { configurations, thumbUrl } from '@/lib/shop-front';
+import { getCountry, localPrices, money, providersFor, dutyDisclosure } from '@/db/shop-international';
+import { formatINR } from '@/db/orders';
+import { providerById } from '@/lib/payments';
+import { applyFactor } from '@/db/fees';
+import { applyRate } from '@/db/currency';
+
+export const prerender = false;
+const code = String(Astro.params.code ?? '').toUpperCase();
+let country: any = null;
+let rows: Array<{ name: string; href: string; local: string; inr: string; img: string | null; ships: boolean }> = [];
+let methods: string[] = [];
+let baseDelivery = '';
+if (/^[A-Z]{2}$/.test(code) && isConfigured()) {
+  try {
+    const c = await getCountry(db(), code);
+    if (c && c.status === 'published') {
+      const products = await allShopProducts(db());
+      const configs = configurations(products as any);
+      const lp = await localPrices(db(), code, configs.map((x) => ({ id: x.variantId, pricePaise: x.pricePaise })));
+      if (lp) {
+        country = c;
+        rows = configs.map((x) => ({
+          name: x.name, href: `${x.href}${x.href.includes('?') ? '&' : '?'}country=${code}`,
+          local: money(lp.ctx, lp.prices.get(x.variantId)!.unitMinor), inr: formatINR(x.pricePaise),
+          img: x.photo ? thumbUrl(x.photo.url) : null, ships: Boolean(products.find((p) => p.id === x.productId)?.shipsAbroad),
+        }));
+        methods = (await providersFor(db(), c)).map((id) => providerById(id)?.label ?? id);
+        // The smallest delivery charge, for half a kilogram, in the country's currency.
+        const half = (c.shippingBasePaise ?? 0) + applyFactor(c.shippingPerKgPaise ?? 0, 500_000);
+        baseDelivery = money(lp.ctx, applyFactor(applyRate(half, lp.ctx.rate), 1_000_000 + (c.fxBufferBps ?? 0) * 100));
+      }
+    }
+  } catch { country = null; }
+}
+if (!country) Astro.response.status = 404;
+const name = country?.name ?? code;
+const disclosure = country ? dutyDisclosure({ incoterm: country.incoterm === 'DDP' ? 'DDP' : 'DAP', countryName: name, taxNote: country.taxNote ?? '' }) : '';
+const faq: Array<{ q: string; a: string }> = country ? [
+  { q: `Does MMAKF deliver to ${name}?`, a: `Yes. Orders are delivered by ${country.carrier}, usually in ${country.transitDaysMin} to ${country.transitDaysMax} days after dispatch. The delivery charge depends on the weight and is shown, with the total, before you pay.` },
+  { q: `Are prices shown in ${country.currencyCode}?`, a: `Yes: every price for ${name} is set in ${country.currencyCode}, and the amount shown at checkout is the amount you are asked to pay.` },
+  { q: 'Are import duties and taxes included?', a: disclosure },
+  ...(methods.length ? [{ q: 'How can I pay?', a: `By ${methods.join(' or ')}.` }] : []),
+  ...((Array.isArray(country.faq) ? country.faq : []) as Array<{ q: string; a: string }>),
+] : [];
+const ld = country ? [{ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) }] : null;
+---
+<Base
+  title={country ? `Karate equipment delivered to ${name}, in ${country.currencyCode} — MMAKF Shop` : 'Not available — MMAKF Shop'}
+  description={country ? `Karate-gis with your name, practice kits, WKF athlete kits and referee dress from the federation, priced in ${country.currencyCode} with delivery to ${name}.` : 'Online orders for this country are not open.'}
+  breadcrumbs={country ? [{ name: 'Shop', url: '/shop' }, { name: name, url: `/shop/country/${code.toLowerCase()}` }] : []}
+  noindex={!country}
+>
+  {ld && <script type="application/ld+json" set:html={JSON.stringify(ld).replace(/</g, '\\u003c')} />}
+  <section class="cp">
+    <div class="container">
+      {!country ? (
+        <><h1 class="cp-h1">Online orders for this country are not open</h1><p class="body-txt">Contact the <a href="/contact">federation office</a> for a quotation, or see <a href="/shop">the shop</a>.</p></>
+      ) : (
+        <>
+          <p class="eyebrow">MMAKF Shop · {name}</p>
+          <h1 class="cp-h1">Karate equipment delivered to {name}</h1>
+          <p class="cp-lead">Prices in {country.currencyCode}. Delivery by {country.carrier}, {country.transitDaysMin}–{country.transitDaysMax} days after dispatch, from {baseDelivery}. {disclosure}</p>
+          <p class="cp-lead"><a class="btn btn-gold btn-sm" href={`/shop?country=${code}`}>Shop with {country.currencyCode} prices</a></p>
+          <ul class="cp-grid" role="list">
+            {rows.map((r) => (
+              <li><a href={r.href}>{r.img && <img src={r.img} alt="" loading="lazy" width="300" height="200" />}<strong>{r.name}</strong><span class="cp-price">{r.local}</span><span class="cp-inr">In India: {r.inr}</span>{!r.ships && <span class="cp-inr">Delivery to {name}: ask the office</span>}</a></li>
+            ))}
+          </ul>
+          <h2 class="cp-h2">Questions from buyers in {name}</h2>
+          {faq.map((f) => <details class="cp-q"><summary>{f.q}</summary><p>{f.a}</p></details>)}
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+<style>
+  .cp { padding: 26px 0 48px; }
+  .cp-h1 { font-size: clamp(1.6rem, 4vw, 2.3rem); margin: 6px 0 12px; }
+  .cp-h2 { font-size: 1.2rem; margin: 28px 0 10px; }
+  .cp-lead { max-width: 75ch; line-height: 1.6; }
+  .cp-grid { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+  .cp-grid a { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; }
+  .cp-grid img { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; background: #fff; border-radius: 8px; }
+  .cp-price { font-weight: 700; font-size: 1.1rem; }
+  .cp-inr { color: var(--muted); font-size: .84rem; }
+  .cp-q { border-top: 1px solid var(--border); padding: 10px 0; }
+  .cp-q summary { cursor: pointer; font-weight: 600; }
+</style>

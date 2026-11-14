@@ -23,6 +23,7 @@ import {
 } from '@/db/checkout';
 import { isPriced } from '@/db/fee-catalogue';
 import { paymentStatusReport } from '@/lib/payments';
+import { publishedCountries } from '@/db/shop-international';
 import { eq } from 'drizzle-orm';
 
 export const prerender = false;
@@ -92,6 +93,8 @@ type CatalogueEntry = {
   pricePaise: number;
   priceLabel: string;
   available: number;
+  /** Karate-Gi embroidery charges set by the office (src/lib/gi-embroidery.ts), shown before the order is placed. */
+  emb?: Record<string, number>;
 };
 const catalogue: Record<string, CatalogueEntry> = {};
 let loadFailed = false;
@@ -117,6 +120,7 @@ if (dbReady) {
           priceLabel: formatINR(v.pricePaise),
           // Made to order (drizzle/0080): nothing on a shelf to run out of.
           available: product.fulfilment === 'made_to_order' ? 99 : Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)),
+          ...((product.personalisation as any)?.kind === 'gi' ? { emb: (product.personalisation as any).charges ?? {} } : {}),
         };
       }
     }
@@ -127,6 +131,11 @@ if (dbReady) {
 }
 
 const catalogueSize = Object.keys(catalogue).length;
+
+// Countries the office has opened for online orders (drizzle/0084). Empty
+// until one is published, and then the page offers "Deliver to".
+let countries: Array<{ code: string; name: string; currency: string }> = [];
+if (dbReady) { try { countries = await publishedCountries(db()); } catch { countries = []; } }
 
 type State = 'ready' | 'no_database' | 'load_failed' | 'no_catalogue' | 'no_payment';
 const state: State =
@@ -327,9 +336,13 @@ const payNote = pay.automatic
           </p>
           <p class="co-note">
             Free delivery anywhere in India: no delivery charge is added to the total.
-            Delivery outside India is not taken online. Contact the office first: shipping
-            and any customs charges are quoted to you before you pay.
+            {countries.length ? (
+              <Fragment> Delivery to {countries.map((c) => c.name).join(', ')} can be ordered here: choose the country under “Deliver to”, and the price, delivery and any import taxes are shown in its currency before you pay. For anywhere else, contact the office.</Fragment>
+            ) : (
+              <Fragment> Delivery outside India is not taken online. Contact the office first: shipping and any customs charges are quoted to you before you pay.</Fragment>
+            )}
           </p>
+          <div id="coIntl" class="co-intl" hidden aria-live="polite"></div>
           <p class="co-note"><a class="btn-link" href="/shop">← Add more from the catalogue</a></p>
         </div>
 
@@ -351,7 +364,16 @@ const payNote = pay.automatic
                 <label class="input-label" for="co-phone">Phone</label>
                 <input class="input" id="co-phone" name="phone" type="tel" required maxlength="32" autocomplete="tel" />
               </div>
-              <div>
+              {countries.length > 0 && (
+                <div class="full">
+                  <label class="input-label" for="co-country">Deliver to</label>
+                  <select class="input" id="co-country" name="country" autocomplete="country">
+                    <option value="IN">India (prices in rupees, free delivery)</option>
+                    {countries.map((c) => <option value={c.code}>{c.name} (prices in {c.currency})</option>)}
+                  </select>
+                </div>
+              )}
+              <div data-coupon-box>
                 <label class="input-label" for="co-coupon">Coupon code (optional)</label>
                 <input class="input" id="co-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="co-coupon-note" />
                 <p class="co-coupon-note" id="co-coupon-note">The reduced total is shown in the payment window before you confirm.</p>
@@ -369,18 +391,18 @@ const payNote = pay.automatic
                 <input class="input" id="co-city" name="city" required maxlength="80" autocomplete="address-level2" />
               </div>
               <div>
-                <label class="input-label" for="co-state">State</label>
+                <label class="input-label" for="co-state" data-state-label>State</label>
                 <input class="input" id="co-state" name="state" required maxlength="80" autocomplete="address-level1" />
               </div>
               <div>
-                <label class="input-label" for="co-pincode">PIN code</label>
+                <label class="input-label" for="co-pincode" data-pin-label>PIN code</label>
                 <input
                   class="input"
                   id="co-pincode"
                   name="pincode"
                   required
                   inputmode="numeric"
-                  maxlength="6"
+                  maxlength="12"
                   autocomplete="postal-code"
                 />
               </div>
@@ -390,7 +412,16 @@ const payNote = pay.automatic
               </div>
             </div>
 
-            <p class="co-paynote">{payNote}</p>
+            <fieldset class="co-methods full" id="coMethods" hidden>
+              <legend class="input-label">Pay with</legend>
+              <div data-methods></div>
+            </fieldset>
+            <label class="co-consent">
+              <input type="checkbox" name="reminderConsent" id="co-remind" />
+              <span>If I leave this order unpaid, email me one reminder about it. (Optional; no other messages.)</span>
+            </label>
+
+            <p class="co-paynote" data-paynote>{payNote}</p>
 
             <div id="coError" class="co-error" role="alert" hidden></div>
 
@@ -523,6 +554,17 @@ const payNote = pay.automatic
     margin-bottom: 20px;
   }
   .co-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .co-intl { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--border-2); border-left: 3px solid var(--gold); border-radius: var(--radius); background: var(--card); }
+  .co-intl[hidden], .co-methods[hidden] { display: none; }
+  .co-intl h3 { margin: 0 0 8px; font-size: 1rem; color: var(--white); }
+  .co-intl .co-kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: .9rem; }
+  .co-intl .co-total { font-weight: 700; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 8px; }
+  .co-intl p { margin: 8px 0 0; font-size: .84rem; color: var(--muted); line-height: 1.6; }
+  .co-methods { border: 0; padding: 0; margin: 14px 0 0; }
+  .co-methods label { display: flex; gap: 10px; align-items: center; min-height: 40px; font-size: .92rem; }
+  .co-consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: .86rem; color: var(--muted); }
+  .co-consent input { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+  .co-emb { color: var(--muted); }
   @media (max-width: 520px) { .co-fields { grid-template-columns: 1fr; } }
   .co-fields .full { grid-column: 1 / -1; }
   .co-fields .input { min-height: 44px; }
@@ -675,11 +717,13 @@ const payNote = pay.automatic
   // failed lookup can no longer print "₹NaN" beside a Place Order button.
   import { formatMinor } from '@/lib/inr';
   import { personalisationSummary } from '@/lib/shop-personalisation';
+  import { embroideryCharges, embroideryParts } from '@/lib/gi-embroidery';
+  import { track } from '@/lib/shop-track';
 
   // ── Basket (variant ids and quantities only) ──
   const KEY = 'mmakf.basket.v1';
   type Line = { v: number; q: number; p?: Record<string, unknown> };
-  type Entry = { name: string; label: string; pricePaise: number; priceLabel: string; available: number };
+  type Entry = { name: string; label: string; pricePaise: number; priceLabel: string; available: number; emb?: Record<string, number> };
 
   const root = document.getElementById('coRoot') as HTMLElement | null;
   const panel = document.getElementById('basketPanel');
@@ -706,7 +750,7 @@ const payNote = pay.automatic
         return raw
           .filter((l: any) => l && Number.isInteger(l.v) && Number.isInteger(l.q) && l.q > 0 && l.q <= 99)
           .slice(0, 50)
-          .map((l: any) => ({ v: l.v, q: l.q, ...(l.p && typeof l.p === 'object' && !Array.isArray(l.p) && JSON.stringify(l.p).length <= 4000 ? { p: l.p } : {}) }));
+          .map((l: any) => ({ v: l.v, q: l.q, ...(l.p && typeof l.p === 'object' && !Array.isArray(l.p) && JSON.stringify(l.p).length <= 8000 ? { p: l.p } : {}) }));
       } catch {
         return [];
       }
@@ -800,8 +844,29 @@ const payNote = pay.automatic
           </div>`;
       }).join('');
 
+      // Karate-Gi embroidery the office charges for, shown before the order is
+      // placed (the server adds the same on its own line).
+      let embRows = '';
+      const giLines = known.filter((l) => catalogue[String(l.v)]?.emb && Array.isArray((l.p as any)?.uniforms));
+      const bulkCount = giLines.reduce((n, l) => n + ((l.p as any).uniforms as any[]).filter((u) => embroideryParts(u).length > 0).length, 0);
+      let digitise = true;
+      let uniformNo = 1;
+      let included = false;
+      for (const l of giLines) {
+        const e = catalogue[String(l.v)];
+        const ch = embroideryCharges({ charges: e.emb } as any, (l.p as any).uniforms, { bulkCount, digitise, firstUniform: uniformNo });
+        uniformNo += (l.p as any).uniforms.length;
+        if (ch.items.some((it) => it.label.startsWith('Logo digitisation'))) digitise = false;
+        if (ch.included) included = true;
+        for (const it of ch.items) {
+          subtotal += it.paise;
+          embRows += `<div class="co-line"><div><div class="co-line-name">Embroidery</div><div class="co-line-sub">${esc(it.label)}</div></div><div class="co-line-amt">${esc(formatMinor(it.paise))}</div></div>`;
+        }
+      }
+
       panel!.innerHTML =
-        rows +
+        rows + embRows +
+        (included ? `<p class="co-note co-emb">Name embroidery is included in the uniform price.</p>` : '') +
         `<div class="co-sub"><span>Catalogue subtotal</span><span class="co-sub-amt">${esc(formatMinor(subtotal))}</span></div>` +
         (dropped > 0
           ? `<p class="co-note">Some items were removed because they are no longer in the catalogue.</p>`
@@ -823,6 +888,77 @@ const payNote = pay.automatic
           paint();
         });
       });
+      if (country() !== 'IN') void quoteAbroad();
+    }
+
+    // ── Delivery outside India (drizzle/0084) ──
+    //
+    // The page never converts a price. The server quotes the basket in the
+    // country's currency, with delivery and import taxes, and that quote is
+    // shown before anything is placed; the order then charges exactly what
+    // createOrder() computes from the same functions.
+    const countrySel = form.querySelector<HTMLSelectElement>('#co-country');
+    const intlBox = document.getElementById('coIntl') as HTMLElement | null;
+    const methodsBox = document.getElementById('coMethods') as HTMLElement | null;
+    const couponBox = form.querySelector<HTMLElement>('[data-coupon-box]');
+    const stateLabel = form.querySelector<HTMLElement>('[data-state-label]');
+    const pinLabel = form.querySelector<HTMLElement>('[data-pin-label]');
+    const country = () => countrySel?.value || 'IN';
+    let quoted: any = null;
+    let quoteSeq = 0;
+
+    async function quoteAbroad() {
+      if (!intlBox || !methodsBox) return;
+      const seq = ++quoteSeq;
+      const lines = readBasket().filter((l) => catalogue[String(l.v)]);
+      quoted = null;
+      intlBox.hidden = false;
+      intlBox.innerHTML = '<p>Pricing your basket for delivery to the country you chose…</p>';
+      try {
+        const res = await fetch('/api/shop/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ country: country(), lines }) });
+        const data = await res.json().catch(() => null);
+        if (seq !== quoteSeq) return;
+        if (!res.ok || !data?.ok) {
+          intlBox.innerHTML = `<h3>Delivery abroad</h3><p>${esc(data?.error || 'The basket could not be priced for that country.')}</p>`;
+          methodsBox.hidden = true;
+          return;
+        }
+        quoted = data;
+        intlBox.innerHTML = `<h3>Your order delivered to ${esc(data.countryName)}, in ${esc(data.currency)}</h3>` +
+          data.lines.map((l: any) => `<div class="co-kv"><span>${l.qty > 1 ? `${l.qty} × ` : ''}${esc(l.description)}</span><span>${esc(l.total)}</span></div>`).join('') +
+          `<div class="co-kv"><span>Delivery (${esc(data.delivery)})</span><span>${esc(data.shipping)}</span></div>` +
+          (data.tax ? `<div class="co-kv"><span>Import taxes and duties</span><span>${esc(data.tax)}</span></div>` : '') +
+          `<div class="co-kv co-total"><span>Total to pay</span><span>${esc(data.total)}</span></div>` +
+          `<p>${esc(data.disclosure)}</p><p>This is the amount you will be asked to pay. It is fixed when you place the order.</p>`;
+        const methods: Array<{ id: string; label: string }> = data.methods || [];
+        methodsBox.querySelector('[data-methods]')!.innerHTML = methods.map((m, i) => `<label><input type="radio" name="provider" value="${esc(m.id)}"${i === 0 ? ' checked' : ''} /> ${esc(m.label)}</label>`).join('');
+        methodsBox.hidden = methods.length === 0;
+      } catch {
+        if (seq === quoteSeq) intlBox.innerHTML = '<p>The basket could not be priced just now. Check your connection and try again.</p>';
+      }
+    }
+
+    function applyCountry() {
+      const abroad = country() !== 'IN';
+      if (stateLabel) stateLabel.textContent = abroad ? 'State, province or region' : 'State';
+      if (pinLabel) pinLabel.textContent = abroad ? 'Postal code' : 'PIN code';
+      const pin = form!.querySelector<HTMLInputElement>('[name="pincode"]');
+      if (pin) pin.inputMode = abroad ? 'text' : 'numeric';
+      if (couponBox) couponBox.hidden = abroad;
+      if (!abroad) {
+        quoted = null;
+        if (intlBox) intlBox.hidden = true;
+        if (methodsBox) methodsBox.hidden = true;
+        return;
+      }
+      void quoteAbroad();
+    }
+    countrySel?.addEventListener('change', applyCountry);
+
+    // Back from a payment page without paying.
+    const unpaid = new URLSearchParams(location.search).get('unpaid');
+    if (unpaid) {
+      resultBox.innerHTML = `<div class="co-panel bad"><h3>Order ${esc(unpaid)} was not paid</h3><p>Nothing was charged. Your basket is still here: you can place the order again.</p></div>`;
     }
 
     // ── Result panels ──
@@ -876,7 +1012,7 @@ const payNote = pay.automatic
 
     /** Razorpay: open its checkout with the public parameters the server returned. */
     async function renderRazorpay(data: any) {
-      const amount = formatMinor(Number(data.amountPaise) || 0);
+      const amount = data.amountText || formatMinor(Number(data.amountPaise) || 0);
       const orderLine =
         `<div class="co-kv"><span class="co-k">Order</span><span class="co-v">${esc(data.orderNo)}</span></div>` +
         `<div class="co-kv"><span class="co-k">Amount</span><span class="co-v">${esc(amount)}</span></div>`;
@@ -903,6 +1039,7 @@ const payNote = pay.automatic
             `Payment submitted for order ${data.orderNo}`,
             orderLine +
               `<p>The payment has been submitted. The federation confirms it against the payment provider’s own record before the order is marked paid and the receipt is issued — a confirmation from this page is not proof of payment.</p>` +
+              (data.orderUrl ? `<p><a class="btn-link" href="${esc(data.orderUrl)}">See the order’s status →</a></p>` : '') +
               `<p>Any query — ${officeLine()}, quoting order ${esc(data.orderNo)}.</p>`,
           ));
         },
@@ -942,11 +1079,36 @@ const payNote = pay.automatic
         ['line1', 'the first line of the delivery address'], ['city', 'the city or town'],
         ['state', 'the state'], ['pincode', 'the PIN code'],
       ];
-      const missing = required.filter(([k]) => !val(k));
+      const abroad = country() !== 'IN';
+      const missing = required.filter(([k]) => !val(k) && !(abroad && k === 'state'));
       if (missing.length > 0) {
         showError(`Please give ${missing.map(([, label]) => label).join(', ')}.`);
         (form.querySelector(`[name="${missing[0][0]}"]`) as HTMLElement | null)?.focus();
         return;
+      }
+      if (!abroad && !/^\d{6}$/.test(val('pincode'))) {
+        showError('Please give the six-digit PIN code.');
+        (form.querySelector('[name="pincode"]') as HTMLElement | null)?.focus();
+        return;
+      }
+      if (abroad) {
+        if (!quoted) {
+          showError('The price for delivery to that country is not shown yet. Wait for it, or choose India.');
+          return;
+        }
+        if (quoted.postalPattern) {
+          try {
+            if (!new RegExp(quoted.postalPattern).test(val('pincode'))) {
+              showError(`Please check the postal code for ${quoted.countryName}.`);
+              (form.querySelector('[name="pincode"]') as HTMLElement | null)?.focus();
+              return;
+            }
+          } catch { /* a pattern the browser cannot read is the server's to apply */ }
+        }
+        if (!form.querySelector<HTMLInputElement>('input[name="provider"]:checked')) {
+          showError('No payment method is available for that country yet. Contact the office to order.');
+          return;
+        }
       }
       if (!/^\S+@\S+\.\S+$/.test(val('email'))) {
         showError('Please give a valid email address — your receipt is sent there.');
@@ -967,7 +1129,10 @@ const payNote = pay.automatic
             email: val('email'),
             phone: val('phone'),
             // A code, never an amount: the server works out what it takes off.
-            coupon: val('coupon'),
+            coupon: abroad ? '' : val('coupon'),
+            country: country(),
+            provider: abroad ? (form.querySelector<HTMLInputElement>('input[name="provider"]:checked')?.value ?? '') : undefined,
+            reminderConsent: (form.querySelector<HTMLInputElement>('#co-remind')?.checked) === true,
             shipTo: {
               name: val('name'),
               line1: val('line1'),
@@ -994,9 +1159,18 @@ const payNote = pay.automatic
         try { data = await res.json(); } catch { data = null; }
 
         if (res.ok && data?.ok) {
+          track('checkout', { value: country() });
+          // A redirect checkout (Stripe, PayPal): the basket stays until the
+          // payment is confirmed, so a buyer who turns back has not lost it.
+          if (typeof data.checkout?.redirectUrl === 'string' && /^https:\/\//.test(data.checkout.redirectUrl)) {
+            showResult(panelHtml(`Order ${data.orderNo} created`, `<div class="co-kv"><span class="co-k">Amount</span><span class="co-v">${esc(data.amountText || '')}</span></div><p>Taking you to the payment page…</p>`));
+            location.href = data.checkout.redirectUrl;
+            return;
+          }
           writeBasket([]);
           paint();
           form.reset();
+          applyCountry();
           if (data.checkout?.mode === 'manual_upi') {
             renderManualUpi(data);
           } else if (data.provider === 'razorpay' && data.checkout) {

@@ -1,0 +1,91 @@
+---
+// /admin/shop-guides — review and approval of the shop's buying guides
+// (src/data/shop-guides.ts, src/db/shop-guides.ts). Drafted with AI
+// assistance; public only after a named reviewer approves the exact text.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { guideQueue, recordGuideCheck, approveGuide, withdrawGuide, GuideReviewError } from '@/db/shop-guides';
+
+export const prerender = false;
+const SELF = '/admin/shop-guides';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = Boolean(principal && canAnywhere(principal, 'content:write'));
+const mayPublish = Boolean(principal && canAnywhere(principal, 'content:publish'));
+let message = '';
+let ok = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new GuideReviewError('forbidden', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'shop-guides-admin', 30, 60);
+    if (!limit.ok) throw new GuideReviewError('rate_limited', 'Too many changes at once.');
+    const f = await readSubmission(Astro.request);
+    const ctx = { principal };
+    const a = f.get('action');
+    if (a === 'check') { await recordGuideCheck(db(), ctx, { slug: f.get('slug'), editorName: f.get('editorName') }); message = 'Editorial check recorded. The guide is not published by this.'; }
+    else if (a === 'approve') { await approveGuide(db(), ctx, { slug: f.get('slug'), reviewerName: f.get('reviewerName'), reviewerQualification: f.get('reviewerQualification'), confirmed: f.get('confirmed') }); message = 'Approved and published.'; }
+    else if (a === 'withdraw') { await withdrawGuide(db(), ctx, { slug: f.get('slug'), reason: f.get('reason') }); message = 'Withdrawn.'; }
+    else throw new GuideReviewError('invalid', 'Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof GuideReviewError ? e.message : e?.name === 'ForbiddenError' ? 'Your role cannot do that.' : 'The change could not be saved.';
+  }
+}
+let queue: Awaited<ReturnType<typeof guideQueue>> = [];
+if (principal && canAnywhere(principal, 'content:read') && isConfigured()) {
+  try { queue = await guideQueue(db()); } catch { message ||= 'The guides could not be read just now.'; }
+}
+const STATE: Record<string, string> = { draft: 'Draft — not public', in_review: 'Checked, waiting for approval', published: 'Published', changed: 'Text changed since approval — not public', archived: 'Withdrawn' };
+---
+<AdminShell title="Shop: buying guides" requires="content:read" intro="Ten guides answering what buyers ask (what equipment karate needs, kata and kumite equipment, WKF rules, sizing, care, children). They were drafted with AI assistance from the WKF rules and the shop's own records, and none is public until a named reviewer reads it against its sources and approves it.">
+  {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+  {queue.map((g) => (
+    <section class="gr-card">
+      <h2>{g.title} <span class:list={['gr-st', g.state === 'published' ? 'gr-ok' : '']}>{STATE[g.state]}</span></h2>
+      <p class="gr-meta"><a href={`/shop/guides/${g.slug}?preview=1`} target="_blank" rel="noopener">Read the guide</a>{g.editorName ? ` · checked by ${g.editorName}` : ''}{g.reviewerName ? ` · approved by ${g.reviewerName}, ${g.reviewerQualification}` : ''}</p>
+      <div class="gr-forms">
+        {mayWrite && (
+          <form method="post" action={SELF} class="gr-form">
+            <input type="hidden" name="action" value="check" /><input type="hidden" name="slug" value={g.slug} />
+            <label>Editorial check by (your name)<input name="editorName" maxlength="120" /></label>
+            <button class="btn btn-sm">Record the check</button>
+          </form>
+        )}
+        {mayPublish && g.state !== 'published' && (
+          <form method="post" action={SELF} class="gr-form">
+            <input type="hidden" name="action" value="approve" /><input type="hidden" name="slug" value={g.slug} />
+            <label>Reviewer’s name<input name="reviewerName" maxlength="120" /></label>
+            <label>Reviewer’s qualification (for example: WKF referee, 4th Dan, national coach)<input name="reviewerQualification" maxlength="200" /></label>
+            <label class="gr-check"><input type="checkbox" name="confirmed" /> I have read the guide and checked every statement against its sources, and every link opens the right document.</label>
+            <button class="btn btn-sm btn-primary">Approve and publish</button>
+          </form>
+        )}
+        {mayPublish && g.state === 'published' && (
+          <form method="post" action={SELF} class="gr-form">
+            <input type="hidden" name="action" value="withdraw" /><input type="hidden" name="slug" value={g.slug} />
+            <label>Reason for withdrawing<input name="reason" maxlength="500" /></label>
+            <button class="btn btn-sm">Withdraw</button>
+          </form>
+        )}
+      </div>
+    </section>
+  ))}
+</AdminShell>
+<style is:global>
+  .gr-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; background: var(--card, #fff); display: grid; gap: 8px; }
+  .gr-card h2 { margin: 0; font-size: 1.05rem; }
+  .gr-meta { margin: 0; color: var(--muted); font-size: .88rem; }
+  .gr-st { font-size: .76rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); margin-left: 6px; }
+  .gr-ok { background: #e8f5e9; border-color: #a5d6a7; color: #1b5e20; }
+  .gr-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+  .gr-form { display: grid; gap: 6px; }
+  .gr-form label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .gr-form input:not([type=checkbox]) { font: inherit; font-weight: 400; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; width: 100%; box-sizing: border-box; }
+  .gr-check { display: flex !important; gap: 8px; align-items: flex-start; font-weight: 400 !important; }
+  .gr-check input { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+</style>

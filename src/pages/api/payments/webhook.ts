@@ -13,7 +13,7 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { recordWebhook, markWebhookProcessed, confirmPayment } from '@/db/orders';
-import { providerById } from '@/lib/payments';
+import { providerById, type WebhookResult } from '@/lib/payments';
 
 export const prerender = false;
 
@@ -48,7 +48,10 @@ export const POST: APIRoute = async ({ request, url }) => {
     headers[key.toLowerCase()] = value;
   });
 
-  const result = provider.verifyWebhook(rawBody, headers);
+  // PayPal verifies by calling PayPal back; the others check a signature here.
+  const result = provider.verifyWebhookAsync
+    ? await provider.verifyWebhookAsync(rawBody, headers).catch((): WebhookResult => ({ valid: false, eventId: '', eventType: '', raw: null }))
+    : provider.verifyWebhook(rawBody, headers);
 
   if (!result.valid) {
     // Recorded, not discarded: repeated bad signatures are worth seeing, and

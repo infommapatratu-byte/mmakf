@@ -1,0 +1,131 @@
+---
+// /admin/shop-reviews — buyers' reviews and questions, read before they appear
+// (src/db/shop-reviews.ts), and the review links to send buyers whose orders
+// were placed without an account.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import * as s from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { reviewQueue, questionQueue, moderateReview, answerQuestion, reviewToken, ReviewError } from '@/db/shop-reviews';
+
+export const prerender = false;
+const SELF = '/admin/shop-reviews';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayWrite = Boolean(principal && canAnywhere(principal, 'shop:write'));
+let message = '';
+let ok = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new ReviewError('forbidden', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'shop-reviews-admin', 60, 60);
+    if (!limit.ok) throw new ReviewError('rate_limited', 'Too many changes at once.');
+    const f = await readSubmission(Astro.request);
+    const ctx = { principal };
+    if (f.get('action') === 'review') {
+      await moderateReview(db(), ctx, Number(f.get('id')), { decision: f.get('decision'), note: f.get('note'), response: f.get('response'), responseBy: f.get('responseBy') });
+      message = 'Review updated.';
+    } else if (f.get('action') === 'question') {
+      const r = await answerQuestion(db(), ctx, Number(f.get('id')), { answer: f.get('answer'), reject: f.get('decision') === 'reject' });
+      message = r.emailed ? 'Answered, and the answer was emailed to the person who asked.' : 'Done.';
+    } else throw new ReviewError('invalid', 'Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ReviewError ? e.message : e?.name === 'ForbiddenError' ? 'Your role cannot do that.' : 'The change could not be saved.';
+  }
+}
+
+let reviews: any[] = [];
+let questions: any[] = [];
+let links: Array<{ name: string; href: string }> = [];
+const linkOrder = Astro.url.searchParams.get('order') ?? '';
+if (principal && canAnywhere(principal, 'shop:read') && isConfigured()) {
+  try {
+    reviews = await reviewQueue(db());
+    questions = await questionQueue(db());
+    if (linkOrder) {
+      const [o] = await db().select().from(s.orders).where(eq(s.orders.orderNo, linkOrder)).limit(1);
+      if (o) {
+        const rows = await db().select({ id: s.products.id, name: s.products.name }).from(s.orderLines)
+          .innerJoin(s.productVariants, eq(s.productVariants.id, s.orderLines.variantId))
+          .innerJoin(s.products, eq(s.products.id, s.productVariants.productId))
+          .where(eq(s.orderLines.orderId, o.id));
+        const seen = new Set<number>();
+        links = rows.filter((r: any) => !seen.has(r.id) && seen.add(r.id)).map((r: any) => ({ name: r.name, href: `https://www.mmakf.in/shop/review?order=${encodeURIComponent(o.orderNo)}&product=${r.id}&t=${reviewToken(o.orderNo, r.id)}` }));
+      }
+    }
+  } catch { message ||= 'The queue could not be read just now.'; }
+}
+const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
+---
+<AdminShell title="Shop: reviews and questions" requires="shop:read" intro="Every review comes from a paid, dispatched order and waits here until someone reads it. Questions appear on the product page with their answer.">
+  {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <section class="rq-card">
+    <h2>Reviews waiting, or reported</h2>
+    {reviews.length === 0 && <p class="rq-meta">Nothing waiting.</p>}
+    {reviews.map(({ r, product, orderNo }) => (
+      <article class="rq-item">
+        <p><strong>{product}</strong> · <span aria-label={`${r.rating} of 5`}>{stars(r.rating)}</span> · {r.displayName} · order {orderNo} · {r.status === 'approved' ? `shown, reported ${r.reportCount} time${r.reportCount === 1 ? '' : 's'}` : 'waiting'}</p>
+        {r.title && <p><strong>{r.title}</strong></p>}
+        <p class="rq-body">{r.body}</p>
+        {r.moderationNote && <p class="rq-meta">{r.moderationNote}</p>}
+        {mayWrite && (
+          <form method="post" action={SELF} class="rq-form">
+            <input type="hidden" name="action" value="review" /><input type="hidden" name="id" value={r.id} />
+            <label>Note (kept with the decision)<input name="note" maxlength="300" /></label>
+            <label>Reply shown under the review (optional)<textarea name="response" rows="2" maxlength="1000">{r.response ?? ''}</textarea></label>
+            <label>Reply signed as<input name="responseBy" maxlength="80" value={r.responseBy ?? 'MMAKF shop'} /></label>
+            <div class="rq-btns"><button class="btn btn-sm btn-primary" name="decision" value="approve">Show it</button><button class="btn btn-sm" name="decision" value="reject">Do not show it</button></div>
+          </form>
+        )}
+      </article>
+    ))}
+  </section>
+
+  <section class="rq-card">
+    <h2>Questions waiting for an answer</h2>
+    {questions.length === 0 && <p class="rq-meta">Nothing waiting.</p>}
+    {questions.map(({ q, product }) => (
+      <article class="rq-item">
+        <p><strong>{product}</strong>{q.askerName ? ` · ${q.askerName}` : ''}{q.askerEmail ? ' · wants the answer by email' : ''}</p>
+        <p class="rq-body">{q.question}</p>
+        {mayWrite && (
+          <form method="post" action={SELF} class="rq-form">
+            <input type="hidden" name="action" value="question" /><input type="hidden" name="id" value={q.id} />
+            <label>Answer (published with the question)<textarea name="answer" rows="3" maxlength="2000"></textarea></label>
+            <div class="rq-btns"><button class="btn btn-sm btn-primary" name="decision" value="answer">Publish the answer</button><button class="btn btn-sm" name="decision" value="reject">Do not publish</button></div>
+          </form>
+        )}
+      </article>
+    ))}
+  </section>
+
+  <section class="rq-card">
+    <h2>Review links for an order</h2>
+    <p class="rq-meta">For a buyer who ordered without an account: the link lets them review each product of that order once it has been dispatched. Send it to the email on the order.</p>
+    <form method="get" action={SELF} class="rq-inline"><label>Order number<input name="order" value={linkOrder} placeholder="MMAKF-ORD-2026-000123" /></label><button class="btn btn-sm">Make links</button></form>
+    {linkOrder && !links.length && <p class="rq-meta">No shop products found for that order.</p>}
+    {links.length > 0 && <ul class="rq-links">{links.map((l) => <li><strong>{l.name}</strong><br /><code>{l.href}</code></li>)}</ul>}
+  </section>
+</AdminShell>
+<style is:global>
+  .rq-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; }
+  .rq-card h2 { margin: 0; font-size: 1.1rem; }
+  .rq-meta { color: var(--muted); font-size: .88rem; margin: 0; }
+  .rq-item { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 6px; }
+  .rq-item p { margin: 0; }
+  .rq-body { white-space: pre-line; line-height: 1.55; }
+  .rq-form { display: grid; gap: 8px; max-width: 720px; }
+  .rq-form label, .rq-inline label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .rq-form input, .rq-form textarea, .rq-inline input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; width: 100%; box-sizing: border-box; }
+  .rq-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .rq-inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+  .rq-links { display: grid; gap: 8px; padding-left: 1.1em; }
+  .rq-links code { overflow-wrap: anywhere; font-size: .8rem; }
+</style>

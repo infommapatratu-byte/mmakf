@@ -24,6 +24,37 @@ export function illustrationFor(category: string, sku: string): 'gi' | 'practice
   return /KATA/i.test(sku) ? 'kata' : 'kumite';
 }
 
+/**
+ * What embroidery costs on top of the uniform, in paise, as the office sets it
+ * (owner's brief, 12 November 2026: "Keep the base uniform price separate from
+ * embroidery charges"). A charge that is ABSENT has not been set: the first
+ * embroidery on a uniform is then included in the uniform's price, as it always
+ * has been, and every option that would cost extra (large lettering, a second
+ * position, a club logo) is not offered at all. Nothing here is a price MMAKF
+ * has not entered.
+ */
+export interface GiCharges {
+  /** The first embroidery on a uniform (usually the name). Absent: included. */
+  name?: number;
+  /** Large lettering, per uniform. Absent: not offered. */
+  large?: number;
+  /** Each embroidery after the first (club, federation, flag, logo). Absent: one embroidery per uniform. */
+  extraPosition?: number;
+  /** A club logo, per uniform. Absent: not offered. */
+  logo?: number;
+  /** Digitising a logo for the machine, once per order. */
+  digitisation?: number;
+  /** The national flag on the competition-format uniform. Absent: included, as its one embroidery. */
+  flag?: number;
+  /** From this many embroidered uniforms in one order, the first embroidery costs bulkName instead. */
+  bulkFrom?: number;
+  bulkName?: number;
+}
+export const GI_CHARGE_KEYS = ['name', 'large', 'extraPosition', 'logo', 'digitisation', 'flag', 'bulkFrom', 'bulkName'] as const;
+
+/** The two uniforms the brief separates: option A (training, personalised) and option B (competition format). */
+export type GiUse = 'training' | 'competition';
+
 export interface GiConfig {
   kind: 'gi';
   /** Uniforms in one unit of this variant is decided by the variant label, see uniformsFor(). */
@@ -37,6 +68,17 @@ export interface GiConfig {
   /** The children's cut comes in these sizes only (drizzle/0082). */
   childFit?: string;
   childSizes?: string[];
+  /** Which of the two uniforms are sold (drizzle/0086). Absent: training only. */
+  uses?: GiUse[];
+  /** Writing systems the embroiderer can stitch. Absent: Latin letters only. */
+  scripts?: string[];
+  /** Federation names a buyer authorised to use one may have embroidered. */
+  federations?: string[];
+  /** Whether a national flag can be embroidered. */
+  flags?: boolean;
+  /** Ask the first name and surname separately from the name to embroider. */
+  askNames?: boolean;
+  charges?: GiCharges;
 }
 export interface Measurement { key: string; label: string; min: number; max: number }
 export interface SizesConfig {
@@ -107,11 +149,169 @@ export function officialMeasurements(config: OfficialConfig, tailoring: string):
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 /** Embroidery is stitched exactly as typed, so only letters, spaces and . - ' are accepted. */
 const EMBROIDERY_OK = /^[\p{L} .'-]*$/u;
+/**
+ * The letters each writing system may use. A name typed in a script the
+ * embroiderer cannot stitch is refused here rather than discovered at the
+ * machine; Latin covers accented letters (é, ñ, ü).
+ */
+const SCRIPT_OK: Record<string, RegExp> = {
+  Latin: /^[\p{Script=Latin} .'-]*$/u,
+  Japanese: /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\u30FB \u3000]*$/u,
+  Devanagari: /^[\p{Script=Devanagari} .]*$/u,
+};
+export const GI_SCRIPTS = Object.keys(SCRIPT_OK);
+/** A club or academy name: letters, digits, spaces and . ' & -. */
+const CLUB_OK = /^[\p{Script=Latin}0-9 .'&-]*$/u;
+/** The placement a buyer describes in words, agreed with the office before stitching. */
+export const OTHER_PLACEMENT = 'Other approved placement';
+/** Where the competition-format uniform carries the flag (WKF rules, src/lib/wkf-rules.ts). */
+export const COMPETITION_FLAG_POSITION = 'Left chest';
 
-export interface GiUniform { size: string; fit: string; name: string; position: string; colour: string; style: string; confirmed?: boolean }
+export interface GiUniform {
+  /** Absent for the training uniform; 'competition' for the competition format. */
+  use?: 'competition';
+  size: string; fit: string; name: string; position: string; colour: string; style: string;
+  firstName?: string; surname?: string;
+  /** Absent for Latin letters. */
+  script?: string;
+  large?: boolean;
+  club?: { name: string; position: string; authorised: true };
+  federation?: { name: string; position: string; authorised: true };
+  flag?: { country: string; position: string };
+  logo?: { position: string };
+  nationality?: string;
+  otherPlacement?: string;
+  confirmed?: boolean;
+}
+
+const COUNTRY = /^[A-Z]{2}$/;
 
 /** The longest name an athlete identification carries. */
 export const ID_NAME_MAX = 30;
+
+/**
+ * One uniform, checked against the Gi's options.
+ *
+ * The competition format (option B) and the training uniform (option A) are
+ * offered DIFFERENT embroidery, as the brief requires: the competition format
+ * takes no personal name and nothing but the national flag, on the left
+ * breast, which is where and how large the WKF rules allow it. A name sent for
+ * it is refused, not quietly dropped, so the buyer knows it will not be there.
+ */
+export function validateGiUniform(config: GiConfig, u: any, i: number): GiUniform {
+  const n = i + 1;
+  const fit = text(u?.fit, 40);
+  if (!config.fits.includes(fit)) throw new PersonalisationError(`Choose the cut (men's, women's or children's) for uniform ${n}.`);
+  const size = text(u?.size, 20);
+  if (!config.sizes.includes(size)) throw new PersonalisationError(`Choose a size for uniform ${n}.`);
+  const sizes = giSizesFor(config, fit);
+  if (!sizes.includes(size)) throw new PersonalisationError(`The ${fit.toLowerCase()} comes in sizes up to ${sizes[sizes.length - 1]}: choose one for uniform ${n}, or the women's or men's cut.`);
+  const uses: GiUse[] = config.uses?.length ? config.uses : ['training'];
+  const use: GiUse = u?.use === 'competition' ? 'competition' : 'training';
+  if (!uses.includes(use)) throw new PersonalisationError(`The ${use} uniform is not offered: choose the ${uses[0]} uniform for uniform ${n}.`);
+  const charges = config.charges ?? {};
+  const nationality = COUNTRY.test(text(u?.nationality, 2)) ? text(u?.nationality, 2) : '';
+  const flagCountry = text(u?.flag?.country, 2);
+  if (flagCountry && (!COUNTRY.test(flagCountry) || config.flags === false)) throw new PersonalisationError(`Choose the country of the flag on uniform ${n} from the list.`);
+
+  if (use === 'competition') {
+    if (text(u?.name, 60) || u?.club?.name || u?.federation?.name || u?.logo || u?.large) {
+      throw new PersonalisationError(`Uniform ${n} is the competition format: the WKF rules allow no personal name or other embroidery on it, only the national flag on the left breast. For a name, choose the training uniform.`);
+    }
+    const base: GiUniform = { use: 'competition', size, fit, name: '', position: '', colour: '', style: '', ...(nationality ? { nationality } : {}) };
+    if (!flagCountry) return base;
+    if (u?.confirmed !== true) throw new PersonalisationError(`Confirm the flag and its position on uniform ${n}.`);
+    return { ...base, position: COMPETITION_FLAG_POSITION, flag: { country: flagCountry, position: COMPETITION_FLAG_POSITION }, confirmed: true };
+  }
+
+  const scripts = config.scripts?.length ? config.scripts : ['Latin'];
+  const script = text(u?.script, 20) || 'Latin';
+  if (!scripts.includes(script) || !SCRIPT_OK[script]) throw new PersonalisationError(`The embroidery on uniform ${n} can be stitched in ${scripts.join(' or ')} letters only.`);
+  const name = text(u?.name, config.nameMax);
+  if (!SCRIPT_OK[script].test(name) || (script === 'Latin' && !EMBROIDERY_OK.test(name))) {
+    throw new PersonalisationError(script === 'Latin'
+      ? `The name on uniform ${n} can use letters, spaces, full stops, hyphens and apostrophes only.`
+      : `The name on uniform ${n} must be written in ${script} characters, exactly as it should be stitched.`);
+  }
+  const used: string[] = [];
+  const place = (raw: unknown, what: string): string => {
+    const pos = text(raw, 40);
+    if (!config.positions.includes(pos)) throw new PersonalisationError(`Choose where the ${what} goes on uniform ${n}.`);
+    if (used.includes(pos)) throw new PersonalisationError(`Uniform ${n}: the ${what} needs a position of its own; ${pos.toLowerCase()} is already used.`);
+    used.push(pos);
+    return pos;
+  };
+  const out: GiUniform = { size, fit, name: '', position: '', colour: '', style: '' };
+  let parts = 0;
+  let lettered = false;
+  if (name) {
+    out.name = name;
+    out.position = place(u?.position, 'name');
+    parts++;
+    lettered = true;
+    if (config.askNames) {
+      const firstName = text(u?.firstName, 40);
+      const surname = text(u?.surname, 40);
+      if (!firstName) throw new PersonalisationError(`Give the first name of the wearer of uniform ${n} (and the surname, if there is one).`);
+      if (!EMBROIDERY_OK.test(firstName) || !EMBROIDERY_OK.test(surname)) throw new PersonalisationError(`The first name and surname for uniform ${n} can use letters, spaces, full stops, hyphens and apostrophes only.`);
+      out.firstName = firstName;
+      if (surname) out.surname = surname;
+    }
+    if (u?.large) {
+      if (charges.large == null) throw new PersonalisationError('Large lettering is not offered yet.');
+      out.large = true;
+    }
+  }
+  if (script !== 'Latin') out.script = script;
+  if (u?.club?.name) {
+    const club = text(u.club.name, 40);
+    if (club.length < 2 || !CLUB_OK.test(club)) throw new PersonalisationError(`The club or academy name on uniform ${n} can use letters, numbers, spaces and . ' & - only.`);
+    if (u.club.authorised !== true) throw new PersonalisationError(`Confirm that you are authorised to use the club or academy name on uniform ${n}.`);
+    out.club = { name: club, position: place(u.club.position, 'club or academy name'), authorised: true };
+    parts++;
+    lettered = true;
+  }
+  if (u?.federation?.name) {
+    const fed = text(u.federation.name, 60);
+    if (!(config.federations ?? []).includes(fed)) throw new PersonalisationError(`Choose the federation name for uniform ${n} from the list.`);
+    if (u.federation.authorised !== true) throw new PersonalisationError(`Confirm that you are authorised to use the federation name on uniform ${n}.`);
+    out.federation = { name: fed, position: place(u.federation.position, 'federation name'), authorised: true };
+    parts++;
+    lettered = true;
+  }
+  if (flagCountry) {
+    out.flag = { country: flagCountry, position: place(u?.flag?.position, 'flag') };
+    parts++;
+  }
+  if (u?.logo) {
+    if (charges.logo == null) throw new PersonalisationError('A club logo is not offered yet.');
+    out.logo = { position: place(u.logo.position, 'logo') };
+    parts++;
+  }
+  if (nationality) out.nationality = nationality;
+  if (parts === 0) return out;
+  if (parts > 1 && charges.extraPosition == null) {
+    throw new PersonalisationError(`Uniform ${n} can carry one embroidery: choose the name, or one other item.`);
+  }
+  if (lettered) {
+    const colour = text(u?.colour, 40);
+    const style = text(u?.style, 40);
+    if (!config.colours.includes(colour)) throw new PersonalisationError(`Choose the thread colour for uniform ${n}.`);
+    if (!config.styles.includes(style)) throw new PersonalisationError(`Choose the lettering style for uniform ${n}.`);
+    out.colour = colour;
+    out.style = style;
+  }
+  if (used.includes(OTHER_PLACEMENT)) {
+    const other = text(u?.otherPlacement, 80);
+    if (other.length < 3) throw new PersonalisationError(`Describe the other placement on uniform ${n}; the office confirms it with you before stitching.`);
+    out.otherPlacement = other;
+  }
+  // Nothing is embroidered until the buyer has checked it: a name is
+  // stitched exactly as typed and cannot be unpicked.
+  if (u?.confirmed !== true) throw new PersonalisationError(`Confirm the spelling and design of the embroidery on uniform ${n}.`);
+  out.confirmed = true;
+  return out;
+}
 
 /**
  * Check what a buyer asked for against the product's own options. Returns the
@@ -128,27 +328,7 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
     const want = uniformsFor(ctx.variantSku);
     const list = Array.isArray(p.uniforms) ? p.uniforms : [];
     if (list.length !== want) throw new PersonalisationError(want === 2 ? 'A double set needs the details of both uniforms.' : 'Give the size of the uniform.');
-    const uniforms: GiUniform[] = list.map((u: any, i: number) => {
-      const fit = text(u?.fit, 40);
-      if (!config.fits.includes(fit)) throw new PersonalisationError(`Choose the cut (men's, women's or children's) for uniform ${i + 1}.`);
-      const size = text(u?.size, 20);
-      if (!config.sizes.includes(size)) throw new PersonalisationError(`Choose a size for uniform ${i + 1}.`);
-      const sizes = giSizesFor(config, fit);
-      if (!sizes.includes(size)) throw new PersonalisationError(`The ${fit.toLowerCase()} comes in sizes up to ${sizes[sizes.length - 1]}: choose one for uniform ${i + 1}, or the women's or men's cut.`);
-      const name = text(u?.name, config.nameMax);
-      if (!EMBROIDERY_OK.test(name)) throw new PersonalisationError(`The name on uniform ${i + 1} can use letters, spaces, full stops, hyphens and apostrophes only.`);
-      if (!name) return { size, fit, name: '', position: '', colour: '', style: '' };
-      const position = text(u?.position, 40);
-      const colour = text(u?.colour, 40);
-      const style = text(u?.style, 40);
-      if (!config.positions.includes(position)) throw new PersonalisationError(`Choose where the name goes on uniform ${i + 1}.`);
-      if (!config.colours.includes(colour)) throw new PersonalisationError(`Choose the thread colour for uniform ${i + 1}.`);
-      if (!config.styles.includes(style)) throw new PersonalisationError(`Choose the lettering style for uniform ${i + 1}.`);
-      // Nothing is embroidered until the buyer has checked it: a name is
-      // stitched exactly as typed and cannot be unpicked.
-      if (u?.confirmed !== true) throw new PersonalisationError(`Confirm the spelling and design of the name on uniform ${i + 1}.`);
-      return { size, fit, name, position, colour, style, confirmed: true };
-    });
+    const uniforms: GiUniform[] = list.map((u: any, i: number) => validateGiUniform(config, u, i));
     if (want === 2 && uniforms[0].size !== uniforms[1].size) throw new PersonalisationError('Both uniforms in a double set are the same size. For two sizes, order two single uniforms.');
     return { kind: 'gi', uniforms };
   }
@@ -242,8 +422,16 @@ export function personalisationSummary(p: Record<string, any> | null | undefined
   if (!p) return '';
   if (p.kind === 'gi') {
     return (p.uniforms as GiUniform[]).map((u, i) => {
-      const who = u.name ? `"${u.name}", ${u.position}, ${u.colour}, ${u.style}` : 'no name';
-      return `${p.uniforms.length > 1 ? `uniform ${i + 1}: ` : ''}${u.fit}, size ${u.size}, ${who}`;
+      const lead = `${p.uniforms.length > 1 ? `uniform ${i + 1}: ` : ''}${u.use === 'competition' ? 'competition format, ' : ''}${u.fit}, size ${u.size}`;
+      if (u.use === 'competition') return `${lead}, no name, ${u.flag ? `flag ${u.flag.country} on the left breast (at most 12 x 8 cm)` : 'no flag'}`;
+      const bits: string[] = [];
+      if (u.name) bits.push(`"${u.name}"${u.script ? ` (${u.script})` : ''}, ${u.position}, ${u.colour}, ${u.style}${u.large ? ', large' : ''}`);
+      if (u.club) bits.push(`club "${u.club.name}", ${u.club.position}`);
+      if (u.federation) bits.push(`federation "${u.federation.name}", ${u.federation.position}`);
+      if (u.flag) bits.push(`flag ${u.flag.country}, ${u.flag.position}`);
+      if (u.logo) bits.push(`club logo, ${u.logo.position}`);
+      if (u.otherPlacement) bits.push(`other placement: ${u.otherPlacement}`);
+      return `${lead}, ${bits.length ? bits.join(', ') : 'no name'}`;
     }).join('; ');
   }
   if (p.kind === 'sizes') {
