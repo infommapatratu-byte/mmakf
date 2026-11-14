@@ -39,7 +39,8 @@ async function deliver(
   sendEmail: boolean,
 ) {
   const msg = credentialMessage({ fullName: r.fullName, email: r.email, password: r.oneTimePassword, federationId: r.federationId, role: r.role });
-  const emailed = sendEmail ? await sendEmailNow(r.email, msg.subject, msg.text) : { sent: false, reason: null };
+  // An account message (communication policy): may use the quota's reserve, and is counted in the day's email; the text is not kept.
+  const emailed = sendEmail ? await sendEmailNow(r.email, msg.subject, msg.text, { db: db(), priority: 'high', label: 'Sign-in details for a new account' }) : { sent: false, reason: null };
   const wa = toWaId(r.phone ?? null);
   return {
     emailed: emailed.sent,

@@ -58,6 +58,8 @@ let orders: any[] = [];
 let fedOrders: any[] = [];
 // Products of dispatched shop orders the buyer can review (src/db/shop-reviews.ts).
 let reviewable = new Map<string, Array<{ productId: number; name: string; reviewed: boolean }>>();
+// Orders with shop items in them: those can be put back in the basket ("Buy again").
+let shopOrders = new Set<number>();
 /** Order-line ids this buyer has already reviewed, so the form is not offered twice. */
 let reviewedLines = new Set<number>();
 /** Seller-order ids this buyer has already rated, for the same reason. */
@@ -132,6 +134,14 @@ if (configured && principal?.userId != null) {
 
       fedOrders = await myFederationOrders(db(), personId, 50);
       try { reviewable = await reviewableForPerson(db(), personId); } catch { reviewable = new Map(); }
+      try {
+        const ids = fedOrders.map((f: any) => f.order.id);
+        if (ids.length) {
+          const rows = await db().select({ id: s.orderLines.orderId }).from(s.orderLines)
+            .where(and(inArray(s.orderLines.orderId, ids), sql`${s.orderLines.variantId} is not null`));
+          shopOrders = new Set(rows.map((r: any) => r.id));
+        }
+      } catch { shopOrders = new Set(); }
     }
   } catch (err: any) {
     console.error('[my/orders]', err);
@@ -465,7 +475,7 @@ const canReturn = (so: any) =>
             <thead>
               <tr>
                 <th scope="col">Order</th><th scope="col">Date</th>
-                <th scope="col">Status</th><th scope="col">Total</th><th scope="col">Receipt</th><th scope="col">Review</th>
+                <th scope="col">Status</th><th scope="col">Total</th><th scope="col">Receipt</th><th scope="col">Review</th><th scope="col">Again</th>
               </tr>
             </thead>
             <tbody>
@@ -491,6 +501,13 @@ const canReturn = (so: any) =>
                         : <a href={`/shop/review?order=${encodeURIComponent(f.order.orderNo)}&product=${r.productId}`}>Review the {r.name}</a>
                     ))}
                   </td>
+                  <td>
+                    {shopOrders.has(f.order.id) && (
+                      <button type="button" class="btn-link" data-reorder={f.order.orderNo}>
+                        {['paid', 'fulfilled', 'refunded', 'partially_refunded'].includes(f.order.status) ? 'Buy again' : 'Put back in basket'}
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -508,6 +525,23 @@ const canReturn = (so: any) =>
     pageError.textContent = m; pageError.hidden = false;
     pageError.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
+
+  // Buy again, or finish an unpaid order: the items go back in the basket, with
+  // the sizes and names chosen last time, and checkout prices them afresh.
+  document.querySelectorAll<HTMLButtonElement>('[data-reorder]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch('/api/shop/reorder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderNo: b.dataset.reorder }) });
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !data?.ok) { say(data?.error || 'That order could not be put back in the basket.'); b.disabled = false; return; }
+      if (!data.lines.length) { say('Nothing from that order is on sale now.'); b.disabled = false; return; }
+      const KEY = 'mmakf.basket.v1';
+      const basket = (() => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })();
+      localStorage.setItem(KEY, JSON.stringify([...basket, ...data.lines].slice(-50)));
+      window.dispatchEvent(new Event('mmakf:basket'));
+      location.href = data.unavailable ? '/checkout?reordered=partial' : '/checkout?reordered=1';
+    } catch { say('That order could not be put back in the basket. Check your connection.'); b.disabled = false; }
+  }));
 
   async function post(action: string, body: Record<string, unknown>) {
     const r = await fetch(`/api/marketplace/${action}`, {

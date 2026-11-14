@@ -17,7 +17,8 @@
 // rather than being silently dropped — a notification that was never delivered
 // and never recorded as undelivered is worse than one that failed loudly.
 
-import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
+import { commsRule, ROUTINE_EMAIL_TOPIC } from './comms-policy';
+import { and, asc, desc, eq, inArray, isNull, ne, not, notInArray, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { writeAudit, type AuditContext } from '@/db/federation';
 import { assertCanAnywhere, type Principal } from '@/lib/rbac';
@@ -220,6 +221,8 @@ export interface QueueInput {
   body: string;
   linkUrl?: string | null;
   domainEventId?: number | null;
+  /** 'high' for formal and account mail (communication policy); delivered first and from the quota's reserve. */
+  priority?: 'high' | 'normal' | 'low';
 }
 
 /**
@@ -254,6 +257,7 @@ export async function queue(db: DB, input: QueueInput) {
     body: input.body.slice(0, 2000),
     linkUrl: input.linkUrl ?? null,
     domainEventId: input.domainEventId ?? null,
+    priority: input.priority ?? 'normal',
     // Queued, never "sent". Only a transport that actually delivered may say so.
     status: 'queued',
   }).returning();
@@ -269,7 +273,36 @@ export interface DeliveryReport {
   queuedNoTransport: number;
   failed: number;
   errors: string[];
+  /** Emails left queued because today's quota is spent (or kept for formal mail). */
+  deferredQuota?: number;
 }
+
+// ─── The daily email quota (communication policy, 14 November 2026) ─────────
+//
+// The mailbox the federation sends from allows only so many messages a day.
+// EMAIL_DAILY_QUOTA states it; while it is unset, nothing is held back and the
+// count is only reported. When it is set, priority decides: formal and account
+// mail ('high') may use the whole quota, everything else stops while the
+// reserve (EMAIL_QUOTA_RESERVE_PERCENT, 20 by default) is all that is left, so a
+// receipt is never refused because reminders spent the day's allowance.
+export function emailQuota(env: Record<string, string | undefined> = process.env): { limit: number | null; reserve: number } {
+  const limit = Number(env.EMAIL_DAILY_QUOTA);
+  if (!Number.isInteger(limit) || limit <= 0) return { limit: null, reserve: 0 };
+  const pct = Number(env.EMAIL_QUOTA_RESERVE_PERCENT ?? 20);
+  const reserve = Math.ceil((limit * (Number.isFinite(pct) && pct >= 0 && pct <= 90 ? pct : 20)) / 100);
+  return { limit, reserve };
+}
+
+/** Emails handed to the provider since midnight in India. */
+export async function emailsSentToday(db: DB, now: Date = new Date()): Promise<number> {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(s.notifications)
+    .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent'),
+      sql`${s.notifications.sentAt} >= (${day}::date::timestamp AT TIME ZONE 'Asia/Kolkata')`));
+  return Number(row?.n ?? 0);
+}
+
+const PRIORITY_ORDER = sql`case ${s.notifications.priority} when 'high' then 0 when 'normal' then 1 else 2 end`;
 
 /**
  * Deliver queued notifications.
@@ -325,17 +358,40 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
     ));
   report.queuedNoTransport = Number(parked?.n ?? 0);
 
+  // THE DAILY EMAIL QUOTA IS APPLIED IN THE QUERY TOO, for the same reason:
+  // email the day can no longer send is not selected, so a backlog of it cannot
+  // fill the page ahead of in-app rows that need no allowance at all. The check
+  // inside the loop only stops one page from overrunning what is left.
+  const quota = emailQuota();
+  let emailRoom = quota.limit == null || !deliverable.includes('email') ? Infinity : quota.limit - await emailsSentToday(db);
+  const held = emailRoom <= 0 ? eq(s.notifications.channel, 'email')
+    : emailRoom <= quota.reserve ? and(eq(s.notifications.channel, 'email'), ne(s.notifications.priority, 'high'))
+    : null;
+  report.deferredQuota = 0;
+  if (held) {
+    const [h] = await db.select({ n: sql<number>`count(*)::int` }).from(s.notifications)
+      .where(and(eq(s.notifications.status, 'queued'), held));
+    report.deferredQuota = Number(h?.n ?? 0);
+  }
+
+  // Formal and account mail first (communication policy), then oldest first.
   const pending = await db
     .select()
     .from(s.notifications)
     .where(and(
       eq(s.notifications.status, 'queued'),
       inArray(s.notifications.channel, deliverable),
+      ...(held ? [not(held)] : []),
     ))
-    .orderBy(asc(s.notifications.id))
+    .orderBy(PRIORITY_ORDER, asc(s.notifications.id))
     .limit(limit);
 
   for (const n of pending) {
+    if (n.channel === 'email' && quota.limit != null) {
+      // Spent, or only the reserve left and this is not formal mail: it waits
+      // for tomorrow's allowance, still queued, nothing lost.
+      if (emailRoom <= 0 || (n.priority !== 'high' && emailRoom <= quota.reserve)) { report.deferredQuota++; continue; }
+    }
     report.attempted++;
 
     if (n.channel === 'in_app') {
@@ -353,6 +409,7 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
     // ordering that selected it.
 
     try {
+      if (n.channel === 'email') emailRoom--;
       await sendVia(n.channel, n, db);
       await db.update(s.notifications)
         .set({ status: 'sent', sentAt: new Date() })
@@ -365,6 +422,8 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
         .where(eq(s.notifications.id, n.id));
       report.failed++;
       report.errors.push(`#${n.id}: ${message}`);
+      // A formal message that could not be sent is put in front of the office.
+      if (n.priority === 'high') await alertFailedCritical(db, { key: `notification:${n.id}`, title: `A ${n.channel} message could not be sent: ${String(n.title).slice(0, 120)}`, detail: `Notification #${n.id} to ${n.recipientName ?? (n.personId ? `person #${n.personId}` : 'a recipient')} failed: ${message}. Send it another way, or correct the address, then resend.` });
     }
   }
 
@@ -475,10 +534,50 @@ async function sendVia(channel: string, notification: any, db: DB): Promise<void
  * every notification; with neither configured it reports so and sends nothing,
  * and the caller offers the office another way to send it.
  */
-export async function sendEmailNow(to: string, subject: string, text: string): Promise<{ sent: boolean; reason: string | null }> {
+export interface DirectEmailOptions {
+  /**
+   * Given, the send is held to the day's email quota and counted in it (the
+   * communication policy): a row is written with a plain label, never the text
+   * or the address, which a direct send exists not to keep.
+   */
+  db?: DB;
+  /** 'high' (account and formal mail) may use the quota's reserve; anything else may not. */
+  priority?: 'high' | 'normal' | 'low';
+  /** What the office sees in the delivery record, e.g. "Sign-in details". */
+  label?: string;
+}
+
+export async function sendEmailNow(to: string, subject: string, text: string, opts: DirectEmailOptions = {}): Promise<{ sent: boolean; reason: string | null }> {
   const address = String(to ?? '').trim();
   if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(address)) return { sent: false, reason: 'That email address cannot be used.' };
   if (!emailConfigured()) return { sent: false, reason: 'The federation mailbox is not connected yet (SMTP_PASS is not set), so it was not emailed.' };
+  const priority = opts.priority ?? 'normal';
+  if (opts.db) {
+    const quota = emailQuota();
+    if (quota.limit != null) {
+      const room = quota.limit - await emailsSentToday(opts.db);
+      if (room <= 0 || (priority !== 'high' && room <= quota.reserve)) {
+        return { sent: false, reason: "Today's email allowance is used up, or only the part kept for receipts and other formal mail is left. It was not emailed; send it another way, or again tomorrow." };
+      }
+    }
+  }
+  const sent = await sendDirect(address, subject, text);
+  if (sent.sent && opts.db) {
+    try {
+      await opts.db.insert(s.notifications).values({
+        channel: 'email', title: (opts.label ?? 'Direct email').slice(0, 200),
+        body: 'Sent directly by MMAKF. The text and the address are not kept.',
+        template: 'direct', priority, status: 'sent', sentAt: new Date(),
+      });
+    } catch (err: any) {
+      // The email went; only its place in the day's count is missing.
+      log.warn('notifications.direct_record_failed', { detail: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+  return sent;
+}
+
+async function sendDirect(address: string, subject: string, text: string): Promise<{ sent: boolean; reason: string | null }> {
   try {
     if (smtpConfig()) {
       await sendViaSmtp(address, { title: subject, body: text, linkUrl: null });
@@ -543,9 +642,23 @@ Open: https://www.mmakf.in${notification.linkUrl}` : '';
  * park, and send once one is.
  */
 export async function queueEmailForEssentialNotifications(db: DB, limit = 200): Promise<{ considered: number; queued: number }> {
-  const essential = Object.entries(NOTIFIABLE)
-    .filter(([, spec]) => (spec as any).essential)
-    .map(([type]) => type);
+  // THE COMMUNICATION POLICY DECIDES (src/lib/comms-policy.ts, owner's brief
+  // of 14 November 2026). Every in-app notice is mirrored to WhatsApp by the
+  // automations; only FORMAL ones — confirmations, results, certificates,
+  // receipts — are also emailed, as 'high' priority. A ROUTINE notice (a class
+  // moved, a fee falling due, a renewal reminder) is emailed only to a member
+  // who asked for routine email in their own settings, so routine reminders
+  // never spend the day's email quota by default.
+  const types = Object.keys(NOTIFIABLE);
+  const formal = types.filter((t) => commsRule(t).email);
+  const routine = types.filter((t) => !commsRule(t).email);
+  const asked = new Set<number>(
+    (await db.select({ personId: s.users.personId })
+      .from(s.notificationPreferences)
+      .innerJoin(s.users, eq(s.users.id, s.notificationPreferences.userId))
+      .where(and(eq(s.notificationPreferences.topic, ROUTINE_EMAIL_TOPIC), eq(s.notificationPreferences.channelEmail, true))))
+      .map((r: any) => r.personId).filter((x: any) => x != null),
+  );
   const rows = await db
     .select({
       personId: s.notifications.personId,
@@ -553,12 +666,13 @@ export async function queueEmailForEssentialNotifications(db: DB, limit = 200): 
       body: s.notifications.body,
       linkUrl: s.notifications.linkUrl,
       domainEventId: s.notifications.domainEventId,
+      eventType: s.domainEvents.eventType,
     })
     .from(s.notifications)
     .innerJoin(s.domainEvents, eq(s.notifications.domainEventId, s.domainEvents.id))
     .where(and(
       eq(s.notifications.channel, 'in_app'),
-      inArray(s.domainEvents.eventType, essential as any),
+      inArray(s.domainEvents.eventType, (asked.size ? [...formal, ...routine] : formal) as any),
       sql`${s.notifications.createdAt} > now() - interval '7 days'`,
     ))
     .orderBy(desc(s.notifications.id))
@@ -566,6 +680,8 @@ export async function queueEmailForEssentialNotifications(db: DB, limit = 200): 
   let queued = 0;
   for (const r of rows) {
     if (r.personId == null || r.domainEventId == null) continue;
+    const rule = commsRule(String(r.eventType));
+    if (!rule.email && !asked.has(r.personId)) continue;
     const result: any = await queue(db, {
       personId: r.personId,
       channel: 'email',
@@ -573,10 +689,47 @@ export async function queueEmailForEssentialNotifications(db: DB, limit = 200): 
       body: r.body,
       linkUrl: r.linkUrl,
       domainEventId: r.domainEventId,
+      priority: rule.email ? rule.priority : 'low',
     });
     if (!result.deduplicated) queued++;
   }
   return { considered: rows.length, queued };
+}
+
+/**
+ * Whether this account, or an account of this person, asked for routine
+ * reminders by email as well (/my/notifications). Every module that writes a
+ * routine reminder itself, rather than through a domain event, asks this
+ * before queueing an email, and queues it as 'low' priority when the answer is
+ * yes: routine reminders never spend the day's email quota by default.
+ */
+export async function wantsRoutineEmail(db: DB, who: { userId?: number | null; personId?: number | null }): Promise<boolean> {
+  const ids = who.userId != null ? [who.userId]
+    : who.personId != null ? (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.personId, who.personId))).map((u: any) => u.id)
+    : [];
+  if (!ids.length) return false;
+  const [p] = await db.select({ id: s.notificationPreferences.id }).from(s.notificationPreferences)
+    .where(and(inArray(s.notificationPreferences.userId, ids), eq(s.notificationPreferences.topic, ROUTINE_EMAIL_TOPIC), eq(s.notificationPreferences.channelEmail, true)))
+    .limit(1);
+  return Boolean(p);
+}
+
+/**
+ * Put a formal message that could not be delivered in front of the office, as
+ * a task, once per message. Never throws: the failure itself is already on the
+ * message's own row.
+ */
+export async function alertFailedCritical(db: DB, input: { key: string; title: string; detail: string }): Promise<void> {
+  try {
+    const { createTask } = await import('@/db/tasks');
+    const { legacyAdminPrincipal } = await import('@/lib/rbac');
+    await createTask(db, { principal: legacyAdminPrincipal(), authority: 'communication policy' } as any, {
+      title: input.title.slice(0, 200), detail: input.detail, subjectKind: 'notification', subjectId: null,
+      assignedRole: 'FEDERATION_ADMIN', priority: 'urgent', dueAt: null, idempotencyKey: `comms:${input.key}`.slice(0, 200),
+    } as any);
+  } catch (err: any) {
+    log.warn('notifications.alert_failed', { key: input.key, detail: String(err?.message ?? err).slice(0, 200) });
+  }
 }
 
 // ─── Reads ──────────────────────────────────────────────────────────────────

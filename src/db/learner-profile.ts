@@ -152,6 +152,8 @@ export async function claimMemberRecord(
       title: 'Your MMAKF member record was linked to a sign-in',
       body: `Your member record ${person.federationId} was linked to the MMAKF sign-in ${user.email}. If this was not you, write to admin@mmakf.in straight away.`,
       linkUrl: '/my',
+      // An account-security message (communication policy): first in the day's email.
+      priority: 'high',
     });
   }
   return { personId: person.id, federationId: person.federationId, fullName: person.fullName };

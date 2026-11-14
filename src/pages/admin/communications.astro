@@ -1,0 +1,141 @@
+---
+// /admin/communications — the communication policy (owner's brief, 14 November
+// 2026): WhatsApp first for routine notices, email kept for formal documents,
+// and how much of each the federation is using.
+//
+// What it shows: the policy message by message; today's email against the
+// mailbox's daily quota; the WhatsApp number's readiness; fourteen days of
+// WhatsApp and email consumption, with cost where the office has entered
+// Meta's rates. What it changes: the rates (finance), and — one button — the
+// WhatsApp automations switched on to match the policy (national notification
+// rights). It sends nothing itself.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { formatINR } from '@/db/orders';
+import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
+import { commsReport, policyTable, saveWaRates, rateText } from '@/db/comms-report';
+import { applyCommsPolicy, listAutomations } from '@/db/whatsapp-automations';
+
+export const prerender = false;
+const SELF = '/admin/communications';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const maySend = Boolean(principal && canAnywhere(principal, 'notification:send'));
+const mayFinance = Boolean(principal && canAnywhere(principal, 'finance:write'));
+let message = '';
+let ok = false;
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'comms-admin', 20, 60);
+    if (!limit.ok) throw new Error('Too many changes at once.');
+    const f = await readSubmission(Astro.request);
+    if (f.get('action') === 'rates') { await saveWaRates(db(), { principal }, { UTILITY: f.get('UTILITY'), MARKETING: f.get('MARKETING'), AUTHENTICATION: f.get('AUTHENTICATION') }); message = 'Rates saved.'; }
+    else if (f.get('action') === 'policy') { const r = await applyCommsPolicy(db(), { principal }); message = `${r.switchedOn} WhatsApp automations are switched on to match the policy. Messages leave only to members who opted in, with templates Meta has approved, and only while sending is switched on.`; }
+    else throw new Error('Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : String(e?.message ?? 'The change could not be saved.').slice(0, 300);
+  }
+}
+let report: Awaited<ReturnType<typeof commsReport>> | null = null;
+let autos: any[] = [];
+if (principal && canAnywhere(principal, 'notification:read') && isConfigured()) {
+  try { report = await commsReport(db(), principal, 14); autos = await listAutomations(db()); } catch (e) { console.error('[admin/communications]', e); }
+}
+const policy = policyTable();
+const wa = whatsappStatus();
+const cfg = whatsappConfig();
+const enabledAutos = autos.filter((a: any) => a.enabled).length;
+const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', account: 'Account' };
+---
+<AdminShell title="Communications: WhatsApp first, email reserved" requires="notification:read" intro="Routine notices go on WhatsApp; receipts, certificates, results, confirmations and letters go on WhatsApp and email with the same number and link; account messages by email. This page shows the policy, today's email against the daily quota, and what WhatsApp and email are being used for.">
+  {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <section class="cm-card">
+    <h2>Email today</h2>
+    {report ? (
+      <dl class="cm-dl">
+        <dt>Sent since midnight (IST)</dt><dd>{report.email.sentToday}</dd>
+        <dt>Daily quota</dt><dd>{report.email.limit ?? 'Not set (EMAIL_DAILY_QUOTA): nothing is held back'}</dd>
+        {report.email.limit != null && <><dt>Kept for formal mail</dt><dd>{report.email.reserve}</dd><dt>Left today</dt><dd>{report.email.remaining}</dd></>}
+        <dt>Waiting: formal</dt><dd>{report.email.queuedHigh}</dd>
+        <dt>Waiting: other</dt><dd>{report.email.queuedOther}</dd>
+      </dl>
+    ) : <p class="cm-meta">Not available.</p>}
+    <p class="cm-meta">Formal mail is sent first and may use the whole quota; anything else stops while only the reserve is left, and waits for tomorrow, still queued. Set the quota to the mailbox’s own daily limit with EMAIL_DAILY_QUOTA (and EMAIL_QUOTA_RESERVE_PERCENT, 20 by default).</p>
+  </section>
+
+  <section class="cm-card">
+    <h2>WhatsApp</h2>
+    <p>{cfg ? (cfg.sendEnabled ? 'Connected, and sending is switched on.' : 'Connected; sending is switched off (messages are recorded as dry runs).') : 'Not connected: no message can leave until the WhatsApp Cloud API number, token and app secret are set.'}</p>
+    <ul class="cm-list">
+      {Object.entries(wa).filter(([, v]) => typeof v === 'boolean').map(([k, v]) => <li>{k}: {v ? 'set' : 'missing'}</li>)}
+    </ul>
+    <p>{enabledAutos} of {autos.length} automations are switched on. <a href="/admin/whatsapp">Templates, automations and the outbox</a></p>
+    {maySend && (
+      <form method="post" action={SELF}>
+        <input type="hidden" name="action" value="policy" />
+        <button class="btn btn-sm btn-primary">Switch on the WhatsApp automations the policy calls for</button>
+      </form>
+    )}
+  </section>
+
+  <section class="cm-card">
+    <h2>The last fourteen days</h2>
+    {report && report.days.length ? (
+      <div class="cm-wrap"><table class="cm-t">
+        <thead><tr><th scope="col">Day</th><th scope="col">WhatsApp sent / delivered / read</th><th scope="col">Failed / not sent</th><th scope="col">Dry runs</th><th scope="col">By kind</th><th scope="col">WhatsApp cost</th><th scope="col">Email sent / failed / waiting</th></tr></thead>
+        <tbody>
+          {report.days.map((d) => (
+            <tr>
+              <th scope="row">{d.day}</th>
+              <td>{d.whatsapp.sent ?? 0} / {d.whatsapp.delivered ?? 0} / {d.whatsapp.read ?? 0}</td>
+              <td>{d.whatsapp.failed ?? 0} / {d.whatsapp.excluded ?? 0}</td>
+              <td>{d.whatsapp.dry_run ?? 0}</td>
+              <td>{Object.entries(d.byCategory).map(([c, n]) => `${c.toLowerCase()} ${n}`).join(', ') || '—'}</td>
+              <td>{d.costPaise == null ? 'Enter the rates' : formatINR(d.costPaise)}</td>
+              <td>{d.email.sent} / {d.email.failed} / {d.email.queued}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div>
+    ) : <p class="cm-meta">Nothing sent in this period.</p>}
+    <form method="post" action={SELF} class="cm-rates">
+      <input type="hidden" name="action" value="rates" />
+      <p class="cm-meta">What one WhatsApp message costs MMAKF, in rupees, from Meta’s rate card for India (utility, marketing and authentication messages are priced differently).</p>
+      {(['UTILITY', 'MARKETING', 'AUTHENTICATION'] as const).map((c) => <label>{c.charAt(0) + c.slice(1).toLowerCase()}<input name={c} inputmode="decimal" value={rateText(report?.rates?.[c]).replace('₹', '')} placeholder="not entered" /></label>)}
+      {mayFinance && <button class="btn btn-sm">Save the rates</button>}
+    </form>
+  </section>
+
+  <section class="cm-card">
+    <h2>The policy, message by message</h2>
+    <div class="cm-wrap"><table class="cm-t">
+      <thead><tr><th scope="col">Message</th><th scope="col">Kind</th><th scope="col">Channels</th><th scope="col">WhatsApp template category</th></tr></thead>
+      <tbody>{policy.map((p) => <tr><th scope="row">{p.key}</th><td>{CLS[p.cls]}</td><td>{p.channels.join(', ')}</td><td>{p.whatsapp ? p.waCategory : '—'}</td></tr>)}</tbody>
+    </table></div>
+    <p class="cm-meta">Members can ask for routine reminders by email too, from their notifications page. Parents and guardians receive their children’s notices.</p>
+  </section>
+</AdminShell>
+<style is:global>
+  .cm-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; min-width: 0; }
+  .cm-card h2 { margin: 0; font-size: 1.1rem; }
+  .cm-meta { color: var(--muted); font-size: .88rem; margin: 0; line-height: 1.55; }
+  .cm-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+  .cm-dl dt { font-weight: 600; }
+  .cm-dl dd { margin: 0; }
+  .cm-list { margin: 0; padding-left: 1.1em; columns: 2; font-size: .88rem; }
+  .cm-wrap { overflow-x: auto; }
+  .cm-t { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .cm-t th, .cm-t td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: top; }
+  .cm-t thead th { font-size: .78rem; color: var(--muted); border-top: 0; }
+  .cm-rates { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .cm-rates label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; }
+  .cm-rates input { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; width: 120px; }
+</style>

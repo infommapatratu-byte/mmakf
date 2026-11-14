@@ -222,7 +222,12 @@ export async function remindable(db: DB, now = new Date()) {
   return out;
 }
 
-/** Send the one reminder an order's buyer asked for. Marks it sent either way, so it is never sent twice. */
+/**
+ * Queue the one reminder an order's buyer asked for. Marks it sent either way,
+ * so it is never sent twice. It is a ROUTINE email (communication policy): it
+ * waits in the email queue as low priority, so it goes out only while the
+ * day's allowance has room beyond what is kept for receipts and formal mail.
+ */
 export async function sendReminder(db: DB, order: any): Promise<boolean> {
   const lines = await db.select({ d: s.orderLines.description, slug: s.products.slug, cat: s.products.shopCategory })
     .from(s.orderLines)
@@ -233,23 +238,35 @@ export async function sendReminder(db: DB, order: any): Promise<boolean> {
   // Claim it first, so two runs cannot both send.
   const claimed = await db.update(s.orders).set({ reminderSentAt: new Date() }).where(and(eq(s.orders.id, order.id), isNull(s.orders.reminderSentAt))).returning({ id: s.orders.id });
   if (!claimed.length || !items.length) return false;
-  const { sendEmailNow } = await import('@/lib/notifications');
-  const r = await sendEmailNow(order.email, `Your MMAKF shop order ${order.orderNo} was not paid`,
-    `Hello${order.buyerName ? ` ${String(order.buyerName).split(' ')[0]}` : ''},\n\n` +
-    `Your order ${order.orderNo} was not paid, so nothing has been charged and the order was not placed.\n\n` +
-    `What you chose:\n${items.join('\n')}\n\n` +
-    `To order, open the shop again: https://www.mmakf.in/checkout (the basket is kept in the browser you used).\n\n` +
-    `You asked for one reminder when you placed the order. This is it: you will not get another about this order. — MMAKF Shop`).catch(() => ({ sent: false }));
-  return Boolean((r as any).sent);
+  const { transportStatus } = await import('@/lib/notifications');
+  if (!transportStatus().find((t) => t.channel === 'email')?.configured) return false;
+  try {
+    await db.insert(s.notifications).values({
+      // To the address the buyer gave with the consent, not a member record's.
+      personId: null, channel: 'email',
+      title: `Your MMAKF shop order ${order.orderNo} was not paid`,
+      body: `Hello${order.buyerName ? ` ${String(order.buyerName).split(' ')[0]}` : ''},\n\n` +
+        `Your order ${order.orderNo} was not paid, so nothing has been charged and the order was not placed.\n\n` +
+        `What you chose:\n${items.join('\n')}\n\n` +
+        `To order, open the shop again: https://www.mmakf.in/checkout (the basket is kept in the browser you used).\n\n` +
+        `You asked for one reminder when you placed the order. This is it: you will not get another about this order. — MMAKF Shop`,
+      linkUrl: '/checkout', recipientEmail: order.email, recipientName: order.buyerName ?? null,
+      template: 'shop_order_unpaid', topic: 'shop', priority: 'low',
+      dedupeKey: `shop-reminder:${order.id}`, status: 'queued',
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The cron step: only when the office has switched automatic reminders on. */
-export async function runReminders(db: DB): Promise<{ considered: number; sent: number } | { off: true }> {
+export async function runReminders(db: DB): Promise<{ considered: number; queued: number } | { off: true }> {
   if (!(await reminderSettings(db)).auto) return { off: true };
   const due = await remindable(db);
-  let sent = 0;
-  for (const o of due.slice(0, 50)) if (await sendReminder(db, o)) sent++;
-  return { considered: due.length, sent };
+  let queued = 0;
+  for (const o of due.slice(0, 50)) if (await sendReminder(db, o)) queued++;
+  return { considered: due.length, queued };
 }
 
 

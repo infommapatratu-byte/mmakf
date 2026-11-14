@@ -20,7 +20,7 @@ export interface TemplateVariable { label: string; example: string }
 export interface StandardTemplate {
   name: string;
   language: 'en' | 'hi';
-  category: 'UTILITY' | 'MARKETING';
+  category: 'UTILITY' | 'MARKETING' | 'AUTHENTICATION';
   purpose: string;
   body: string;
   variables: TemplateVariable[];
@@ -64,6 +64,18 @@ export const STANDARD_TEMPLATES: StandardTemplate[] = [
     purpose: 'भुगतान प्राप्त (हिन्दी)',
     body: 'नमस्ते {{1}}, MMAKF को {{3}} के लिए आपका {{2}} का भुगतान मिल गया है (ऑर्डर {{4}}). रसीद आपके ईमेल पर भेज दी गई है। धन्यवाद।',
     variables: [NAME, { label: 'राशि', example: '₹1,500.00' }, { label: 'किसके लिए', example: 'कोर्स 01' }, { label: 'ऑर्डर नंबर', example: 'MMAKF-ORD-2026-000123' }],
+  },
+  {
+    name: 'mmakf_receipt', language: 'en', category: 'UTILITY',
+    purpose: 'The official receipt of a verified payment: the same receipt number and link as the email.',
+    body: 'Namaste {{1}}, MMAKF has received your payment of {{2}} for {{3}}. Receipt number {{4}}. View, print or save it as a PDF: {{5}}',
+    variables: [NAME, { label: 'Amount', example: '₹1,500.00' }, { label: 'For', example: 'Course 01 – Taste the Discipline' }, { label: 'Receipt number', example: 'MMAKF/2026/00042' }, { label: 'Receipt link', example: 'https://www.mmakf.in/receipt/MMAKF%2F2026%2F00042?t=…' }],
+  },
+  {
+    name: 'mmakf_receipt', language: 'hi', category: 'UTILITY',
+    purpose: 'भुगतान की आधिकारिक रसीद (हिन्दी)',
+    body: 'नमस्ते {{1}}, MMAKF को {{3}} के लिए आपका {{2}} का भुगतान मिल गया है। रसीद संख्या {{4}}। रसीद देखें, प्रिंट करें या PDF सहेजें: {{5}}',
+    variables: [NAME, { label: 'राशि', example: '₹1,500.00' }, { label: 'किसके लिए', example: 'कोर्स 01' }, { label: 'रसीद संख्या', example: 'MMAKF/2026/00042' }, { label: 'रसीद लिंक', example: 'https://www.mmakf.in/receipt/…' }],
   },
   {
     name: 'mmakf_announcement', language: 'en', category: 'MARKETING',

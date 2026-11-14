@@ -345,6 +345,16 @@ const orgSchema = {
                 <span class="nav-search-word">Search</span>
               </a>
             )}
+            {/* The shop basket, on every public page: what is in it, at a glance,
+                and one click to it. The count is read in the browser from the
+                same basket the shop and checkout use; nothing is sent. */}
+            {surface === 'public' && (
+              <a href="/checkout" class="nav-basket" aria-label="Your basket" title="Your basket">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2L5 8z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></svg>
+                <span class="nav-basket-word">Basket</span>
+                <span class="nav-basket-n" data-basket-n hidden></span>
+              </a>
+            )}
             {/* Sign in. QA defect BUG_002: the masthead offered no way in for an
                 existing member. /my is the member sign-in; the training
                 surface has its own client portal. Not shown on admin, which
@@ -402,6 +412,12 @@ const orgSchema = {
           {surface === 'public' && (
             <a class="nav-search-m" href="/search" aria-label="Search MMAKF">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+            </a>
+          )}
+          {surface === 'public' && (
+            <a class="nav-basket-m" href="/checkout" aria-label="Your basket">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2L5 8z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></svg>
+              <span class="nav-basket-n" data-basket-n hidden></span>
             </a>
           )}
           <button class="nav-hamburger" id="navHamburger" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
@@ -688,6 +704,18 @@ const orgSchema = {
       .nav-links .nav-enroll:hover { background: var(--red-2); color: #fff; }
       .nav-links .nav-enroll.active::after { display: none; }
 
+      /* The basket, beside search: a bag with the number of items in it. */
+      .nav-basket { position: relative; display: inline-flex; align-items: center; gap: 7px; margin-left: 6px; padding: 8px 12px; border: 1px solid var(--border-2); border-radius: 999px; }
+      .nav-basket:hover { border-color: var(--gold-dim); }
+      .nav-basket svg, .nav-basket-m svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+      .nav-basket-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--red, #8b1a1a); color: #fff; font-size: .7rem; font-weight: 700; line-height: 18px; text-align: center; letter-spacing: 0; }
+      .nav-basket-n[hidden] { display: none; }
+      @media (min-width: 861px) and (max-width: 1080px) { .nav-basket-word { display: none; } }
+      .nav-basket-m { display: none; position: relative; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--white); }
+      .nav-basket-m svg { width: 22px; height: 22px; }
+      .nav-basket-m .nav-basket-n { position: absolute; top: 4px; right: 2px; }
+      @media (max-width: 1080px) { .nav-basket-m { display: inline-flex; } .nav-links .nav-basket { display: none; } }
+
       /* Search on the phone header itself, beside the menu (hidden on desktop, where the bar shows it). */
       .nav-search-m { display: none; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--white); margin-left: auto; }
       .nav-search-m svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
@@ -916,6 +944,26 @@ const orgSchema = {
       // Sign-out controls (the account menu's among them) POST to the logout
       // endpoint; one shared handler for the whole site.
       import '@/scripts/signout';
+
+      // The basket count in the header: items in the shop basket, read from
+      // this browser (the same key the shop and checkout use), kept current
+      // when the basket changes here or in another tab.
+      const paintBasket = () => {
+        let n = 0;
+        try {
+          const lines = JSON.parse(localStorage.getItem('mmakf.basket.v1') || '[]');
+          if (Array.isArray(lines)) for (const l of lines) n += Number(l?.q) > 0 ? Number(l.q) : 0;
+        } catch { /* storage unavailable */ }
+        document.querySelectorAll<HTMLElement>('[data-basket-n]').forEach((el) => {
+          el.textContent = n > 99 ? '99+' : String(n);
+          el.hidden = n === 0;
+          el.closest('a')?.setAttribute('aria-label', n ? `Your basket: ${n} item${n === 1 ? '' : 's'}` : 'Your basket');
+        });
+      };
+      paintBasket();
+      window.addEventListener('storage', (e) => { if (e.key === 'mmakf.basket.v1') paintBasket(); });
+      window.addEventListener('mmakf:shop', paintBasket);
+      window.addEventListener('mmakf:basket', paintBasket);
 
       // The account menu closes on Escape and on a click outside it, like the
       // menus in the operations bar.

@@ -203,7 +203,9 @@ export async function answerQuestion(db: DB, ctx: AuditContext, id: number, inpu
     const [p] = await db.select({ name: s.products.name, slug: s.products.slug, category: s.products.shopCategory }).from(s.products).where(eq(s.products.id, q.productId)).limit(1);
     const { sendEmailNow } = await import('@/lib/notifications');
     const r = await sendEmailNow(q.askerEmail, `Your question about the ${p?.name ?? 'product'} — MMAKF Shop`,
-      `You asked: ${q.question}\n\nOur answer: ${answer}\n\nThe product: https://www.mmakf.in/shop/${p?.category}/${p?.slug}\n\nYou are receiving this one email because you asked us to send the answer. — MMAKF Shop`).catch(() => ({ sent: false }));
+      `You asked: ${q.question}\n\nOur answer: ${answer}\n\nThe product: https://www.mmakf.in/shop/${p?.category}/${p?.slug}\n\nYou are receiving this one email because you asked us to send the answer. — MMAKF Shop`,
+      // Counted in the day's email quota, never from the part kept for formal mail; the address is not kept.
+      { db, priority: 'normal', label: 'Shop: the answer to a question' }).catch(() => ({ sent: false }));
     emailed = Boolean((r as any).sent);
     // The address was given for this one answer, and is not kept after it.
     await db.update(s.shopQuestions).set({ askerEmail: null }).where(eq(s.shopQuestions.id, id));

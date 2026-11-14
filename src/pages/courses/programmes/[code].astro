@@ -15,6 +15,7 @@ import { programmesForFee } from '@/data/academy-catalogue';
 import { viewerFor } from '@/lib/viewer';
 import { schemaPrice } from '@/lib/seo';
 import CourseFamily from '@/components/CourseFamily.astro';
+import WhatToBring from '@/components/WhatToBring.astro';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
@@ -151,6 +152,7 @@ const familyLd = familyView && familyView.fees.length ? {
                 <li><strong>Start</strong> — the office confirms your batch and timetable. {fee!.perMonth ? 'Your page shows when the next month is due, and you are reminded three days before.' : ''}</li>
               </ol>
             </section>
+            <WhatToBring code={code} title={title} />
           </div>
 
           <aside class="pg-buy" aria-label="Fee and enrolment">

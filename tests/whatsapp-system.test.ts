@@ -349,7 +349,9 @@ describe('the WhatsApp federation messaging system', () => {
     await enqueueAutomations(db);
     const receipts = await db.select().from(whatsappOutbox).where(sql`${whatsappOutbox.dedupeKey} like 'receipt:%'`);
     expect(receipts).toHaveLength(1);
-    expect(receipts[0]).toMatchObject({ templateName: 'mmakf_payment_received' });
+    // The official receipt template (communication policy, 14 November 2026):
+    // the same receipt number and link as the email.
+    expect(receipts[0]).toMatchObject({ templateName: 'mmakf_receipt' });
   });
 
   it('only a national account may switch automations', async () => {

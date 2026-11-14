@@ -30,7 +30,7 @@ import { assertCanAnywhere, legacyAdminPrincipal } from '@/lib/rbac';
 import { classifyScheduledFee } from '@/db/student-rule';
 import { federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_MASTER_SOURCE, type FeeMasterRow } from '@/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE } from '@/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_ADDITIONS_SOURCE, FEE_AWAITING_FIGURE, isRetiredFee } from '@/data/fee-additions-2026-11-08';
 
 type DB = any;
 
@@ -296,7 +296,6 @@ async function loadRow(db: DB, id: number) {
 export async function ensureFeeMaster(db: DB, now: Date = new Date()): Promise<{ missing: number; report: ImportReport | null }> {
   const have = new Set((await db.select({ code: s.feeSchedule.code }).from(s.feeSchedule)).map((r: any) => r.code));
   // A fee the federation has replaced is not loaded into a register that never held it.
-  const { isRetiredFee } = await import('@/data/fee-additions-2026-11-08');
   const missing = FEE_MASTER.filter((m) => !have.has(m.code) && !isRetiredFee(m.code));
   if (!missing.length) return { missing: 0, report: null };
   const ctx = {

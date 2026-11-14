@@ -566,6 +566,8 @@ export * from './media-angles.schema';
 // statistics, merchandising, and the buying-guide review record. Lazy
 // references only, so the hoisted re-export is safe.
 export * from './shop-commerce.schema';
+// The communication policy's settings (0088): WhatsApp message costs and the like.
+export * from './comms.schema';
 
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the

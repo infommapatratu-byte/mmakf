@@ -19,6 +19,7 @@
 // the cached column. Where the federation has recorded nothing, the section
 // says so — an empty table is never dressed up as a measurement.
 
+import WhatToBring from '@/components/WhatToBring.astro';
 import Base from '@/layouts/Base.astro';
 import { viewerFor } from '@/lib/viewer';
 import AccountAreas from '@/components/AccountAreas.astro';
@@ -754,6 +755,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             ))}
           </div>
         )}
+        <WhatToBring heading="For your classes" compact />
       </div>
     </section>
   )}

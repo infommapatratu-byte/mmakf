@@ -48,7 +48,10 @@ describe('the fee register loads itself', () => {
     expect(findFee(before, 'training.online.standard.month')).toMatchObject({ state: 'opening' });
 
     const first = await ensureFeeMaster(db);
-    expect(first.missing).toBe(FEE_MASTER.length);
+    // Every master fee but the ones the federation has retired (the 12-week
+    // Women's Self-Defence fee, replaced on 14 November 2026).
+    const { RETIRED_FEES } = await import('../src/data/fee-additions-2026-11-08');
+    expect(first.missing).toBe(FEE_MASTER.filter((m) => !RETIRED_FEES.some((r) => r.code === m.code)).length);
     expect(first.report!.inserted).toBeGreaterThan(0);
 
     const after = await publicFeeList(db);
@@ -190,7 +193,9 @@ describe('the student sees what is due, and is reminded before', () => {
     const first = await remindFeesDue(db, twoDaysBefore);
     expect(first.reminded).toBeGreaterThanOrEqual(1);
     const notes = await db.select().from(s.notifications).where(eq(s.notifications.personId, person.id));
-    expect(notes.map((n: any) => n.channel).sort()).toEqual(['email', 'in_app']);
+    // A routine reminder: in the app (and on WhatsApp), not email — the
+    // communication policy keeps the day's email quota for formal mail.
+    expect(notes.map((n: any) => n.channel).sort()).toEqual(['in_app']);
     expect(notes[0].title).toContain('due');
     expect((await remindFeesDue(db, twoDaysBefore)).reminded).toBe(0);
 

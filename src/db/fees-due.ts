@@ -18,7 +18,7 @@ import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { publicFeeList, findFee, priceText, payLink, type PublicFee, type PublicFeeList } from '@/db/public-fees';
 import { federationToday } from '@/db/orders';
-import { queue } from '@/lib/notifications';
+import { queue, wantsRoutineEmail } from '@/lib/notifications';
 
 type DB = any;
 
@@ -120,7 +120,8 @@ const fmt = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en
 
 /**
  * Remind everyone whose monthly fee falls due within REMIND_DAYS_BEFORE days —
- * once per fee per due date, in the app and by email. Run daily.
+ * once per fee per due date, in the app (and on WhatsApp through the
+ * fee_due_soon automation; by email only to those who asked). Run daily.
  */
 /** Every student's monthly fee that falls due within REMIND_DAYS_BEFORE days and can be paid. */
 export async function upcomingFeesDue(db: DB, now: Date = new Date()): Promise<FeeDue[]> {
@@ -142,8 +143,13 @@ export async function remindFeesDue(db: DB, now: Date = new Date()): Promise<{ c
     const user = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.personId, d.personId)).limit(1))[0];
     const title = d.daysLeft === 0 ? `Your ${d.label} fee is due today` : `Your ${d.label} fee is due on ${fmt(d.dueOn)}`;
     const body = `The next month of ${d.label} is ${priceText(d.fee!)}, due on ${fmt(d.dueOn)}. Pay online from your MMAKF page to keep training without a break.`;
-    for (const channel of ['in_app', 'email'] as const) {
-      await queue(db, { personId: d.personId, userId: user?.id ?? null, channel, title, body, linkUrl });
+    // A ROUTINE reminder (communication policy, 14 November 2026): in the app
+    // and on WhatsApp (the fee_due_soon automation). Email only to someone who
+    // asked for routine email, as low priority, so the day's email quota stays
+    // with receipts and other formal mail.
+    await queue(db, { personId: d.personId, userId: user?.id ?? null, channel: 'in_app', title, body, linkUrl });
+    if (await wantsRoutineEmail(db, { userId: user?.id ?? null })) {
+      await queue(db, { personId: d.personId, userId: user?.id ?? null, channel: 'email', title, body, linkUrl, priority: 'low' });
     }
     // A child's fee is also the parent's to pay: tell each parent who pays for them.
     const { payingGuardians } = await import('@/db/family');
@@ -158,8 +164,9 @@ export async function remindFeesDue(db: DB, now: Date = new Date()): Promise<{ c
         if (seen.length) continue;
         const gTitle = `${first}'s ${d.label} fee is due on ${fmt(d.dueOn)}`;
         const gBody = `The next month of ${d.label} for ${child?.n ?? 'your child'} is ${priceText(d.fee!)}, due on ${fmt(d.dueOn)}. Pay from your Family page.`;
-        for (const channel of ['in_app', 'email'] as const) {
-          await queue(db, { personId: g.personId, userId: g.userId, channel, title: gTitle, body: gBody, linkUrl: gLink });
+        await queue(db, { personId: g.personId, userId: g.userId, channel: 'in_app', title: gTitle, body: gBody, linkUrl: gLink });
+        if (await wantsRoutineEmail(db, { userId: g.userId })) {
+          await queue(db, { personId: g.personId, userId: g.userId, channel: 'email', title: gTitle, body: gBody, linkUrl: gLink, priority: 'low' });
         }
       }
     }

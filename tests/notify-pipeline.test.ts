@@ -93,9 +93,10 @@ describe('receipts and email twins, against a real schema', () => {
   }, 120_000);
 
   it('the receipt template renders every value it promises', () => {
-    const r = render('payment_receipt', { fullName: 'A', orderNo: 'MMAKF-ORD-1', amount: '₹8,000.00', paidOn: 'today', invoiceNo: 'MMAKF/2026/00001' });
+    const r = render('payment_receipt', { fullName: 'A', orderNo: 'MMAKF-ORD-1', amount: '₹8,000.00', paidOn: 'today', invoiceNo: 'MMAKF/2026/00001', receiptUrl: 'https://www.mmakf.in/receipt/MMAKF%2F2026%2F00001?t=x' });
     expect(r.subject).toContain('MMAKF-ORD-1');
     expect(r.text).toContain('MMAKF/2026/00001');
+    expect(r.text).toContain('https://www.mmakf.in/receipt/MMAKF%2F2026%2F00001?t=x');
     expect(r.text).not.toMatch(/\{\{/);
   });
 

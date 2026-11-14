@@ -630,6 +630,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // that already happened — so this module reads and never writes, and it
       // is gated on notification:read rather than notification:send.
       { href: '/admin/notifications', label: 'Notification delivery', action: 'notification:read' },
+      // The communication policy (14 November 2026): WhatsApp first, email
+      // reserved; the daily email quota and the message consumption report.
+      { href: '/admin/communications', label: 'Communications: WhatsApp and email', action: 'notification:read' },
       // TWO ENTRIES, NOT ONE, and they are different jobs. `/admin/listings` is
       // the item review queue — an editorial act, worked by whoever decides
       // whether a gi may be advertised. `/admin/marketplace` is the console:

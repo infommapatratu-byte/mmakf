@@ -38,7 +38,7 @@ export interface AutomationDef { key: string; label: string; template: string; g
 
 export const AUTOMATION_EVENTS: AutomationDef[] = [
   { key: 'fee_reminder', label: 'Fee due: an order still unpaid after 2 days (weekly)', template: 'mmakf_fee_reminder', group: 'Finance' },
-  { key: 'payment_receipt', label: 'Payment received (verified by Razorpay)', template: 'mmakf_payment_received', group: 'Finance' },
+  { key: 'payment_receipt', label: 'Payment received: the official receipt (same number and link as the email)', template: 'mmakf_receipt', group: 'Finance' },
   { key: 'fee_due_soon', label: 'Monthly fee due in the next three days', template: 'mmakf_fee_due', group: 'Finance' },
   ...Object.entries(NOTIFIABLE).map(([key, v]: [string, any]) => ({
     key,
@@ -98,6 +98,15 @@ export async function numbersFor(db: DB, personIds: number[]): Promise<Map<numbe
   };
   const persons = await db.select({ id: s.persons.id, phone: s.persons.phone }).from(s.persons).where(inArray(s.persons.id, personIds));
   for (const p of persons) add(p.id, p.phone);
+  // A child's notices also go to the parents and guardians who manage the
+  // child's account (src/db/family.ts), on their own numbers.
+  const { payingGuardians } = await import('@/db/family');
+  for (const pid of personIds) {
+    const guardians = await payingGuardians(db, pid).catch(() => []);
+    if (!guardians.length) continue;
+    const gp = await db.select({ id: s.persons.id, phone: s.persons.phone }).from(s.persons).where(inArray(s.persons.id, guardians.map((g) => g.personId)));
+    for (const g of gp) add(pid, g.phone);
+  }
   const rows = await db.execute(sql`select person_id as "personId", normalized from person_contacts
     where status = 'active' and kind in ('phone', 'whatsapp') and person_id in (${sql.join(personIds.map((x) => sql`${x}`), sql`, `)})`);
   for (const r of (Array.isArray(rows) ? rows : rows?.rows ?? []) as any[]) add(Number(r.personId), r.normalized);
@@ -165,10 +174,17 @@ export async function enqueueAutomations(db: DB, opts: { now?: Date; lookbackHou
       if (!order?.paidAt) continue;
       const line = (await db.select({ d: s.orderLines.description }).from(s.orderLines).where(eq(s.orderLines.orderId, orderId)).limit(1))[0];
       const person = (await db.select({ n: s.persons.fullName }).from(s.persons).where(eq(s.persons.id, Number(n.personId))).limit(1))[0];
+      const invoice = (await db.select().from(s.invoices).where(eq(s.invoices.orderId, orderId)).limit(1))[0];
+      const { receiptAmount, receiptLink } = await import('@/lib/receipts');
+      // The receipt template carries the receipt number and its secure link,
+      // the same as the email; the older payment notice carries the order number.
+      const receipt = r.templateName === 'mmakf_receipt';
       for (const wa of numbers.get(Number(n.personId)) ?? []) {
         const ok = await enqueue(db, {
           kind: 'automation', waId: wa, templateName: r.templateName, language: r.language,
-          variables: [firstName(person?.n), formatINR(Number(order.totalPaise)), clip(String(line?.d ?? 'your order'), 200), String(order.orderNo)],
+          variables: receipt
+            ? [firstName(person?.n), receiptAmount(order), clip(String(line?.d ?? 'your order'), 200), String(invoice?.invoiceNo ?? order.orderNo), receiptLink(invoice)]
+            : [firstName(person?.n), formatINR(Number(order.totalPaise)), clip(String(line?.d ?? 'your order'), 200), String(order.orderNo)],
           dedupeKey: `receipt:${orderId}:${wa}`, notificationId: n.id, personIds: [Number(n.personId)],
           notBefore: new Date(new Date(n.createdAt).getTime() + (r.delayMinutes ?? 0) * 60_000),
         });
@@ -223,4 +239,24 @@ export async function enqueueAutomations(db: DB, opts: { now?: Date; lookbackHou
     }
   }
   return report;
+}
+
+/**
+ * Switch on, in one step, every WhatsApp automation the communication policy
+ * sends on WhatsApp (src/lib/comms-policy.ts): routine notices and formal
+ * confirmations, each with its standard template. Announcements stay with
+ * campaigns. Nothing is sent by this: the outbox still checks each member's
+ * opt-in and Meta's approval of the template at send time, and nothing leaves
+ * while sending is switched off.
+ */
+export async function applyCommsPolicy(db: DB, ctx: AuditContext): Promise<{ switchedOn: number }> {
+  const { commsRule } = await import('@/lib/comms-policy');
+  let switchedOn = 0;
+  for (const def of AUTOMATION_EVENTS) {
+    const r = commsRule(def.key);
+    if (!r.whatsapp || r.waCategory === 'MARKETING') continue;
+    await setAutomation(db, ctx, { eventKey: def.key, enabled: true, templateName: def.template });
+    switchedOn++;
+  }
+  return { switchedOn };
 }

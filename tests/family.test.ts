@@ -104,9 +104,21 @@ describe('a parent adds children from their own account', () => {
     const twoDaysBefore = new Date(`${addMonths(due.dueOn, 0)}T06:00:00Z`);
     twoDaysBefore.setUTCDate(twoDaysBefore.getUTCDate() - 2);
     expect((await payingGuardians(db, aarav.personId)).map((g) => g.userId)).toEqual([parent.userId]);
+    // On WhatsApp, the child's notices also reach the paying parent's own number.
+    const { numbersFor } = await import('../src/db/whatsapp-automations');
+    const { toWaId } = await import('../src/lib/whatsapp');
+    const [pp] = await db.select({ phone: s.persons.phone }).from(s.persons).where(eq(s.persons.id, parent.personId));
+    expect(toWaId(pp.phone)).toBeTruthy();
+    expect((await numbersFor(db, [aarav.personId])).get(aarav.personId)).toContain(toWaId(pp.phone));
+    // A routine reminder (communication policy): in the app and on WhatsApp.
+    // This parent asked for routine reminders by email as well, so it is also
+    // emailed — as low priority, never from the part of the day's quota kept
+    // for receipts. (A student who did not ask gets no email: pay-directly.test.ts.)
+    await db.insert(s.notificationPreferences).values({ userId: parent.userId, topic: 'routine-email', channelEmail: true });
     await remindFeesDue(db, twoDaysBefore);
     const notes = await db.select().from(s.notifications).where(eq(s.notifications.personId, parent.personId));
     expect(notes.map((x: any) => x.channel).sort()).toEqual(['email', 'in_app']);
+    expect(notes.find((x: any) => x.channel === 'email').priority).toBe('low');
     expect(notes[0].title).toContain("Aarav's");
     expect(notes[0].linkUrl).toContain('/my/family');
     await remindFeesDue(db, twoDaysBefore);

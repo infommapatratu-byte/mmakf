@@ -8,6 +8,7 @@ import { programmesForFee } from '@/data/academy-catalogue';
 import { MODE_LABEL, MODE_NOTE, TIER_LABEL, type FamilyOffer, type TierOption } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
+import WhatToBring from '@/components/WhatToBring.astro';
 
 interface Props { offer: FamilyOffer; signedIn: boolean; admissionText: string | null; /** Every register fee, for the belt path on Karate Training. */ pathFees?: PublicFee[] }
 const { offer, signedIn, admissionText, pathFees = [] } = Astro.props;
@@ -83,6 +84,8 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
       <li><strong>Start</strong>: the office confirms your batch and timetable.{fam.billing ? ' Paying by the month, your page shows when the next month is due, and you are reminded three days before.' : ' Your page shows when the next month is due, and you are reminded three days before.'}</li>
     </ol>
   </section>
+
+  <WhatToBring code={fam.key} title={fam.title} />
 </div>
 
 <style>

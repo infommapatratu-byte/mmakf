@@ -30,7 +30,7 @@ import {
   todayIso, addDays, DAY_NAMES, DAY_SHORT,
 } from '@/db/scheduling';
 import { assertCanAnywhere, type Principal } from '@/lib/rbac';
-import { queue } from '@/lib/notifications';
+import { queue, wantsRoutineEmail } from '@/lib/notifications';
 
 type DB = any;
 const SITE = 'https://www.mmakf.in';
@@ -225,8 +225,11 @@ export async function inviteCoach(
   const pattern = await patternOf(db, klass.id);
   const title = `You are asked to teach ${klass.name}`;
   const body = `${klass.name} (${pattern}). Accept or decline at ${SITE}/my/teaching — or on WhatsApp reply ACCEPT ${row.id} or DECLINE ${row.id}.`;
-  for (const channel of ['in_app', 'email'] as const) {
-    await queue(db, { personId: coachId, channel, title, body, linkUrl: '/my/teaching' }).catch(() => {});
+  // Routine (communication policy): in the app and on WhatsApp, where the
+  // coach can answer; by email only to a coach who asked for routine email.
+  await queue(db, { personId: coachId, channel: 'in_app', title, body, linkUrl: '/my/teaching' }).catch(() => {});
+  if (await wantsRoutineEmail(db, { personId: coachId }).catch(() => false)) {
+    await queue(db, { personId: coachId, channel: 'email', title, body, linkUrl: '/my/teaching', priority: 'low' }).catch(() => {});
   }
   await whatsappTo(db, coachId, `${title}: ${klass.name}, ${pattern}. Reply ACCEPT ${row.id} or DECLINE ${row.id}`, `${SITE}/my/teaching`, `teach:${row.id}:${now.getTime()}`);
   return { responseId: row.id as number, classId: klass.id as number, className: klass.name as string, pattern };

@@ -182,6 +182,51 @@ export const SHOP_GUIDES: Guide[] = [
     limits: 'Children grow quickly; check sizes before each order, and follow the instructor’s rules for your child’s age group.',
     drafted: D,
   },
+  {
+    slug: 'how-to-wear-a-karate-gi',
+    title: 'How to put on a karate-gi and tie the belt',
+    question: 'How do you wear a karate-gi and tie a karate belt?',
+    answer: 'Trousers first, tied firmly; then the jacket, left side crossed over the right, with its inside and outside ties fastened; then the belt, wrapped twice around the waist from the middle and finished with a flat square knot, the two ends hanging evenly.',
+    sections: [
+      { h: 'The trousers', list: ['Step in with the front of the trousers facing forward (the side with the drawstring loops or the label, on most uniforms).', 'Pull the drawstring snug and tie it with a bow you can undo; tuck the ends in.'] },
+      { h: 'The jacket', list: ['Put it on and bring the right side across your body first.', 'Fasten the inside tie of the right side to the tie inside the left side.', 'Cross the left side over the right, and fasten the two outside ties at your left hip.', 'In competition the ties must be fastened at the start; a jacket without ties is not allowed (WKF rules, 2026).'] },
+      { h: 'The belt', list: ['Find the middle of the belt and place it on your stomach, just below the navel.', 'Wrap both ends around your back and bring them to the front again, keeping the layers flat.', 'Cross the left end over the right and tuck it up under both layers of the belt.', 'Cross the top end over the other and pull it through the loop: a flat square knot.', 'Pull tight and check that both ends hang to the same length.'] },
+      { h: 'Check the fit', p: ['The jacket should cover your hips when belted, the sleeves reach no further than the wrist bend, and the trousers stop above the ankle bone. Sleeves and trouser legs are worn down, not rolled up.'] },
+    ],
+    links: [{ label: 'Karate-Gi', href: '/shop/karate-gi' }],
+    sources: [KATA_RULES, KUMITE_RULES],
+    limits: 'Dojos differ in small details of the knot; your instructor’s way is the right one in your dojo.',
+    drafted: D,
+  },
+  {
+    slug: 'how-to-wear-kumite-protection',
+    title: 'How to put on kumite protective equipment',
+    question: 'How do you put on kumite protective equipment?',
+    answer: 'From the inside out: a groin guard (male athletes) and any chest protector under the uniform, then the body protector as its maker shows, the shin and foot protectors, the gum shield, and the mitts last, in the colour of the draw. Everything should be firm and nothing should move when you do.',
+    sections: [
+      { h: 'In this order', list: ['Groin guard (male athletes), under the trousers.', 'Chest protector for women and girls, as its maker shows; or an integrated chest and body protector.', 'Body protector, fitted and fastened as the maker shows; athletes under 14 wear a helmet and an external body protector in WKF events.', 'Shin pads on the front of the shin, then the foot protectors over the instep, with the loop around the toes or ball of the foot.', 'The gum shield, fitted beforehand as its maker instructs.', 'The mitts last, so your hands are free until then.'] },
+      { h: 'Check before you bow in', list: ['Nothing slides when you kick, step or turn.', 'Straps and Velcro are fastened flat.', 'Your colour matches the draw: red (AKA) or blue (AO).'] },
+      { h: 'After training', list: ['Wipe the protectors and let them dry fully before packing them away.', 'Rinse the gum shield and keep it in its case.'] },
+    ],
+    links: [{ label: 'Professional WKF Kumite Kit', href: '/shop/wkf-athlete-kits' }, { label: 'Complete practice kit', href: '/shop/practice-kit' }],
+    sources: [KUMITE_RULES],
+    limits: 'Each maker’s fitting instructions come first; in competition the equipment must be WKF-approved models.',
+    drafted: D,
+  },
+  {
+    slug: 'how-to-use-training-equipment',
+    title: 'How to use the training equipment in a karate kit',
+    question: 'How should you use karate training equipment such as resistance bands, agility ladders and balance boards?',
+    answer: 'Warm up first, check each piece before use, and start slowly: bands without nicks and firmly anchored, ladders and cones on a flat surface that does not slip, a balance board near a wall, and the foam roller on muscles rather than joints.',
+    sections: [
+      { h: 'Piece by piece', list: ['Resistance bands: look for nicks or tears first; anchor them firmly; never let go while a band is stretched.', 'Agility ladder and cones: on a flat floor that does not slip; quick light steps before speed.', 'Balance board: start beside a wall or a partner; small movements first.', 'Stretching strap: ease into a stretch and hold it; no bouncing.', 'Foam roller and massage ball: roll slowly over the muscles; stay off joints and bones; stop if it hurts.', 'Reaction ball: throw against a wall at a steady height and catch with soft hands.'] },
+      { h: 'Recording your practice', list: ['Put the phone at about hip height on the tripod, far enough back to see you from head to feet.', 'Light from the front (the ring light behind the phone), not from a window behind you.', 'Record a kata from the front and from the side; watch it with your instructor.'] },
+    ],
+    links: [{ label: 'Complete practice kit', href: '/shop/practice-kit' }, { label: 'Professional WKF Kata Kit', href: '/shop/wkf-athlete-kits' }],
+    sources: [WKF_DOCS],
+    limits: 'General guidance only. With an injury or a health condition, ask your doctor and your instructor before training.',
+    drafted: D,
+  },
 ];
 
 export const guideBySlug = (slug: string) => SHOP_GUIDES.find((g) => g.slug === slug) ?? null;

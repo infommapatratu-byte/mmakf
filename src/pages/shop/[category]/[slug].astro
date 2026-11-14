@@ -209,7 +209,19 @@ const jsonLd = p ? [{
           </ul>
           {p.notices.map((n) => <p class="pd-notice">{n}</p>)}
 
+          {giConfig && (
+            <details class="pd-fit">
+              <summary>Find my size</summary>
+              <div class="pd-row">
+                <div><label class="pd-l" for="fit-h">Height without shoes (cm)</label><input class="input" id="fit-h" type="number" min="90" max="230" inputmode="numeric" data-fit-h /></div>
+                <div><label class="pd-l" for="fit-age">Age</label><input class="input" id="fit-age" type="number" min="3" max="99" inputmode="numeric" data-fit-age /></div>
+              </div>
+              <p class="pd-small" data-fit-out role="status">Sizes are the wearer’s height. Enter it to see the size and cut.</p>
+              <button type="button" class="pd-copy" data-fit-use hidden>Use this size for uniform 1</button>
+            </details>
+          )}
           <form class="pd-form" id="buy" data-shop-form novalidate>
+            <p class="pd-draft" data-draft hidden><span data-draft-text></span> <button type="button" class="pd-copy" data-draft-clear>Start again</button></p>
             <script type="application/json" data-shop-config set:html={JSON.stringify({ variants: p.variants, personalisation: p.personalisation, ready: p.ready, name: p.name }).replace(/</g, '\\u003c')} />
             <div data-shop-fields></div>
             <p class="pd-total" data-shop-total aria-live="polite"></p>
@@ -776,6 +788,118 @@ const jsonLd = p ? [{
     });
 
     render();
+
+    // ── An unfinished choice is kept in this browser and offered back ──
+    // Sizes, names and embroidery the buyer started are saved as they type, so
+    // leaving the page loses nothing. The confirmation tick is never restored:
+    // it is always given afresh. Off when the shop privacy switch is on.
+    const DRAFT = `mmakf.shop.draft:${location.pathname}`;
+    const draftOn = () => { try { return localStorage.getItem('mmakf.shop.private.v1') !== '1'; } catch { return false; } };
+    const draftBox = form.querySelector<HTMLElement>('[data-draft]');
+    function collect() {
+      const v: Record<string, string | boolean> = {};
+      fields.querySelectorAll<HTMLInputElement>('input, select, textarea').forEach((el) => {
+        if (/^ok-/.test(el.id)) return;
+        if (el.type === 'radio') { if (el.checked) v[`r:${el.name}`] = el.value; return; }
+        if (el.type === 'checkbox') { if (el.id) v[el.id] = el.checked; return; }
+        if (el.id) v[el.id] = el.value;
+      });
+      return v;
+    }
+    let draftTimer = 0;
+    const saveDraft = () => {
+      window.clearTimeout(draftTimer);
+      draftTimer = window.setTimeout(() => {
+        if (!draftOn()) return;
+        try { localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), mode, count, v: collect() })); } catch { /* storage off */ }
+      }, 400);
+    };
+    function apply(v: Record<string, string | boolean>) {
+      for (const [k, val] of Object.entries(v)) {
+        if (k.startsWith('r:')) { const r = fields.querySelector<HTMLInputElement>(`input[name="${k.slice(2)}"][value="${CSS.escape(String(val))}"]`); if (r) r.checked = true; continue; }
+        const el = fields.querySelector<HTMLInputElement>(`#${CSS.escape(k)}`);
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = val === true;
+        else el.value = String(val);
+      }
+    }
+    function restoreDraft() {
+      if (!draftOn() || !cfg.ready) return;
+      let d: any = null;
+      try { d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch { d = null; }
+      if (!d?.v || Date.now() - Number(d.at) > 30 * 86_400_000) return;
+      if (P?.kind === 'gi' && !wanted && (d.mode === 'single' || d.mode === 'double' || d.mode === 'multiple')) {
+        mode = d.mode;
+        count = Math.max(2, Math.min(20, Number(d.count) || 2));
+        render();
+      }
+      // Twice: the first pass sets the choices that decide which fields exist
+      // (the cut, the athlete, the tailoring); the second fills those fields.
+      apply(d.v);
+      if (P?.kind === 'gi') for (let i = 0; i < nUniforms(); i++) refill(`size-${i}`, giSizesFor(P, val(`fit-${i}`)));
+      if (P?.kind === 'sizes') kitUpdate();
+      if (P?.kind === 'official') officialUpdate();
+      apply(d.v);
+      if (P?.kind === 'gi') {
+        for (let i = 0; i < nUniforms(); i++) { if (val(`name-${i}`)) nameTyped[i] = true; preview(i); }
+      }
+      paintTotal();
+      if (draftBox) {
+        draftBox.hidden = false;
+        draftBox.querySelector('[data-draft-text]')!.textContent = `We kept what you chose on ${new Date(Number(d.at)).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}. Check it, and tick the confirmation again.`;
+      }
+    }
+    restoreDraft();
+    fields.addEventListener('change', saveDraft);
+    fields.addEventListener('input', saveDraft);
+    form.querySelector('[data-draft-clear]')?.addEventListener('click', () => {
+      try { localStorage.removeItem(DRAFT); } catch { /* storage off */ }
+      if (draftBox) draftBox.hidden = true;
+      mode = 'single';
+      count = 2;
+      render();
+    });
+    form.addEventListener('submit', () => {
+      // Once in the basket, the choice is the basket's to keep.
+      window.setTimeout(() => { if (!errEl.textContent) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } }, 0);
+    });
+
+    // ── Find my size: the size is the wearer's height ──
+    const fitH = document.querySelector<HTMLInputElement>('[data-fit-h]');
+    const fitAge = document.querySelector<HTMLInputElement>('[data-fit-age]');
+    const fitOut = document.querySelector<HTMLElement>('[data-fit-out]');
+    const fitUse = document.querySelector<HTMLButtonElement>('[data-fit-use]');
+    let fitPick: { size: string; fit: string } | null = null;
+    const sizeNum = (x: string) => Number(String(x).replace(/[^0-9]/g, ''));
+    function findSize() {
+      if (!P || P.kind !== 'gi' || !fitOut) return;
+      const h = Number(fitH?.value);
+      const age = Number(fitAge?.value);
+      fitPick = null;
+      if (fitUse) fitUse.hidden = true;
+      if (!Number.isFinite(h) || h < 90 || h > 230) { fitOut.textContent = 'Sizes are the wearer’s height. Enter it to see the size and cut.'; return; }
+      const sizes: string[] = P.sizes;
+      const size = sizes.find((x) => sizeNum(x) >= h) ?? null;
+      if (!size) { fitOut.textContent = `Taller than ${sizes[sizes.length - 1]}: ask the office for a made-to-measure uniform.`; return; }
+      const child = Number.isFinite(age) && age > 0 && age < 14 && (P.childSizes ?? []).includes(size);
+      const fit = child ? P.childFit : '';
+      fitOut.textContent = `Size ${size}${child ? `, ${String(P.childFit).toLowerCase()}` : ', men’s or women’s cut'}. Between two sizes, take the larger.`;
+      fitPick = { size, fit: fit || '' };
+      if (fitUse) fitUse.hidden = false;
+    }
+    fitH?.addEventListener('input', findSize);
+    fitAge?.addEventListener('input', findSize);
+    fitUse?.addEventListener('click', () => {
+      if (!fitPick) return;
+      const fitSel = form.querySelector<HTMLSelectElement>('#fit-0');
+      if (fitSel && fitPick.fit) { fitSel.value = fitPick.fit; refill('size-0', giSizesFor(P, fitPick.fit)); }
+      const sizeSel = form.querySelector<HTMLSelectElement>('#size-0');
+      if (sizeSel) sizeSel.value = fitPick.size;
+      paintTotal();
+      saveDraft();
+      form.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+
     if (new URLSearchParams(location.search).get('buy') === '1') form.scrollIntoView({ block: 'start' });
   }
 
@@ -941,6 +1065,12 @@ const jsonLd = p ? [{
   .pd .pd-q summary { cursor: pointer; font-weight: 600; min-height: 32px; }
   .pd .pd-q p { margin: 8px 0 0; color: var(--off-white, inherit); line-height: 1.6; }
   .pd .pd-local { margin: -6px 0 10px; font-size: .9rem; font-weight: 600; }
+  .pd .pd-draft { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--bg-2); font-size: .86rem; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pd .pd-draft[hidden] { display: none; }
+  .pd .pd-fit { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; display: grid; gap: 10px; }
+  .pd .pd-fit summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+  .pd .pd-fit .input { width: 100%; box-sizing: border-box; min-height: 44px; }
+  .pd .pd-fit [hidden] { display: none; }
   .pd .pd-rating { margin: -4px 0 10px; font-size: .9rem; }
   .pd .pd-rating a, .pd .pd-rating-big { color: var(--gold-2, inherit); }
   .pd .pd-save { justify-self: start; min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .9rem; cursor: pointer; }

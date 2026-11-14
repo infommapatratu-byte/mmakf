@@ -42,7 +42,7 @@ if (principal && canAnywhere(principal, 'content:read') && isConfigured()) {
 }
 const STATE: Record<string, string> = { draft: 'Draft — not public', in_review: 'Checked, waiting for approval', published: 'Published', changed: 'Text changed since approval — not public', archived: 'Withdrawn' };
 ---
-<AdminShell title="Shop: buying guides" requires="content:read" intro="Ten guides answering what buyers ask (what equipment karate needs, kata and kumite equipment, WKF rules, sizing, care, children). They were drafted with AI assistance from the WKF rules and the shop's own records, and none is public until a named reviewer reads it against its sources and approves it.">
+<AdminShell title="Shop: buying guides" requires="content:read" intro="Guides answering what buyers ask: what karate needs, kata and kumite equipment, WKF rules, sizing, how to wear the Gi and the protection, care, training equipment, children. They were drafted with AI assistance from the WKF rules and the shop's own records, and none is public until a named reviewer reads it against its sources and approves it.">
   {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
   {queue.map((g) => (
     <section class="gr-card">

@@ -363,10 +363,11 @@ export async function decideClaim(
 /** In-app and email for an account holder; a direct email for someone without an account yet. */
 async function tellHolder(db: DB, claim: any, title: string, body: string) {
   if (claim.submittedByUserId) {
+    // A decision on a member's own record is FORMAL (communication policy): emailed, first in the day's queue.
     for (const channel of ['in_app', 'email'] as const) {
-      await queue(db, { userId: claim.submittedByUserId, personId: claim.personId ?? null, channel, title, body, linkUrl: '/belt-record' }).catch(() => {});
+      await queue(db, { userId: claim.submittedByUserId, personId: claim.personId ?? null, channel, title, body, linkUrl: '/belt-record', priority: channel === 'email' ? 'high' : undefined }).catch(() => {});
     }
     return;
   }
-  if (claim.claimantEmail) await sendEmailNow(claim.claimantEmail, title, body).catch(() => null);
+  if (claim.claimantEmail) await sendEmailNow(claim.claimantEmail, title, body, { db, priority: 'high', label: 'Belt or certificate record: the decision' }).catch(() => null);
 }

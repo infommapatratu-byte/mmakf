@@ -1,7 +1,8 @@
 # MMAKF WhatsApp communication system: audit, design and readiness
 
-Status as of 7 November 2026. The source of truth is the code. Every claim
-below names the file that implements it and the test that proves it.
+Status as of 7 November 2026; §11, the communication policy, added on
+14 November 2026. The source of truth is the code. Every claim below names the
+file that implements it and the test that proves it.
 
 ## 1. Audit: what existed before this module
 
@@ -113,8 +114,10 @@ They depend on the athlete-directory work in the next phase.
 ## 6. Automation catalogue
 
 Every event in `NOTIFIABLE` (`src/lib/notifications.ts`) is an automation,
-plus `fee_reminder` and `payment_receipt`. All are off by default. Each one
-has:
+plus `fee_reminder`, `fee_due_soon` and `payment_receipt` (the official
+receipt, template `mmakf_receipt`). All are off by default; one button on
+`/admin/communications` switches on every one the communication policy (§11)
+sends on WhatsApp. Each one has:
 
 - a template
 - a language
@@ -174,3 +177,61 @@ mode is asserted to make no call at all.
 - **Stop every send at once:** unset `WHATSAPP_SEND_ENABLED` and redeploy. The
   queue keeps its rows and records them as dry runs. To halt one
   announcement, use Cancel.
+
+## 11. Communication policy: WhatsApp first, email reserved
+
+Added on 14 November 2026, from the owner's brief. The rules live in one file,
+`src/lib/comms-policy.ts`, and every module that tells somebody something
+consults it: the in-app notices, their email twins, the WhatsApp automations,
+the automations engine's letters, and the reminders written outside domain
+events.
+
+| Class | Channels | Email priority | Examples |
+|---|---|---|---|
+| Routine | in-app and WhatsApp; email only to a member who asks for it on `/my/notifications` | low | class cancelled or moved, timetable, monthly fee falling due, renewal reminders, order shipped, a coach asked to teach |
+| Formal | in-app, WhatsApp and email, with the same number and link | high | receipts, certificates, grading results, confirmed entries and enrolments, refunds, decisions on a member's record |
+| Account | email (and in-app) | high | password reset, invitations, sign-in details, a member record linked to a sign-in |
+| Letters to applicants and institutions | email only: they have no account and no WhatsApp opt-in | high; a routine notice to them, low | application received, quotations |
+
+Each message also names its Meta template category (UTILITY, AUTHENTICATION or
+MARKETING); marketing is for announcements only, which stay outside the
+policy's one-button switch.
+
+| What | Where | Tested |
+|---|---|---|
+| The policy, message by message | `lib/comms-policy.ts` | ✓ |
+| Email twins of in-app notices for formal events only; routine ones only for members who asked | `queueEmailForEssentialNotifications()` | ✓ |
+| Monthly fee reminders (student and paying guardian) and coach invitations: in-app and WhatsApp, email only on request | `db/fees-due.ts`, `db/teaching.ts` | ✓ |
+| The shop's one unpaid-order reminder, queued as low priority | `db/shop-merch.ts` | ✓ |
+| Daily email quota (`EMAIL_DAILY_QUOTA`, reserve `EMAIL_QUOTA_RESERVE_PERCENT`, 20 by default): formal and account mail first and from the reserve; other mail stops at the reserve and waits, still queued | `deliverQueued()` | ✓ |
+| Mail waiting for tomorrow's quota is not selected, so it cannot hold up in-app delivery | same | ✓ |
+| Direct sends (sign-in details, shop answers, record decisions to people without an account) held to the quota and counted, keeping neither the text nor the address | `sendEmailNow()` | ✓ |
+| A formal message that fails, by email or WhatsApp, becomes one urgent task for the federation office | `alertFailedCritical()`, `db/whatsapp-outbox.ts` | ✓ |
+| The receipt: one number and one secure link (`/receipt/<invoice>?t=<token>`) in the email and the WhatsApp `mmakf_receipt` template; printable or saved as PDF; issued only from a verified payment | `lib/receipts.ts`, `pages/receipt/[no].astro` | ✓ |
+| WhatsApp automations also reach paying guardians' numbers | `numbersFor()` | ✓ |
+| Office view: email today against the quota, WhatsApp readiness, 14 days of consumption by day, status and category, cost once rates are entered (kept in the database, not here), the policy table, the one-button switch | `/admin/communications`, `db/comms-report.ts` | checked on the built site |
+| Member's choice: routine reminders by email as well | `/my/notifications` | the preference ✓; the page checked on the built site |
+
+Tests: `tests/comms-policy.test.ts`, with the fee-reminder expectations in
+`tests/family.test.ts` and `tests/pay-directly.test.ts`, the receipt in
+`tests/notify-pipeline.test.ts`, the template in `tests/whatsapp-system.test.ts`
+and the letters' priority in `tests/operations.test.ts`. No test sends a real
+email or WhatsApp message.
+
+**On deploy, routine notices stop going by email.** Until WhatsApp sending is
+live (§3), they reach members in the app only, unless a member asks for
+routine email.
+
+What the federation still has to do:
+
+1. Finish §3, including Meta's approval of the new `mmakf_receipt` template
+   (English and Hindi).
+2. Set `EMAIL_DAILY_QUOTA` in Vercel to the mailbox's own daily limit. Until it
+   is set nothing is held back; the count is only reported.
+3. Enter Meta's per-message rates for India on `/admin/communications`, so the
+   report can show cost.
+4. Press "Switch on the WhatsApp automations the policy calls for" there.
+
+Not built: attendance, live-class and course-progress reminders that are not
+yet domain events; the receipt as an attached PDF document on WhatsApp (it is
+a link to the printable receipt).

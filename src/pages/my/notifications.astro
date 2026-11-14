@@ -66,6 +66,10 @@ import { rateLimit } from '@/lib/ratelimit';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { humanise } from '@/lib/status';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import WhatsAppLink from '@/components/WhatsAppLink.astro';
+import { ROUTINE_EMAIL_TOPIC } from '@/lib/comms-policy';
+import * as sch from '@/db/schema';
+import { and as andOp, eq as eqOp } from 'drizzle-orm';
 import {
   INBOX_LIMIT, inbox, inboxTopics, unreadCount, markRead, markAllRead, ownLink,
   recipientFor, safeLink, type InboxItem,
@@ -111,6 +115,14 @@ const viewQuery = () => {
 // on the screen they are looking at.
 
 let actionError: string | null = null;
+let routineEmail = false;
+if (configured && identity?.userId != null) {
+  try {
+    const [pref] = await db().select({ e: sch.notificationPreferences.channelEmail }).from(sch.notificationPreferences)
+      .where(andOp(eqOp(sch.notificationPreferences.userId, identity.userId), eqOp(sch.notificationPreferences.topic, ROUTINE_EMAIL_TOPIC))).limit(1);
+    routineEmail = pref?.e === true;
+  } catch { routineEmail = false; }
+}
 
 if (Astro.request.method === 'POST') {
   const form = await readSubmission(Astro.request);
@@ -133,6 +145,13 @@ if (Astro.request.method === 'POST') {
     // no person, so there is no inbox for it to write to.
     Astro.response.status = 401;
     actionError = 'Your session has ended, or you are signed in with a shared credential. Nothing was changed.';
+  } else if (action === 'routine-email') {
+    // The communication policy: routine reminders come on WhatsApp; a member
+    // may ask for them by email as well. One row, this member's own.
+    const on = form.get('routineEmail') === 'on';
+    await db().insert(sch.notificationPreferences).values({ userId: identity.userId, topic: ROUTINE_EMAIL_TOPIC, channelEmail: on })
+      .onConflictDoUpdate({ target: [sch.notificationPreferences.userId, sch.notificationPreferences.topic], set: { channelEmail: on, updatedAt: new Date() } });
+    return Astro.redirect(h('/my/notifications') + viewQuery(), 303);
   } else if (action === 'read-all') {
     await markAllRead(db(), principal);
     return Astro.redirect(h('/my/notifications') + viewQuery(), 303);
@@ -304,6 +323,19 @@ const capped = items.length >= INBOX_LIMIT;
 
           {actionError && (
             <p class="nt-alert" role="alert">{actionError}</p>
+          )}
+
+          {identity?.userId != null && (
+            <details class="nt-how">
+              <summary>How MMAKF reaches you</summary>
+              <p>Class and training reminders, timetable changes, fees falling due and other routine notices come on <strong>WhatsApp</strong> and here. Receipts, certificates, results, admission and enrolment confirmations and other formal letters come by <strong>WhatsApp and email</strong>, with the same receipt or document number. Parents and guardians receive their children’s notices.</p>
+              <form method="POST" class="nt-how-f">
+                <input type="hidden" name="action" value="routine-email" />
+                <label><input type="checkbox" name="routineEmail" checked={routineEmail} /> Email me the routine reminders as well</label>
+                <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+              </form>
+              <WhatsAppLink userId={identity.userId} />
+            </details>
           )}
 
           {loadError ? (
@@ -608,4 +640,9 @@ const capped = items.length >= INBOX_LIMIT;
     .nt-readall { margin-left: 0; }
     .nt-topics { flex-wrap: wrap; }
   }
+  .nt-how { margin: 0 0 18px; border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; background: var(--card); }
+  .nt-how summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+  .nt-how p { color: var(--off-white); line-height: 1.6; font-size: .92rem; }
+  .nt-how-f { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
+  .nt-how-f label { display: flex; gap: 8px; align-items: center; }
 </style>

@@ -99,10 +99,11 @@ export async function processOutbox(
 
     // The template, as Meta last decided it.
     const tpl = await templateFor(db, row.templateName, row.language) ?? (row.language !== 'en' ? await templateFor(db, row.templateName, 'en') : null);
-    if (!tpl) { await finish({ status: 'failed', reason: `template ${row.templateName}/${row.language} is not in the library` }); report.failed++; continue; }
+    if (!tpl) { await finish({ status: 'failed', reason: `template ${row.templateName}/${row.language} is not in the library` }); report.failed++; await alertIfFormal(db, row, 'template not in the library'); continue; }
     if (cfg.sendEnabled && tpl.status !== 'APPROVED') {
       await finish({ status: 'failed', reason: `template ${tpl.name}/${tpl.language} is ${tpl.status}, not approved by Meta` });
       report.failed++;
+      await alertIfFormal(db, row, `template ${tpl.name} is ${tpl.status}`);
       continue;
     }
 
@@ -126,6 +127,7 @@ export async function processOutbox(
       } else {
         await finish({ status: 'failed', attempts, reason: res.error });
         report.failed++;
+        await alertIfFormal(db, row, res.error ?? null);
       }
     }
     if (opts.pauseMs) await new Promise((r) => setTimeout(r, opts.pauseMs));
@@ -133,6 +135,27 @@ export async function processOutbox(
 
   report.campaignsCompleted = await settleCampaigns(db, [...touchedCampaigns]);
   return report;
+}
+
+/** Templates that carry formal messages (communication policy): a failure is put in front of the office. */
+export const FORMAL_TEMPLATES = new Set(['mmakf_receipt', 'mmakf_payment_received']);
+
+/** A formal WhatsApp message that has failed for good becomes a task for the office, once. */
+async function alertIfFormal(db: DB, row: any, reason: string | null) {
+  let formal = FORMAL_TEMPLATES.has(String(row.templateName));
+  if (!formal && row.notificationId) {
+    const { commsRule } = await import('@/lib/comms-policy');
+    const ev = await db.execute(sql`select de.event_type as "t" from notifications n join domain_events de on de.id = n.domain_event_id where n.id = ${row.notificationId}`);
+    const t = (Array.isArray(ev) ? ev : ev?.rows ?? [])[0]?.t;
+    formal = Boolean(t) && commsRule(String(t)).cls === 'formal';
+  }
+  if (!formal) return;
+  const { alertFailedCritical } = await import('@/lib/notifications');
+  await alertFailedCritical(db, {
+    key: `whatsapp:${row.id}`,
+    title: `A formal WhatsApp message could not be delivered (${row.templateName})`,
+    detail: `Outbox message #${row.id} to ${row.waId} failed: ${reason ?? 'no reason given'}. The email copy, if any, is separate; check it was delivered, or reach the member another way.`,
+  });
 }
 
 /** A campaign is complete when nothing of it is still queued. */
@@ -160,6 +183,7 @@ export async function applyOutboxStatus(db: DB, waMessageId: string, status: str
   if (!row) return false;
   if (status === 'failed') {
     await db.update(whatsappOutbox).set({ status: 'failed', reason: error ?? 'WhatsApp reported the message failed', updatedAt: new Date() }).where(eq(whatsappOutbox.id, row.id));
+    await alertIfFormal(db, row, error ?? 'WhatsApp reported the message failed');
     return true;
   }
   // Never move backwards: a late "delivered" after "read" changes nothing.

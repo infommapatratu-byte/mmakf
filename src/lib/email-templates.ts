@@ -410,7 +410,7 @@ Where: {{where}}${SIGNATURE}`,
 
   payment_receipt: {
     key: 'payment_receipt', topic: 'payments',
-    requires: ['fullName', 'orderNo', 'amount', 'paidOn', 'invoiceNo'],
+    requires: ['fullName', 'orderNo', 'amount', 'paidOn', 'invoiceNo', 'receiptUrl'],
     subject: 'Receipt: {{amount}} received for {{orderNo}}',
     body: `Dear {{fullName}},
 
@@ -419,9 +419,10 @@ Thank you. We have received your payment.
 Order:    {{orderNo}}
 Amount:   {{amount}}
 Paid on:  {{paidOn}}
-Invoice:  {{invoiceNo}}
+Receipt:  {{invoiceNo}}
 
-Your invoice is available when you sign in at https://www.mmakf.in/my/orders.
+View, print or save your receipt as a PDF: {{receiptUrl}}
+The same receipt number and link are sent to your WhatsApp, if you receive MMAKF messages there.
 Keep this email as your receipt.${SIGNATURE}`,
   },
 };

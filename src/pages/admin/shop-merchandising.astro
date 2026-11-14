@@ -56,7 +56,7 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
     else if (action === 'remind') {
       const [o] = await db().select().from(s.orders).where(eq(s.orders.id, Number(get('orderId')))).limit(1);
       if (!o || !o.reminderConsent || o.reminderSentAt) throw new MerchError('invalid', 'That order has no reminder to send.');
-      message = (await sendReminder(db(), o)) ? 'Reminder sent.' : 'The reminder could not be sent (email not configured, or nothing to remind about); it is marked so it is not sent twice.';
+      message = (await sendReminder(db(), o)) ? "Reminder queued: it goes out with the next email run, while the day's email allowance has room beyond what is kept for receipts." : 'The reminder could not be sent (email not configured, or nothing to remind about); it is marked so it is not sent twice.';
     }
     else throw new MerchError('invalid', 'Unknown action.');
     ok = true;

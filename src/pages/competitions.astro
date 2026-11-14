@@ -15,6 +15,7 @@
 // Where the federation has not yet published something, this page says so. It
 // never fills a gap with a plausible-looking figure.
 
+import WhatToBring from '@/components/WhatToBring.astro';
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured } from '@/db';
@@ -342,6 +343,10 @@ const medalWord = (m: string | null) => (m ? m : '');
           </div>
         </section>
       ))}
+
+      <section style="padding-top:0">
+        <div class="container"><WhatToBring context="competition" /></div>
+      </section>
 
       {events.length === 0 && (
         <section style="padding-top:0">

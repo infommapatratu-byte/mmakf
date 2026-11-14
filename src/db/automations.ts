@@ -36,6 +36,7 @@ import {
   type WorkflowSpec,
 } from '@/lib/workflow';
 import { render as renderTemplate } from '@/lib/email-templates';
+import { commsRule } from '@/lib/comms-policy';
 import { publish as publishDomainEvent } from '@/lib/domain-events';
 import { createTask, upsertTaskTemplate, escalateOverdueTasks } from './tasks';
 import {
@@ -187,7 +188,9 @@ export const ACTIONS: ActionRegistry = {
         template: templateKey,
         payload: values as any,
         topic: rendered.topic,
-        priority: (params.priority as string) ?? 'normal',
+        // The communication policy sets the place in the day's email queue: a
+        // formal letter first, a routine notice last and never from the reserve.
+        priority: (params.priority as string) ?? commsRule(templateKey).priority,
         institutionId: Number(resolve(ctx, params.institutionId)) || null,
         dedupeKey: stepKey(ctx, `msg:${templateKey}`),
         status: 'queued',

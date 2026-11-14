@@ -17,6 +17,7 @@ import * as s from '@/db/schema';
 import { isUniqueViolation } from '@/db/pgerror';
 import { render } from '@/lib/email-templates';
 import { formatINR } from '@/db/fees';
+import { formatMoney } from '@/db/currency';
 import { log } from '@/lib/observability';
 
 type DB = any;
@@ -35,6 +36,21 @@ function paidOnIST(d: Date | string | null | undefined): string {
   }) + ' IST';
 }
 
+/** The amount as charged: rupees, or the currency an order abroad was paid in. */
+export function receiptAmount(order: any): string {
+  const p = order?.presentment;
+  if (p && Number.isSafeInteger(p.totalMinor) && typeof p.currency === 'string') {
+    return formatMoney(p.totalMinor, { code: p.currency, minorUnit: Number.isInteger(p.minorUnit) ? p.minorUnit : 2, symbol: p.symbol ?? null });
+  }
+  return formatINR(Number(order?.totalPaise ?? 0));
+}
+
+/** The secure link to a receipt: its number and the token issued with it. */
+export function receiptLink(invoice: { invoiceNo?: string | null; verifyToken?: string | null } | null | undefined): string {
+  if (!invoice?.invoiceNo || !invoice.verifyToken) return 'https://www.mmakf.in/my/orders';
+  return `https://www.mmakf.in/receipt/${encodeURIComponent(invoice.invoiceNo)}?t=${encodeURIComponent(invoice.verifyToken)}`;
+}
+
 /** Queue the receipt for one order. Safe to call any number of times. */
 export async function queuePaymentReceipt(db: DB, orderId: number): Promise<ReceiptResult> {
   const order = (await db.select().from(s.orders).where(eq(s.orders.id, orderId)).limit(1))[0];
@@ -51,9 +67,13 @@ export async function queuePaymentReceipt(db: DB, orderId: number): Promise<Rece
   const values = {
     fullName,
     orderNo: order.orderNo,
-    amount: formatINR(Number(order.totalPaise)),
+    amount: receiptAmount(order),
     paidOn: paidOnIST(order.paidAt),
     invoiceNo: invoice?.invoiceNo ?? 'issued with your order',
+    // THE SAME RECEIPT, BOTH WAYS (communication policy, 14 November 2026):
+    // the email and the WhatsApp message carry this number and this link, to
+    // the one receipt issued from the verified payment.
+    receiptUrl: receiptLink(invoice),
   };
   const rendered = render('payment_receipt', values);
   const linkUrl = invoice?.invoiceNo ? `/my/invoice/${encodeURIComponent(invoice.invoiceNo)}` : '/my/orders';

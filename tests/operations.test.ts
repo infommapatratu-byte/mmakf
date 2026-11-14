@@ -311,6 +311,8 @@ describe('ONE SUBMISSION, EVERYTHING DERIVED — the federation’s actual deman
     expect(msg.recipientEmail).toBe('principal@dpspatratu.example');
     expect(msg.status).toBe('queued');
     expect(msg.title).toContain(result.ref);
+    // A formal letter under the communication policy: first in the day's email queue.
+    expect(msg.priority).toBe('high');
   });
 
   it('promises no turnaround in the acknowledgement', async () => {

@@ -145,6 +145,7 @@ export const EXCLUSIONS: Record<string, string> = {
  * publishes records the federation did not agree to publish in bulk.
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
+  '/receipt/[no]': 'NOT expanded: the official receipt of one payment, opened only with the token issued with it (the link in the receipt email and WhatsApp message). Private by nature and served with noindex.',
   '/shop/order/[no]': 'NOT expanded: one buyer\'s order, opened only with the signed link from their checkout (src/lib/order-token.ts). It is private by nature and carries noindex.',
   '/shop/guides/[slug]': 'Expanded from publishedGuides() in src/db/shop-guides.ts: only the buying guides a named reviewer has approved, whose approved text is still the text in code. A guide awaiting review answers 404.',
   '/shop/country/[code]': 'Expanded from publishedCountries() in src/db/shop-international.ts: one page per country the office has published, after delivery and payment for it were confirmed. Each carries that country\'s own prices, currency, delivery and tax disclosure; an unpublished country answers 404, so there is no page for a market MMAKF does not serve.',
