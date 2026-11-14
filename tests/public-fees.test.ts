@@ -18,7 +18,7 @@ import { __setTestClient } from '../src/db';
 import { beginPayment, confirmPayment } from '../src/db/orders';
 import { importFeeMaster, importFeeAdditions, proposeFee, approveFee, studentRefusal } from '../src/db/fee-register';
 import { FEE_MASTER } from '../src/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION, RENEWAL_FEES } from '../src/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, FEE_RECONCILIATION, RENEWAL_FEES, isRetiredFee } from '../src/data/fee-additions-2026-11-08';
 import { createUser } from '../src/db/users';
 import { createLearnerProfile } from '../src/db/learner-profile';
 import { enrolPrepaidLearners, startCoursePayment } from '../src/db/course-payments';
@@ -78,6 +78,8 @@ describe('the list before the register is loaded: the office\'s documents, and n
     const shown = new Map(fees(list).map((f) => [f.code, f]));
     for (const m of FEE_MASTER) {
       if (studentRefusal(m)) { expect(shown.has(m.code), `${m.code} is refused and must not be advertised`).toBe(false); continue; }
+      // A fee the federation replaced (the 12-week Women's Self-Defence) is not listed at all.
+      if (isRetiredFee(m.code)) { expect(shown.has(m.code), `${m.code} is retired`).toBe(false); continue; }
       const f = shown.get(m.code)!;
       expect(f, m.code).toBeTruthy();
       const held = FEE_HOLDS.some((h) => h.code === m.code && h.label === m.label);
@@ -147,7 +149,10 @@ describe('paying against the real register', () => {
     expect(by.get('training.online.standard.month')).toMatchObject({ state: 'payable', perMonth: true, action: { kind: 'pay', perMonth: true, prepay: false }, amountPaise: 150000 });
     expect(by.get('grading.dan.shodan')).toMatchObject({ state: 'payable', action: { kind: 'pay' } });
     expect(by.get('programme.dan-preparation')).toMatchObject({ state: 'to_be_confirmed', tbc: 'proposed', amountPaise: null });
-    expect(by.get('programme.womens-self-defence.12-week')).toMatchObject({ state: 'to_be_confirmed', tbc: 'held', amountPaise: null });
+    // The owner replaced the 12-week fee on 14 November 2026 with monthly and per-session fees.
+    expect(by.has('programme.womens-self-defence.12-week')).toBe(false);
+    expect(by.get('womens-self-defence.onsite.batch.month')).toMatchObject({ code: 'womens-self-defence.onsite.batch.month', perMonth: true });
+    expect(by.get('womens-self-defence.onsite.batch.session')).toMatchObject({ perMonth: false });
     expect(by.get('membership.judge-registration.annual')).toMatchObject({ state: 'to_be_confirmed', tbc: 'no_figure', amountPaise: null });
     for (const f of fees(list)) if (f.state === 'to_be_confirmed') expect(f.amountPaise, f.code).toBeNull();
     expect(list.registerLoaded).toBe(true);
@@ -213,7 +218,7 @@ describe('paying against the real register', () => {
     const as = { ...payer, personId: existingId };
     await expect(startFeePayment(db, { feeCode: 'registration.black-belt', ...as })).rejects.toMatchObject({ code: 'not_payable' });
     await expect(startFeePayment(db, { feeCode: 'programme.dan-preparation', ...as })).rejects.toMatchObject({ code: 'not_payable' });
-    await expect(startFeePayment(db, { feeCode: 'programme.womens-self-defence.12-week', ...as })).rejects.toMatchObject({ code: 'not_payable' });
+    await expect(startFeePayment(db, { feeCode: 'programme.womens-self-defence.12-week', ...as })).rejects.toMatchObject({ name: 'FeePaymentError' });
     await expect(startFeePayment(db, { feeCode: 'membership.judge-registration.annual', ...as })).rejects.toMatchObject({ code: 'not_payable' });
     await expect(startFeePayment(db, { feeCode: 'course.shotokan.01-taste-the-discipline', ...as }))
       .rejects.toMatchObject({ code: 'pay_on_course_page', href: `/courses/${courseSlug}` });
@@ -308,7 +313,7 @@ describe('paying against the real register', () => {
     expect(body).toMatch(/^# MMAKF — Modern Martial Arts Karate-Do Federation of India/);
     expect(body).toContain('Standard Online Batch (per month): ₹1,500 a month (payable online by registered students at https://www.mmakf.in/fees#training)');
     expect(body).toContain('Dan Preparation: fee to be confirmed by the federation office.');
-    expect(body).toContain("Women's Self-Defence (12-week programme): fee to be confirmed by the federation office.");
+    expect(body).not.toContain("Women's Self-Defence (12-week programme)");
     expect(body).not.toContain('₹15,000 (proposed');
     expect(body).toContain('https://www.mmakf.in/verify');
     for (const m of FEE_MASTER) if (studentRefusal(m)) expect(body).not.toContain(m.label);

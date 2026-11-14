@@ -295,7 +295,9 @@ async function loadRow(db: DB, id: number) {
  */
 export async function ensureFeeMaster(db: DB, now: Date = new Date()): Promise<{ missing: number; report: ImportReport | null }> {
   const have = new Set((await db.select({ code: s.feeSchedule.code }).from(s.feeSchedule)).map((r: any) => r.code));
-  const missing = FEE_MASTER.filter((m) => !have.has(m.code));
+  // A fee the federation has replaced is not loaded into a register that never held it.
+  const { isRetiredFee } = await import('@/data/fee-additions-2026-11-08');
+  const missing = FEE_MASTER.filter((m) => !have.has(m.code) && !isRetiredFee(m.code));
   if (!missing.length) return { missing: 0, report: null };
   const ctx = {
     principal: legacyAdminPrincipal(),

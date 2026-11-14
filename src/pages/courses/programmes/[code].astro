@@ -18,10 +18,14 @@ import CourseFamily from '@/components/CourseFamily.astro';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
+import { RETIRED_FEES } from '@/data/fee-additions-2026-11-08';
 
 export const prerender = false;
 
 const code = String(Astro.params.code ?? '').toLowerCase();
+// A fee the federation replaced: its page sends visitors to what replaced it.
+const retired = RETIRED_FEES.find((r) => r.code === code);
+if (retired) return Astro.redirect(retired.replacedBy, 301);
 // A tier (online batch, premium batch, one-to-one…) is shown on its course's page.
 const tierRef = tierOf(code);
 if (tierRef && FAMILIES[tierRef.family]) return Astro.redirect(programmeHref(code), 301);

@@ -325,7 +325,7 @@ export const SCHOOLS: School[] = [
     departments: ['Personal self-defence', 'Women\'s self-defence', 'Community and institutional programmes'],
     programmes: [
       { name: 'Advanced Self-Defence', levels: 'All levels, 12+', mode: 'Dojo, online or on-site', feeCodes: ['programme.advanced-self-defence'], status: 'open', outcomes: ['Awareness, escape and practical defence'] },
-      { name: 'Women\'s Self-Defence (12 weeks)', levels: 'Women, 14+', mode: 'Dojo or on-site', feeCodes: ['programme.womens-self-defence.12-week'], status: 'open', outcomes: ['Confidence and practical defence, in women-only batches'] },
+      { name: 'Women\'s Self-Defence', levels: 'Women, 14+', mode: 'Dojo or on-site', feeCodes: ['womens-self-defence.onsite.batch.month', 'womens-self-defence.onsite.batch.session', 'womens-self-defence.onsite.one-to-one.month', 'womens-self-defence.onsite.one-to-one.session'], status: 'open', outcomes: ['Confidence and practical defence, in women-only batches', 'Twelve self-defence sessions a month', 'Four full karate training sessions a month on Sundays: karate culture, curriculum and lifestyle'] },
     ],
     careers: ['school-karate-coach'],
   },

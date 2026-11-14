@@ -64,6 +64,8 @@ export interface CourseFamily {
   includes: Record<DeliveryMode, Partial<Record<Tier, string[]>>>;
   /** A tier sold without a register fee: how it is priced instead. */
   quoted?: Partial<Record<Tier, string>>;
+  /** How it is billed, when not month by month only. */
+  billing?: string;
 }
 
 // The minimum group size for an in-person batch is the federation's own
@@ -111,6 +113,31 @@ export const FAMILIES: Record<string, CourseFamily> = {
     },
     quoted: { 'one-to-one': 'Private WKF coaching is priced individually by the federation office.' },
   },
+  // The owner, 14 November 2026: a month of twelve self-defence sessions and
+  // four full karate training sessions on Sundays (four hours, with a break),
+  // or by the session; in a batch, or one-to-one on-site. The figures are in
+  // the fee register (src/data/fee-additions-2026-11-08.ts), not here.
+  'womens-self-defence': {
+    key: 'womens-self-defence',
+    slug: 'womens-self-defence',
+    title: "Women's Self-Defence",
+    summary: 'Practical self-defence for women, in women-only batches or one-to-one. Each month brings twelve self-defence sessions and four full karate training sessions on Sundays, four hours each with a break, on karate culture, curriculum and lifestyle.',
+    forWhom: 'Women, 14+',
+    covers: [
+      'Twelve self-defence sessions a month',
+      'Four full karate training sessions a month, on Sundays: four hours each, with a break',
+      'Karate culture, curriculum and lifestyle',
+      'Confidence and practical defence',
+    ],
+    includes: {
+      online: {},
+      onsite: {
+        batch: ['A women-only batch, at an MMAKF dojo or at your school, college or workplace', 'Each month: 12 self-defence sessions and 4 Sunday karate sessions', 'Or come by the session'],
+        'one-to-one': ['Private sessions with one instructor, at a place and times agreed with you', 'The same month of 12 self-defence sessions and 4 Sunday karate sessions', 'Or book by the session'],
+      },
+    },
+    billing: 'Monthly (pay one to twelve months at a time), or by the session',
+  },
 };
 
 export const familyBySlug = (slug: string): CourseFamily | null =>
@@ -122,6 +149,8 @@ export interface TierOption {
   anchor: string;
   /** The register fee, or null when the tier is quoted. */
   fee: PublicFee | null;
+  /** Other ways to pay for the same tier: by the session beside the month. */
+  more: PublicFee[];
   includes: string[];
   quoteNote: string | null;
 }
@@ -141,10 +170,13 @@ export function familyOffer(family: CourseFamily, fees: PublicFee[]): FamilyOffe
   const modes = (['online', 'onsite'] as DeliveryMode[]).map((mode) => ({
     mode,
     options: OFFERED[mode].map((tier): TierOption | null => {
-      const fee = mine.find((f) => { const t = tierOf(f.code)!; return t.mode === mode && t.tier === tier; }) ?? null;
+      // The month first, then the session, when a tier is sold both ways.
+      const all = mine.filter((f) => { const t = tierOf(f.code)!; return t.mode === mode && t.tier === tier; })
+        .sort((a, b) => Number(/\.session$/.test(a.code)) - Number(/\.session$/.test(b.code)));
+      const fee = all[0] ?? null;
       const quoteNote = fee ? null : family.quoted?.[tier] ?? null;
       if (!fee && !quoteNote) return null;
-      return { mode, tier, anchor: tierAnchor(mode, tier), fee, includes: family.includes[mode]?.[tier] ?? [], quoteNote };
+      return { mode, tier, anchor: tierAnchor(mode, tier), fee, more: all.slice(1), includes: family.includes[mode]?.[tier] ?? [], quoteNote };
     }).filter((o): o is TierOption => !!o),
   })).filter((m) => m.options.length > 0);
   return { family, modes, fees: mine };
@@ -152,7 +184,9 @@ export function familyOffer(family: CourseFamily, fees: PublicFee[]): FamilyOffe
 
 /** The lowest approved monthly price across the course's tiers, for "from …". */
 export function fromPrice(offer: FamilyOffer): number | null {
-  const prices = offer.fees.map((f) => f.amountPaise).filter((n): n is number => n != null);
+  // A month is compared with a month: a per-session fee is not a "from" price.
+  const monthly = offer.fees.filter((f) => !/\.session$/.test(f.code));
+  const prices = monthly.map((f) => f.amountPaise).filter((n): n is number => n != null);
   return prices.length ? Math.min(...prices) : null;
 }
 

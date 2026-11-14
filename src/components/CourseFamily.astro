@@ -36,7 +36,7 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
     <dl class="cf-facts">
       <div><dt>Who it is for</dt><dd>{fam.forWhom}</dd></div>
       <div><dt>How it is taught</dt><dd>{modeNames.join(' or ').replace(/^./, (c) => c.toUpperCase())}</dd></div>
-      <div><dt>Billing</dt><dd>Monthly: pay one to twelve months at a time</dd></div>
+      <div><dt>Billing</dt><dd>{fam.billing ?? 'Monthly: pay one to twelve months at a time'}</dd></div>
       {schoolOf && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${schoolOf.slug}`}>{schoolOf.name}</a></dd></div>}
     </dl>
     <div class="cf-share"><ShareButton title={`${fam.title} — MMAKF`} text={fam.summary} /></div>
@@ -62,9 +62,11 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
               <article class="cf-tier" id={o.anchor}>
                 <h4 class="cf-tier-name">{TIER_LABEL[o.tier]}</h4>
                 <p class="cf-price">{o.fee ? priceText(o.fee) : 'Fee on request'}</p>
+                {o.more.map((x) => <p class="cf-alt">or {priceText(x)}</p>)}
                 <ul class="cf-inc">{o.includes.map((x) => <li>{x}</li>)}</ul>
                 {a.note && <p class="cf-note">{a.note}</p>}
                 <a class={`btn ${o.fee && isPayableNow(o.fee) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
+                {o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href}>Pay for one session</a>)}
               </article>
             );
           })}
@@ -78,7 +80,7 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
     <ol class="cf-steps">
       <li><strong>Choose</strong> online or in person, and the batch, premium batch or one-to-one that suits you.</li>
       <li><strong>Register and pay</strong> online: UPI, card or net banking. The amount is shown before you pay and the receipt is emailed.</li>
-      <li><strong>Start</strong>: the office confirms your batch and timetable. Your page shows when the next month is due, and you are reminded three days before.</li>
+      <li><strong>Start</strong>: the office confirms your batch and timetable.{fam.billing ? ' Paying by the month, your page shows when the next month is due, and you are reminded three days before.' : ' Your page shows when the next month is due, and you are reminded three days before.'}</li>
     </ol>
   </section>
 </div>
@@ -104,6 +106,7 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
   .cf-tier:target { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 2px var(--gold-dim, rgba(160,124,30,.3)); }
   .cf-tier-name { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); margin: 0; }
   .cf-price { font-size: 1.45rem; font-weight: 700; color: var(--white); margin: 0; }
+  .cf-alt { margin: -4px 0 0; color: var(--off-white); font-weight: 600; }
   .cf-inc { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--off-white); font-size: .92rem; flex: 1; }
   .cf-note { margin: 0; color: var(--muted); font-size: .86rem; }
   .cf-go { width: 100%; min-height: 48px; justify-content: center; text-align: center; margin-top: 4px; }

@@ -43,7 +43,32 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
     notes: 'Proposed. At most 9 participants in a cohort.' },
   { group: '10 Executive Education', code: 'executive.private', label: 'Executive Private, one-to-one (per participant)', kind: 'training', amountPaise: rs(150000), status: 'proposed',
     notes: 'Proposed. Whether this is per month or per programme is still to be confirmed.' },
+  // Women's Self-Defence, as the owner set it on 14 November 2026: "18000 per
+  // month in which it will have 12 whole self defence sessions along with 4
+  // full karate training sessions on Sundays of 4 hr with break ... or 1500 /
+  // session, can be also in batch, and one-one in onsite ... for one-one it's
+  // 5 times more". New codes, so the five-minute cron puts them on sale; they
+  // replace programme.womens-self-defence.12-week (RETIRED_FEES below).
+  { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.batch.month', label: "Women's Self-Defence – Batch (per month)", kind: 'training', amountPaise: rs(18000), status: 'proposed',
+    notes: 'Owner, 14 November 2026. Each month: 12 self-defence sessions and 4 full karate training sessions on Sundays (4 hours, with a break) on karate culture, curriculum and lifestyle. Women-only batch, at a dojo or on-site.' },
+  { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.batch.session', label: "Women's Self-Defence – Batch (per session)", kind: 'training', amountPaise: rs(1500), status: 'proposed',
+    notes: 'Owner, 14 November 2026. One session in a women-only batch.' },
+  { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.one-to-one.month', label: "Women's Self-Defence – One-to-one on-site (per month)", kind: 'training', amountPaise: rs(90000), status: 'proposed',
+    notes: 'Owner, 14 November 2026: one-to-one is five times the batch fee. The same monthly programme, taught privately on-site.' },
+  { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.one-to-one.session', label: "Women's Self-Defence – One-to-one on-site (per session)", kind: 'training', amountPaise: rs(7500), status: 'proposed',
+    notes: 'Owner, 14 November 2026: one-to-one is five times the batch fee. One private session on-site.' },
 ];
+
+/**
+ * Fees the federation has replaced. Never loaded into a new register, never
+ * listed, and their old page sends visitors to what replaced them; in an
+ * existing register drizzle/0087 closes them with an end date, so nothing can
+ * charge them.
+ */
+export const RETIRED_FEES: Array<{ code: string; replacedBy: string; on: string; why: string }> = [
+  { code: 'programme.womens-self-defence.12-week', replacedBy: '/courses/programmes/womens-self-defence', on: '2026-11-14', why: 'Replaced by the monthly and per-session fees the owner set on 14 November 2026 (batch, and one-to-one on-site).' },
+];
+export const isRetiredFee = (code: string) => RETIRED_FEES.some((r) => r.code === code);
 
 export interface AwaitingFigure {
   group: FeeGroup;
@@ -94,14 +119,11 @@ export const RENEWAL_FEES = [
   { code: 'affiliation.state-association.renewal', label: 'Affiliation renewal – State Association (annual)', unitLabel: 'State association', sameAs: 'affiliation.state-association.annual', unitKind: 'state' },
 ] as const;
 
-export const FEE_HOLDS: Array<{ code: string; label: string; question: string }> = [
-  {
-    code: 'programme.womens-self-defence.12-week',
-    label: "Women's Self-Defence (12-week programme)",
-    question: 'Is ₹20,000 the price for one woman, or for a group or institution? It is not sold online until the office says. '
-      + 'To release it, approve a new price whose label states the basis, for example "Women\'s Self-Defence (12 weeks, per person)".',
-  },
-];
+// The one hold this list carried (Women's Self-Defence, 12 weeks, ₹20,000:
+// "for one woman, or for a group?") was answered by the owner on 14 November
+// 2026 with monthly and per-session fees, batch and one-to-one, and the old
+// fee was retired (RETIRED_FEES above).
+export const FEE_HOLDS: Array<{ code: string; label: string; question: string }> = [];
 
 export type ReconciliationVerdict = 'register' | 'product' | 'quotation' | 'awaiting_figure' | 'decision';
 
@@ -137,7 +159,7 @@ export const FEE_RECONCILIATION: ReconciliationLine[] = [
   { item: 'WKF competitive development', stated: '₹15,000 a month', codes: ['wkf.online.batch.month', 'wkf.onsite.batch.student-month'], verdict: 'register', note: '' },
   { item: 'Premium athlete development', stated: '₹30,000 a month', codes: ['wkf.online.premium.month', 'wkf.onsite.premium.student-month'], verdict: 'register', note: '' },
   { item: 'WKF professional coaching session', stated: '300 CHF a session', codes: [], verdict: 'quotation', note: 'In Swiss francs: the register charges rupees only, so this is quoted case by case.' },
-  { item: "Women's Self-Defence (12 weeks)", stated: '₹20,000', codes: ['programme.womens-self-defence.12-week'], verdict: 'decision', note: 'Held from online sale until the office says whether it is an individual or a group price.' },
+  { item: "Women's Self-Defence (12 weeks)", stated: '₹20,000', codes: ['womens-self-defence.onsite.batch.month', 'womens-self-defence.onsite.batch.session', 'womens-self-defence.onsite.one-to-one.month', 'womens-self-defence.onsite.one-to-one.session'], verdict: 'register', note: 'The owner, 14 November 2026: ₹18,000 a month in a batch (12 self-defence sessions and 4 Sunday karate sessions of 4 hours) or ₹1,500 a session; one-to-one on-site five times that. Replaces the 12-week fee.' },
   { item: 'Advanced Self-Defence', stated: '₹30,000', codes: ['programme.advanced-self-defence'], verdict: 'register', note: '' },
   { item: "Children's Karate", stated: '₹1,500 a month', codes: ['programme.childrens-karate.month'], verdict: 'register', note: 'The one-time admission applies.' },
   { item: 'Executive online', stated: '₹20,000 a month', codes: ['executive.online.month'], verdict: 'register', note: 'New, proposed. Cohort cap of 9: a later phase.' },

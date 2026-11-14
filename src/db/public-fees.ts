@@ -45,7 +45,7 @@ import * as s from '@/db/schema';
 import { feeRegister, studentRefusal, type FeeRegisterRow } from '@/db/fee-register';
 import { createOrder, federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
-import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES } from '@/data/fee-additions-2026-11-08';
+import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES, isRetiredFee } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 import { isOfferedTier, tierOf, FAMILIES } from '@/lib/course-tiers';
 
@@ -186,9 +186,13 @@ export function rupees(paise: number): string {
 }
 
 /** What a fee costs, as a person reads it: the price, or "Fee to be confirmed". */
-export function priceText(f: Pick<PublicFee, 'amountPaise' | 'perMonth'>): string {
-  return f.amountPaise == null ? 'Fee to be confirmed' : `${rupees(f.amountPaise)}${f.perMonth ? ' a month' : ''}`;
+export function priceText(f: Pick<PublicFee, 'amountPaise' | 'perMonth'> & { code?: string }): string {
+  if (f.amountPaise == null) return 'Fee to be confirmed';
+  return `${rupees(f.amountPaise)}${f.perMonth ? ' a month' : isPerSession(f.code ?? '') ? ' a session' : ''}`;
 }
+
+/** A fee charged for one session at a time (womens-self-defence.onsite.batch.session). */
+export const isPerSession = (code: string) => /\.session$/.test(code);
 
 function cleanNote(notes: string | null): string | null {
   if (!notes) return null;
@@ -278,6 +282,7 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     ({ ...base, amountPaise: null, state: 'to_be_confirmed', tbc: reason, from: null, note });
 
   for (const [code, rows] of byCode) {
+    if (isRetiredFee(code)) continue;
     const row = decisiveRow(rows);
     if (!row) continue;
     // A renewal fee proposed but not yet approved leaves the renewal at the
@@ -300,7 +305,7 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
 
   // The office's own documents, for whatever the register does not hold yet.
   for (const m of [...FEE_MASTER, ...FEE_ADDITIONS]) {
-    if (byCode.has(m.code) || studentRefusal(m)) continue;
+    if (byCode.has(m.code) || studentRefusal(m) || isRetiredFee(m.code)) continue;
     byCode.set(m.code, []);   // first document wins (the master before the additions)
     const base = { code: m.code, label: m.label, kind: m.kind, perMonth: isPerMonth(m.code, m.label), action: actionFor(m.code, m.kind, m.label, courses) };
     if (m.status !== 'approved') { add(m.group, tbc('proposed', base, PUBLIC_NOTES[m.code] ?? null)); continue; }
@@ -373,7 +378,7 @@ const PROGRAMME_FEES: Record<string, { codes: string[]; note?: string }> = {
   kata: { codes: ['training.online.standard.month'], note: 'Taught within regular training: not a separate fee.' },
   kumite: { codes: ['training.onsite.standard.student-month'], note: 'Taught within regular training: not a separate fee.' },
   'self defence': { codes: ['programme.advanced-self-defence'] },
-  'womens training': { codes: ['programme.womens-self-defence.12-week'] },
+  'womens training': { codes: ['womens-self-defence.onsite.batch.month', 'womens-self-defence.onsite.one-to-one.month'] },
   children: { codes: ['programme.childrens-karate.month'] },
   'competitive development': { codes: ['wkf.online.batch.month', 'wkf.online.premium.month'] },
   'online academy': { codes: ['training.online.standard.month', 'training.online.premium.month', 'training.online.one-to-one.month'] },
@@ -434,7 +439,7 @@ export function individualOffers(list: PublicFeeList | null, answers: Record<str
   }
   if (objectives.includes('competition')) codes.push(mode === 'online' ? 'wkf.online.batch.month' : 'wkf.onsite.batch.student-month');
   if (objectives.includes('self_defence')) codes.push('programme.advanced-self-defence');
-  if (objectives.includes('womens')) codes.push('programme.womens-self-defence.12-week');
+  if (objectives.includes('womens')) codes.push('womens-self-defence.onsite.batch.month');
   return [...new Set(codes)].filter(isOfferedTier).map((c) => findFee(list, c)).filter((f): f is PublicFee => !!f);
 }
 

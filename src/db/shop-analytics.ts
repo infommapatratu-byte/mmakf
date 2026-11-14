@@ -122,11 +122,11 @@ export async function shopInsights(db: DB, principal: Principal, days = 30) {
     FROM orders o JOIN order_lines ol ON ol.order_id = o.id
     LEFT JOIN product_variants v ON v.id = coalesce(ol.variant_id, CASE WHEN ol.ref_type = 'embroidery' THEN ol.ref_id END)
     LEFT JOIN products p ON p.id = v.product_id
-    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since} AND ol.kind = 'product'
+    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ol.kind = 'product'
     GROUP BY 1 ORDER BY 3 DESC`);
   const revenueByCountry = await db.execute(sql`
     SELECT coalesce(o.presentment->>'country', 'IN') AS country, count(*)::int AS orders, coalesce(sum(o.total_paise), 0)::bigint AS paise
-    FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since} AND ${shopOrder}
+    FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrder}
     GROUP BY 1 ORDER BY 3 DESC`);
   const failures = Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.payments).where(and(eq(s.payments.status, 'failed'), gte(s.payments.createdAt, since))))[0]?.n ?? 0);
   const repeat = await db.execute(sql`
@@ -136,7 +136,7 @@ export async function shopInsights(db: DB, principal: Principal, days = 30) {
   const refunds = Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.refunds).where(gte(s.refunds.createdAt, since)))[0]?.n ?? 0);
   const delivery = await db.execute(sql`
     SELECT o.fulfilment AS stage, count(*)::int AS n FROM orders o
-    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since} AND ${shopOrder} GROUP BY 1`);
+    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrder} GROUP BY 1`);
   const rows = (r: any) => (Array.isArray(r) ? r : r?.rows ?? []);
 
   const paidN = (byStatus.paid?.n ?? 0) + (byStatus.fulfilled?.n ?? 0) + (byStatus.partially_refunded?.n ?? 0);
