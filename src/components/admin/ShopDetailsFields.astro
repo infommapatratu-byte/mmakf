@@ -5,7 +5,7 @@ import { bomText } from '@/db/shop-admin';
 import { rupeesFromPaise } from '@/db/federation-shop';
 
 const { p } = Astro.props as { p: any };
-const gallery = Array.isArray(p.gallery) ? p.gallery.map((g: any) => (g.alt ? `${g.url} | ${g.alt}` : g.url)).join('\n') : '';
+const gallery = Array.isArray(p.gallery) ? p.gallery.map((g: any) => [g.url, g.alt ?? '', g.representative ? 'representative' : ''].join(' | ').replace(/( \| )+$/, '')).join('\n') : '';
 const specs = Array.isArray(p.specs) ? p.specs.map((x: any) => `${x.label}: ${x.value}`).join('\n') : '';
 const notices = Array.isArray(p.notices) ? p.notices.join('\n') : '';
 const readiness = orderReadiness(p);
@@ -35,7 +35,7 @@ const id = (k: string) => `sd-${p.id}-${k}`;
     </label>
     <label>Dispatched within (days)<input name="leadTimeDays" type="number" min="1" max="365" value={p.leadTimeDays ?? ''} /></label>
     <div class="sc-wide sc-photo" data-photo>
-      <label>More photographs: one per line, "https address | description"<textarea name="gallery" rows="3" data-photo-url>{gallery}</textarea></label>
+      <label>More photographs: one per line, "https address | description", adding "| representative" for an image of the kind of item rather than the item itself<textarea name="gallery" rows="3" data-photo-url>{gallery}</textarea></label>
       <label class="sc-photo-up">Upload a photograph (added as a new line)<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-file /></label>
       <p class="sc-photo-msg" role="status" data-photo-msg></p>
     </div>

@@ -51,13 +51,17 @@ export function bomText(bom: unknown): string {
   }).join('\n');
 }
 
+/** "address | description | representative" per line; the flag marks an image of the kind of item, not the item supplied. */
 function parseGallery(text: unknown) {
   return lines(text).slice(0, 12).map((l, i) => {
-    const [url, alt = ''] = l.split('|').map((x) => x.trim());
+    const [url, alt = '', flag = ''] = l.split('|').map((x) => x.trim());
+    const representative = /^representative$/i.test(flag) ? { representative: true } : {};
+    // The site's own images (public/media/shop) are kept as site paths.
+    if (/^\/media\/[a-z0-9/_.-]+\.(webp|jpe?g|png|avif)$/i.test(url)) return { url, alt: alt.slice(0, 300), ...representative };
     let u: URL;
     try { u = new URL(url); } catch { throw new ShopAdminError('invalid', `Photo ${i + 1} is not a web address.`); }
     if (u.protocol !== 'https:') throw new ShopAdminError('invalid', `Photo ${i + 1} must be an https address.`);
-    return { url: u.href, alt: alt.slice(0, 200) };
+    return { url: u.href, alt: alt.slice(0, 300), ...representative };
   });
 }
 

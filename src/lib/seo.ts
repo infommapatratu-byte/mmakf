@@ -95,6 +95,9 @@ export const EXCLUSIONS: Record<string, string> = {
     'PUBLIC_SECTIONS, because the section\'s two other routes are dynamic and already ' +
     'carry their own expansion policies — leaving it undeclared keeps the next static ' +
     'page added under /shop an error until somebody classifies it on purpose.',
+  '/shop/compare':
+    'Two kits side by side, chosen by two query parameters, so every pair is its own URL. Reached ' +
+    'from /shop and from the WKF kit pages; the products it compares are what the sitemap lists.',
   '/shop/search':
     'The marketplace search box and, with no term typed, the whole catalogue on one paginated ' +
     'surface. A RESULTS PAGE IS NAVIGATION, NOT CONTENT — the same judgement /shop/category ' +

@@ -88,7 +88,9 @@ describe('the pages', () => {
   it('the shop offers only counted variants and says availability is being confirmed otherwise', () => {
     const shop = readFileSync('src/pages/shop.astro', 'utf8');
     expect(shop).toContain('available: v.stockCountedAt != null ? Math.max(0, (v.stockQty ?? 0) - (v.reservedQty ?? 0)) : 0');
-    expect(shop).toContain('Availability being confirmed. Ask at the dojo desk or contact the federation office.');
+    // Only an item with counted stock to sell is listed (owner's correction of
+    // 12 November 2026: no placeholder listings); its options are the counted ones.
+    expect(shop).toContain('const items = live.filter((i) => i.available > 0);');
     expect(shop).toContain('{i.offered.map((v) => (');
     expect(shop).not.toContain('{i.variants.map((v) => (');
     const form = readFileSync('src/components/admin/VariantForm.astro', 'utf8');

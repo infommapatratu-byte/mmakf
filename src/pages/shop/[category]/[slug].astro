@@ -14,7 +14,8 @@
 import Base from '@/layouts/Base.astro';
 import ShopIllustration from '@/components/ShopIllustration.astro';
 import { isConfigured, db } from '@/db';
-import { shopProduct, type ShopProductView } from '@/db/shop-categories';
+import { shopProduct, allShopProducts, type ShopProductView } from '@/db/shop-categories';
+import { relatedTo, thumbUrl } from '@/lib/shop-front';
 import { SHOP_CATEGORIES, isShopCategory, illustrationFor } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
 import { schemaPrice } from '@/lib/seo';
@@ -27,6 +28,13 @@ const category = isShopCategory(key) ? SHOP_CATEGORIES.find((c) => c.key === key
 let product: ShopProductView | null = null;
 try { if (category && isConfigured()) product = await shopProduct(db(), category.key, slug); } catch { product = null; }
 if (!product) Astro.response.status = 404;
+let others: ShopProductView[] = [];
+try { if (product) others = await allShopProducts(db()); } catch { others = []; }
+const related = product ? relatedTo(product as any, others as any) : [];
+const isWkfKit = product?.category === 'wkf-athlete-kits';
+const otherWkf = isWkfKit ? others.find((x) => x.category === 'wkf-athlete-kits' && x.id !== product!.id) : null;
+const compareHref = isWkfKit && otherWkf ? `/shop/compare?a=${/KATA/i.test(product!.sku) ? product!.slug : otherWkf.slug}&b=${/KATA/i.test(product!.sku) ? otherWkf.slug : product!.slug}` : null;
+const abs = (u: string) => (u.startsWith('/') ? `https://www.mmakf.in${u}` : u);
 
 const p = product;
 const url = p ? `https://www.mmakf.in/shop/${p.category}/${p.slug}` : '';
@@ -64,7 +72,9 @@ const jsonLd = p ? [{
   category: category!.title,
   brand: { '@type': 'Brand', name: 'MMAKF' },
   url,
-  ...(p.photos.length ? { image: p.photos.map((ph) => ph.url) } : {}),
+  // A representative image shows the kind of item, not the item supplied, so
+  // it is not offered to search engines as a photograph of this product.
+  ...(p.photos.some((ph) => !ph.representative) ? { image: p.photos.filter((ph) => !ph.representative).map((ph) => abs(ph.url)) } : {}),
   ...(p.ready && p.fromPaise != null ? {
     offers: p.variants.map((v) => ({
       '@type': 'Offer',
@@ -95,7 +105,7 @@ const jsonLd = p ? [{
   title={p ? `${p.name}: ${p.variants.length > 1 ? `from ${formatINR(p.fromPaise!)}` : p.fromPaise != null ? formatINR(p.fromPaise) : 'price on request'}, free delivery in India — MMAKF Shop` : 'Product not found — MMAKF'}
   description={p ? `${p.summary ?? p.name} ${p.fromPaise != null ? (p.variants.length > 1 ? 'From ' : '') + formatINR(p.fromPaise) + '.' : ''} Free delivery anywhere in India${days ? `; dispatched within ${days} days` : ''}.`.trim() : 'This product is not in the shop.'}
   ogType={p ? 'product' : 'website'}
-  ogImage={p?.photos[0]?.url ?? null}
+  ogImage={p?.photos[0] ? abs(p.photos[0].url) : null}
   breadcrumbs={p ? [{ name: 'Shop', url: '/shop' }, { name: category!.title, url: `/shop/${category!.key}` }, { name: p.name, url: `/shop/${p.category}/${p.slug}` }] : []}
   noindex={!p}
 >
@@ -109,7 +119,14 @@ const jsonLd = p ? [{
         <div class="pd-media">
           {p.photos.length ? (
             <div class="pd-gallery">
-              {p.photos.map((ph, i) => <img src={ph.url} alt={ph.alt} loading={i === 0 ? 'eager' : 'lazy'} />)}
+              {p.photos.map((ph, i) => (
+                <figure class="pd-fig">
+                  <a href={ph.url} target="_blank" rel="noopener" class="pd-zoom" aria-label={`Open the picture full size: ${ph.alt}`}>
+                    <img src={ph.url} alt={ph.alt} loading={i === 0 ? 'eager' : 'lazy'} width="1200" height="800" />
+                  </a>
+                  {ph.representative && <figcaption class="pd-cap">Representative image. The items supplied are those in the contents list on this page; brands, models and colours may differ.</figcaption>}
+                </figure>
+              ))}
             </div>
           ) : (
             <ShopIllustration kind={kind} label={p.name} />
@@ -128,19 +145,23 @@ const jsonLd = p ? [{
           </ul>
           {p.notices.map((n) => <p class="pd-notice">{n}</p>)}
 
-          <form class="pd-form" data-shop-form novalidate>
+          <form class="pd-form" id="buy" data-shop-form novalidate>
             <script type="application/json" data-shop-config set:html={JSON.stringify({ variants: p.variants, personalisation: p.personalisation, ready: p.ready, name: p.name }).replace(/</g, '\\u003c')} />
             <div data-shop-fields></div>
             <p class="pd-total" data-shop-total aria-live="polite"></p>
             <p class="pd-error" data-shop-error role="alert"></p>
             {p.ready ? (
-              <button type="submit" class="btn btn-gold pd-add" data-shop-add>Add to basket</button>
+              <div class="pd-btns">
+                <button type="submit" class="btn btn-gold pd-add" data-shop-add value="add">Add to basket</button>
+                <button type="submit" class="btn btn-primary pd-add" data-shop-buy value="buy">Buy now</button>
+              </div>
             ) : (
               <p class="pd-wait">Online ordering opens once this product has {p.missing.join(', ')} published. To order now, <a href="/contact">contact the office</a>.</p>
             )}
             <p class="pd-done" data-shop-done hidden>Added to your basket. <a href="/checkout">Go to checkout</a> or keep shopping.</p>
           </form>
           <p class="pd-small">Ordering for a club, school or institution, or in bulk? <a href="/contact">Ask the office for a quotation.</a></p>
+          {compareHref && <p class="pd-small"><a href={compareHref}>Compare the kata and kumite kits, item by item</a></p>}
         </div>
       </div>
 
@@ -196,6 +217,24 @@ const jsonLd = p ? [{
           </div>
         )}
 
+        {related.length > 0 && (
+          <div class="pd-block">
+            <h2 class="pd-h2">Goes well with</h2>
+            <ul class="pd-rel" role="list">
+              {related.map((r) => (
+                <li>
+                  <a href={`/shop/${r.product.category}/${r.product.slug}`}>
+                    <span class="pd-rel-img">{r.product.photos[0] ? <img src={thumbUrl(r.product.photos[0].url)} alt="" loading="lazy" width="300" height="200" /> : <ShopIllustration kind={illustrationFor(r.product.category, r.product.sku)} label={r.product.name} caption={false} />}</span>
+                    <strong>{r.product.name}</strong>
+                    <span>{r.why}</span>
+                    <span class="pd-rel-p">{r.product.fromPaise != null ? (r.product.variants.length > 1 ? `From ${formatINR(r.product.fromPaise)}` : formatINR(r.product.fromPaise)) : ''}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div class="pd-block pd-faq">
           <h2 class="pd-h2">Questions buyers ask</h2>
           {faq.map((f) => (
@@ -206,6 +245,7 @@ const jsonLd = p ? [{
           ))}
         </div>
       </div>
+      <script type="application/json" data-recent-entry set:html={JSON.stringify({ href: `/shop/${p.category}/${p.slug}`, name: p.name, price: p.fromPaise != null ? (p.variants.length > 1 ? `From ${formatINR(p.fromPaise)}` : formatINR(p.fromPaise)) : '', img: p.photos[0] ? thumbUrl(p.photos[0].url) : '' }).replace(/</g, '\\u003c')} />
     </section>
   )}
 </Base>
@@ -247,7 +287,9 @@ const jsonLd = p ? [{
     };
 
     // ── The Karate-Gi: single, double set or several, one block per uniform ──
-    let mode: 'single' | 'double' | 'multiple' = 'single';
+    // A link from the shop front may choose the set (?set=double).
+    const wanted = new URLSearchParams(location.search).get('set');
+    let mode: 'single' | 'double' | 'multiple' = wanted === 'double' || wanted === 'multiple' ? wanted : 'single';
     let count = 2;
     const single = variants.find((v) => uniformsFor(v.sku) === 1);
     const double = variants.find((v) => uniformsFor(v.sku) === 2);
@@ -258,20 +300,64 @@ const jsonLd = p ? [{
           <div>${select(`fit-${i}`, 'Cut', P.fits)}</div>
           <div>${lockedSize && i > 0 ? `<p class="pd-l">Size</p><p class="pd-same">Same as uniform 1</p>` : select(`size-${i}`, 'Size (wearer’s height)', P.sizes)}</div>
         </div>
-        ${input(`name-${i}`, `Name to embroider (optional, up to ${P.nameMax} letters)`, `maxlength="${P.nameMax}" autocomplete="off"`)}
-        <div class="pd-row pd-emb" data-emb="${i}" hidden>
-          <div>${select(`pos-${i}`, 'Position', P.positions)}</div>
-          <div>${select(`col-${i}`, 'Thread colour', P.colours)}</div>
-          <div>${select(`sty-${i}`, 'Lettering', P.styles)}</div>
+        ${input(`name-${i}`, `Name to embroider, exactly as it should appear (optional, up to ${P.nameMax} characters)`, `maxlength="${P.nameMax}" autocomplete="off" spellcheck="false"`)}
+        <div class="pd-emb" data-emb="${i}" hidden>
+          <div class="pd-row">
+            <div>${select(`pos-${i}`, 'Position', P.positions)}</div>
+            <div>${select(`col-${i}`, 'Thread colour', P.colours)}</div>
+            <div>${select(`sty-${i}`, 'Lettering', P.styles)}</div>
+          </div>
+          ${i > 0 ? `<button type="button" class="pd-copy" data-copy="${i}">Use uniform 1’s position, colour and lettering</button>` : ''}
+          <div class="pd-prev" data-prev="${i}" aria-hidden="true"></div>
+          <p class="pd-prev-cap" data-prev-cap="${i}"></p>
+          <label class="pd-confirm"><input type="checkbox" id="ok-${i}" /> I have checked the spelling, position and colour: embroider it exactly like this.</label>
         </div>
       </fieldset>`;
     }
     function giUniforms(n: number, sameSize: boolean) {
       const out = [];
       for (let i = 0; i < n; i++) {
-        out.push({ fit: val(`fit-${i}`), size: sameSize && i > 0 ? val('size-0') : val(`size-${i}`), name: val(`name-${i}`), position: val(`pos-${i}`), colour: val(`col-${i}`), style: val(`sty-${i}`) });
+        const ok = form.querySelector<HTMLInputElement>(`#ok-${i}`)?.checked === true;
+        out.push({ fit: val(`fit-${i}`), size: sameSize && i > 0 ? val('size-0') : val(`size-${i}`), name: val(`name-${i}`), position: val(`pos-${i}`), colour: val(`col-${i}`), style: val(`sty-${i}`), confirmed: ok });
       }
       return out;
+    }
+
+    // ── The embroidery preview: front and back of the jacket, the name where it will go ──
+    const THREAD: Record<string, string> = { Black: '#16130f', Red: '#b3261e', Gold: '#b8902f', 'Navy blue': '#1d2a4a', White: '#ffffff' };
+    function lettering(name: string, style: string) {
+      if (style === 'Block capitals') return { text: name.toUpperCase(), font: "'Oswald', Arial, sans-serif", italic: false };
+      if (style === 'Script') return { text: name, font: "'Brush Script MT', 'Segoe Script', cursive", italic: true };
+      return { text: name, font: "Arial, sans-serif", italic: false };
+    }
+    function preview(i: number) {
+      const box = form.querySelector<HTMLElement>(`[data-prev="${i}"]`);
+      const cap = form.querySelector<HTMLElement>(`[data-prev-cap="${i}"]`);
+      if (!box) return;
+      const name = val(`name-${i}`);
+      const pos = val(`pos-${i}`) || P.positions[0];
+      const colour = THREAD[val(`col-${i}`)] ?? THREAD.Black;
+      const L = lettering(name, val(`sty-${i}`));
+      // The wearer's left chest is on the right as you look at the front.
+      const spots: Record<string, { view: 'front' | 'back'; x: number; y: number; size: number; rotate?: number }> = {
+        'Left chest': { view: 'front', x: 128, y: 88, size: 9 },
+        'Right chest': { view: 'front', x: 72, y: 88, size: 9 },
+        'Lower jacket': { view: 'front', x: 128, y: 168, size: 9 },
+        'Left sleeve': { view: 'front', x: 176, y: 92, size: 7, rotate: 52 },
+        'Upper back': { view: 'back', x: 100, y: 70, size: 13 },
+      };
+      const spot = spots[pos] ?? spots['Left chest'];
+      const jacket = (x0: number, label: string, front: boolean, txt: string) => `
+        <g transform="translate(${x0} 0)">
+          <path d="M70 22 L130 22 L176 50 L194 104 L166 114 L150 82 L148 196 L52 196 L50 82 L34 114 L6 104 L24 50 Z" fill="#fbfaf6" stroke="#2a2520" stroke-width="2" stroke-linejoin="round"/>
+          ${front ? `<path d="M84 22 L100 62 M116 22 L100 62 M116 22 L72 128" fill="none" stroke="#2a2520" stroke-width="2" stroke-linecap="round"/>` : `<path d="M84 22 Q100 34 116 22" fill="none" stroke="#2a2520" stroke-width="2"/>`}
+          <rect x="50" y="132" width="100" height="10" rx="2" fill="#16130f"/>
+          ${txt}
+          <text x="100" y="214" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#6b6257">${label}</text>
+        </g>`;
+      const t = L.text ? `<text x="${spot.x}" y="${spot.y}" text-anchor="middle" font-family="${L.font}" font-size="${spot.size}" ${L.italic ? 'font-style="italic"' : ''} fill="${colour}" ${colour === '#ffffff' ? 'stroke="#999" stroke-width=".3"' : ''} ${spot.rotate ? `transform="rotate(${spot.rotate} ${spot.x} ${spot.y})"` : ''}>${esc(L.text)}</text>` : '';
+      box.innerHTML = `<svg viewBox="0 0 400 222" role="img" aria-label="Preview">${jacket(0, 'Front', true, spot.view === 'front' ? t : '')}${jacket(200, 'Back', false, spot.view === 'back' ? t : '')}</svg>`;
+      if (cap) cap.textContent = name ? `Preview: “${L.text}” on the ${pos.toLowerCase()}, ${val(`col-${i}`) ? val(`col-${i}`).toLowerCase() + ' thread' : 'choose a thread colour'}. A drawing to check the layout; the stitched size follows the position.` : '';
     }
 
     // ── A kit: who it is for decides the cut, the sizes and the extra measurement ──
@@ -324,10 +410,12 @@ const jsonLd = p ? [{
         </fieldset>`;
         const n = mode === 'single' ? 1 : mode === 'double' ? 2 : count;
         fields.innerHTML = modes + Array.from({ length: n }, (_, i) => uniformBlock(i, mode === 'double')).join('');
+        for (let i = 0; i < n; i++) preview(i);
       } else if (P.kind === 'sizes') {
         fields.innerHTML = `${P.genders?.length ? choice('kit-gender', 'Who is the kit for?', P.genders.map((g: string) => [g, genderLabel[g] ?? g])) : ''}
           <fieldset class="pd-fs"><legend>Sizes</legend>
             ${P.ageGroups?.length ? `<div>${select('kit-age', 'Age group', P.ageGroups)}</div>` : ''}
+            ${P.idName ? `<div>${input('kit-idname', 'Athlete’s name for the personalised identification, bag and backpack', 'maxlength="30" autocomplete="off" spellcheck="false"')}<p class="pd-small">The competition Gi is supplied without a personal name; the name goes on the athlete identification and kit bags.</p></div>` : ''}
             <p class="pd-cut" data-kit-cut hidden></p>
             <div class="pd-row">${P.items.map((it: any) => `<div>${select(`sz-${it.key}`, it.label, it.options)}</div>`).join('')}</div>
             <div class="pd-row" data-kit-extra hidden></div>
@@ -364,7 +452,7 @@ const jsonLd = p ? [{
         const gender = radio('kit-gender');
         const measurements: Record<string, string> = {};
         for (const m of (P.genderMeasurements?.[gender] ?? [])) measurements[m.key] = val(`km-${m.key}`);
-        return [{ v: v.id, q: 1, p: { kind: 'sizes', sizes, gender: gender || undefined, ageGroup: val('kit-age') || undefined, measurements, heightCm: val('h'), weightKg: val('w') } }];
+        return [{ v: v.id, q: 1, p: { kind: 'sizes', sizes, gender: gender || undefined, ageGroup: val('kit-age') || undefined, idName: val('kit-idname') || undefined, measurements, heightCm: val('h'), weightKg: val('w') } }];
       }
       const measurements: Record<string, string> = {};
       form.querySelectorAll<HTMLInputElement>('input[data-mkey]').forEach((el) => (measurements[el.dataset.mkey!] = el.value.trim()));
@@ -385,6 +473,9 @@ const jsonLd = p ? [{
       // The Gi's cut decides its sizes: the children's cut stops at the largest child size.
       const fit = /^fit-(\d+)$/.exec(t.id);
       if (fit && P?.kind === 'gi') refill(`size-${fit[1]}`, giSizesFor(P, t.value));
+      // A change to the design asks for the confirmation again.
+      const design = /^(pos|col|sty)-(\d+)$/.exec(t.id);
+      if (design && P?.kind === 'gi') { const ok = form.querySelector<HTMLInputElement>(`#ok-${design[2]}`); if (ok) ok.checked = false; preview(Number(design[2])); }
       if (t.name === 'kit-gender' || t.id === 'kit-age') kitUpdate();
       if (t.name === 'tail') officialUpdate();
       paintTotal();
@@ -392,11 +483,32 @@ const jsonLd = p ? [{
     fields.addEventListener('input', (e) => {
       const t = e.target as HTMLInputElement;
       const m = /^name-(\d+)$/.exec(t.id);
-      if (m) { const emb = fields.querySelector<HTMLElement>(`[data-emb="${m[1]}"]`); if (emb) emb.hidden = !t.value.trim(); }
+      if (m) {
+        const emb = fields.querySelector<HTMLElement>(`[data-emb="${m[1]}"]`);
+        if (emb) emb.hidden = !t.value.trim();
+        const ok = form.querySelector<HTMLInputElement>(`#ok-${m[1]}`);
+        if (ok) ok.checked = false;
+        preview(Number(m[1]));
+      }
+    });
+    // Copy another uniform's design (never its name: every uniform carries its own).
+    fields.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-copy]');
+      if (!b) return;
+      const i = b.dataset.copy!;
+      for (const k of ['pos', 'col', 'sty']) {
+        const from = form.querySelector<HTMLSelectElement>(`#${k}-0`);
+        const to = form.querySelector<HTMLSelectElement>(`#${k}-${i}`);
+        if (from && to) to.value = from.value;
+      }
+      const ok = form.querySelector<HTMLInputElement>(`#ok-${i}`);
+      if (ok) ok.checked = false;
+      preview(Number(i));
     });
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      const buyNow = (e as SubmitEvent).submitter?.hasAttribute('data-shop-buy') === true;
       errEl.textContent = '';
       doneEl.hidden = true;
       if (!cfg.ready) return;
@@ -421,13 +533,26 @@ const jsonLd = p ? [{
         errEl.textContent = 'Your browser would not save the basket. Allow site storage, or contact the office to order.';
         return;
       }
+      if (buyNow) { location.href = '/checkout'; return; }
       doneEl.hidden = false;
       doneEl.querySelector('a')?.focus();
       window.dispatchEvent(new CustomEvent('mmakf:shop', { detail: { type: 'add', lines: ls.length, summary: ls.map((l) => personalisationSummary(l.p)).join(' | ') } }));
     });
 
     render();
+    if (new URLSearchParams(location.search).get('buy') === '1') form.scrollIntoView({ block: 'start' });
   }
+
+  // "Recently viewed" on /shop: kept in this browser only, never sent anywhere.
+  try {
+    const entry = JSON.parse(document.querySelector('[data-recent-entry]')?.textContent || 'null');
+    if (entry?.href) {
+      const KEY = 'mmakf.shop.recent.v1';
+      const list = JSON.parse(localStorage.getItem(KEY) || '[]');
+      const next = [entry, ...(Array.isArray(list) ? list.filter((x: any) => x?.href !== entry.href) : [])].slice(0, 8);
+      localStorage.setItem(KEY, JSON.stringify(next));
+    }
+  } catch { /* storage unavailable */ }
 </script>
 
 <style is:global>
@@ -440,7 +565,25 @@ const jsonLd = p ? [{
   @media (max-width: 860px) { .pd .pd-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
   .pd .pd-media, .pd .pd-buy { min-width: 0; }
   .pd .pd-gallery { display: grid; gap: 10px; }
-  .pd .pd-gallery img { width: 100%; border-radius: 14px; object-fit: cover; aspect-ratio: 4 / 3; background: var(--bg-2); }
+  .pd .pd-gallery img { width: 100%; height: auto; border-radius: 14px; object-fit: contain; background: #fff; display: block; }
+  .pd .pd-fig { margin: 0; }
+  .pd .pd-zoom { display: block; cursor: zoom-in; }
+  .pd .pd-cap { margin: 6px 0 0; font-size: .8rem; color: var(--muted); }
+  .pd .pd-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
+  .pd .pd-emb { display: grid; gap: 10px; }
+  .pd .pd-copy { justify-self: start; min-height: 38px; padding: 0 12px; border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: .85rem; cursor: pointer; }
+  .pd .pd-prev { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); padding: 6px; }
+  .pd .pd-prev svg { display: block; width: 100%; height: auto; }
+  .pd .pd-prev-cap { margin: 0; font-size: .8rem; color: var(--muted); }
+  .pd .pd-prev-cap:empty { display: none; }
+  .pd .pd-confirm { display: flex; gap: 10px; align-items: flex-start; font-size: .88rem; font-weight: 600; }
+  .pd .pd-confirm input { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+  .pd .pd-rel { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+  .pd .pd-rel a { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; font-size: .88rem; }
+  .pd .pd-rel a:hover { border-color: var(--gold); }
+  .pd .pd-rel-img { display: block; aspect-ratio: 3 / 2; border-radius: 8px; overflow: hidden; background: #fff; }
+  .pd .pd-rel-img img { width: 100%; height: 100%; object-fit: cover; }
+  .pd .pd-rel-p { font-weight: 700; }
   .pd .pd-eyebrow { margin: 0 0 6px; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; }
   .pd .pd-eyebrow a { color: var(--gold-2, inherit); }
   .pd .pd-title { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; }
@@ -470,8 +613,7 @@ const jsonLd = p ? [{
   .pd .pd-total { margin: 4px 0 0; font-weight: 700; }
   .pd .pd-error { margin: 0; color: var(--red, #8b1a1a); font-weight: 600; }
   .pd .pd-error:empty { display: none; }
-  .pd .pd-add { justify-self: stretch; min-height: 50px; }
-  @media (min-width: 861px) { .pd .pd-add { justify-self: start; } }
+  .pd .pd-add { min-height: 50px; justify-content: center; }
   .pd .pd-wait { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: .9rem; }
   .pd .pd-done { margin: 0; font-weight: 600; }
   .pd .pd-small { font-size: .85rem; color: var(--muted); margin: 0; }

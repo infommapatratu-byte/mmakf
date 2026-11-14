@@ -32,7 +32,8 @@ export interface ShopProductView {
   summary: string | null;
   description: string | null;
   category: ShopCategory;
-  photos: Array<{ url: string; alt: string }>;
+  /** representative: an image of the kind of item, not of the item supplied (drizzle/0083). */
+  photos: Array<{ url: string; alt: string; representative?: boolean }>;
   specs: Array<{ label: string; value: string }>;
   bom: BomLine[];
   fulfilment: 'stock' | 'made_to_order';
@@ -57,7 +58,7 @@ const PUBLIC_COLUMNS = {
 
 function view(p: any, variants: any[]): ShopProductView {
   const gallery = Array.isArray(p.gallery) ? p.gallery.filter((g: any) => g && typeof g.url === 'string') : [];
-  const photos = [...(p.imageUrl ? [{ url: p.imageUrl, alt: p.name }] : []), ...gallery.map((g: any) => ({ url: g.url, alt: typeof g.alt === 'string' && g.alt ? g.alt : p.name }))];
+  const photos = [...(p.imageUrl ? [{ url: p.imageUrl, alt: p.name }] : []), ...gallery.map((g: any) => ({ url: g.url, alt: typeof g.alt === 'string' && g.alt ? g.alt : p.name, ...(g.representative ? { representative: true } : {}) }))];
   const vs: ShopVariantView[] = variants
     .filter((v) => v.productId === p.id && v.status === 'active')
     .sort((a, b) => a.pricePaise - b.pricePaise)
@@ -114,4 +115,9 @@ export async function categorySummaries(db: DB): Promise<Array<{ key: ShopCatego
 export async function shopCategoryRoutes(db: DB): Promise<string[]> {
   const all = await load(db, and(isNotNull(s.products.shopCategory), eq(s.products.status, 'active'), isNotNull(s.products.slug)));
   return [...SHOP_CATEGORIES.map((c) => `/shop/${c.key}`), ...all.map((p) => `/shop/${p.category}/${p.slug}`)];
+}
+
+/** Every published product of the four categories, in their set order. */
+export async function allShopProducts(db: DB): Promise<ShopProductView[]> {
+  return load(db, and(isNotNull(s.products.shopCategory), eq(s.products.status, 'active'), isNotNull(s.products.slug)));
 }

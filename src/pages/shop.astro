@@ -19,10 +19,9 @@
 
 import Base from '@/layouts/Base.astro';
 import Icon from '@/components/Icon.astro';
-import PageHero from '@/components/PageHero.astro';
 import { get } from '@/lib/storage';
 import { isConfigured, db, schema as s } from '@/db';
-import { formatINR, paise } from '@/db/orders';
+import { formatINR } from '@/db/orders';
 import { paymentStatusReport } from '@/lib/payments';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { categorySummaries } from '@/db/shop-categories';
@@ -42,11 +41,14 @@ import { categorySummaries } from '@/db/shop-categories';
 // merging them would charge somebody for the wrong item — but they are one
 // SHOP, because that is what a buyer came for.
 import { browseAll, shopFrontCategories } from '@/db/marketplace-browse';
+import ShopIllustration from '@/components/ShopIllustration.astro';
+import { allShopProducts } from '@/db/shop-categories';
+import { SHOP_CATEGORIES, illustrationFor } from '@/lib/shop-personalisation';
+import { configurations, searchDocs, thumbUrl, type Configuration } from '@/lib/shop-front';
 
 export const prerender = false;
 
 const fed = await get('federation');
-const cmsProducts = (await get<any[]>('products')) || [];
 
 const pay = paymentStatusReport();
 let shopCategories: Awaited<ReturnType<typeof categorySummaries>> = [];
@@ -158,45 +160,13 @@ if (dbReady) {
   }
 }
 
-// ─── The published catalogue, for display when ordering is not available ─────
-// These are the federation's own CMS entries. They are shown as a catalogue,
-// never as something that can be paid for here.
-const published: ShopItem[] = cmsProducts.map((p: any) => ({
-  key: `c${p.id}`,
-  name: String(p.n ?? ''),
-  cat: String(p.cat ?? 'Catalogue'),
-  img: p.img || null,
-  icon: p.icon || 'karate-gi',
-  badge: p.badge || null,
-  priceLabel: formatINR(paise(Number(p.p) || 0)),
-  compareLabel: p.m ? formatINR(paise(Number(p.m))) : null,
-  variants: [],
-  offered: [],
-  available: 0,
-  maxQty: 0,
-}));
-
-const items = live.length > 0 ? live : published;
-const orderable = live.length > 0 && pay.ready;
-
-// Exactly one reason, reported honestly, in the order the checks actually fail.
-const blocked: string | null =
-  orderable ? null
-  : !dbReady ? 'no_database'
-  : loadFailed ? 'load_failed'
-  : live.length === 0 ? 'no_catalogue'
-  : 'no_payment';
-
-const BLOCK_TEXT: Record<string, string> = {
-  no_database:
-    'Online ordering is not live yet — the federation’s order system is not connected on this deployment. The items below are the published catalogue; to buy any of them, order at the dojo desk or contact the federation office.',
-  load_failed:
-    'The online catalogue could not be loaded just now, so orders cannot be placed on the site at this moment. The items below are the published catalogue; please order at the dojo desk or contact the federation office.',
-  no_catalogue:
-    'The orderable catalogue has not been published to the online shop yet. The items below are the published catalogue; to buy any of them, order at the dojo desk or contact the federation office.',
-  no_payment:
-    'Online payment is not yet available — no payment method is configured for the federation. Items can be ordered at the dojo desk or by contacting the federation office.',
-};
+// ─── The federation's other items ───────────────────────────────────────────
+// Shown only when one can actually be ordered (counted stock, payment ready).
+// The old published catalogue is no longer shown as a fallback: it listed old
+// prices beside the approved ones, and cards nobody could buy (owner's
+// correction of 12 November 2026: no placeholder listings).
+const items = live.filter((i) => i.available > 0);
+const orderable = items.length > 0 && pay.ready;
 
 // ─── The marketplace, on the same page ──────────────────────────────────────
 //
@@ -238,214 +208,199 @@ function marketPrice(it: any): string {
   return it.variantCount > 1 ? `from ${amount}` : amount;
 }
 
-const cats = [...new Set(items.map((i) => i.cat))];
+const cats2 = [...new Set(items.map((i) => i.cat))];
 const email = String(fed?.contact?.email || '');
-const phone = String(fed?.contact?.phone || '');
-const heroPills = orderable
-  ? ['Order online', 'Collection at the dojo desk']
-  : ['Published catalogue', 'Order at the federation office'];
+
+// ─── The four categories and seven configurations ────────────────────────────
+let shopProducts: Awaited<ReturnType<typeof allShopProducts>> = [];
+try { if (dbReady) shopProducts = await allShopProducts(db()); } catch (err) { console.error('[shop] catalogue read failed', err); }
+const configs: Configuration[] = configurations(shopProducts as any);
+const docs = searchDocs(configs, shopProducts as any);
+const cats = shopCategories.map((c) => {
+  const first = shopProducts.find((p) => p.category === c.key);
+  return { ...c, photo: first?.photos[0] ?? null, kind: illustrationFor(c.key, first?.sku ?? '') };
+});
+const bySku = (re: RegExp) => shopProducts.find((p) => re.test(p.sku));
+const kata = bySku(/WKF-KATA/);
+const kumite = bySku(/WKF-KUMITE/);
+const navLinks = [
+  { label: 'Karate-Gi', href: '/shop/karate-gi' },
+  { label: 'Complete practice kits', href: '/shop/practice-kit' },
+  { label: 'Professional kata', href: kata ? `/shop/${kata.category}/${kata.slug}` : '/shop/wkf-athlete-kits' },
+  { label: 'Professional kumite', href: kumite ? `/shop/${kumite.category}/${kumite.slug}` : '/shop/wkf-athlete-kits' },
+  { label: 'Referee and judge', href: '/shop/referee-judge-kits' },
+];
+const compareHref = kata && kumite ? `/shop/compare?a=${kata.slug}&b=${kumite.slug}` : null;
+const giFrom = configs.find((c) => c.category === 'karate-gi')?.pricePaise ?? null;
+
+/** The filters, each shown only when a product falls under it. */
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'karate-gi', label: 'Karate-Gi' },
+  { key: 'practice-kit', label: 'Practice kits' },
+  { key: 'kata', label: 'Kata' },
+  { key: 'kumite', label: 'Kumite' },
+  { key: 'competition', label: 'Competition' },
+  { key: 'officials', label: 'Referee and judge' },
+];
+function matchesFilter(c: Configuration, key: string): boolean {
+  switch (key) {
+    case 'karate-gi': return c.category === 'karate-gi';
+    case 'practice-kit': return c.category === 'practice-kit';
+    case 'kata': return c.tags.discipline === 'kata';
+    case 'kumite': return c.tags.discipline === 'kumite';
+    case 'competition': return c.tags.level === 'competition';
+    case 'officials': return c.category === 'referee-judge-kits';
+    default: return true;
+  }
+}
+
+const listLd = configs.length ? {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: 'MMAKF Shop',
+  itemListElement: configs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, url: `https://www.mmakf.in${c.href.replace(/\?.*$/, '')}` })),
+} : null;
 ---
 
 <Base
-  title="MMAKF Shop — Karate Equipment, Athlete Kits and Referee Apparel"
-  description="Karate-gis, complete practice kits, professional WKF kata and kumite athlete kits, and referee and judge apparel. Free delivery anywhere in India."
+  title="MMAKF Shop: karate-gis, practice kits, WKF athlete kits and referee dress"
+  description={`Buy karate equipment directly from the federation: karate-gis with your name embroidered${giFrom ? ` from ${formatINR(giFrom)}` : ''}, complete practice kits, WKF kata and kumite athlete kits, and referee and judge dress. Free delivery anywhere in India.`}
+  breadcrumbs={[{ name: 'Shop', url: '/shop' }]}
 >
-  <PageHero
-    image="https://images.unsplash.com/photo-1549719386-74dfcbf7dbed?auto=format&fit=crop&w=1800&q=70"
-    eyebrow="Equipment"
-    title={`Karate equipment, athlete kits and <em>referee apparel</em>.`}
-    lead="Practice karate-gis with your name embroidered, complete practice kits, professional kata and kumite kits, and official dress for referees and judges. Free delivery anywhere in India."
-    pills={heroPills}
-  />
+  {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd).replace(/</g, '\\u003c')}></script>}
 
-  {/* ── The four primary categories (drizzle/0080) ── */}
-  {shopCategories.length > 0 && (
-    <section>
-      <div class="container">
-        <div class="eyebrow">Shop by category</div>
-        <ul class="cat4" role="list">
-          {shopCategories.map((c) => (
-            <li class="cat4-c">
-              <a href={`/shop/${c.key}`}>
-                <span class="cat4-no">{c.no}</span>
-                <span class="cat4-t">{c.title}</span>
-                <span class="cat4-b">{c.blurb}</span>
-                <span class="cat4-p">{c.fromPaise != null ? `From ${formatINR(c.fromPaise)}` : 'See the range'} · free delivery in India</span>
+  {/* ── The federation's own shop, first and whole (owner's correction of 12
+       November 2026): the four categories and every purchasable product on the
+       first screen; the seller marketplace only below, and only when a seller
+       has something on sale. */}
+  <section class="sh">
+    <div class="container">
+      <header class="sh-head">
+        <p class="eyebrow">MMAKF Shop</p>
+        <h1 class="sh-h1">Karate equipment, sold by the federation</h1>
+        <p class="sh-lead">Karate-gis with your name embroidered, complete practice kits, WKF kata and kumite kits, and referee and judge dress. Free delivery anywhere in India.</p>
+      </header>
+
+      <nav class="sh-nav" aria-label="Shop sections">
+        <a href="#all">All products</a>
+        {navLinks.map((l) => <a href={l.href}>{l.label}</a>)}
+        <a href="/checkout" class="sh-nav-basket">Basket <span data-basket-count></span></a>
+        <a href="/my/orders">My orders</a>
+      </nav>
+
+      <form class="sh-search" role="search" data-shop-search method="get" action="/shop/search">
+        <label class="sh-search-l" for="shq">Search the shop</label>
+        <input class="input" id="shq" name="q" type="search" autocomplete="off" maxlength="80" placeholder="Try: gi with my name, mouth guard, kumite gloves, referee" />
+        <p class="sh-search-r" data-search-result aria-live="polite"></p>
+      </form>
+
+      {cats.length > 0 && (
+        <ul class="sh-cats" role="list">
+          {cats.map((c) => (
+            <li>
+              <a class="sh-cat" href={`/shop/${c.key}`}>
+                <span class="sh-cat-img">
+                  {c.photo ? <img src={thumbUrl(c.photo.url)} alt="" loading="lazy" width="300" height="200" /> : <ShopIllustration kind={c.kind} label={c.title} caption={false} />}
+                </span>
+                <span class="sh-cat-no">{c.no}</span>
+                <span class="sh-cat-t">{c.title}</span>
+                <span class="sh-cat-p">{c.fromPaise != null ? `From ${formatINR(c.fromPaise)}` : ''}</span>
               </a>
             </li>
           ))}
         </ul>
-      </div>
-    </section>
-  )}
-
-  {/* ── The marketplace ──────────────────────────────────────────────────
-       First, because it is the larger catalogue and the one a buyer arriving
-       from a seller's page, a brand page or a search result came for. The
-       federation's own gear follows below under its own heading, so nobody has
-       to guess who they are buying from. */}
-  <section>
-    <div class="container">
-      <form class="mk-search" method="get" action="/shop/search" role="search">
-        <label class="input-label" for="shopq">Search the marketplace</label>
-        <div class="mk-searchrow">
-          <input
-            class="input" id="shopq" name="q" type="search"
-            placeholder="Gi, belt, mitts, a seller or a brand" autocomplete="off" maxlength="128"
-          />
-          <button class="btn btn-primary" type="submit">Search</button>
-        </div>
-      </form>
-
-      {marketFailed && (
-        <div class="shop-notice" role="status">
-          <div class="shop-notice-h">The marketplace</div>
-          <p>
-            The seller marketplace could not be loaded just now, so the items below are the
-            federation's own catalogue only. The fault has been logged for the federation office.
-            <a href="/shop/category"> Browsing by category</a> may still work.
-          </p>
-        </div>
       )}
 
-      {!marketFailed && dbReady && marketTotal === 0 && (
-        <div class="shop-notice" role="status">
-          <div class="shop-notice-h">The marketplace</div>
-          <p>
-            No seller has an item on public sale yet. When MMAKF approves a seller and their
-            items, they appear here. The federation's own catalogue is below.
-          </p>
-        </div>
-      )}
-
-      {marketTotal > 0 && (
-        <div class="mk">
-          <div class="mk-head">
-            <h2 class="h3" style="margin:0">The marketplace</h2>
-            <p class="mk-sub">
-              {marketTotal} item{marketTotal === 1 ? '' : 's'} on sale from MMAKF-approved sellers.
-              {' '}<a href="/shop/search">See everything</a> ·
-              {' '}<a href="/shop/category">Browse by category</a>
-            </p>
-            {/* ── The marketplace basket ────────────────────────────────
-                 A SECOND BASKET, AND SAID TO BE ONE. The two catalogues are
-                 two id spaces with two order spines, and merging them would
-                 charge somebody for the wrong item — so this bar names which
-                 basket it is rather than leaving a buyer to discover at
-                 checkout that their gi and their belt are in different ones.
-
-                 HIDDEN UNTIL THERE IS SOMETHING IN IT, because a permanent
-                 "0 items" is furniture. It is filled by the script at the
-                 foot of this page from the same localStorage key the product
-                 page writes and /shop/checkout reads. */}
-            <p class="mk-basket" id="mkBasket" hidden>
-              <span id="mkBasketCount"></span>
-              {' '}<a class="btn btn-small" href="/shop/checkout">Go to the marketplace basket</a>
-            </p>
+      {configs.length > 0 && (
+        <div id="all" class="sh-all">
+          <div class="sh-tools">
+            <h2 class="sh-h2">All products <span class="sh-n" data-shown>{configs.length}</span></h2>
+            <div class="sh-filters" role="group" aria-label="Show">
+              {FILTERS.filter((f) => f.key === 'all' || configs.some((c) => matchesFilter(c, f.key))).map((f, i) => (
+                <button type="button" class="sh-f" data-f={f.key} aria-pressed={i === 0 ? 'true' : 'false'}>{f.label}</button>
+              ))}
+            </div>
+            <label class="sh-sort">Sort
+              <select data-sort>
+                <option value="catalogue">Catalogue order</option>
+                <option value="price-asc">Price, low to high</option>
+                <option value="price-desc">Price, high to low</option>
+                <option value="dispatch">Fastest dispatch</option>
+              </select>
+            </label>
           </div>
 
-          {marketCats.length > 0 && (
-            <nav class="mk-cats" aria-label="Marketplace categories">
-              {marketCats.map((c: any) => (
-                <a class="mk-cat" href={`/shop/category/${c.path}`}>
-                  <span class="mk-cat-n">{c.name}</span>
-                  <span class="mk-cat-c">{c.count}</span>
+          <ul class="sh-grid" role="list" data-grid>
+            {configs.map((c, i) => (
+              <li class="shc" data-key={c.key} data-order={i} data-price={c.pricePaise} data-dispatch={c.leadTimeDays ?? 999} data-filters={FILTERS.filter((f) => f.key !== 'all' && matchesFilter(c, f.key)).map((f) => f.key).join(' ')}>
+                <a class="shc-img" href={c.href} tabindex="-1" aria-hidden="true">
+                  {c.photo ? <img src={thumbUrl(c.photo.url)} alt="" loading={i < 4 ? 'eager' : 'lazy'} width="600" height="400" /> : <ShopIllustration kind={illustrationFor(c.category, c.key)} label={c.name} caption={false} />}
                 </a>
-              ))}
-            </nav>
-          )}
+                <div class="shc-body">
+                  <p class="shc-cat">{c.categoryTitle}</p>
+                  <h3 class="shc-name"><a href={c.href}>{c.name}</a></h3>
+                  <p class="shc-price">{formatINR(c.pricePaise)}{c.priceNote && <span class="shc-note"> · {c.priceNote}</span>}</p>
+                  {c.summary && <p class="shc-sum">{c.summary}</p>}
+                  {c.keyItems.length > 0 && <ul class="shc-items">{c.keyItems.map((k) => <li>{k}</li>)}</ul>}
+                  <p class="shc-match" data-match hidden></p>
+                  <p class="shc-avail">{c.ready ? `Order online · dispatched within ${c.leadTimeDays} days · free delivery in India` : 'Online ordering opening soon'}</p>
+                  <div class="shc-acts">
+                    <a class="btn btn-ghost btn-sm" href={c.href}>View details</a>
+                    {c.ready && <a class="btn btn-gold btn-sm" href={`${c.href}${c.href.includes('?') ? '&' : '?'}buy=1#buy`}>{c.category === 'karate-gi' || c.category === 'referee-judge-kits' ? 'Choose size and buy' : 'Choose sizes and buy'}</a>}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p class="sh-empty" data-empty hidden>Nothing in the shop matches that. Try “gi”, “gloves”, “mouthguard” or “referee”, or <a href="/contact">ask the office</a>.</p>
 
-          {marketNew.length > 0 && (
-            <>
-              <h3 class="h4">New in</h3>
-              <div class="grid grid-4">
-                {marketNew.map((it: any) => (
-                  <article class="prod">
-                    <div class="prod-thumb">
-                      {it.image
-                        ? <img class="prod-photo" src={it.image} alt={it.imageAlt ?? ''} loading="lazy" />
-                        : <Icon name="karate-gi" size={56} color="var(--gold)" />}
-                    </div>
-                    <div class="prod-cat">{it.categoryName ?? 'Marketplace'}</div>
-                    <div class="prod-name"><a href={`/shop/product/${it.ref}`}>{it.title}</a></div>
-                    <div class="prod-foot">
-                      <div class="prod-prices">
-                        <span class="prod-price">{marketPrice(it)}</span>
-                      </div>
-                      <p class="mk-seller">
-                        {it.sellerStoreSlug
-                          ? <a href={`/shop/seller/${it.sellerStoreSlug}`}>{it.sellerTradingName}</a>
-                          : it.sellerTradingName}
-                        {!it.inStock && <span class="mk-oos"> · out of stock</span>}
-                      </p>
-                      <a class="btn btn-gold prod-btn" href={`/shop/product/${it.ref}`}>View item</a>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </>
-          )}
+          <p class="sh-more">
+            {compareHref && <a href={compareHref}>Compare the WKF kata and kumite kits, item by item</a>}
+            <span>Every product is personalised before payment: sizes, an embroidered name, or measurements.</span>
+          </p>
         </div>
+      )}
+
+      <div class="sh-recent" data-recent hidden>
+        <h2 class="sh-h2">Recently viewed</h2>
+        <ul class="sh-recent-l" role="list" data-recent-list></ul>
+      </div>
+
+      {configs.length === 0 && (
+        <p class="body-txt">{dbReady
+          ? 'The catalogue could not be read just now. Please try again in a minute, or contact the federation office'
+          : 'Online ordering is not connected on this deployment, so nothing can be ordered here. Contact the federation office'}{email && <Fragment> at <a href={`mailto:${email}`}>{email}</a></Fragment>}.</p>
       )}
     </div>
   </section>
 
-  <section>
-    <div class="container">
-      {marketTotal > 0 && (
-        <div class="mk-head">
-          <h2 class="h3" style="margin:0">The federation's own gear</h2>
-          <p class="mk-sub">
-            Sold by MMAKF itself rather than by a seller, and paid for through its own checkout.
-          </p>
-        </div>
-      )}
+  <script type="application/json" id="shop-search-docs" set:html={JSON.stringify(docs).replace(/</g, '\\u003c')}></script>
 
-      {blocked && (
-        <div class="shop-notice fade" role="status">
-          <div class="shop-notice-h">Ordering on this site</div>
-          <p>{BLOCK_TEXT[blocked]}</p>
-          <p class="shop-notice-contact">
-            Federation office —
-            {email && <a href={`mailto:${email}`}>{email}</a>}
-            {email && phone && <span aria-hidden="true"> · </span>}
-            {phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a>}
-          </p>
-        </div>
-      )}
+  {/* ── The federation's other items: shown only when one can be ordered ── */}
+  {orderable && items.length > 0 && (
+    <section class="sh-other">
+      <div class="container">
+        <h2 class="sh-h2">More from the federation</h2>
 
-      {/* The basket lives in the browser. Without scripting the Add button is a
-          dead control, so say so rather than let it fail silently. */}
-      {orderable && (
+        {/* The basket lives in the browser. Without scripting the Add button is a
+            dead control, so say so rather than let it fail silently. */}
         <noscript>
           <div class="shop-notice" role="status">
             <div class="shop-notice-h">Ordering on this site</div>
-            <p>
-              The basket is held in your browser, so ordering here needs JavaScript switched
-              on. With it off, the list below is a catalogue only — the “Add to basket”
-              buttons will not do anything. To order, contact the federation office
-              {email && <Fragment> — <a href={`mailto:${email}`}>{email}</a></Fragment>}
-              {phone && <Fragment> · <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a></Fragment>},
-              or order at the dojo desk.
-            </p>
+            <p>The basket is held in your browser, so ordering here needs JavaScript switched on.</p>
           </div>
         </noscript>
-      )}
 
-      <div class="flex flex-wrap gap-3 fade" style="margin-bottom:32px">
-        {/* WCAG 4.1.2: `.active` was a class only — the pressed state was
-            visible but not programmatically determinable. */}
-        <button type="button" class="sfilter active" data-cat="all" aria-pressed="true">All</button>
-        {cats.map((c) => <button type="button" class="sfilter" data-cat={c} aria-pressed="false">{c}</button>)}
-      </div>
+        <div class="flex flex-wrap gap-3" style="margin-bottom:20px">
+          {/* WCAG 4.1.2: the pressed state is programmatic, not only a class. */}
+          <button type="button" class="sfilter active" data-cat="all" aria-pressed="true">All</button>
+          {cats2.map((c) => <button type="button" class="sfilter" data-cat={c} aria-pressed="false">{c}</button>)}
+        </div>
 
-      {items.length === 0 ? (
-        <p class="body-txt">No catalogue items are published at the moment.</p>
-      ) : (
         <div class="grid grid-4" id="shopGrid">
           {items.map((i) => (
-            <div class="prod fade" data-cat={i.cat}>
-              {i.badge && <div class="prod-badge">{i.badge}</div>}
+            <div class="prod" data-cat={i.cat}>
               <div class="prod-thumb">
                 {i.img
                   ? <img class="prod-photo" src={i.img} alt={i.name} loading="lazy" />
@@ -458,82 +413,93 @@ const heroPills = orderable
                   <span class="prod-price">{i.priceLabel}</span>
                   {i.compareLabel && <span class="prod-orig">{i.compareLabel}</span>}
                 </div>
-
-                {/* Stock nobody has counted is not shown as available, nor as
-                    out of stock: either would be a claim about a shelf no one
-                    has checked (drizzle/0077). */}
-                {orderable && i.offered.length === 0 && (
-                  <div class="prod-tbc">Availability being confirmed. Ask at the dojo desk or contact the federation office.</div>
-                )}
-
-                {orderable && i.offered.length > 0 && i.available === 0 && (
-                  <div class="prod-oos">Out of stock</div>
-                )}
-
-                {orderable && i.available > 0 && (
-                  <div class="prod-add">
-                    {i.offered.length > 1 ? (
-                      <div class="prod-field">
-                        <label class="input-label" for={`opt-${i.key}`}>Option</label>
-                        <select class="input prod-variant" id={`opt-${i.key}`}>
-                          {i.offered.map((v) => (
-                            <option value={v.id} data-avail={v.available} disabled={v.available === 0}>
-                              {v.label} — {formatINR(v.pricePaise)}{v.available === 0 ? ' (out of stock)' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : (
-                      <input
-                        type="hidden"
-                        class="prod-variant"
-                        value={i.offered[0].id}
-                        data-avail={i.offered[0].available}
-                      />
-                    )}
-
-                    <div class="prod-field prod-qty-field">
-                      <label class="input-label" for={`qty-${i.key}`}>Qty</label>
-                      <select class="input prod-qty" id={`qty-${i.key}`}>
-                        {Array.from({ length: Math.max(1, i.maxQty) }, (_, n) => n + 1).map((n) => (
-                          <option value={n}>{n}</option>
+                <div class="prod-add">
+                  {i.offered.length > 1 ? (
+                    <div class="prod-field">
+                      <label class="input-label" for={`opt-${i.key}`}>Option</label>
+                      <select class="input prod-variant" id={`opt-${i.key}`}>
+                        {i.offered.map((v) => (
+                          <option value={v.id} data-avail={v.available} disabled={v.available === 0}>
+                            {v.label} — {formatINR(v.pricePaise)}{v.available === 0 ? ' (out of stock)' : ''}
+                          </option>
                         ))}
                       </select>
                     </div>
-
-                    {/* WCAG 4.1.2: every product carried the identical name
-                        "Add to basket". The visible text is kept as the first
-                        words of the accessible name so 2.5.3 Label in Name
-                        still holds for speech control. */}
-                    <button type="button" class="btn btn-gold prod-btn" aria-label={`Add to basket: ${i.name}`}>Add to basket</button>
+                  ) : (
+                    <input type="hidden" class="prod-variant" value={i.offered[0].id} data-avail={i.offered[0].available} />
+                  )}
+                  <div class="prod-field prod-qty-field">
+                    <label class="input-label" for={`qty-${i.key}`}>Qty</label>
+                    <select class="input prod-qty" id={`qty-${i.key}`}>
+                      {Array.from({ length: Math.max(1, i.maxQty) }, (_, n) => n + 1).map((n) => <option value={n}>{n}</option>)}
+                    </select>
                   </div>
-                )}
+                  <button type="button" class="btn btn-gold prod-btn" aria-label={`Add to basket: ${i.name}`}>Add to basket</button>
+                </div>
               </div>
             </div>
           ))}
         </div>
-      )}
-
-      <div class="shop-foot">
-        {orderable ? (
-          <p>
-            Prices are set by the federation and confirmed on the order itself.
-            Collection at the dojo desk; outstation delivery on request.
-            Questions — {email && <a href={`mailto:${email}`}>{email}</a>}
-            {email && phone && <span aria-hidden="true"> · </span>}
-            {phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a>}.
-          </p>
-        ) : (
-          <p>
-            Collection at the dojo desk; outstation delivery on request.
-            To order, contact the federation office
-            {email && <Fragment> — <a href={`mailto:${email}`}>{email}</a></Fragment>}
-            {phone && <Fragment> · <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</a></Fragment>}.
-          </p>
-        )}
       </div>
-    </div>
-  </section>
+    </section>
+  )}
+
+  {/* ── Approved sellers: a secondary module, and absent until one sells ── */}
+  {marketTotal > 0 ? (
+    <section class="sh-market">
+      <div class="container">
+        <div class="mk">
+          <div class="mk-head">
+            <h2 class="h3" style="margin:0">From MMAKF-approved sellers</h2>
+            <p class="mk-sub">
+              {marketTotal} item{marketTotal === 1 ? '' : 's'} on sale from sellers the federation has approved, with their own basket and checkout.
+              {' '}<a href="/shop/search">Search the sellers' items</a> ·
+              {' '}<a href="/shop/category">Browse by category</a>
+            </p>
+            {/* A SECOND BASKET, AND SAID TO BE ONE: two catalogues, two id
+                spaces, two order spines. Hidden until there is something in it. */}
+            <p class="mk-basket" id="mkBasket" hidden>
+              <span id="mkBasketCount"></span>
+              {' '}<a class="btn btn-small" href="/shop/checkout">Go to the sellers' basket</a>
+            </p>
+          </div>
+          {marketCats.length > 0 && (
+            <nav class="mk-cats" aria-label="Seller categories">
+              {marketCats.map((c: any) => (
+                <a class="mk-cat" href={`/shop/category/${c.path}`}>
+                  <span class="mk-cat-n">{c.name}</span>
+                  <span class="mk-cat-c">{c.count}</span>
+                </a>
+              ))}
+            </nav>
+          )}
+          {marketNew.length > 0 && (
+            <div class="grid grid-4">
+              {marketNew.map((it: any) => (
+                <article class="prod">
+                  <div class="prod-thumb">
+                    {it.image ? <img class="prod-photo" src={it.image} alt={it.imageAlt ?? ''} loading="lazy" /> : <Icon name="karate-gi" size={56} color="var(--gold)" />}
+                  </div>
+                  <div class="prod-cat">{it.categoryName ?? 'Approved seller'}</div>
+                  <div class="prod-name"><a href={`/shop/product/${it.ref}`}>{it.title}</a></div>
+                  <div class="prod-foot">
+                    <div class="prod-prices"><span class="prod-price">{marketPrice(it)}</span></div>
+                    <p class="mk-seller">
+                      {it.sellerStoreSlug ? <a href={`/shop/seller/${it.sellerStoreSlug}`}>{it.sellerTradingName}</a> : it.sellerTradingName}
+                      {!it.inStock && <span class="mk-oos"> · out of stock</span>}
+                    </p>
+                    <a class="btn btn-gold prod-btn" href={`/shop/product/${it.ref}`}>View item</a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  ) : (
+    <div class="container sh-sell"><p>Sell karate equipment? <a href="/seller/apply">Apply to become an MMAKF-approved seller.</a></p></div>
+  )}
 
   {orderable && (
     <div class="basket-bar" id="basketBar" data-dock-avoid hidden>
@@ -549,6 +515,68 @@ const heroPills = orderable
 </Base>
 
 <style>
+  /* ── The federation shop front ───────────────────────────────────────── */
+  .sh { padding: 20px 0 8px; }
+  .sh-head { margin: 0 0 14px; }
+  .sh-h1 { font-family: var(--font-display); font-size: clamp(1.7rem, 4.6vw, 2.6rem); line-height: 1.12; margin: 6px 0 8px; color: var(--white); }
+  .sh-lead { margin: 0; max-width: 68ch; color: var(--off-white); line-height: 1.6; }
+  .sh-nav { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; margin: 0 0 6px; scrollbar-width: thin; }
+  .sh-nav a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; font-size: .88rem; font-weight: 600; color: inherit; text-decoration: none; background: var(--card, transparent); white-space: nowrap; }
+  .sh-nav a:hover { border-color: var(--gold); }
+  .sh-nav-basket span:not(:empty) { margin-left: 6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--gold); color: #16130f; font-size: .78rem; display: inline-grid; place-items: center; }
+  .sh-search { margin: 4px 0 18px; display: grid; gap: 6px; max-width: 640px; }
+  .sh-search-l { font-size: .82rem; font-weight: 700; }
+  .sh-search .input { min-height: 48px; }
+  .sh-search-r { margin: 0; font-size: .88rem; color: var(--muted); }
+  .sh-search-r:empty { display: none; }
+  .sh-cats { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 900px) { .sh-cats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+  .sh-cat { display: grid; gap: 4px; height: 100%; padding: 10px 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, transparent); color: inherit; text-decoration: none; }
+  .sh-cat:hover { border-color: var(--gold); }
+  .sh-cat-img { display: block; aspect-ratio: 3 / 2; border-radius: 10px; overflow: hidden; background: #fff; margin-bottom: 4px; }
+  .sh-cat-img img, .sh-cat-img :global(.si-svg) { width: 100%; height: 100%; object-fit: cover; }
+  .sh-cat-no { font-size: .72rem; font-weight: 700; letter-spacing: .12em; color: var(--gold-2, inherit); }
+  .sh-cat-t { font-weight: 700; font-size: .95rem; line-height: 1.3; }
+  .sh-cat-p { font-size: .82rem; color: var(--muted); }
+  .sh-all { scroll-margin-top: 90px; }
+  .sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 12px; }
+  .sh-h2 { font-family: var(--font-display); font-size: 1.35rem; margin: 0; color: var(--white); }
+  .sh-n { font-size: .9rem; color: var(--muted); font-weight: 400; }
+  .sh-filters { display: flex; gap: 6px; flex-wrap: wrap; flex: 1 1 auto; }
+  .sh-f { min-height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .85rem; cursor: pointer; }
+  .sh-f[aria-pressed='true'] { background: var(--gold); border-color: var(--gold); color: #16130f; font-weight: 700; }
+  .sh-sort { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; }
+  .sh-sort select { min-height: 38px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, transparent); color: inherit; font: inherit; padding: 0 8px; }
+  .sh-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+  .shc { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--card, transparent); min-width: 0; }
+  .shc[hidden] { display: none; }
+  .shc-img { display: block; aspect-ratio: 3 / 2; background: #fff; overflow: hidden; }
+  .shc-img img, .shc-img :global(.si-svg) { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shc-body { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; flex: 1; }
+  .shc-cat { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-2, inherit); }
+  .shc-name { margin: 0; font-size: 1.08rem; line-height: 1.3; }
+  .shc-name a { color: inherit; text-decoration: none; }
+  .shc-name a:hover { text-decoration: underline; }
+  .shc-price { margin: 0; font-size: 1.2rem; font-weight: 800; }
+  .shc-note { font-size: .8rem; font-weight: 500; color: var(--muted); }
+  .shc-sum { margin: 0; font-size: .88rem; color: var(--muted); line-height: 1.5; }
+  .shc-items { margin: 2px 0 0; padding-left: 1.1em; font-size: .85rem; display: grid; gap: 2px; }
+  .shc-match { margin: 0; font-size: .85rem; font-weight: 600; color: var(--gold-2, inherit); }
+  .shc-avail { margin: auto 0 0; padding-top: 4px; font-size: .8rem; color: var(--muted); }
+  .shc-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .shc-acts .btn { flex: 1 1 130px; justify-content: center; min-height: 44px; }
+  .sh-empty { margin: 12px 0 0; }
+  .sh-more { margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .9rem; color: var(--muted); }
+  .sh-more a { color: var(--gold-2, inherit); font-weight: 600; }
+  .sh-recent { margin-top: 26px; }
+  .sh-recent[hidden] { display: none; }
+  .sh-recent-l { list-style: none; margin: 10px 0 0; padding: 0; display: flex; gap: 10px; overflow-x: auto; }
+  .sh-recent-l a { display: grid; gap: 4px; width: 160px; color: inherit; text-decoration: none; font-size: .85rem; }
+  .sh-recent-l img { width: 160px; height: 107px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); background: #fff; }
+  .sh-other, .sh-market { padding-top: 28px; }
+  .sh-sell { padding: 18px 0 8px; font-size: .88rem; color: var(--muted); }
+  .sh-sell a { color: var(--gold-2, inherit); }
+
   /* ── The marketplace half ───────────────────────────────────────────── */
   .mk-search { margin-bottom: 26px; }
   .mk-searchrow { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
@@ -781,6 +809,7 @@ const heroPills = orderable
 </style>
 
 <script>
+  import { searchConfigurations, type SearchDoc } from '@/lib/shop-front';
   // ── The marketplace basket bar ────────────────────────────────────────────
   //
   // READS THE MARKETPLACE KEY, which is NOT the federation one. The two
@@ -935,4 +964,83 @@ const heroPills = orderable
   });
 
   paint();
+
+  // ── The federation shop front: search, filters, sort, basket count, recently viewed ──
+  (() => {
+    const grid = document.querySelector<HTMLElement>('[data-grid]');
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('.shc'));
+    const docs: SearchDoc[] = (() => { try { return JSON.parse(document.getElementById('shop-search-docs')?.textContent || '[]'); } catch { return []; } })();
+    const input = document.querySelector<HTMLInputElement>('#shq');
+    const result = document.querySelector<HTMLElement>('[data-search-result]');
+    const shown = document.querySelector<HTMLElement>('[data-shown]');
+    const empty = document.querySelector<HTMLElement>('[data-empty]');
+    const sort = document.querySelector<HTMLSelectElement>('[data-sort]');
+    const filterBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.sh-f'));
+    let filter = 'all';
+    let hits: Map<string, string[]> | null = null;
+
+    function apply() {
+      let n = 0;
+      for (const c of cards) {
+        const inFilter = filter === 'all' || (c.dataset.filters ?? '').split(' ').includes(filter);
+        const inSearch = !hits || hits.has(c.dataset.key!);
+        c.hidden = !(inFilter && inSearch);
+        if (!c.hidden) n++;
+        const m = c.querySelector<HTMLElement>('[data-match]');
+        const items = hits?.get(c.dataset.key!) ?? [];
+        if (m) { m.hidden = !items.length; m.textContent = items.length ? `Includes: ${items.join(', ')}` : ''; }
+      }
+      if (shown) shown.textContent = String(n);
+      if (empty) empty.hidden = n > 0;
+    }
+    function order() {
+      if (!grid || !sort) return;
+      const by = sort.value;
+      const key = (c: HTMLElement) => by === 'price-asc' ? Number(c.dataset.price) : by === 'price-desc' ? -Number(c.dataset.price) : by === 'dispatch' ? Number(c.dataset.dispatch) * 1e4 + Number(c.dataset.order) : Number(c.dataset.order);
+      [...cards].sort((a, b) => key(a) - key(b)).forEach((c) => grid.appendChild(c));
+    }
+    filterBtns.forEach((b) => b.addEventListener('click', () => {
+      filter = b.dataset.f || 'all';
+      filterBtns.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      apply();
+    }));
+    sort?.addEventListener('change', order);
+    // With scripting the results appear as you type; the form only submits without it.
+    document.querySelector<HTMLFormElement>('[data-shop-search]')?.addEventListener('submit', (e) => e.preventDefault());
+    let t = 0;
+    input?.addEventListener('input', () => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        const q = input.value.trim();
+        if (!q) { hits = null; if (result) result.textContent = ''; apply(); return; }
+        const r = searchConfigurations(docs, q);
+        hits = new Map(r.map((x) => [x.key, x.matched]));
+        if (result) result.textContent = r.length ? `${r.length} product${r.length === 1 ? '' : 's'} for “${q}”` : '';
+        // Best match first while searching; the chosen order otherwise.
+        if (grid && r.length) r.slice().reverse().forEach((x) => { const c = cards.find((k) => k.dataset.key === x.key); if (c) grid.prepend(c); });
+        apply();
+        document.getElementById('all')?.scrollIntoView({ block: 'nearest' });
+      }, 160);
+    });
+
+    // The basket count, from the same key the product pages and checkout use.
+    try {
+      const lines = JSON.parse(localStorage.getItem('mmakf.basket.v1') || '[]');
+      const n = Array.isArray(lines) ? lines.reduce((a: number, l: any) => a + (Number(l?.q) > 0 ? Number(l.q) : 0), 0) : 0;
+      document.querySelectorAll<HTMLElement>('[data-basket-count]').forEach((el) => (el.textContent = n ? String(n) : ''));
+    } catch { /* storage unavailable */ }
+
+    // Recently viewed: written by the product pages, kept only in this browser.
+    try {
+      const recent = JSON.parse(localStorage.getItem('mmakf.shop.recent.v1') || '[]');
+      const box = document.querySelector<HTMLElement>('[data-recent]');
+      const list = document.querySelector<HTMLElement>('[data-recent-list]');
+      if (box && list && Array.isArray(recent) && recent.length) {
+        const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+        list.innerHTML = recent.slice(0, 6).filter((r: any) => typeof r?.href === 'string' && r.href.startsWith('/shop/')).map((r: any) =>
+          `<li><a href="${esc(r.href)}">${r.img ? `<img src="${esc(r.img)}" alt="" loading="lazy" />` : ''}<span>${esc(r.name)}</span><strong>${esc(r.price)}</strong></a></li>`).join('');
+        box.hidden = !list.children.length;
+      }
+    } catch { /* storage unavailable */ }
+  })();
 </script>

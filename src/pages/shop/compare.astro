@@ -1,0 +1,104 @@
+---
+// /shop/compare?a=<slug>&b=<slug>: two kits side by side, from their own
+// contents lists. What only one has, what both have and in what quantity,
+// the price and the dispatch time. Nothing is scored or ranked: the lists are
+// the comparison.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { allShopProducts, type ShopProductView } from '@/db/shop-categories';
+import { formatINR } from '@/db/orders';
+import { compareContents } from '@/lib/shop-front';
+
+export const prerender = false;
+
+let all: ShopProductView[] = [];
+try { if (isConfigured()) all = await allShopProducts(db()); } catch { all = []; }
+const withContents = all.filter((p) => p.bom.length > 0);
+const pick = (slug: string | null) => withContents.find((p) => p.slug === slug) ?? null;
+const a = pick(Astro.url.searchParams.get('a')) ?? withContents.find((p) => /KATA/i.test(p.sku)) ?? withContents[0] ?? null;
+const b = pick(Astro.url.searchParams.get('b')) ?? withContents.find((p) => p.id !== a?.id && /KUMITE/i.test(p.sku)) ?? withContents.find((p) => p.id !== a?.id) ?? null;
+const cmp = a && b && a.id !== b.id ? compareContents(a as any, b as any) : null;
+if (!cmp) Astro.response.status = 404;
+const price = (p: ShopProductView) => (p.variants.length > 1 ? `From ${formatINR(p.fromPaise!)}` : p.fromPaise != null ? formatINR(p.fromPaise) : 'Price on request');
+const title = a && b ? `${a.name} and ${b.name} compared` : 'Compare kits';
+---
+
+<Base
+  title={`${title} — MMAKF Shop`}
+  description={a && b ? `Item by item: what the ${a.name} and the ${b.name} each include, what only one has, price and dispatch time.` : 'Compare two MMAKF kits.'}
+  breadcrumbs={[{ name: 'Shop', url: '/shop' }, { name: 'Compare', url: '/shop/compare' }]}
+  noindex={!cmp}
+>
+  <section class="cmp">
+    <div class="container">
+      <p class="eyebrow">Shop · compare</p>
+      <h1 class="cmp-h1">{title}</h1>
+
+      <form class="cmp-pick" method="get">
+        <label>First kit
+          <select name="a">{withContents.map((p) => <option value={p.slug} selected={p.id === a?.id}>{p.name}</option>)}</select>
+        </label>
+        <label>Second kit
+          <select name="b">{withContents.map((p) => <option value={p.slug} selected={p.id === b?.id}>{p.name}</option>)}</select>
+        </label>
+        <button class="btn btn-sm btn-primary" type="submit">Compare</button>
+      </form>
+
+      {!cmp ? <p class="body-txt">Choose two different kits to compare.</p> : (
+        <>
+          <div class="cmp-tablewrap">
+            <table class="cmp-t">
+              <thead>
+                <tr><th scope="col"></th><th scope="col"><a href={`/shop/${a!.category}/${a!.slug}`}>{a!.name}</a></th><th scope="col"><a href={`/shop/${b!.category}/${b!.slug}`}>{b!.name}</a></th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Price</th><td>{price(a!)}</td><td>{price(b!)}</td></tr>
+                <tr><th scope="row">Dispatch</th><td>{a!.leadTimeDays ? `Within ${a!.leadTimeDays} days` : 'To be confirmed'}</td><td>{b!.leadTimeDays ? `Within ${b!.leadTimeDays} days` : 'To be confirmed'}</td></tr>
+                <tr><th scope="row">Delivery in India</th><td>Free</td><td>Free</td></tr>
+                <tr><th scope="row">Items listed</th><td>{a!.bom.length}</td><td>{b!.bom.length}</td></tr>
+                <tr><th scope="row">WKF approval</th><td>{a!.wkfApproval?.status === 'verified' ? 'Verified' : a!.bom.some((x) => x.wkf) ? 'Being verified, item by item' : 'Not applicable'}</td><td>{b!.wkfApproval?.status === 'verified' ? 'Verified' : b!.bom.some((x) => x.wkf) ? 'Being verified, item by item' : 'Not applicable'}</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 class="cmp-h2">Only in the {a!.name} <span>{cmp.onlyA.length}</span></h2>
+          {cmp.onlyA.length ? <ul class="cmp-l">{cmp.onlyA.map((x) => <li>{x.item}<span>{x.qty}</span></li>)}</ul> : <p class="body-txt">Nothing: everything in it is also in the other kit.</p>}
+
+          <h2 class="cmp-h2">Only in the {b!.name} <span>{cmp.onlyB.length}</span></h2>
+          {cmp.onlyB.length ? <ul class="cmp-l">{cmp.onlyB.map((x) => <li>{x.item}<span>{x.qty}</span></li>)}</ul> : <p class="body-txt">Nothing: everything in it is also in the other kit.</p>}
+
+          <h2 class="cmp-h2">In both <span>{cmp.both.length}</span></h2>
+          <div class="cmp-tablewrap">
+            <table class="cmp-t">
+              <thead><tr><th scope="col">Item</th><th scope="col">{a!.name}</th><th scope="col">{b!.name}</th></tr></thead>
+              <tbody>{cmp.both.map((x) => <tr class:list={[{ 'cmp-diff': x.qtyA !== x.qtyB }]}><th scope="row">{x.item}</th><td>{x.qtyA}</td><td>{x.qtyB}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <p class="cmp-note">Items are matched by name as each kit lists them. A different quantity is highlighted.</p>
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cmp { padding: 20px 0 40px; }
+  .cmp-h1 { font-family: var(--font-display); font-size: clamp(1.5rem, 4vw, 2.2rem); line-height: 1.15; margin: 6px 0 14px; color: var(--white); }
+  .cmp-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 0 0 18px; }
+  .cmp-pick label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; flex: 1 1 220px; max-width: 100%; }
+  .cmp-pick label { min-width: 0; }
+  .cmp-pick select { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, transparent); color: inherit; font: inherit; padding: 0 8px; }
+  .cmp-pick .btn { min-height: 44px; }
+  .cmp-tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin: 0 0 18px; }
+  .cmp-t { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  .cmp-t th, .cmp-t td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  .cmp-t thead th { border-top: 0; font-size: .82rem; }
+  .cmp-t thead a { color: var(--gold-2, inherit); }
+  .cmp-diff td { background: color-mix(in srgb, var(--gold) 14%, transparent); font-weight: 700; }
+  .cmp-h2 { font-size: 1.15rem; margin: 22px 0 10px; }
+  .cmp-h2 span { color: var(--muted); font-weight: 400; font-size: .95rem; }
+  .cmp-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 6px 16px; }
+  .cmp-l li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: .92rem; }
+  .cmp-l span { color: var(--muted); white-space: nowrap; }
+  .cmp-note { font-size: .85rem; color: var(--muted); }
+</style>

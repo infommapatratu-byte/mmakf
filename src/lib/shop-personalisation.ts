@@ -54,6 +54,8 @@ export interface SizesConfig {
   giCuts?: Record<string, string>;
   /** Measurements asked only for one sex, e.g. the chest for a female chest protector. */
   genderMeasurements?: Record<string, Measurement[]>;
+  /** The name for the kit's personalised athlete identification (bag, backpack, labels; drizzle/0083). */
+  idName?: boolean;
 }
 export interface OfficialConfig {
   kind: 'official';
@@ -106,7 +108,10 @@ const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.tri
 /** Embroidery is stitched exactly as typed, so only letters, spaces and . - ' are accepted. */
 const EMBROIDERY_OK = /^[\p{L} .'-]*$/u;
 
-export interface GiUniform { size: string; fit: string; name: string; position: string; colour: string; style: string }
+export interface GiUniform { size: string; fit: string; name: string; position: string; colour: string; style: string; confirmed?: boolean }
+
+/** The longest name an athlete identification carries. */
+export const ID_NAME_MAX = 30;
 
 /**
  * Check what a buyer asked for against the product's own options. Returns the
@@ -139,7 +144,10 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
       if (!config.positions.includes(position)) throw new PersonalisationError(`Choose where the name goes on uniform ${i + 1}.`);
       if (!config.colours.includes(colour)) throw new PersonalisationError(`Choose the thread colour for uniform ${i + 1}.`);
       if (!config.styles.includes(style)) throw new PersonalisationError(`Choose the lettering style for uniform ${i + 1}.`);
-      return { size, fit, name, position, colour, style };
+      // Nothing is embroidered until the buyer has checked it: a name is
+      // stitched exactly as typed and cannot be unpicked.
+      if (u?.confirmed !== true) throw new PersonalisationError(`Confirm the spelling and design of the name on uniform ${i + 1}.`);
+      return { size, fit, name, position, colour, style, confirmed: true };
     });
     if (want === 2 && uniforms[0].size !== uniforms[1].size) throw new PersonalisationError('Both uniforms in a double set are the same size. For two sizes, order two single uniforms.');
     return { kind: 'gi', uniforms };
@@ -171,6 +179,11 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
       sizes[item.key] = v;
     }
     out.sizes = sizes;
+    if (config.idName) {
+      const idName = text(p.idName, ID_NAME_MAX);
+      if (idName.length < 2 || !EMBROIDERY_OK.test(idName)) throw new PersonalisationError('Give the athlete’s name for the personalised identification, in letters, spaces, full stops, hyphens and apostrophes.');
+      out.idName = idName;
+    }
     const cut = kitGiCut(config, gender, ageGroup);
     if (cut) out.giCut = cut;
     const extra = config.genderMeasurements?.[gender] ?? [];
@@ -237,6 +250,7 @@ export function personalisationSummary(p: Record<string, any> | null | undefined
     const parts: string[] = [];
     if (p.gender) parts.push(`${p.gender} athlete`);
     if (p.ageGroup) parts.push(p.ageGroup);
+    if (p.idName) parts.push(`identification "${p.idName}"`);
     if (p.giCut) parts.push(p.giCut);
     parts.push(...Object.entries(p.sizes as Record<string, string>).map(([k, v]) => `${k} ${v}`));
     if (p.measurements) parts.push(...Object.entries(p.measurements as Record<string, number>).map(([k, v]) => `${k} ${v} cm`));
