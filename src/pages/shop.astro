@@ -534,7 +534,8 @@ const listLd = configs.length ? {
   .sh-cat { display: grid; gap: 4px; height: 100%; padding: 10px 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, transparent); color: inherit; text-decoration: none; }
   .sh-cat:hover { border-color: var(--gold); }
   .sh-cat-img { display: block; aspect-ratio: 3 / 2; border-radius: 10px; overflow: hidden; background: #fff; margin-bottom: 4px; }
-  .sh-cat-img img, .sh-cat-img :global(.si-svg) { width: 100%; height: 100%; object-fit: cover; }
+  /* Contain, not cover: the pictures are on white, and cover cut the Gi in half. */
+  .sh-cat-img img, .sh-cat-img :global(.si-svg) { width: 100%; height: 100%; object-fit: contain; }
   .sh-cat-no { font-size: .72rem; font-weight: 700; letter-spacing: .12em; color: var(--gold-2, inherit); }
   .sh-cat-t { font-weight: 700; font-size: .95rem; line-height: 1.3; }
   .sh-cat-p { font-size: .82rem; color: var(--muted); }
@@ -551,7 +552,7 @@ const listLd = configs.length ? {
   .shc { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--card, transparent); min-width: 0; }
   .shc[hidden] { display: none; }
   .shc-img { display: block; aspect-ratio: 3 / 2; background: #fff; overflow: hidden; }
-  .shc-img img, .shc-img :global(.si-svg) { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shc-img img, .shc-img :global(.si-svg) { width: 100%; height: 100%; object-fit: contain; display: block; }
   .shc-body { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; flex: 1; }
   .shc-cat { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-2, inherit); }
   .shc-name { margin: 0; font-size: 1.08rem; line-height: 1.3; }
