@@ -317,7 +317,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             <h1 class="display-2" style="margin-top:14px">Sign in.</h1>
           </div>
           <form id="signInForm" class="card" style="padding:28px">
-            <label class="input-label" for="member-email">Email address</label>
+            <label class="input-label" for="member-email">Sign-in ID or email</label>
             <input
               class="input"
               type="email"
@@ -341,7 +341,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             <details id="member-reset" style="margin-top:18px">
               <summary style="cursor:pointer;color:var(--gold);font-size:.78rem">Reset password with date of birth</summary>
               <div style="margin-top:12px">
-                <label class="input-label" for="member-reset-email">Account email</label>
+                <label class="input-label" for="member-reset-email">Sign-in ID or email</label>
                 <input class="input" type="email" id="member-reset-email" autocomplete="username" placeholder="you@example.com" />
                 <label class="input-label" for="member-reset-dob">Date of birth</label>
                 <input class="input" type="date" id="member-reset-dob" autocomplete="bday" />
@@ -357,6 +357,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
                 </div>
                 <div id="member-reset-error" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
                 <button type="button" id="member-reset-submit" class="btn btn-ghost" style="width:100%;margin-top:14px;min-height:44px">Reset password</button>
+                <p style="margin:10px 0 0;font-size:.84rem"><a class="text-gold" href="/account/recover">Other ways back in: a code or a new password by email, recovery questions</a></p>
               </div>
             </details>
 
@@ -916,6 +917,9 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
         });
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.ok) {
+          // A temporary password (from the office, or emailed on request) is
+          // replaced first, as the message that carried it said it would be.
+          if (data.mustChangePassword) { window.location.assign('/admin/password'); return; }
           // ?next= carries the page that sent them here (a course's "Sign in
           // to enrol"). Only a path on this site is followed — never another
           // origin, never a protocol-relative "//host".

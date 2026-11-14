@@ -1,0 +1,130 @@
+---
+// /account/recover — every way back into an account (src/db/account-recovery.ts):
+// an emailed code, an emailed new password, the date of birth, two recovery
+// questions, or the office. One page for learners, instructors and staff alike,
+// linked from both sign-in forms and from every sign-in message.
+import Base from '@/layouts/Base.astro';
+import { RECOVERY_QUESTIONS } from '@/db/account-recovery';
+
+export const prerender = false;
+Astro.response.headers.set('X-Robots-Tag', 'noindex');
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+
+<Base title="Get back into your account — MMAKF" description="Reset a forgotten MMAKF password: a code or a new password by email, your date of birth, your recovery questions, or the office.">
+  <section class="rc container">
+    <h1>Get back into your account</h1>
+    <p class="rc-lead">You sign in with your <strong>sign-in ID</strong>, which looks like <strong>name@mmakf.in</strong>, or with your own email. Choose any one way below.</p>
+
+    <details class="rc-way" open>
+      <summary>Email me a code</summary>
+      <p>A six-digit code goes to your own email. It works for 15 minutes.</p>
+      <form class="rc-form" data-step="send-code">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <button class="btn btn-primary" type="submit">Send the code</button>
+      </form>
+      <form class="rc-form" data-step="reset-with-code">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>The code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
+        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+        <button class="btn" type="submit">Change my password</button>
+      </form>
+    </details>
+
+    <details class="rc-way">
+      <summary>Email me a new password</summary>
+      <p>A new password is made for you and sent to your own email. It works for a day, and your old password keeps working until you use the new one. When you sign in with it, you choose your own.</p>
+      <form class="rc-form" data-step="send-new-password">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <button class="btn btn-primary" type="submit">Send me a new password</button>
+      </form>
+    </details>
+
+    <details class="rc-way">
+      <summary>Use my date of birth</summary>
+      <p>The date of birth on your member record.</p>
+      <form class="rc-form" data-step="dob">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Date of birth<input class="input" name="dob" type="date" required /></label>
+        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+        <button class="btn" type="submit">Change my password</button>
+      </form>
+    </details>
+
+    <details class="rc-way">
+      <summary>Answer my recovery questions</summary>
+      <p>The two questions you chose after signing in (set them on your password page). If your member record has a date of birth, it is asked too.</p>
+      <form class="rc-form" data-step="reset-with-answers">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Date of birth<input class="input" name="dob" type="date" /></label>
+        <label>First question<select class="input" name="q1">{RECOVERY_QUESTIONS.map((q) => <option value={q.key}>{q.label}</option>)}</select></label>
+        <label>Your answer<input class="input" name="a1" autocomplete="off" required /></label>
+        <label>Second question<select class="input" name="q2">{RECOVERY_QUESTIONS.map((q, i) => <option value={q.key} selected={i === 1}>{q.label}</option>)}</select></label>
+        <label>Your answer<input class="input" name="a2" autocomplete="off" required /></label>
+        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+        <button class="btn" type="submit">Change my password</button>
+      </form>
+    </details>
+
+    <details class="rc-way">
+      <summary>Ask the office</summary>
+      <p>The federation office can give you a new temporary password and send it to you on WhatsApp. Write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> or <a href="/contact">contact the office</a> with your name and member ID.</p>
+    </details>
+
+    <p class="rc-msg" role="status" aria-live="polite" hidden></p>
+    <p class="rc-back"><a href="/my">Back to sign in</a></p>
+  </section>
+</Base>
+
+<script>
+  const msg = document.querySelector<HTMLElement>('.rc-msg');
+  const say = (text: string, ok: boolean) => { if (!msg) return; msg.textContent = text; msg.className = `rc-msg ${ok ? 'ok' : 'bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+  // What was typed in one form's sign-in box fills the others, so it is typed once.
+  document.querySelectorAll<HTMLInputElement>('input[name="signIn"]').forEach((input) => input.addEventListener('input', () => {
+    document.querySelectorAll<HTMLInputElement>('input[name="signIn"]').forEach((other) => { if (other !== input) other.value = input.value; });
+  }));
+  document.querySelectorAll<HTMLFormElement>('form[data-step]').forEach((form) => form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const step = form.dataset.step!;
+    const signIn = String(f.get('signIn') ?? '').trim();
+    const button = form.querySelector('button') as HTMLButtonElement;
+    button.disabled = true;
+    try {
+      const res = step === 'dob'
+        ? await fetch('/api/auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: signIn, dob: f.get('dob'), newPassword: f.get('newPassword'), confirm: f.get('confirm') }) })
+        : await fetch('/api/auth/recover', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: step, signIn, code: f.get('code'), dob: f.get('dob'), newPassword: f.get('newPassword'), confirm: f.get('confirm'),
+            answers: step === 'reset-with-answers' ? [{ key: f.get('q1'), answer: f.get('a1') }, { key: f.get('q2'), answer: f.get('a2') }] : undefined,
+          }),
+        });
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        say(body?.message ?? 'Done.', true);
+        if (step !== 'send-code' && step !== 'send-new-password') form.reset();
+      } else say(body?.error ?? 'That could not be done.', false);
+    } catch { say('No connection. Try again.', false); }
+    button.disabled = false;
+  }));
+</script>
+
+<style>
+  .rc { max-width: 640px; padding-top: 32px; padding-bottom: 48px; display: grid; gap: 14px; }
+  .rc h1 { font-family: var(--font-display); margin: 0; }
+  .rc-lead { margin: 0; color: var(--muted); }
+  .rc-way { border: 1px solid var(--border); border-radius: 12px; background: var(--card); padding: 12px 16px; }
+  .rc-way summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+  .rc-way p { color: var(--muted); font-size: .92rem; }
+  .rc-form { display: grid; gap: 10px; margin: 10px 0; }
+  .rc-form label { display: grid; gap: 4px; font-size: .88rem; font-weight: 600; }
+  .rc-form .input { width: 100%; box-sizing: border-box; min-height: 44px; }
+  .rc-msg { margin: 0; padding: 10px 12px; border-radius: 8px; }
+  .rc-msg.ok { background: #e8f5e9; color: #1b5e20; }
+  .rc-msg.bad { background: #fdecea; color: #8a1c1c; }
+  .rc-back { margin: 0; }
+</style>

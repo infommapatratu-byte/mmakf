@@ -10,6 +10,7 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere, canGrantRole } from '@/lib/rbac';
 import { ACCOUNT_TYPES, ROLE_LABEL, listAccounts, scopeNames, testAccountSigns } from '@/db/accounts';
+import { CANDIDATE_KINDS, accountCandidates, type CandidateKind, type Candidate } from '@/db/account-candidates';
 
 export const prerender = false;
 
@@ -30,6 +31,14 @@ if (isConfigured() && identity && canAnywhere(identity.principal, 'user:read')) 
     if (testOnly) accounts = accounts.filter((a: any) => a.testSigns.length > 0 && a.id !== identity?.userId);
     names = await scopeNames(db());
   } catch (err: any) { loadError = String(err?.message ?? err).slice(0, 300); }
+}
+// People who should have an account and have none yet: past fee payers,
+// instructors, employees, members (src/db/account-candidates.ts).
+const withoutParam = String(Astro.url.searchParams.get('without') || 'paid');
+const withoutKind: CandidateKind = (CANDIDATE_KINDS.some((k) => k.key === withoutParam) ? withoutParam : 'paid') as CandidateKind;
+let candidates: Candidate[] = [];
+if (mayWrite && isConfigured()) {
+  try { candidates = await accountCandidates(db(), withoutKind); } catch (err: any) { loadError = loadError ?? String(err?.message ?? err).slice(0, 300); }
 }
 const label = (kind: string, id: number | null) => {
   if (kind === 'national' || id == null) return 'Whole federation';
@@ -57,8 +66,9 @@ const scopeOptions = JSON.stringify(names);
     <section class="acc-card" aria-labelledby="acc-new-h">
       <h2 id="acc-new-h">New account</h2>
       <form id="acc-new" class="acc-form" data-scopes={scopeOptions} novalidate>
+        <p class="acc-hint">Everyone signs in as <strong>name@mmakf.in</strong>, made from their name (riya.das@mmakf.in). Their own email, if they have one, is for receipts and password codes, and works for signing in too.</p>
         <div class="acc-grid">
-          <label>Email<input name="email" type="email" placeholder="name@example.com" autocomplete="off" /></label>
+          <label>Their email <span class="acc-opt">(optional)</span><input name="email" type="email" placeholder="name@example.com" autocomplete="off" /></label>
           <label>Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
         </div>
         <div class="acc-grid">
@@ -86,8 +96,8 @@ const scopeOptions = JSON.stringify(names);
         <p class="acc-hint" id="acc-hint"></p>
         <details class="acc-bulk">
           <summary>Add several people at once</summary>
-          <label>One person per line: full name, email, mobile
-            <textarea name="bulk" rows="6" placeholder={'Rahul Kumar, rahul@example.com, 98765 43210\nPriya Singh, priya@example.com, 91234 56789'}></textarea>
+          <label>One person per line: full name, email (if any), mobile
+            <textarea name="bulk" rows="6" placeholder={'Rahul Kumar, rahul@example.com, 98765 43210\nPriya Singh, 91234 56789'}></textarea>
           </label>
           <p class="acc-hint">Everyone gets the kind of account chosen above, and their own member record. Up to 50 at a time.</p>
         </details>
@@ -95,6 +105,36 @@ const scopeOptions = JSON.stringify(names);
         <button type="submit" class="btn btn-primary">Create and send</button>
       </form>
       <div id="acc-otp" class="acc-otp" hidden></div>
+    </section>
+  )}
+
+  {mayWrite && (
+    <section class="acc-card" aria-labelledby="acc-without-h">
+      <div class="acc-row">
+        <h2 id="acc-without-h">People without an account <span class="acc-n">{candidates.length}</span></h2>
+        <form method="get" class="acc-search">
+          <select name="without" aria-label="Whose accounts">
+            {CANDIDATE_KINDS.map((k) => <option value={k.key} selected={k.key === withoutKind}>{k.label}</option>)}
+          </select>
+          <button class="btn btn-sm" type="submit">Show</button>
+        </form>
+      </div>
+      <p class="acc-hint">{CANDIDATE_KINDS.find((k) => k.key === withoutKind)?.hint} Tick who should have one and make their accounts together: each signs in as name@mmakf.in with a temporary password, sent by email where they have one and on WhatsApp from the button beside each.</p>
+      {candidates.length === 0 ? <p class="acc-hint">Nobody here is without an account.</p> : (
+        <form id="acc-without" data-kind={withoutKind}>
+          <label class="acc-check"><input type="checkbox" data-tick-all checked /> All {candidates.length}{candidates.length > 50 ? ' (made fifty at a time)' : ''}</label>
+          <ul class="acc-list acc-cands">
+            {candidates.map((c) => (
+              <li class="acc-cand">
+                <label class="acc-tick"><input type="checkbox" name="key" value={c.key} checked /> <strong>{c.fullName}</strong></label>
+                <span class="acc-hint">{[c.federationId, c.email, c.phone].filter(Boolean).join(' · ') || 'no email or mobile on record'} — {c.why}</span>
+              </li>
+            ))}
+          </ul>
+          <label class="acc-check"><input type="checkbox" name="sendEmail" checked /> Email their sign-in details to those who have an email</label>
+          <button type="submit" class="btn btn-primary">Make the ticked accounts</button>
+        </form>
+      )}
     </section>
   )}
 
@@ -128,7 +168,7 @@ const scopeOptions = JSON.stringify(names);
               {testOnly && mayWrite && a.status === 'active' ? (
                 <label class="acc-tick"><input type="checkbox" data-bulk-id={a.id} checked /> <strong>{a.fullName ?? a.email}</strong></label>
               ) : <strong>{a.fullName ?? a.email}</strong>}
-              <span>{a.fullName ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
+              <span>{a.username ? `Signs in as ${a.username}` : ''}{a.username && a.email !== a.username ? ` · ${a.email}` : !a.username && a.fullName ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
               <span class="acc-meta">
                 <span class:list={['acc-st', { 'acc-st-off': a.status !== 'active' }]}>{a.status}</span>
                 {a.mustChangePassword === 'yes' && <span class="acc-st">must set password</span>}
@@ -197,11 +237,11 @@ const scopeOptions = JSON.stringify(names);
     if (!r.ok) return `<div class="acc-res acc-res-bad"><strong>${escHtml(r.fullName || r.email)}</strong> — ${escHtml(r.error)}</div>`;
     const status = r.emailed ? `<p class="acc-sent-ok">Emailed to ${escHtml(r.email)}.</p>` : r.emailReason ? `<p class="acc-sent-no">${escHtml(r.emailReason)}</p>` : '';
     return `<div class="acc-res">
-      <div><strong>${escHtml(r.fullName || r.email)}</strong>${r.federationId ? ` · ${escHtml(r.federationId)}` : ''}<br><span class="acc-hint">${escHtml(r.email)}</span></div>
+      <div><strong>${escHtml(r.fullName || r.signInId || r.email)}</strong>${r.federationId ? ` · ${escHtml(r.federationId)}` : ''}<br><span class="acc-hint">${r.signInId ? `Signs in as <strong>${escHtml(r.signInId)}</strong>` : ''}${r.email ? `${r.signInId ? ' · ' : ''}${escHtml(r.email)}` : ''}</span></div>
       <div class="acc-otp-code">${escHtml(r.oneTimePassword)}</div>
       <div class="acc-res-acts">
         ${r.whatsappHref ? `<a class="btn btn-sm acc-wa" href="${escHtml(r.whatsappHref)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '<span class="acc-hint">Add a mobile number to send it on WhatsApp.</span>'}
-        <a class="btn btn-sm" href="${escHtml(r.mailtoHref)}">${r.emailed ? 'Email again from my mail' : 'Send from my email'}</a>
+        ${r.mailtoHref ? `<a class="btn btn-sm" href="${escHtml(r.mailtoHref)}">${r.emailed ? 'Email again from my mail' : 'Send from my email'}</a>` : ''}
       </div>
       ${status}
     </div>`;
@@ -258,13 +298,40 @@ const scopeOptions = JSON.stringify(names);
         if (made) form.reset();
         return;
       }
-      if (!String(f.get('email') ?? '').includes('@')) { say('Enter their email address, or add several people at once below.', false); return; }
+      if (!String(f.get('fullName') ?? '').trim() && !String(f.get('memberId') ?? '').trim() && !String(f.get('email') ?? '').includes('@')) { say('Enter their full name (their sign-in ID is made from it), their member ID or their email, or add several people at once below.', false); return; }
       const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), fullName: f.get('fullName'), phone: f.get('phone'), dob: f.get('dob'), ...common });
       if (!ok) { say(body?.error ?? 'The account could not be created.', false); return; }
       showResults([{ ok: true, ...body }], 'Account created. The temporary password is shown only now; it must be changed at the first sign-in.');
       form.reset();
     });
   }
+  // People without an account: make the ticked ones, fifty at a time.
+  const without = document.getElementById('acc-without') as HTMLFormElement | null;
+  without?.querySelector<HTMLInputElement>('[data-tick-all]')?.addEventListener('change', (e) => {
+    const on = (e.currentTarget as HTMLInputElement).checked;
+    without.querySelectorAll<HTMLInputElement>('input[name="key"]').forEach((x) => { x.checked = on; });
+  });
+  without?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const keys = Array.from(without.querySelectorAll<HTMLInputElement>('input[name="key"]:checked')).map((x) => x.value);
+    if (!keys.length) { say('Tick at least one person.', false); return; }
+    const btn = without.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+    const all: any[] = [];
+    for (let i = 0; i < keys.length; i += 50) {
+      btn.textContent = `Making accounts… ${Math.min(i + 50, keys.length)} of ${keys.length}`;
+      const { ok, body } = await post({ action: 'create-for', kind: without.dataset.kind, keys: keys.slice(i, i + 50), sendEmail: (without.querySelector('input[name="sendEmail"]') as HTMLInputElement)?.checked });
+      if (!ok) { say(body?.error ?? 'Those accounts could not be made.', false); break; }
+      all.push(...body.results);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Make the ticked accounts';
+    if (all.length) {
+      const made = all.filter((r) => r.ok).length;
+      showResults(all, `${made} of ${all.length} accounts made. Each temporary password is shown only now; send it on WhatsApp from the button beside each, and it must be changed at the first sign-in.`);
+    }
+  });
+
   document.querySelectorAll<HTMLFormElement>('form[data-add]').forEach((f) => {
     wire(f.querySelector('.acc-add-type')!, f.querySelector('.acc-add-scope')!, f.querySelector('.acc-add-place')!, null, null);
     f.addEventListener('submit', async (e) => {
@@ -333,6 +400,11 @@ const scopeOptions = JSON.stringify(names);
   .acc-otp { border: 1px dashed var(--gold-dim); border-radius: 10px; padding: 14px 16px; background: var(--bg-2); }
   .acc-otp-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.3rem; letter-spacing: .08em; margin-top: 6px; user-select: all; }
   .acc-opt { font-weight: 400; color: var(--muted); font-size: .82rem; }
+  .acc-cands { max-height: 420px; overflow: auto; }
+  .acc-cand { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--border); }
+  .acc-cand:first-child { border-top: 0; }
+  #acc-without { display: grid; gap: 10px; }
+  #acc-without label.acc-check { display: flex; gap: 10px; align-items: center; font-size: .92rem; }
   .acc-bulk summary { cursor: pointer; font-weight: 600; }
   .acc-bulk textarea { width: 100%; margin-top: 6px; font-family: inherit; }
   .acc-form label.acc-check { display: flex; gap: 10px; align-items: center; font-size: .92rem; }

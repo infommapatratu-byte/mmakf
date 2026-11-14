@@ -46,7 +46,9 @@ export { SITE_ORIGIN };
 // claims, timesheets and a person's standing with their employer. Nothing under
 // it should ever be advertised, and declaring the prefix here means a page
 // added to it tomorrow inherits that without anybody remembering to.
-export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'] as const;
+// `/account` holds the password-recovery page (15 November 2026): reachable by
+// anyone who has lost their password, of no use to a search engine.
+export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee', '/account'] as const;
 
 /**
  * Directories under src/pages whose contents are public. Declaring these is

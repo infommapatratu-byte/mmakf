@@ -43,8 +43,12 @@ import {
   type OfficeHoldersAt, type VersionResolution, type OverdueReport,
 } from '@/db/governance-ops';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { PRIVACY_NOTICE_DRAFT } from '@/data/privacy-notice-draft';
 
 export const prerender = false;
+// The draft privacy notice, for the office to load into the forms below
+// (src/data/privacy-notice-draft.ts). Inside a script tag, so "<" is escaped.
+const privacyDraftJson = JSON.stringify(PRIVACY_NOTICE_DRAFT).split('<').join(String.fromCharCode(92) + 'u003c');
 
 const identity = await identify(Astro.request.headers.get('cookie'));
 const configured = isConfigured();
@@ -617,6 +621,8 @@ function scopeLabel(t: string, id: number | null): string {
                     </div>
                     <p class="g-hint">Registering the document carries no content. Versions carry the content, and each is hashed when it is published.</p>
                     <p class="g-hint">A <strong>public</strong> document's version in force is shown at www.mmakf.in/documents/&lt;code&gt;. Register the privacy notice under the code <code>MMAKF-DOC-PRIVACY</code> (category policy): once a version is published it appears at <strong>www.mmakf.in/privacy</strong>, the address Meta and Razorpay ask for.</p>
+                    <p class="g-hint"><button type="button" class="btn btn-sm" data-fill-privacy>Fill in the draft privacy notice</button> A draft written with AI help from how this system actually handles personal data. It fills this form and "Publish a version" below. Read it through, correct anything that is not how MMAKF works, and complete every part in [[double square brackets]]: the grievance officer, how long records are kept, and who approved it. A version with a blank left in it cannot be published.</p>
+                    <script type="application/json" id="privacy-draft" set:html={privacyDraftJson}></script>
                     <div class="g-ok" hidden></div><div class="g-err" role="alert" hidden></div>
                     <button type="submit" class="btn btn-primary g-submit">Register</button>
                   </form>
@@ -1225,3 +1231,24 @@ function scopeLabel(t: string, id: number | null): string {
   }
   .g-result[data-status="conflict_found"] { border-left-color: var(--red); }
 </style>
+
+<script>
+  // Fill the register and publish forms with the draft privacy notice. Nothing
+  // is saved: the office reads it, completes the blanks and submits the forms.
+  document.querySelector('[data-fill-privacy]')?.addEventListener('click', () => {
+    const d = JSON.parse(document.getElementById('privacy-draft')?.textContent || 'null');
+    if (!d) return;
+    const reg = document.querySelector<HTMLFormElement>('form[data-action="document/register"]');
+    const pub = document.querySelector<HTMLFormElement>('form[data-action="document/publish"]');
+    const put = (f: HTMLFormElement | null, name: string, value: string) => {
+      const el = f?.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+      if (el) el.value = value;
+    };
+    put(reg, 'code', d.code); put(reg, 'title', d.title); put(reg, 'category', d.category);
+    put(reg, 'classification', 'public'); put(reg, 'summary', d.summary);
+    put(pub, 'documentCode', d.code); put(pub, 'version', d.version); put(pub, 'bodyMarkdown', d.bodyMarkdown);
+    const details = pub?.closest('details');
+    if (details) details.open = true;
+    (pub?.elements.namedItem('bodyMarkdown') as HTMLTextAreaElement | null)?.scrollIntoView({ block: 'center' });
+  });
+</script>

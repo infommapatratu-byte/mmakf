@@ -60,8 +60,9 @@ export async function gradeStaff(db: DB, ctx: AuditContext, input: GradeInput, n
   const email = String(input.email ?? '').trim().toLowerCase();
   const [user] = input.userId
     ? await db.select().from(s.users).where(eq(s.users.id, Number(input.userId))).limit(1)
-    : email ? await db.select().from(s.users).where(sql`lower(${s.users.email}) = ${email}`).limit(1) : [];
-  if (!user) throw new StaffAccessError('no_account', 'No account has that email. Create the account first on the Accounts page (the sign-in is sent by WhatsApp and email), then give the access here.');
+    // The sign-in ID (name@mmakf.in) or the account's own email.
+    : email ? await db.select().from(s.users).where(sql`lower(${s.users.email}) = ${email} or lower(${s.users.username}) = ${email}`).limit(1) : [];
+  if (!user) throw new StaffAccessError('no_account', 'No account has that sign-in ID or email. Create the account first on the Accounts page (the sign-in is sent by WhatsApp and email), then give the access here.');
   if (user.status === 'disabled') throw new StaffAccessError('disabled', 'That account is disabled.');
 
   const role = roleFor(fn, grade.rank);
@@ -111,7 +112,7 @@ export async function staffDirectory(
   assertCanAnywhere(principal, 'user:read');
   const conds: any[] = [eq(s.roleBindings.status, 'active')];
   const q = String(opts.q ?? '').trim().slice(0, 80);
-  if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(bindingGrades.title, `%${q}%`)));
+  if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.users.username, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(bindingGrades.title, `%${q}%`)));
   if (opts.grade) conds.push(eq(bindingGrades.grade, Number(opts.grade)));
   if (opts.functionKey) conds.push(eq(bindingGrades.functionKey, String(opts.functionKey)));
   const where = and(...conds);

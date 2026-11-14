@@ -6,16 +6,48 @@
 
 1. Go to **https://mmakf.in/admin** (or `/admin` on any environment). The
    `admin.mmakf.in` alias is only available after its DNS record is configured.
-2. Enter the email address and password for your personal administrator account.
-   The old shared office password is retired automatically after the first
-   account is created.
+2. Enter your **sign-in ID** (it looks like `name@mmakf.in`) or your own email,
+   and your password. The old shared office password is retired automatically
+   after the first account is created.
 3. Sessions last **7 days** per browser.
 4. **Logout** is at the bottom of the left sidebar.
 
-If the password is lost, contact the MMAKF system maintainer with the email
-address used for the administrator account. The maintainer verifies the account
-and runs the secure recovery command against the production database. Do not
-send passwords by email or chat.
+### Sign-in IDs
+
+Every account signs in as `name@mmakf.in`, made from the person's name
+(`riya.das@mmakf.in`; the next Riya Das gets `riya.das2@mmakf.in`). Accounts
+made before 15 November 2026 were given one automatically and also keep signing
+in with their email. A sign-in ID is a name to sign in with, **not a mailbox**:
+nothing is ever sent to it. Receipts, notices and password codes go to the
+person's own email and phone. A person can see their sign-in ID on the password
+page (`/admin/password`).
+
+### Making accounts for everyone
+
+On **Accounts** (`/admin/accounts`):
+
+- **New account**: a name is enough. An email is optional; without one, the
+  sign-in details go on WhatsApp from the button beside the result.
+- **People without an account**: choose *Paid fees, no account yet*,
+  *Instructors and coaches*, *Employees* or *Everyone else on the register*,
+  tick who should have one, and make them together, fifty at a time.
+  - A payer with no member record gets one, and their paid orders are linked to it.
+  - Instructors placed at a club get the instructor role there.
+  - Employees get a plain account. Give their work and grade on **Staff access**.
+- Each temporary password is shown **once**. It must be changed at the first sign-in.
+
+### A forgotten password
+
+Anyone can use **https://www.mmakf.in/account/recover**:
+
+- a six-digit **code** emailed to their own email (15 minutes, five tries);
+- a **new password** emailed to them. It works for a day beside the old one,
+  and must be changed when used;
+- their **date of birth**;
+- the two **recovery questions** they set on `/admin/password`.
+
+The office can always make a new one-time password from **Accounts → Manage**
+and send it on WhatsApp. Do not send passwords by email or chat any other way.
 
 ## What appears where
 

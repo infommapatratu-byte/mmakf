@@ -64,3 +64,27 @@ describe('public documents: the door to the governance register', () => {
     expect(istToday(new Date('2026-11-10T18:00:00Z'))).toBe('2026-11-10');
   });
 });
+
+describe('the draft privacy notice (src/data/privacy-notice-draft.ts)', () => {
+  it('cannot be published with its blanks, and can once they are filled', async () => {
+    const { PRIVACY_NOTICE_DRAFT } = await import('../src/data/privacy-notice-draft');
+    const { GovernanceError } = await import('../src/db/governance-ops');
+    expect(PRIVACY_NOTICE_DRAFT.code).toBe(PRIVACY_NOTICE_CODE);
+    // The decisions only the federation can make are left blank, and named.
+    for (const blank of ['grievance officer', 'membership ends', 'approving it']) expect(PRIVACY_NOTICE_DRAFT.bodyMarkdown).toContain(blank);
+    // It says it was drafted with AI help, and leaves the approval to a named person.
+    expect(PRIVACY_NOTICE_DRAFT.bodyMarkdown).toMatch(/AI drafting tool and approved by \[\[/);
+    await registerDocument(db, ctx, { code: 'MMAKF-DOC-DRAFT-TEST', title: 'Draft test', category: 'policy' });
+    const publish = (body: string) => publishVersion(db, ctx, { documentCode: 'MMAKF-DOC-DRAFT-TEST', version: '1.0', content: { bodyMarkdown: body }, effectiveFrom: '2026-11-15' }, NOW);
+    await expect(publish(PRIVACY_NOTICE_DRAFT.bodyMarkdown)).rejects.toBeInstanceOf(GovernanceError);
+    await expect(publish(PRIVACY_NOTICE_DRAFT.bodyMarkdown)).rejects.toMatchObject({ code: 'unfilled_draft' });
+    const filled = PRIVACY_NOTICE_DRAFT.bodyMarkdown.replace(/\[\[[^\]]*\]\]/g, 'Decided by the federation');
+    await expect(publish(filled)).resolves.toMatchObject({ sha256: expect.any(String) });
+  });
+
+  it('is offered on the governance page, which fills the forms and saves nothing', () => {
+    const page = readFileSync('src/pages/admin/governance.astro', 'utf8');
+    expect(page).toContain('data-fill-privacy');
+    expect(page).toContain("import { PRIVACY_NOTICE_DRAFT } from '@/data/privacy-notice-draft'");
+  });
+});

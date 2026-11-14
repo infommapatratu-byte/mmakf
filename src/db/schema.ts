@@ -355,6 +355,13 @@ export const users = pgTable('users', {
   mfaLastUsedAt: timestamp('mfa_last_used_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+
+  // ── Added in 0090 ──
+  /** The sign-in ID, name@mmakf.in (src/db/sign-in-ids.ts). A sign-in name, never a mailbox. */
+  username: text('username'),
+  /** An emailed new password: valid beside the old one until it expires or is used. */
+  tempPasswordHash: text('temp_password_hash'),
+  tempPasswordExpiresAt: timestamp('temp_password_expires_at', { withTimezone: true }),
 }, (t) => ({ emailIdx: uniqueIndex('users_email_uk').on(t.email) }));
 
 /**
@@ -568,6 +575,8 @@ export * from './media-angles.schema';
 export * from './shop-commerce.schema';
 // The communication policy's settings (0088): WhatsApp message costs and the like.
 export * from './comms.schema';
+// Password recovery (0090): one-time codes and recovery questions.
+export * from './auth-recovery.schema';
 
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the

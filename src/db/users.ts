@@ -12,7 +12,7 @@
 // effect for up to a week. For a federation, revocation has to be immediate, so
 // the cost of one indexed read per request is the right trade.
 
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import * as s from './schema';
 import { bindingGrades } from './staff-grades.schema';
 import * as o from './operations.schema';
@@ -49,6 +49,14 @@ function normalizeEmail(email: unknown): string {
   return typeof email === 'string' ? email.trim().toLowerCase().slice(0, 254) : '';
 }
 
+/** The account that signs in as `addr`: its sign-in ID (name@mmakf.in) or its email. */
+async function bySignIn(db: DB, addr: string): Promise<any | null> {
+  if (!addr) return null;
+  const rows = await db.select().from(s.users)
+    .where(or(eq(s.users.email, addr), sql`lower(${s.users.username}) = ${addr}`)).limit(2);
+  return rows.find((r: any) => String(r.username ?? '').toLowerCase() === addr) ?? rows[0] ?? null;
+}
+
 /**
  * Verify an email and password.
  *
@@ -69,7 +77,8 @@ export async function signIn(
     return { ok: false, reason: 'invalid' };
   }
 
-  const row = (await db.select().from(s.users).where(eq(s.users.email, addr)).limit(1))[0];
+  // The sign-in ID (name@mmakf.in) or the account's own email, either way.
+  const row = await bySignIn(db, addr);
   if (!row) {
     await equalizeTiming(pw);
     return { ok: false, reason: 'invalid' };
@@ -85,7 +94,20 @@ export async function signIn(
     return { ok: false, reason: 'locked' };
   }
 
-  const good = await verifyPassword(pw, row.passwordHash);
+  let good = await verifyPassword(pw, row.passwordHash);
+
+  // An emailed new password (src/db/account-recovery.ts): it works beside the
+  // old one until it expires; used once, it becomes the password, and a new
+  // one must be chosen straight away.
+  if (!good && row.tempPasswordHash && row.tempPasswordExpiresAt && new Date(row.tempPasswordExpiresAt).getTime() > Date.now()
+    && await verifyPassword(pw, row.tempPasswordHash)) {
+    await db.update(s.users).set({
+      passwordHash: row.tempPasswordHash, tempPasswordHash: null, tempPasswordExpiresAt: null, mustChangePassword: 'yes', updatedAt: new Date(),
+    }).where(eq(s.users.id, row.id));
+    row.mustChangePassword = 'yes';
+    row.passwordHash = row.tempPasswordHash;
+    good = true;
+  }
 
   if (!good) {
     const failed = (row.failedAttempts ?? 0) + 1;
@@ -192,6 +214,8 @@ export interface NewUser {
   password: string;
   personId?: number | null;
   mustChangePassword?: boolean;
+  /** The sign-in ID, name@mmakf.in (src/db/sign-in-ids.ts allocates it). */
+  username?: string | null;
 }
 
 /**
@@ -206,13 +230,19 @@ export async function createUser(db: DB, input: NewUser): Promise<{ id: number; 
   const problem = passwordProblem(input.password);
   if (problem) throw new Error(problem);
 
-  const existing = (await db.select().from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  // An email that is already another account's email OR sign-in ID is taken:
+  // sign-in accepts either, so the two must never collide.
+  const username = input.username ? normalizeEmail(input.username) : null;
+  const existing = (await db.select().from(s.users)
+    .where(or(eq(s.users.email, email), sql`lower(${s.users.username}) = ${email}`, ...(username ? [eq(s.users.email, username), sql`lower(${s.users.username}) = ${username}`] : [])))
+    .limit(1))[0];
   if (existing) throw new Error(`A user already exists with the email ${email}`);
 
   const rows = await db
     .insert(s.users)
     .values({
       email,
+      username,
       passwordHash: await hashPassword(input.password),
       personId: input.personId ?? null,
       status: 'active',
@@ -272,9 +302,9 @@ export async function changePassword(
 /**
  * Reset a person's password after DOB verification.
  *
- * The email identifies the account; the date of birth is the only recovery
- * factor. The caller must rate-limit this operation and use the generic
- * failure result so it cannot be used to enumerate accounts.
+ * The email or sign-in ID identifies the account; the date of birth is the
+ * recovery factor. The caller must rate-limit this operation and use the
+ * generic failure result so it cannot be used to enumerate accounts.
  */
 export async function resetPasswordByDob(
   db: DB,
@@ -284,14 +314,15 @@ export async function resetPasswordByDob(
 ): Promise<boolean> {
   const addr = normalizeEmail(email);
   const birthDate = typeof dob === 'string' ? dob.trim() : '';
-  const row = (
-    await db
+  const account = await bySignIn(db, addr);
+  const row = account
+    ? (await db
       .select({ id: s.users.id, personId: s.users.personId, storedDob: s.persons.dob })
       .from(s.users)
       .leftJoin(s.persons, eq(s.users.personId, s.persons.id))
-      .where(eq(s.users.email, addr))
-      .limit(1)
-  )[0];
+      .where(eq(s.users.id, account.id))
+      .limit(1))[0]
+    : null;
 
   if (!row || !row.personId || !row.storedDob || row.storedDob !== birthDate) {
     await equalizeTiming(newPassword);

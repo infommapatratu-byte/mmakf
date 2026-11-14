@@ -19,6 +19,7 @@ import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccountError, credentialMessage } from '@/db/accounts';
+import { CANDIDATE_KINDS, createAccountsFor, type CandidateKind } from '@/db/account-candidates';
 import { sendEmailNow } from '@/lib/notifications';
 import { toWaId } from '@/lib/whatsapp';
 
@@ -35,18 +36,22 @@ function json(body: unknown, status: number) {
  * its own phone or mailbox. Returned to the office once, like the password.
  */
 async function deliver(
-  r: { email: string; oneTimePassword: string; fullName?: string | null; phone?: string | null; federationId?: string | null; role?: string | null },
+  r: { email?: string | null; signInId?: string | null; oneTimePassword: string; fullName?: string | null; phone?: string | null; federationId?: string | null; role?: string | null },
   sendEmail: boolean,
 ) {
-  const msg = credentialMessage({ fullName: r.fullName, email: r.email, password: r.oneTimePassword, federationId: r.federationId, role: r.role });
-  // An account message (communication policy): may use the quota's reserve, and is counted in the day's email; the text is not kept.
-  const emailed = sendEmail ? await sendEmailNow(r.email, msg.subject, msg.text, { db: db(), priority: 'high', label: 'Sign-in details for a new account' }) : { sent: false, reason: null };
+  const msg = credentialMessage({ fullName: r.fullName, email: r.email, signInId: r.signInId, password: r.oneTimePassword, federationId: r.federationId, role: r.role });
+  // An account message (communication policy): may use the quota's reserve, and
+  // is counted in the day's email; the text is not kept. Only to their own
+  // email: the sign-in ID is not a mailbox.
+  const emailed = sendEmail && r.email
+    ? await sendEmailNow(r.email, msg.subject, msg.text, { db: db(), priority: 'high', label: 'Sign-in details for a new account' })
+    : { sent: false, reason: sendEmail && !r.email ? 'No email of their own on record: send it on WhatsApp.' : null };
   const wa = toWaId(r.phone ?? null);
   return {
     emailed: emailed.sent,
     emailReason: emailed.reason,
     whatsappHref: wa ? `https://wa.me/${wa}?text=${encodeURIComponent(msg.text)}` : null,
-    mailtoHref: `mailto:${r.email}?subject=${encodeURIComponent(msg.subject)}&body=${encodeURIComponent(msg.text)}`,
+    mailtoHref: r.email ? `mailto:${r.email}?subject=${encodeURIComponent(msg.subject)}&body=${encodeURIComponent(msg.text)}` : null,
   };
 }
 
@@ -82,6 +87,18 @@ export const POST: APIRoute = async ({ request }) => {
             results.push({ ok: false, email: String(p?.email ?? ''), fullName: String(p?.fullName ?? ''), error: isAccountError(err) ? err.message : 'This one could not be created.' });
           }
         }
+        return json({ ok: true, results }, 200);
+      }
+      case 'create-for': {
+        // People without an account, ticked on the page: the keys only. Who
+        // they are is looked up again on the server (src/db/account-candidates.ts).
+        const kind = String(body.kind ?? '');
+        if (!CANDIDATE_KINDS.some((k) => k.key === kind)) return json({ error: 'Choose whose accounts to make.' }, 400);
+        const keys = (Array.isArray(body.keys) ? body.keys : []).map(String).slice(0, 50);
+        if (!keys.length) return json({ error: 'Tick at least one person.' }, 400);
+        const made = await createAccountsFor(db(), ctx, kind as CandidateKind, keys);
+        const results: any[] = [];
+        for (const r of made) results.push(r.ok ? { ...r, ...(await deliver(r, body.sendEmail !== false)) } : r);
         return json({ ok: true, results }, 200);
       }
       case 'add-role': return json({ ok: true, ...(await addRole(db(), ctx, { ...body, userId: Number(body.userId) })) }, 200);

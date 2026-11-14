@@ -150,7 +150,11 @@ Blocked on the federation, not on engineering.
 
 1. **A privacy notice.** What is collected, why, how long, who sees it, and how to complain. It must
    be shown at the point of collection. Engineering will publish it through the versioned document
-   register; it must not be drafted here.
+   register. **A draft now exists, written on the owner's request of 15 November 2026**
+   (`src/data/privacy-notice-draft.ts`). It is offered on `/admin/governance` to fill the forms. Its
+   blanks — the grievance officer, retention periods and the approver — are marked `[[like this]]`,
+   and `publishVersion()` refuses any text that still holds one. It goes live only when the
+   federation completes and publishes it.
 2. **Retention periods** (§4).
 3. **A verifiable parental consent method** (§2).
 4. **A named grievance officer** and a published route.

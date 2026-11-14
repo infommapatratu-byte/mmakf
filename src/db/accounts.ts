@@ -30,6 +30,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { createUser, grantRole, revokeRole } from '@/db/users';
+import { allocateSignInId, contactEmail } from '@/db/sign-in-ids';
 import { writeAudit, createPerson, type AuditContext } from '@/db/federation';
 import { hashPassword } from '@/lib/password';
 import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
@@ -98,7 +99,12 @@ function scopeFor(type: (typeof ACCOUNT_TYPES)[number], scopeType: unknown, scop
 }
 
 export interface CreateAccountInput {
-  email: string;
+  /**
+   * Their own email, for receipts and password codes. Optional (owner, 15
+   * November 2026): every account signs in as name@mmakf.in, so a learner with
+   * no email gets an account all the same.
+   */
+  email?: string | null;
   typeKey: string;
   scopeType?: string | null;
   scopeId?: number | string | null;
@@ -115,8 +121,8 @@ export interface CreateAccountInput {
 /** Create an account of any type. Returns the one-time password exactly once. */
 export async function createAccount(db: DB, ctx: AuditContext, input: CreateAccountInput) {
   assertCanAnywhere(ctx.principal, 'user:write');
-  const email = String(input.email ?? '').trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email)) throw new AccountError('bad_email', 'Enter a valid email address.');
+  let email = String(input.email ?? '').trim().toLowerCase();
+  if (email && !/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email)) throw new AccountError('bad_email', 'That email address is not valid. Leave it empty if they have none.');
   const type = ACCOUNT_TYPES.find((t) => t.key === input.typeKey);
   if (!type) throw new AccountError('bad_type', 'Choose the kind of account.');
   const scope = type.role ? scopeFor(type, input.scopeType, input.scopeId) : null;
@@ -125,46 +131,60 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
   }
 
   let personId: number | null = null;
+  let personName: string | null = null;
   const memberId = String(input.memberId ?? '').trim().toUpperCase();
   if (memberId) {
-    const person = (await db.select({ id: s.persons.id }).from(s.persons).where(sql`upper(${s.persons.federationId}) = ${memberId}`).limit(1))[0];
+    const person = (await db.select({ id: s.persons.id, fullName: s.persons.fullName, email: s.persons.email }).from(s.persons).where(sql`upper(${s.persons.federationId}) = ${memberId}`).limit(1))[0];
     if (!person) throw new AccountError('no_member', `No member record has the ID ${memberId}.`);
     const taken = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.personId, person.id)).limit(1))[0];
     if (taken) throw new AccountError('member_linked', 'That member record is already linked to another account.');
     personId = person.id;
+    personName = person.fullName ?? null;
+    // Their member record's email, when none was typed.
+    if (!email && /^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(String(person.email ?? '').trim())) email = String(person.email).trim().toLowerCase();
   }
 
-  const existing = (await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.email, email)).limit(1))[0];
-  if (existing) throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
+  if (email) {
+    const existing = (await db.select({ id: s.users.id }).from(s.users)
+      .where(or(eq(s.users.email, email), sql`lower(${s.users.username}) = ${email}`)).limit(1))[0];
+    if (existing) throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
+  }
 
   // A new person: their member record is made here, placed where the role applies.
   const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   const phone = String(input.phone ?? '').replace(/[^\d+]/g, '').slice(0, 16) || null;
   const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dob ?? '')) ? String(input.dob) : null;
+  // Without an email, the name is what the account is known by (and what its
+  // sign-in ID is made from); with one and no name, the ID is made from the
+  // email and the account has no member record, as before.
+  if (!personId && !fullName && !email) throw new AccountError('name_required', 'Enter the person\'s full name (their sign-in ID is made from it), their member ID, or their email.');
   let federationId: string | null = null;
   if (!personId && fullName) {
     if (fullName.length < 2) throw new AccountError('bad_name', 'Enter the person\'s full name.');
     const place = scope && scope.scopeId != null
       ? (scope.scopeType === 'dojo' ? { dojoId: Number(scope.scopeId) } : scope.scopeType === 'district' ? { districtUnitId: Number(scope.scopeId) } : scope.scopeType === 'state' ? { stateUnitId: Number(scope.scopeId) } : {})
       : {};
-    const person = await createPerson(db, ctx, { fullName, email, phone, dob, ...place });
+    const person = await createPerson(db, ctx, { fullName, email: email || null, phone, dob, ...place });
     personId = person.id;
     federationId = person.federationId;
   } else if (personId) {
     federationId = (await db.select({ f: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, personId)).limit(1))[0]?.f ?? null;
   }
 
+  // The sign-in ID, name@mmakf.in. Without an email of their own, it is also
+  // what the required users.email holds; it is never written to as a mailbox.
+  const signInId = await allocateSignInId(db, fullName || personName, email ? email.split('@')[0] : undefined);
   const password = oneTimePassword();
-  const user = await createUser(db, { email, password, personId, mustChangePassword: true } as any);
+  const user = await createUser(db, { email: email || signInId, username: signInId, password, personId, mustChangePassword: true });
   await writeAudit(db, ctx, {
     entityType: 'user', entityId: user.id, action: 'create',
-    newValue: { email, type: type.key, personId, mustChangePassword: true },
+    newValue: { email: email || null, signInId, type: type.key, personId, mustChangePassword: true },
   });
   let bindingId: number | null = null;
   if (type.role) {
     bindingId = (await grantRole(db, ctx, { userId: user.id, role: type.role, scopeType: scope!.scopeType, scopeId: scope!.scopeId })).id;
   }
-  return { userId: user.id, email, oneTimePassword: password, bindingId, federationId, fullName: fullName || null, phone, role: type.role };
+  return { userId: user.id, email: email || null, signInId, oneTimePassword: password, bindingId, federationId, fullName: fullName || personName || null, phone, role: type.role };
 }
 
 /**
@@ -173,7 +193,7 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
  * first sign-in, which is why it may travel in a message at all.
  */
 export function credentialMessage(input: {
-  fullName?: string | null; email: string; password: string; federationId?: string | null; role?: string | null;
+  fullName?: string | null; email?: string | null; signInId?: string | null; password: string; federationId?: string | null; role?: string | null;
 }): { subject: string; text: string } {
   const staff = !!input.role;
   const where = staff ? 'https://www.mmakf.in/admin' : 'https://www.mmakf.in/my';
@@ -182,9 +202,10 @@ export function credentialMessage(input: {
     '',
     `Your MMAKF account is ready${input.role && ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
     `Sign in at ${where}`,
-    `Email: ${input.email}`,
+    ...(input.signInId ? [`Sign-in ID: ${input.signInId}`] : []),
+    ...(input.email && input.email !== input.signInId ? [`${input.signInId ? 'Or sign in with your email' : 'Email'}: ${input.email}`] : []),
     `Temporary password: ${input.password}`,
-    'You will choose your own password when you first sign in.',
+    'You will choose your own password when you first sign in. Forgotten it later? https://www.mmakf.in/account/recover',
   ];
   if (input.federationId) lines.push('', `Your MMAKF ID: ${input.federationId}. Anyone can check it at https://www.mmakf.in/verify`);
   lines.push('', 'Modern Martial Arts Karate-Do Federation of India');
@@ -244,7 +265,9 @@ export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
     ? (await db.select({ fullName: s.persons.fullName, phone: s.persons.phone, federationId: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, target.personId)).limit(1))[0]
     : null;
   return {
-    oneTimePassword: password, email: target.email as string,
+    oneTimePassword: password,
+    // Their own email (never the sign-in ID, which is not a mailbox).
+    email: await contactEmail(db, target), signInId: (target.username as string | null) ?? null,
     fullName: person?.fullName ?? null, phone: person?.phone ?? null, federationId: person?.federationId ?? null,
     role: (roles[0]?.role as string) ?? null,
   };
@@ -292,13 +315,13 @@ export async function listAccounts(db: DB, opts: { q?: string; role?: string; li
   const conds: any[] = [];
   if (opts.includeDisabled === false) conds.push(sql`${s.users.status} <> 'disabled'`);
   const q = String(opts.q ?? '').trim();
-  if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(s.persons.federationId, `%${q}%`)));
+  if (q) conds.push(or(ilike(s.users.email, `%${q}%`), ilike(s.users.username, `%${q}%`), ilike(s.persons.fullName, `%${q}%`), ilike(s.persons.federationId, `%${q}%`)));
   if (opts.role && (ROLES as readonly string[]).includes(opts.role)) {
     conds.push(sql`exists (select 1 from role_bindings b where b.user_id = ${s.users.id} and b.status = 'active' and b.role = ${opts.role})`);
   }
   if (opts.role === 'none') conds.push(sql`not exists (select 1 from role_bindings b where b.user_id = ${s.users.id} and b.status = 'active')`);
   const rows = await db.select({
-    id: s.users.id, email: s.users.email, status: s.users.status, lastLoginAt: s.users.lastLoginAt,
+    id: s.users.id, email: s.users.email, username: s.users.username, status: s.users.status, lastLoginAt: s.users.lastLoginAt,
     mustChangePassword: s.users.mustChangePassword, personId: s.users.personId,
     fullName: s.persons.fullName, federationId: s.persons.federationId,
   }).from(s.users).leftJoin(s.persons, eq(s.persons.id, s.users.personId))

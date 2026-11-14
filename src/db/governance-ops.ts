@@ -668,6 +668,14 @@ export async function publishVersion(
     }
   }
 
+  // A draft's blanks — [[like this]] — are for the federation to fill in (the
+  // draft privacy notice uses them for the decisions only MMAKF can make). A
+  // version still holding one would publish the gap itself, so it is refused.
+  const blank = /\[\[[^\]]*\]\]/.exec(String(input.content?.bodyMarkdown ?? ''));
+  if (blank) {
+    throw new GovernanceError('unfilled_draft', `Fill in every part in double square brackets before publishing; the first still blank is ${blank[0].slice(0, 120)}.`);
+  }
+
   const digest = contentDigest(input.content);
   if (!digest) {
     throw new GovernanceError(
