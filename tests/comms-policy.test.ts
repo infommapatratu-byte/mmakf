@@ -30,7 +30,7 @@ import { queuePaymentReceipt, receiptLink } from '../src/lib/receipts';
 import { applyCommsPolicy, enqueueAutomations, listAutomations } from '../src/db/whatsapp-automations';
 import { whatsappOutbox } from '../src/db/whatsapp.schema';
 import { tasks } from '../src/db/operations.schema';
-import { contextFor, recommendFor } from '../src/lib/class-essentials';
+import { bringText, contextFor, recommendFor } from '../src/lib/class-essentials';
 import { allShopProducts } from '../src/db/shop-categories';
 
 process.env.DATABASE_URL = 'postgresql://comms-policy-test/pglite';
@@ -257,5 +257,38 @@ describe('what to bring', () => {
     const official = recommendFor('officiating', products as any).filter((r) => r.product?.how === 'in-kit');
     expect(official.length).toBeGreaterThan(0);
     for (const r of official) expect(r.product!.href).toMatch(/^\/shop\/referee-judge-kits\//);
+    // Everyday things: one's own is fine, and the page does not price a kit against a water bottle.
+    const everyday = recommendFor('self-defence', products as any).filter((r) => r.everyday);
+    expect(everyday.map((r) => r.item)).toEqual(['A water bottle', 'A towel']);
+    const page = readFileSync('src/components/WhatToBring.astro', 'utf8');
+    expect(page).toContain('Your own is fine. Also comes in the');
+    // The guides are linked only once a reviewer has approved one.
+    expect(page).toContain('(await publishedGuides(db())).size > 0');
+    // The reminders carry the same list, in one line.
+    expect(bringText('karate-class')).toBe('A karate-gi and the belt of your grade; a water bottle; a towel');
+    expect(contextFor({ title: 'State selection trial' })).toBe('competition');
+  });
+});
+
+describe('WhatsApp never sends a backlog late', () => {
+  it('nothing is queued while WhatsApp is not connected', () => {
+    expect(readFileSync('src/pages/api/cron/notify.ts', 'utf8')).toContain('whatsappConfig() ? enqueueAutomations(db())');
+  });
+
+  it('a notice two days stale is dropped; a receipt is still judged as ever', async () => {
+    const { enqueue, processOutbox } = await import('../src/db/whatsapp-outbox');
+    const { whatsappConfig } = await import('../src/lib/whatsapp');
+    // Connected but not sending (dry run): no request can leave this test.
+    const cfg = whatsappConfig({ WHATSAPP_PHONE_NUMBER_ID: '100', WHATSAPP_ACCESS_TOKEN: 'test-token', WHATSAPP_APP_SECRET: 'test-secret' } as any)!;
+    expect(cfg.sendEnabled).toBe(false);
+    await enqueue(db, { kind: 'automation', waId: '919876500222', templateName: 'mmakf_update', language: 'en', variables: ['Asha', 'Your class moved', 'https://www.mmakf.in/my'], dedupeKey: 'stale-routine' });
+    await enqueue(db, { kind: 'automation', waId: '919876500222', templateName: 'mmakf_payment_received', language: 'en', variables: ['Asha', '₹1.00', 'Belt', 'MMAKF-ORD-T-94'], dedupeKey: 'stale-receipt' });
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 3_600_000);
+    for (const key of ['stale-routine', 'stale-receipt']) await db.update(whatsappOutbox).set({ createdAt: threeDaysAgo }).where(eq(whatsappOutbox.dedupeKey, key));
+    await processOutbox(db, cfg);
+    const [routine] = await db.select().from(whatsappOutbox).where(eq(whatsappOutbox.dedupeKey, 'stale-routine'));
+    const [receipt] = await db.select().from(whatsappOutbox).where(eq(whatsappOutbox.dedupeKey, 'stale-receipt'));
+    expect(routine).toMatchObject({ status: 'excluded', reason: 'stale' });
+    expect(receipt.reason).not.toBe('stale');
   });
 });

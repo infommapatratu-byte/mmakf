@@ -211,6 +211,8 @@ policy's one-button switch.
 | WhatsApp automations also reach paying guardians' numbers | `numbersFor()` | ✓ |
 | Office view: email today against the quota, WhatsApp readiness, 14 days of consumption by day, status and category, cost once rates are entered (kept in the database, not here), the policy table, the one-button switch | `/admin/communications`, `db/comms-report.ts` | checked on the built site |
 | Member's choice: routine reminders by email as well | `/my/notifications` | the preference ✓; the page checked on the built site |
+| Reminders: a live class within the hour, a booked class within a day, an entered competition, camp or grading within three days (with what to bring), a course left for a week | `db/engagement-reminders.ts` | ✓ |
+| Nothing is queued for WhatsApp while it is not connected, and a reminder or notice two days stale is dropped rather than sent late (receipts and campaigns excepted) | `api/cron/notify.ts`, `processOutbox()` | ✓ |
 
 Tests: `tests/comms-policy.test.ts`, with the fee-reminder expectations in
 `tests/family.test.ts` and `tests/pay-directly.test.ts`, the receipt in
@@ -232,6 +234,6 @@ What the federation still has to do:
    report can show cost.
 4. Press "Switch on the WhatsApp automations the policy calls for" there.
 
-Not built: attendance, live-class and course-progress reminders that are not
-yet domain events; the receipt as an attached PDF document on WhatsApp (it is
-a link to the printable receipt).
+Not built: attendance notices (marked present or absent); the receipt as an
+attached PDF document on WhatsApp (it is a link to the printable receipt,
+which the brief allows: "a PDF or secure link").

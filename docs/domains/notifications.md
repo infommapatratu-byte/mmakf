@@ -45,6 +45,17 @@ default.
 | `DRAW_PUBLISHED` | entrants | no |
 | `RANKING_UPDATED` | subject | no |
 | `LIVE_STARTED` | enrolled | no |
+| `LIVE_CLASS_SOON` | enrolled | no |
+| `CLASS_SESSION_REMINDER` | booked_active (places still held) | no |
+| `EVENT_ENTRY_SOON` | event_entrants (every standing entry, team members too) | no |
+| `COURSE_NUDGE` | subject | no |
+
+The last four are reminders, published by `src/db/engagement-reminders.ts`
+from the 5-minute notify cron, once each: a live class within the hour, a
+booked class within a day, an entered competition, camp or grading within
+three days (with what to bring), and a course left unopened for a week (at
+most once in three weeks, never after two months away). They are routine
+under the communication policy: in the app and on WhatsApp, not email.
 
 **Essential messages cannot be unsubscribed from, by anything.** A grading
 result, a certificate revocation and a safeguarding acknowledgement are

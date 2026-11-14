@@ -80,6 +80,11 @@ export const COMMS_POLICY: Record<string, CommsRule> = {
   fee_reminder: ROUTINE,
   fee_due_soon: ROUTINE,
   announcement: ANNOUNCEMENT,
+  // The reminders of src/db/engagement-reminders.ts.
+  LIVE_CLASS_SOON: ROUTINE,
+  CLASS_SESSION_REMINDER: ROUTINE,
+  EVENT_ENTRY_SOON: ROUTINE,
+  COURSE_NUDGE: ROUTINE,
 
   // ── Formal: WhatsApp and email, same number, same link ──
   payment_receipt: FORMAL,

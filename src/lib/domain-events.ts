@@ -416,6 +416,34 @@ export const EVENT_TYPES = {
     consumers: ['notifications'],
     means: 'A live broadcast or live class went on air.',
   },
+
+  // Reminders (src/db/engagement-reminders.ts), published by the 5-minute
+  // notify cron, once each (a correlation id per occurrence). Routine notices
+  // under the communication policy: in the app and on WhatsApp, not email.
+  LIVE_CLASS_SOON: {
+    floor: 'member', publicFields: [],
+    payload: ['courseId', 'liveClassId', 'title', 'startsAt', 'when'],
+    consumers: ['notifications'],
+    means: 'A live class on a course starts within the hour; the learners enrolled on the course are reminded.',
+  },
+  CLASS_SESSION_REMINDER: {
+    floor: 'member', publicFields: [],
+    payload: ['sessionId', 'className', 'startsAt', 'when', 'bring'],
+    consumers: ['notifications'],
+    means: 'A class someone holds a place on starts within a day; they are reminded, with what to bring.',
+  },
+  EVENT_ENTRY_SOON: {
+    floor: 'member', publicFields: [],
+    payload: ['eventId', 'title', 'kind', 'startsOn', 'venue', 'bring'],
+    consumers: ['notifications'],
+    means: 'A competition, camp, grading or course someone has entered starts within three days; they are reminded, with what to bring.',
+  },
+  COURSE_NUDGE: {
+    floor: 'member', publicFields: [],
+    payload: ['personId', 'courseId', 'enrolmentId', 'courseTitle', 'nextLesson'],
+    consumers: ['notifications'],
+    means: 'A learner has not opened an active course for a week; they are shown where to pick it up (at most once every three weeks per course).',
+  },
   LIVE_ENDED: {
     floor: 'member',
     publicFields: ['channel', 'title', 'endedAt'],

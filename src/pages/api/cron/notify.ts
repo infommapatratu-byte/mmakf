@@ -75,6 +75,10 @@ export const GET: APIRoute = async ({ request }) => {
   // The published shop catalogue, made orderable once (only while no product exists).
   await step(report, 'shopCatalogue', async () => ensureShopCatalogue(db(), (await get<any[]>('products')) ?? []));
 
+  // Reminders, published as events before the feed runs so this run delivers
+  // them: live classes within the hour, booked classes within a day, entered
+  // competitions and camps within three days, courses left for a week.
+  await step(report, 'reminders', async () => (await import('@/db/engagement-reminders')).runEngagementReminders(db()));
   await step(report, 'feed', async () => {
     const drained = await consume(
       db(),
@@ -106,7 +110,9 @@ export const GET: APIRoute = async ({ request }) => {
   // feed above has created this run's notifications), then send a bounded,
   // paced batch of whatever is due — campaigns included. Not connected, the
   // outbox is left untouched until it is.
-  await step(report, 'whatsappAutomations', () => enqueueAutomations(db()));
+  // Nothing is queued while WhatsApp is not connected, so no backlog goes out
+  // late the day it is (the outbox also drops what is two days stale).
+  await step(report, 'whatsappAutomations', async () => (whatsappConfig() ? enqueueAutomations(db()) : { skipped: 'WhatsApp is not connected' }));
   await step(report, 'whatsappOutbox', () => processOutbox(db(), whatsappConfig(), {
     limit: Math.min(Number(process.env.WHATSAPP_BATCH_SIZE) || 120, 300), pauseMs: 60,
   }));

@@ -63,6 +63,12 @@ export const NOTIFIABLE = {
   DRAW_PUBLISHED:      { audience: 'entrants', essential: false, title: 'The draw has been published' },
   RANKING_UPDATED:     { audience: 'subject', essential: false, title: 'National rankings updated' },
   LIVE_STARTED:        { audience: 'enrolled', essential: false, title: 'A live class has started' },
+  // Reminders (src/db/engagement-reminders.ts): routine, so in the app and on
+  // WhatsApp, and a member may switch each one off.
+  LIVE_CLASS_SOON:        { audience: 'enrolled', essential: false, title: 'Your live class starts soon' },
+  CLASS_SESSION_REMINDER: { audience: 'booked_active', essential: false, title: 'Your class is coming up' },
+  EVENT_ENTRY_SOON:       { audience: 'event_entrants', essential: false, title: 'An event you entered is coming up' },
+  COURSE_NUDGE:           { audience: 'subject', essential: false, title: 'Pick up your course where you left off' },
   AFFILIATION_EXPIRING:{ audience: 'unit',    essential: true,  title: 'Your affiliation is due for renewal' },
   CASE_ACKNOWLEDGED:   { audience: 'subject', essential: true,  title: 'Your report has been received' },
   APPROVAL_REQUESTED:  { audience: 'approvers', essential: true, title: 'An approval is waiting for you' },
@@ -959,6 +965,28 @@ async function resolveRecipients(db: DB, event: any, audience: string): Promise<
         ));
       return rows.map((r: any) => r.personId).filter(Boolean);
     }
+    case 'event_entrants': {
+      // Everyone entered in the event, in any category, whose entry still
+      // stands — individual entrants and the members of team entries.
+      const eventId = Number(event.payload?.eventId ?? event.entityId);
+      if (!Number.isFinite(eventId)) return [];
+      const standing = ['confirmed', 'checked_in', 'weighed_in'] as const;
+      const solo = await db.select({ personId: s.eventEntries.personId }).from(s.eventEntries)
+        .where(and(eq(s.eventEntries.eventId, eventId), inArray(s.eventEntries.status, standing as any)));
+      const team = await db.select({ personId: s.entryMembers.personId }).from(s.entryMembers)
+        .innerJoin(s.eventEntries, eq(s.eventEntries.id, s.entryMembers.entryId))
+        .where(and(eq(s.eventEntries.eventId, eventId), inArray(s.eventEntries.status, standing as any)));
+      return [...new Set<number>([...solo, ...team].map((r: any) => r.personId).filter(Boolean))];
+    }
+    case 'booked_active': {
+      // A reminder goes only to places still held — unlike 'booked', which
+      // must also reach the places a cancellation has just released.
+      const sessionId = Number(event.payload?.sessionId ?? event.entityId);
+      if (!Number.isFinite(sessionId)) return [];
+      const rows = await db.select({ personId: s.bookings.personId }).from(s.bookings)
+        .where(and(eq(s.bookings.classSessionId, sessionId), inArray(s.bookings.status, ['requested', 'proposed', 'confirmed', 'rescheduled'])));
+      return [...new Set<number>(rows.map((r: any) => r.personId).filter(Boolean))];
+    }
     case 'enrolled': {
       const courseId = Number(event.payload?.courseId);
       if (!Number.isFinite(courseId)) return [];
@@ -1108,6 +1136,18 @@ function describe(event: { eventType: string; payload: any }): string {
       return `${event.payload?.className ?? 'A class'} on ${String(event.payload?.startsAt ?? '').slice(0, 16).replace('T', ' ')} has been cancelled. Your place has been released; no fee applies.`;
     case 'LIVE_STARTED':
       return 'A live class has started on a course you are enrolled on.';
+    case 'LIVE_CLASS_SOON':
+      return `${event.payload?.title ?? 'Your live class'} starts at ${event.payload?.when ?? 'the time shown on the Live page'}. Join from the Live page when it begins.`;
+    case 'CLASS_SESSION_REMINDER':
+      return `${event.payload?.className ?? 'Your class'} is on ${event.payload?.when ?? 'the date on your schedule'}.` +
+        `${event.payload?.bring ? ` What to bring: ${event.payload.bring}.` : ''}`;
+    case 'EVENT_ENTRY_SOON':
+      return `${event.payload?.title ?? 'An event you entered'} is on ${event.payload?.startsOn ?? 'the date on its page'}` +
+        `${event.payload?.venue ? ` at ${event.payload.venue}` : ''}.` +
+        `${event.payload?.bring ? ` What to bring: ${event.payload.bring}.` : ''} Where to buy each item is on the competitions page.`;
+    case 'COURSE_NUDGE':
+      return `Continue ${event.payload?.courseTitle ?? 'your course'}` +
+        `${event.payload?.nextLesson ? `: next up, ${event.payload.nextLesson}` : ''}.`;
     case 'AFFILIATION_EXPIRING':
       return 'Your affiliation is due for renewal.';
     case 'CASE_ACKNOWLEDGED':
@@ -1134,7 +1174,14 @@ function linkFor(event: { eventType: string; payload: any }): string {
     case 'RANKING_UPDATED':
       return '/rankings';
     case 'LIVE_STARTED':
+    case 'LIVE_CLASS_SOON':
       return '/live';
+    case 'CLASS_SESSION_REMINDER':
+      return '/my/schedule';
+    case 'EVENT_ENTRY_SOON':
+      return '/competitions';
+    case 'COURSE_NUDGE':
+      return Number.isFinite(Number(event.payload?.courseId)) ? `/my/courses#course-${Number(event.payload.courseId)}` : '/my/courses';
     case 'APPROVAL_REQUESTED':
       return '/admin/approvals';
     case 'CLASS_SESSION_CANCELLED':

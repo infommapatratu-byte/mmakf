@@ -8,14 +8,21 @@ import { allShopProducts } from '@/db/shop-categories';
 import { ESSENTIALS, recommendFor, contextFor, type EssentialContext } from '@/lib/class-essentials';
 import { thumbUrl } from '@/lib/shop-front';
 import { formatINR } from '@/db/orders';
+import { publishedGuides } from '@/db/shop-guides';
 
 interface Props { context?: EssentialContext; code?: string | null; title?: string | null; heading?: string; compact?: boolean }
 const { context, code, title, heading, compact = false } = Astro.props;
 const ctx: EssentialContext = context ?? contextFor({ code, title });
 let recs: ReturnType<typeof recommendFor> = [];
 try { if (isConfigured()) recs = recommendFor(ctx, (await allShopProducts(db())) as any); } catch { recs = []; }
-if (!recs.length) recs = ESSENTIALS[ctx].items.map((e) => ({ item: e.item, why: e.why, product: null }));
+if (!recs.length) recs = ESSENTIALS[ctx].items.map((e) => ({ item: e.item, why: e.why, everyday: e.everyday, product: null }));
 const how = { own: '', 'in-kit': 'In the ', category: '' } as const;
+// Everyday things (a water bottle, a towel, a bag): one's own is fine. A kit
+// that includes one is mentioned, never priced against a water bottle.
+// The guides are linked only once one has been approved by its reviewer; until
+// then the page would only say they are being reviewed.
+let guides = false;
+try { if (isConfigured()) guides = (await publishedGuides(db())).size > 0; } catch { guides = false; }
 ---
 <section class:list={['wtb', { 'wtb-compact': compact }]} aria-labelledby={`wtb-${ctx}`}>
   <h2 class="wtb-h" id={`wtb-${ctx}`}>{heading ?? ESSENTIALS[ctx].title}</h2>
@@ -26,7 +33,9 @@ const how = { own: '', 'in-kit': 'In the ', category: '' } as const;
           <strong>{r.item}</strong>
           <span>{r.why}</span>
         </div>
-        {r.product ? (
+        {r.product && r.everyday && r.product.how === 'in-kit' ? (
+          <span class="wtb-own">Your own is fine. Also comes in the <a href={r.product.href}>{r.product.name}</a>.</span>
+        ) : r.product ? (
           <a class="wtb-shop" href={r.product.href}>
             {r.product.img && <img src={thumbUrl(r.product.img)} alt="" width="72" height="48" loading="lazy" />}
             <span>{how[r.product.how]}{r.product.name}{r.product.fromPaise != null ? ` · ${formatINR(r.product.fromPaise)}` : ''}</span>
@@ -35,7 +44,7 @@ const how = { own: '', 'in-kit': 'In the ', category: '' } as const;
       </li>
     ))}
   </ul>
-  <p class="wtb-note">Suggestions only: nothing is added to your basket. <a href="/shop/guides">How to wear, wash and use your equipment</a>.</p>
+  <p class="wtb-note">Suggestions only: nothing is added to your basket.{guides && <> <a href="/shop/guides">How to wear, wash and use your equipment</a>.</>}</p>
 </section>
 <style>
   .wtb { margin-top: 30px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 16px 18px; }
@@ -49,7 +58,8 @@ const how = { own: '', 'in-kit': 'In the ', category: '' } as const;
   .wtb-shop { display: inline-flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-decoration: none; font-size: .84rem; max-width: 260px; }
   .wtb-shop:hover { border-color: var(--gold); }
   .wtb-shop img { width: 54px; height: 36px; object-fit: contain; background: #fff; border-radius: 4px; flex: none; }
-  .wtb-own { color: var(--muted); font-size: .84rem; }
+  .wtb-own { color: var(--muted); font-size: .84rem; max-width: 260px; }
+  .wtb-own a { color: var(--gold); }
   .wtb-note { margin: 10px 0 0; color: var(--muted); font-size: .84rem; }
   @media (max-width: 560px) { .wtb-item { grid-template-columns: minmax(0, 1fr); } .wtb-shop { max-width: 100%; } }
 </style>

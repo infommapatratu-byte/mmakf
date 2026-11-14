@@ -92,6 +92,16 @@ export async function processOutbox(
     const finish = (set: Record<string, unknown>) =>
       db.update(whatsappOutbox).set({ ...set, updatedAt: new Date() }).where(eq(whatsappOutbox.id, row.id));
 
+    // Too late to be useful: a reminder or notice that could not leave within
+    // two days is not sent at all — a class reminder after the class, or a
+    // backlog going out the day WhatsApp is connected, helps nobody. Campaigns
+    // keep their own schedule, and a formal message (a receipt) is still worth
+    // having late.
+    if (row.kind !== 'campaign' && !FORMAL_TEMPLATES.has(String(row.templateName))
+      && now.getTime() - new Date(row.createdAt).getTime() > STALE_AFTER_MS) {
+      await finish({ status: 'excluded', reason: 'stale' }); report.excluded++; continue;
+    }
+
     // Consent, re-read now.
     const contact = (await db.select().from(whatsappContacts).where(eq(whatsappContacts.waId, row.waId)).limit(1))[0];
     if (contact?.optedOutAt) { await finish({ status: 'excluded', reason: 'opted_out' }); report.excluded++; continue; }
@@ -139,6 +149,9 @@ export async function processOutbox(
 
 /** Templates that carry formal messages (communication policy): a failure is put in front of the office. */
 export const FORMAL_TEMPLATES = new Set(['mmakf_receipt', 'mmakf_payment_received']);
+
+/** A reminder or notice older than this when its turn comes is not sent (formal messages and campaigns excepted). */
+export const STALE_AFTER_MS = 48 * 3_600_000;
 
 /** A formal WhatsApp message that has failed for good becomes a task for the office, once. */
 async function alertIfFormal(db: DB, row: any, reason: string | null) {

@@ -19,7 +19,8 @@ import { relatedTo, thumbUrl } from '@/lib/shop-front';
 import { SHOP_CATEGORIES, isShopCategory, illustrationFor } from '@/lib/shop-personalisation';
 import { formatINR } from '@/db/orders';
 import { schemaPrice } from '@/lib/seo';
-import { WKF_UNIFORM_RULES, wkfCheckedOnText } from '@/lib/wkf-rules';
+import { WKF_UNIFORM_RULES, WKF_LENGTH_RULES, wkfCheckedOnText } from '@/lib/wkf-rules';
+import { BELTS } from '@/lib/gi-fit';
 import { chargeList } from '@/lib/gi-embroidery';
 import { approvedReviews, ratingSummary, answeredQuestions, REVIEW_MIN_FOR_AVERAGE, type ShownReview } from '@/db/shop-reviews';
 import { returnPolicy, relationsFrom, boughtTogether, type ReturnPolicy } from '@/db/shop-merch';
@@ -29,6 +30,8 @@ export const prerender = false;
 
 const key = String(Astro.params.category ?? '');
 const slug = String(Astro.params.slug ?? '');
+// "Try it on": the day the WKF length rules were read, for the caption.
+const lengthRulesRead = new Date(`${WKF_LENGTH_RULES.checkedOn}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const category = isShopCategory(key) ? SHOP_CATEGORIES.find((c) => c.key === key)! : null;
 let product: ShopProductView | null = null;
 try { if (category && isConfigured()) product = await shopProduct(db(), category.key, slug); } catch { product = null; }
@@ -218,6 +221,18 @@ const jsonLd = p ? [{
               </div>
               <p class="pd-small" data-fit-out role="status">Sizes are the wearer’s height. Enter it to see the size and cut.</p>
               <button type="button" class="pd-copy" data-fit-use hidden>Use this size for uniform 1</button>
+              <div class="pd-try" data-try hidden>
+                <p class="pd-try-h">Try it on</p>
+                <div class="pd-row">
+                  <div><label class="pd-l" for="try-size">Size</label><select class="input" id="try-size" data-try-size></select></div>
+                  <div><label class="pd-l" for="try-belt">Belt</label><select class="input" id="try-belt" data-try-belt>{Object.entries(BELTS).map(([k, b]) => <option value={k}>{b.label}</option>)}</select></div>
+                </div>
+                <div class="pd-try-fig">
+                  <div class="pd-try-svg" data-try-svg></div>
+                  <ul class="pd-try-list" data-try-list aria-live="polite"></ul>
+                </div>
+                <p class="pd-small">A drawing from average adult proportions, not a fitting: bodies and makers’ cuts differ by a few centimetres. The lengths are checked against the {WKF_LENGTH_RULES.source}, read on {lengthRulesRead}.</p>
+              </div>
             </details>
           )}
           <form class="pd-form" id="buy" data-shop-form novalidate>
@@ -419,6 +434,7 @@ const jsonLd = p ? [{
   import { embroideryCharges, embroideryParts, previewSvg, previewCaption } from '@/lib/gi-embroidery';
   import { countryOptions, countryName } from '@/lib/countries';
   import { formatMinor } from '@/lib/inr';
+  import { fitReport, fitSvg } from '@/lib/gi-fit';
 
   const form = document.querySelector<HTMLFormElement>('[data-shop-form]');
   if (form) startForm(form);
@@ -871,16 +887,47 @@ const jsonLd = p ? [{
     const fitUse = document.querySelector<HTMLButtonElement>('[data-fit-use]');
     let fitPick: { size: string; fit: string } | null = null;
     const sizeNum = (x: string) => Number(String(x).replace(/[^0-9]/g, ''));
+    // "Try it on": the wearer drawn at their height in a size and belt, and
+    // the size checked against the WKF length rules (src/lib/gi-fit.ts).
+    const tryBox = document.querySelector<HTMLElement>('[data-try]');
+    const trySize = document.querySelector<HTMLSelectElement>('[data-try-size]');
+    const tryBelt = document.querySelector<HTMLSelectElement>('[data-try-belt]');
+    const trySvg = document.querySelector<HTMLElement>('[data-try-svg]');
+    const tryList = document.querySelector<HTMLElement>('[data-try-list]');
+    function paintTry() {
+      const h = Number(fitH?.value);
+      const size = trySize ? sizeNum(trySize.value) : 0;
+      if (!tryBox || !trySvg || !tryList) return;
+      if (!Number.isFinite(h) || h < 90 || h > 230 || !size) { tryBox.hidden = true; return; }
+      tryBox.hidden = false;
+      trySvg.innerHTML = fitSvg(h, size, tryBelt?.value || 'white');
+      tryList.replaceChildren(...fitReport(h, size).parts.map((p) => {
+        const li = document.createElement('li');
+        li.className = p.ok ? 'ok' : 'no';
+        li.textContent = `${p.ok ? '✓' : '✗'} ${p.text}`;
+        li.title = `WKF: “${p.rule}”`;
+        return li;
+      }));
+    }
+    function tryWith(size: string) {
+      if (!trySize || !P) return;
+      if (!trySize.options.length) for (const x of P.sizes as string[]) if (sizeNum(x)) trySize.add(new Option(x, x));
+      trySize.value = size;
+      paintTry();
+    }
+    trySize?.addEventListener('change', paintTry);
+    tryBelt?.addEventListener('change', paintTry);
     function findSize() {
       if (!P || P.kind !== 'gi' || !fitOut) return;
       const h = Number(fitH?.value);
       const age = Number(fitAge?.value);
       fitPick = null;
       if (fitUse) fitUse.hidden = true;
-      if (!Number.isFinite(h) || h < 90 || h > 230) { fitOut.textContent = 'Sizes are the wearer’s height. Enter it to see the size and cut.'; return; }
+      if (!Number.isFinite(h) || h < 90 || h > 230) { fitOut.textContent = 'Sizes are the wearer’s height. Enter it to see the size and cut.'; paintTry(); return; }
       const sizes: string[] = P.sizes;
       const size = sizes.find((x) => sizeNum(x) >= h) ?? null;
-      if (!size) { fitOut.textContent = `Taller than ${sizes[sizes.length - 1]}: ask the office for a made-to-measure uniform.`; return; }
+      if (!size) { fitOut.textContent = `Taller than ${sizes[sizes.length - 1]}: ask the office for a made-to-measure uniform.`; tryWith(sizes[sizes.length - 1]); return; }
+      tryWith(size);
       const child = Number.isFinite(age) && age > 0 && age < 14 && (P.childSizes ?? []).includes(size);
       const fit = child ? P.childFit : '';
       fitOut.textContent = `Size ${size}${child ? `, ${String(P.childFit).toLowerCase()}` : ', men’s or women’s cut'}. Between two sizes, take the larger.`;
@@ -1071,6 +1118,14 @@ const jsonLd = p ? [{
   .pd .pd-fit summary { cursor: pointer; font-weight: 700; min-height: 32px; }
   .pd .pd-fit .input { width: 100%; box-sizing: border-box; min-height: 44px; }
   .pd .pd-fit [hidden] { display: none; }
+  .pd .pd-try { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+  .pd .pd-try-h { margin: 0; font-weight: 700; }
+  .pd .pd-try-fig { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: 14px; align-items: center; }
+  .pd .pd-try-svg svg { display: block; width: 100%; height: auto; background: #f7f7f5; border-radius: 10px; }
+  .pd .pd-try-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: .9rem; }
+  .pd .pd-try-list .ok { color: var(--white); }
+  .pd .pd-try-list .no { color: #c0392b; font-weight: 600; }
+  @media (max-width: 560px) { .pd .pd-try-fig { grid-template-columns: minmax(0, 1fr); } .pd .pd-try-svg { max-width: 220px; } }
   .pd .pd-rating { margin: -4px 0 10px; font-size: .9rem; }
   .pd .pd-rating a, .pd .pd-rating-big { color: var(--gold-2, inherit); }
   .pd .pd-save { justify-self: start; min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .9rem; cursor: pointer; }

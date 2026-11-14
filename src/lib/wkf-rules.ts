@@ -33,6 +33,21 @@ export const WKF_UNIFORM_RULES = {
   flagMaxCm: { w: 12, h: 8 },
 } as const;
 
+/**
+ * How long the jacket, sleeves and trousers may be: the WKF Kumite Competition
+ * Rules 2026.01, Article 2.2.1 (e), (h) and (j), quoted from the rule book on
+ * the date in `checkedOn`. "Try it on" (src/lib/gi-fit.ts) checks a size
+ * against these.
+ */
+export const WKF_LENGTH_RULES = {
+  checkedOn: '2026-11-15',
+  source: 'WKF Kumite Competition Rules, version 2026.01, Article 2.2.1 (e), (h) and (j)',
+  url: 'https://www.wkf.net/files/pdf/documents/WKF_2026_Kumite_Competition_Rules_MASTER_COPY_V13FINAL.pdf',
+  jacket: 'The jacket, when tightened around the waist with the belt, must be of a minimum length that covers the hips, but must not be more than three-quarters of thigh length.',
+  sleeves: 'The maximum length of the jacket sleeves must be no longer than the bend of the wrist and no shorter than halfway down the forearm.',
+  trousers: 'The trousers must be long enough to cover at least two-thirds of the shin and must not reach below the anklebone. Trouser legs cannot be rolled up.',
+} as const;
+
 /** "14 November 2026", for a page. */
 export function wkfCheckedOnText(): string {
   const [y, m, d] = WKF_UNIFORM_RULES.checkedOn.split('-').map(Number);
