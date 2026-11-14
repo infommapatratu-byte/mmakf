@@ -226,8 +226,13 @@ routine email.
 
 What the federation still has to do:
 
-1. Finish §3, including Meta's approval of the new `mmakf_receipt` template
-   (English and Hindi).
+1. Finish §3, including Meta's approval of two new templates:
+   - `mmakf_receipt`, in English and Hindi;
+   - `mmakf_login_code`, an AUTHENTICATION template submitted with a
+     copy-code button and a 15-minute expiry. It carries password-reset codes
+     from `/account/recover`, sent at once rather than queued, only to a number
+     that agreed to messages. The delivery record holds `******`, never the
+     code.
 2. Set `EMAIL_DAILY_QUOTA` in Vercel to the mailbox's own daily limit. Until it
    is set nothing is held back; the count is only reported.
 3. Enter Meta's per-message rates for India on `/admin/communications`, so the

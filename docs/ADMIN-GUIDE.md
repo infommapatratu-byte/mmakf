@@ -40,7 +40,11 @@ On **Accounts** (`/admin/accounts`):
 
 Anyone can use **https://www.mmakf.in/account/recover**:
 
-- a six-digit **code** emailed to their own email (15 minutes, five tries);
+- a six-digit **code on WhatsApp**, to the number on their record (a parent's,
+  for a child) if that number has agreed to messages from MMAKF. This works
+  once WhatsApp is connected and Meta has approved the `mmakf_login_code`
+  template;
+- the same **code by email**, to their own email (15 minutes, five tries);
 - a **new password** emailed to them. It works for a day beside the old one,
   and must be changed when used;
 - their **date of birth**;

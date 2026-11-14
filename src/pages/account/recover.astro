@@ -1,7 +1,7 @@
 ---
 // /account/recover — every way back into an account (src/db/account-recovery.ts):
-// an emailed code, an emailed new password, the date of birth, two recovery
-// questions, or the office. One page for learners, instructors and staff alike,
+// a code on WhatsApp or by email, an emailed new password, the date of birth,
+// two recovery questions, or the office. One page for learners, instructors and staff alike,
 // linked from both sign-in forms and from every sign-in message.
 import Base from '@/layouts/Base.astro';
 import { RECOVERY_QUESTIONS } from '@/db/account-recovery';
@@ -17,11 +17,15 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     <p class="rc-lead">You sign in with your <strong>sign-in ID</strong>, which looks like <strong>name@mmakf.in</strong>, or with your own email. Choose any one way below.</p>
 
     <details class="rc-way" open>
-      <summary>Email me a code</summary>
-      <p>A six-digit code goes to your own email. It works for 15 minutes.</p>
+      <summary>Send me a code on WhatsApp or by email</summary>
+      <p>A six-digit code that works for 15 minutes. On WhatsApp it goes to the number on your MMAKF record (a parent's, for a child), if that number has agreed to messages from MMAKF; by email, to your own email.</p>
+      <form class="rc-form" data-step="send-code-whatsapp">
+        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <button class="btn btn-primary" type="submit">Send the code on WhatsApp</button>
+      </form>
       <form class="rc-form" data-step="send-code">
         <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
-        <button class="btn btn-primary" type="submit">Send the code</button>
+        <button class="btn" type="submit">Email me the code</button>
       </form>
       <form class="rc-form" data-step="reset-with-code">
         <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
@@ -106,7 +110,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       const body = await res.json().catch(() => null);
       if (res.ok) {
         say(body?.message ?? 'Done.', true);
-        if (step !== 'send-code' && step !== 'send-new-password') form.reset();
+        if (!step.startsWith('send-')) form.reset();
       } else say(body?.error ?? 'That could not be done.', false);
     } catch { say('No connection. Try again.', false); }
     button.disabled = false;

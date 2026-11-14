@@ -107,6 +107,9 @@ export const COMMS_POLICY: Record<string, CommsRule> = {
 
   // ── Account: email ──
   password_reset: ACCOUNT,
+  // A reset code the person asked for: by email, or on WhatsApp through an
+  // approved AUTHENTICATION template to a number that agreed to messages.
+  login_code: { cls: 'account', whatsapp: true, email: true, waCategory: 'AUTHENTICATION', priority: 'high' },
   account_invite: ACCOUNT,
   mfa_code: ACCOUNT,
   member_record_linked: ACCOUNT,

@@ -184,6 +184,53 @@ describe('getting back into an account', () => {
     expect(await resetWithCode(db, other.signInId, code, 'a brand new passphrase 1')).toBe(false);
   });
 
+  it('1b. the code on WhatsApp: only to a number that agreed to messages, sent at once, never stored in clear', async () => {
+    const { sendResetCodeByWhatsApp } = await import('../src/db/account-recovery');
+    const { whatsappContacts, whatsappOutbox, whatsappTemplates } = await import('../src/db/whatsapp.schema');
+    const { loadStandardTemplates } = await import('../src/db/whatsapp-templates');
+    await loadStandardTemplates(db);
+    await db.update(whatsappTemplates).set({ status: 'APPROVED' }).where(eq(whatsappTemplates.name, 'mmakf_login_code'));
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Anil Kumar', phone: '9876500501' });
+    // WhatsApp not connected: nothing.
+    expect(await sendResetCodeByWhatsApp(db, r.signInId)).toBe('not-sent');
+    const env = { WHATSAPP_PHONE_NUMBER_ID: '100', WHATSAPP_ACCESS_TOKEN: 'test-token', WHATSAPP_APP_SECRET: 'test-secret', WHATSAPP_SEND_ENABLED: 'true' };
+    Object.assign(process.env, env);
+    try {
+      const calls: any[] = [];
+      const fetchSpy = vi.fn(async (_u: any, init: any) => { calls.push(JSON.parse(init.body)); return new Response(JSON.stringify({ messages: [{ id: 'wamid.code1' }] }), { status: 200 }); });
+      // The number has not agreed to messages from MMAKF: nothing is sent to it.
+      expect(await sendResetCodeByWhatsApp(db, r.signInId, new Date(), fetchSpy as any)).toBe('not-sent');
+      expect(calls).toHaveLength(0);
+      await db.insert(whatsappContacts).values({ waId: '919876500501', optedInAt: new Date(), optInSource: 'test' });
+      expect(await sendResetCodeByWhatsApp(db, r.signInId, new Date(), fetchSpy as any)).toBe('sent');
+      const code = calls[0].template.components[0].parameters[0].text;
+      expect(code).toMatch(/^\d{6}$/);
+      // Meta's authentication format: the code in the body and on the copy-code button.
+      expect(calls[0]).toMatchObject({ to: '919876500501', template: { name: 'mmakf_login_code', components: [{ type: 'body' }, { type: 'button', sub_type: 'url', index: '0', parameters: [{ text: code }] }] } });
+      const [row] = await db.select().from(whatsappOutbox).where(eq(whatsappOutbox.waMessageId, 'wamid.code1'));
+      expect(row).toMatchObject({ status: 'sent', variables: ['******'] });
+      expect(await resetWithCode(db, r.signInId, code, 'a brand new passphrase 5')).toBe(true);
+      expect((await signIn(db, r.signInId, 'a brand new passphrase 5')).ok).toBe(true);
+      // A template Meta has not approved is never used.
+      await db.update(whatsappTemplates).set({ status: 'PENDING' }).where(eq(whatsappTemplates.name, 'mmakf_login_code'));
+      expect(await sendResetCodeByWhatsApp(db, r.signInId, new Date(), fetchSpy as any)).toBe('not-sent');
+    } finally {
+      for (const k of Object.keys(env)) delete process.env[k];
+    }
+  });
+
+  it('1b. the authentication template is submitted in Meta\'s own format', async () => {
+    const { submitMetaTemplate } = await import('../src/lib/whatsapp');
+    let sentBody: any = null;
+    const fetchSpy = vi.fn(async (_u: any, init: any) => { sentBody = JSON.parse(init.body); return new Response(JSON.stringify({ id: 't1', status: 'PENDING' }), { status: 200 }); });
+    await submitMetaTemplate({ businessAccountId: 'waba1', accessToken: 'x', apiVersion: 'v23.0' } as any, { name: 'mmakf_login_code', language: 'en', category: 'AUTHENTICATION', body: 'ignored', examples: ['123456'] }, fetchSpy as any);
+    expect(sentBody.components).toEqual([
+      { type: 'BODY', add_security_recommendation: true },
+      { type: 'FOOTER', code_expiration_minutes: 15 },
+      { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }] },
+    ]);
+  });
+
   it('2. an emailed new password works beside the old one, and must then be changed', async () => {
     mailbox();
     sent.length = 0;
@@ -234,6 +281,6 @@ describe('getting back into an account', () => {
     for (const page of ['src/pages/admin/index.astro', 'src/pages/my/index.astro']) expect(readFileSync(page, 'utf8')).toContain('href="/account/recover"');
     const page = readFileSync('src/pages/account/recover.astro', 'utf8');
     expect(page).toContain("'X-Robots-Tag', 'noindex'");
-    for (const step of ['send-code', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);
+    for (const step of ['send-code-whatsapp', 'send-code', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);
   });
 });

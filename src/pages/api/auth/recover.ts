@@ -3,6 +3,7 @@
  * (src/db/account-recovery.ts). Actions:
  *
  *   send-code           { signIn }                          → a code is emailed
+ *   send-code-whatsapp  { signIn }                          → the code on WhatsApp
  *   reset-with-code     { signIn, code, newPassword, confirm }
  *   send-new-password   { signIn }                          → a new password is emailed
  *   reset-with-answers  { signIn, dob, answers: [{key, answer}×2], newPassword, confirm }
@@ -14,19 +15,20 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
-import { sendResetCode, resetWithCode, sendNewPassword, resetWithAnswers, RecoveryError } from '@/db/account-recovery';
+import { sendResetCode, sendResetCodeByWhatsApp, resetWithCode, sendNewPassword, resetWithAnswers, RecoveryError } from '@/db/account-recovery';
 
 export const prerender = false;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const SENT = 'If that sign-in ID or email belongs to an account with an email of its own, a message is on its way to that email. It can take a few minutes; check spam too.';
+const SENT_WA = 'If that sign-in ID or email belongs to an account whose WhatsApp number has agreed to messages from MMAKF, the code is on its way on WhatsApp. If nothing arrives in a minute, have it emailed instead.';
 const FAILED = 'Those details could not be verified. Check them and try again.';
 
 export const POST: APIRoute = async ({ request }) => {
   let body: any;
   try { body = JSON.parse((await request.text()) || '{}'); } catch { return json({ error: 'Invalid request.' }, 400); }
   const action = String(body?.action ?? '');
-  const sending = action === 'send-code' || action === 'send-new-password';
+  const sending = action === 'send-code' || action === 'send-code-whatsapp' || action === 'send-new-password';
   const rl = await rateLimit(request, sending ? 'recover-send' : 'recover-try', sending ? 6 : 15, 3600);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
   if (!isConfigured()) return json({ error: 'Password recovery is not available on this deployment.' }, 503);
@@ -37,6 +39,7 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     switch (action) {
       case 'send-code': await sendResetCode(db(), signIn); return json({ ok: true, message: SENT });
+      case 'send-code-whatsapp': await sendResetCodeByWhatsApp(db(), signIn); return json({ ok: true, message: SENT_WA });
       case 'send-new-password': await sendNewPassword(db(), signIn); return json({ ok: true, message: SENT });
       case 'reset-with-code':
         return (await resetWithCode(db(), signIn, body?.code, newPassword))

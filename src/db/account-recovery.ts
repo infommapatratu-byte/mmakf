@@ -2,8 +2,10 @@
 // reset by one-time authentication, DOB, some question based password, or
 // automated regeneration of new password".
 //
-//   1. A ONE-TIME CODE, emailed to the person's own email: six digits, valid
-//      for fifteen minutes, five tries; then they choose a new password.
+//   1. A ONE-TIME CODE, emailed to the person's own email or (1b) sent on
+//      WhatsApp to a number on their record that agreed to messages: six
+//      digits, valid for fifteen minutes, five tries; then they choose a new
+//      password.
 //   2. A NEW PASSWORD, made for them and emailed: it works beside the old one
 //      for a day, so a stranger asking for one locks nobody out; signing in
 //      with it means choosing a new password at once (src/db/users.ts).
@@ -14,9 +16,9 @@
 //   And the office can always issue a new one-time password (/admin/accounts).
 //
 // Codes and new passwords go only to the person's OWN email — never to the
-// sign-in ID, which is not a mailbox. WhatsApp will carry them once the
-// federation has an approved AUTHENTICATION template (src/lib/comms-policy.ts);
-// until then email is the channel. Every answer to the public is the same
+// sign-in ID, which is not a mailbox — or, for a code, to their WhatsApp
+// through the approved AUTHENTICATION template mmakf_login_code, which is
+// inert until WhatsApp is connected and Meta has approved it. Every answer to the public is the same
 // whether or not the account exists, so none of this tells a stranger who has
 // an account. Every reset ends every session and is audited.
 
@@ -96,6 +98,48 @@ export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Dat
     `Your code to reset your MMAKF password is ${code}.\n\nIt works for ${CODE_MINUTES} minutes. Enter it at https://www.mmakf.in/account/recover with a new password.\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\nModern Martial Arts Karate-Do Federation of India`,
     { db, priority: 'high', label: 'Password reset code' }).catch(() => ({ sent: false }));
   return (r as any).sent ? 'sent' : 'not-sent';
+}
+
+/** The WhatsApp template that carries a reset code (src/db/whatsapp-templates.ts). */
+export const LOGIN_CODE_TEMPLATE = 'mmakf_login_code';
+
+/**
+ * 1b. The same six-digit code on WhatsApp (owner, 15 November 2026), through
+ * Meta's AUTHENTICATION template. Only to a number on the person's own record
+ * (or a paying parent's, for a child) that has agreed to WhatsApp messages
+ * from MMAKF — a stranger asking cannot message anybody who has not — and only
+ * while WhatsApp is connected and the template approved. It is sent at once,
+ * not queued, so the code arrives while it is still valid; the delivery record
+ * keeps "******" in place of the code, which lives only hashed.
+ */
+export async function sendResetCodeByWhatsApp(db: DB, signIn: unknown, now: Date = new Date(), fetchImpl?: typeof fetch): Promise<SendResult> {
+  const { whatsappConfig, sendAuthCode } = await import('@/lib/whatsapp');
+  const cfg = whatsappConfig();
+  if (!cfg) return 'not-sent';
+  const user = await usable(db, signIn, now);
+  if (!user?.personId) return 'not-sent';
+  if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
+  const { templateFor } = await import('@/db/whatsapp-templates');
+  const tpl = await templateFor(db, LOGIN_CODE_TEMPLATE, 'en');
+  if (!tpl || (cfg.sendEnabled && tpl.status !== 'APPROVED')) return 'not-sent';
+  const { numbersFor } = await import('@/db/whatsapp-automations');
+  const { whatsappContacts, whatsappOutbox } = await import('@/db/whatsapp.schema');
+  let to: string | null = null;
+  for (const wa of (await numbersFor(db, [user.personId])).get(user.personId) ?? []) {
+    const [c] = await db.select().from(whatsappContacts).where(eq(whatsappContacts.waId, wa)).limit(1);
+    if (c?.optedInAt && !c.optedOutAt) { to = wa; break; }
+  }
+  if (!to) return 'not-sent';
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const [row] = await db.insert(s.authCodes).values({ userId: user.id, purpose: 'password_reset', codeHash: codeHash(user.id, code), expiresAt: new Date(now.getTime() + CODE_MINUTES * 60_000) }).returning({ id: s.authCodes.id });
+  const res = await sendAuthCode(cfg, to, { name: LOGIN_CODE_TEMPLATE, language: 'en', code }, fetchImpl);
+  await db.insert(whatsappOutbox).values({
+    kind: 'automation', waId: to, templateName: LOGIN_CODE_TEMPLATE, language: 'en', variables: ['******'],
+    dedupeKey: `login-code:${row.id}`, personIds: [user.personId],
+    status: res.dryRun ? 'dry_run' : res.ok ? 'sent' : 'failed', waMessageId: res.id, attempts: 1,
+    reason: res.ok ? null : res.error, sentAt: res.ok ? now : null, nextAttemptAt: now,
+  }).catch(() => {});
+  return res.ok && !res.dryRun ? 'sent' : 'not-sent';
 }
 
 /** 1, continued. A right code sets the new password; five wrong tries spend the code. */

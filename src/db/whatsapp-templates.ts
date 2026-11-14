@@ -78,6 +78,15 @@ export const STANDARD_TEMPLATES: StandardTemplate[] = [
     variables: [NAME, { label: 'राशि', example: '₹1,500.00' }, { label: 'किसके लिए', example: 'कोर्स 01' }, { label: 'रसीद संख्या', example: 'MMAKF/2026/00042' }, { label: 'रसीद लिंक', example: 'https://www.mmakf.in/receipt/…' }],
   },
   {
+    // A password-reset code (src/db/account-recovery.ts). AUTHENTICATION
+    // templates carry Meta's own wording; this body is what Meta shows, for
+    // the preview. Submitted with a copy-code button and a 15-minute expiry.
+    name: 'mmakf_login_code', language: 'en', category: 'AUTHENTICATION',
+    purpose: 'A one-time code to reset a password, sent only when the person asks for it on the recovery page.',
+    body: '{{1}} is your verification code. For your security, do not share this code.',
+    variables: [{ label: 'Code', example: '482913' }],
+  },
+  {
     name: 'mmakf_announcement', language: 'en', category: 'MARKETING',
     purpose: 'Federation, state, district and club announcements (campaigns).',
     body: 'Namaste {{1}}, a notice from the Modern Martial Arts Karate-Do Federation of India: {{2}}. Read the full notice at {{3}}. Reply STOP to stop these messages.',

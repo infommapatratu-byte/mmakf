@@ -266,6 +266,37 @@ export async function sendTemplate(
   }, fetchImpl);
 }
 
+/**
+ * A one-time code, through an AUTHENTICATION template (Meta's own format: the
+ * code fills the body and the "Copy code" button). Used for password resets
+ * (src/db/account-recovery.ts). Dry-run until sending is switched on.
+ */
+export async function sendAuthCode(
+  cfg: WhatsAppConfig,
+  to: string,
+  template: { name: string; language: string; code: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendResult> {
+  const recipient = String(to).replace(/\D/g, '');
+  const code = String(template.code).replace(/\D/g, '').slice(0, 15);
+  if (!recipient || !code) return { ok: false, id: null, dryRun: false, error: 'No recipient number or code.' };
+  if (!cfg.sendEnabled) return { ok: true, id: null, dryRun: true, error: null };
+  return post(cfg, {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: recipient,
+    type: 'template',
+    template: {
+      name: template.name,
+      language: { code: template.language },
+      components: [
+        { type: 'body', parameters: [{ type: 'text', text: code }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
+      ],
+    },
+  }, fetchImpl);
+}
+
 /** Fill {{1}} … {{n}} for a preview, exactly as WhatsApp will. */
 export function renderTemplate(body: string, variables: string[]): string {
   return body.replace(/\{\{(\d+)\}\}/g, (_, n) => variables[Number(n) - 1] ?? `{{${n}}}`);
@@ -316,10 +347,20 @@ export async function submitMetaTemplate(
   if (!cfg.businessAccountId) throw new Error('WHATSAPP_BUSINESS_ACCOUNT_ID is not set, so templates cannot be submitted.');
   const component: any = { type: 'BODY', text: t.body };
   if (t.examples.length) component.example = { body_text: [t.examples] };
+  // An AUTHENTICATION template has no text of ours: Meta writes the wording
+  // ("<code> is your verification code.") and we choose only the security
+  // line, the expiry and the copy-code button.
+  const components = t.category === 'AUTHENTICATION'
+    ? [
+      { type: 'BODY', add_security_recommendation: true },
+      { type: 'FOOTER', code_expiration_minutes: 15 },
+      { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }] },
+    ]
+    : [component];
   const res = await fetchImpl(`https://graph.facebook.com/${cfg.apiVersion}/${encodeURIComponent(cfg.businessAccountId)}/message_templates`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${cfg.accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: t.name, language: t.language, category: t.category, components: [component] }),
+    body: JSON.stringify({ name: t.name, language: t.language, category: t.category, components }),
   });
   const data: any = await res.json().catch(() => null);
   if (!res.ok) throw new Error(String(data?.error?.error_user_msg ?? data?.error?.message ?? `Meta answered ${res.status}`).slice(0, 300));
