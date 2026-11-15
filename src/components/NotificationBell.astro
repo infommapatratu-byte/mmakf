@@ -1,0 +1,233 @@
+---
+// The notification bell in the operations bar (owner, 15 November 2026): the
+// signed-in person's own notices, with how many are unread; a pop-up when a new
+// one arrives while the panel is open; browser (web push) notifications for
+// this device; and the controls for all three, in one place.
+//
+//   · Pop-ups can be switched off for this screen (kept in this browser).
+//   · Browser notifications are switched on per device. Essential notices
+//     always come; reminders and updates only if ticked (the federation's
+//     default is off, src/lib/push.ts), and each kind can be chosen on
+//     /my/notifications.
+//   · Nothing is shown that src/lib/notifications.ts did not decide to send:
+//     the bell reads /api/my/bell, which reads only this account's own rows.
+interface Props {
+  /** Where the panel opens: below and to the left (the top bar), or above and to the right (a sidebar's foot). */
+  placement?: 'down-left' | 'up-right';
+}
+const { placement = 'down-left' } = Astro.props;
+---
+
+<details class:list={['nb', `nb-${placement}`]} data-bell>
+  <summary class="nb-sum" aria-label="Notifications">
+    <svg class="nb-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z"/></svg>
+    <span class="nb-badge" data-bell-n hidden>0</span>
+  </summary>
+  <div class="nb-pop" role="group" aria-label="Notifications">
+    <div class="nb-head">
+      <p class="nb-h">Notifications</p>
+      <button type="button" class="nb-link" data-bell-readall hidden>Mark all read</button>
+    </div>
+    <ul class="nb-list" data-bell-list role="list"><li class="nb-empty">Loading…</li></ul>
+    <div class="nb-controls">
+      <label class="nb-toggle"><input type="checkbox" data-bell-popups checked /> Pop-up alerts on this screen</label>
+      <div class="nb-push" data-push-box hidden>
+        <button type="button" class="nb-btn" data-push-on>Turn on browser notifications</button>
+        <label class="nb-toggle"><input type="checkbox" data-push-all checked /> Include reminders and updates, not only essential notices</label>
+      </div>
+      <p class="nb-note" data-push-state role="status"></p>
+      <p class="nb-links"><a href="/my/notifications">All notices, and what you are told about</a> · <a href="/my/devices">Devices</a></p>
+    </div>
+  </div>
+</details>
+<div class="nb-toasts" data-bell-toasts aria-live="polite" aria-relevant="additions"></div>
+
+<script>
+  const bell = document.querySelector<HTMLDetailsElement>('[data-bell]');
+  const badge = document.querySelector<HTMLElement>('[data-bell-n]');
+  const list = document.querySelector<HTMLElement>('[data-bell-list]');
+  const readAll = document.querySelector<HTMLButtonElement>('[data-bell-readall]');
+  const toasts = document.querySelector<HTMLElement>('[data-bell-toasts]');
+  // Pop-ups sit above everything on the page, whatever the bell is placed inside.
+  if (toasts && toasts.parentElement !== document.body) document.body.append(toasts);
+  const popups = document.querySelector<HTMLInputElement>('[data-bell-popups]');
+  const summary = bell?.querySelector('summary');
+  const SEEN = 'mmakf.bell.seen';
+  const POPUPS = 'mmakf.bell.popups';
+  const store = {
+    get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } },
+  };
+  const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+  const ago = (iso: string) => {
+    const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h} h ago`;
+    return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  };
+  type Item = { id: number; title: string; body: string; href: string | null; createdAt: string; read: boolean };
+
+  if (popups) popups.checked = store.get(POPUPS) !== 'off';
+  popups?.addEventListener('change', () => store.set(POPUPS, popups.checked ? 'on' : 'off'));
+
+  const markRead = (id: number) => fetch('/api/my/bell', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'read', id }), keepalive: true }).catch(() => null);
+
+  function paint(unread: number, items: Item[]) {
+    if (badge) { badge.textContent = unread > 99 ? '99+' : String(unread); badge.hidden = unread === 0; }
+    summary?.setAttribute('aria-label', unread ? `Notifications: ${unread} unread` : 'Notifications');
+    if (readAll) readAll.hidden = unread === 0;
+    if (!list) return;
+    list.innerHTML = items.length
+      ? items.map((it) => `<li class="nb-item${it.read ? '' : ' nb-unread'}">${it.href ? `<a href="${esc(it.href)}" data-bell-item="${it.id}">` : `<div data-bell-item="${it.id}">`}<strong>${esc(it.title)}</strong><span>${esc(it.body)}</span><time datetime="${esc(it.createdAt)}">${esc(ago(it.createdAt))}${it.read ? '' : ' · new'}</time>${it.href ? '</a>' : '</div>'}</li>`).join('')
+      : '<li class="nb-empty">Nothing yet. Notices for you appear here.</li>';
+  }
+
+  function toast(it: Item) {
+    if (!toasts) return;
+    const el = document.createElement('div');
+    el.className = 'nb-toast';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="nb-toast-body"><strong>${esc(it.title)}</strong><span>${esc(it.body)}</span>${it.href ? `<a href="${esc(it.href)}" data-bell-item="${it.id}">Open</a>` : ''}</div><button type="button" class="nb-toast-x" aria-label="Dismiss this alert">&times;</button>`;
+    let timer = window.setTimeout(() => el.remove(), 10000);
+    // Kept while the pointer or keyboard focus is on it, so it can be read and used.
+    el.addEventListener('mouseenter', () => window.clearTimeout(timer));
+    el.addEventListener('focusin', () => window.clearTimeout(timer));
+    el.addEventListener('mouseleave', () => { timer = window.setTimeout(() => el.remove(), 4000); });
+    el.querySelector('.nb-toast-x')?.addEventListener('click', () => el.remove());
+    toasts.append(el);
+    while (toasts.children.length > 3) toasts.firstElementChild?.remove();
+  }
+
+  async function refresh() {
+    const res = await fetch('/api/my/bell', { headers: { accept: 'application/json' } }).catch(() => null);
+    if (!res?.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.items)) return;
+    paint(Number(data.unread) || 0, data.items);
+    const seen = Number(store.get(SEEN) || 0);
+    // The first time on a device, nothing pops up: only what arrives from now on.
+    if (seen && popups?.checked !== false) {
+      for (const it of [...data.items].reverse()) if (it.id > seen && !it.read) toast(it);
+    }
+    if (data.newest > seen) store.set(SEEN, String(data.newest));
+  }
+
+  document.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-bell-item]');
+    if (t) markRead(Number(t.dataset.bellItem));
+    if (bell?.open && !bell.contains(e.target as Node)) bell.open = false;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && bell?.open) { bell.open = false; summary?.focus(); }
+  });
+  readAll?.addEventListener('click', async () => {
+    await fetch('/api/my/bell', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'read-all' }) }).catch(() => null);
+    refresh();
+  });
+
+  if (bell) {
+    refresh();
+    // Every minute while the panel is in view; at once when it comes back into view.
+    window.setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  }
+
+  // ── Browser (web push) notifications for this device ──
+  const pushBox = document.querySelector<HTMLElement>('[data-push-box]');
+  const pushOn = document.querySelector<HTMLButtonElement>('[data-push-on]');
+  const pushAll = document.querySelector<HTMLInputElement>('[data-push-all]');
+  const pushState = document.querySelector<HTMLElement>('[data-push-state]');
+  const sayPush = (t: string) => { if (pushState) pushState.textContent = t; };
+  const toBytes = (b64u: string) => {
+    const pad = '='.repeat((4 - (b64u.length % 4)) % 4);
+    const raw = atob((b64u + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+  };
+  const postPush = async (action: string, body: unknown) => {
+    const res = await fetch(`/api/push/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body ?? {}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'That did not work.');
+    return data;
+  };
+  (async () => {
+    if (!bell || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      sayPush('This browser cannot show notifications from websites.');
+      return;
+    }
+    const cfg = await fetch('/api/push/config').then((r) => r.json()).catch(() => null);
+    if (!cfg?.configured || !cfg.vapidPublicKey) { sayPush('Browser notifications are not set up on this site yet.'); return; }
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub && Notification.permission === 'granted') { sayPush('Browser notifications are on for this device.'); return; }
+    if (Notification.permission === 'denied') { sayPush('This browser blocks notifications from this site; allow them in the site settings to turn them on.'); return; }
+    if (pushBox) pushBox.hidden = false;
+    pushOn?.addEventListener('click', async () => {
+      pushOn.disabled = true;
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') { sayPush('Permission was not given, so nothing was turned on.'); return; }
+        const r = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+        const s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(cfg.vapidPublicKey) });
+        const json = s.toJSON();
+        await postPush('subscribe', { endpoint: s.endpoint, p256dh: json.keys?.p256dh, auth: json.keys?.auth, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        if (pushAll?.checked) {
+          for (const t of (cfg.topics ?? []) as Array<{ topic: string; essential: boolean }>) {
+            if (!t.essential) await postPush('preference', { topic: t.topic, channelPush: true }).catch(() => null);
+          }
+        }
+        if (pushBox) pushBox.hidden = true;
+        sayPush(pushAll?.checked ? 'Browser notifications are on for this device, reminders and updates included.' : 'Browser notifications are on for this device, for essential notices.');
+      } catch (err: any) {
+        sayPush(err?.message || 'This device could not be registered.');
+      } finally {
+        pushOn.disabled = false;
+      }
+    });
+  })().catch(() => sayPush(''));
+</script>
+
+<style>
+  .nb { position: relative; }
+  .nb-sum { list-style: none; display: grid; place-items: center; position: relative; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; color: var(--off-white); }
+  .nb-sum::-webkit-details-marker { display: none; }
+  .nb-sum:hover, .nb[open] .nb-sum { background: var(--bg-2); color: var(--gold-2); }
+  .nb-badge { position: absolute; top: 3px; right: 1px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--red, #b3261e); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+  .nb-badge[hidden] { display: none; }
+  .nb-pop { position: absolute; top: calc(100% + 6px); right: 0; width: min(360px, calc(100vw - 24px)); background: var(--card); border: 1px solid var(--border-2, var(--border)); border-radius: var(--radius, 12px); box-shadow: var(--shadow-lg, 0 12px 32px rgba(0,0,0,.18)); padding: 12px; z-index: var(--z-dropdown, 50); display: grid; gap: 10px; }
+  .nb-up-right .nb-pop { top: auto; bottom: calc(100% + 6px); right: auto; left: 0; }
+  .nb-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .nb-h { margin: 0; font-weight: 700; color: var(--white); }
+  .nb-link { background: none; border: 0; padding: 6px 4px; color: var(--gold-2); cursor: pointer; font: inherit; font-size: .85rem; text-decoration: underline; }
+  .nb-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; display: grid; gap: 4px; }
+  :global(.nb-item a), :global(.nb-item > div) { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+  :global(.nb-item a:hover), :global(.nb-item a:focus-visible) { background: var(--bg-2); }
+  :global(.nb-item strong) { font-size: .9rem; color: var(--white); }
+  :global(.nb-item span) { font-size: .84rem; color: var(--off-white); line-height: 1.45; }
+  :global(.nb-item time) { font-size: .75rem; color: var(--muted); }
+  :global(.nb-unread) { border-left: 3px solid var(--gold); }
+  :global(.nb-empty) { padding: 8px 10px; color: var(--muted); font-size: .88rem; }
+  .nb-controls { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 8px; font-size: .85rem; }
+  .nb-toggle { display: flex; gap: 8px; align-items: flex-start; color: var(--off-white); }
+  .nb-toggle input { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  .nb-push { display: grid; gap: 8px; }
+  .nb-push[hidden] { display: none; }
+  .nb-btn { min-height: 40px; border-radius: 8px; border: 1px solid var(--gold); background: transparent; color: var(--gold-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .nb-btn:hover { background: var(--bg-2); }
+  .nb-note { margin: 0; color: var(--muted); }
+  .nb-links { margin: 0; color: var(--muted); }
+  .nb-links a { color: var(--gold-2); text-decoration: underline; }
+  .nb-toasts { position: fixed; top: 76px; right: 16px; z-index: 1000; display: grid; gap: 10px; width: min(360px, calc(100vw - 32px)); pointer-events: none; }
+  :global(.nb-toast) { pointer-events: auto; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; background: var(--card); border: 1px solid var(--border-2, var(--border)); border-left: 4px solid var(--gold); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .2); animation: nb-in .25s ease-out; }
+  :global(.nb-toast-body) { display: grid; gap: 3px; min-width: 0; }
+  :global(.nb-toast-body strong) { color: var(--white); font-size: .92rem; }
+  :global(.nb-toast-body span) { color: var(--off-white); font-size: .85rem; line-height: 1.45; }
+  :global(.nb-toast-body a) { color: var(--gold-2); text-decoration: underline; font-size: .85rem; justify-self: start; }
+  :global(.nb-toast-x) { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
+  :global(.nb-toast-x:hover) { background: var(--bg-2); color: var(--white); }
+  @keyframes nb-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { :global(.nb-toast) { animation: none; } }
+  @media (max-width: 560px) { .nb-toasts { top: auto; bottom: 16px; right: 16px; } }
+</style>

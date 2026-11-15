@@ -105,3 +105,33 @@ If someone asks for their details to be removed, forward the request to the site
 - A section shows old content → hard-refresh the page (Ctrl+Shift+R).
 - Saves fail repeatedly → the database may be down; try again in a few minutes, then contact the maintainer.
 - You broke a list badly → the maintainer can reset any single section to its factory content without touching the rest (RUNBOOK "Reset a key to seed").
+
+## Notifications in the panel
+
+The bell at the top of every operations page (and on the console home) shows
+your own notices: approvals waiting, live classes starting, and the rest.
+
+- **The number on the bell** counts what you have not read yet. Opening a
+  notice marks it read; **Mark all read** clears them all.
+- **Pop-up alerts:** a new notice appears at the top right while the panel is
+  open. It disappears after ten seconds, or stays while you point at it.
+  Untick **Pop-up alerts on this screen** to stop them on that computer.
+- **Browser notifications:** **Turn on browser notifications** shows notices
+  even when the site is closed. Essential notices always come. Tick **Include
+  reminders and updates** for the rest. Choose each kind on
+  `/my/notifications`, and remove a device on `/my/devices`.
+
+## Live classes on YouTube, Zoom or Google Meet
+
+On **Live classes** (`/admin/live-classes`), choose where the class happens:
+
+- **YouTube.** Optionally give the **instructor's channel** (its ID starts with
+  `UC`). When the class starts, whatever that channel is streaming plays on
+  `/live` by itself. Nothing needs to be linked.
+- **Zoom** or **Google Meet.** Paste the meeting link. Ten minutes before the
+  start, `/live` shows a **Join on Zoom / Google Meet** button, but only to the
+  people the class is open to. Pressing it records their attendance.
+
+At the start time the class opens by itself, and learners on its course are
+told (in the app, by push, and on WhatsApp once connected). It closes when its
+length (90 minutes unless you set another) is over.

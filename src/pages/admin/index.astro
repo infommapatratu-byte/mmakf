@@ -1,6 +1,7 @@
 ---
 import Base from '@/layouts/Base.astro';
 import ListPanel from '@/components/ListPanel.astro';
+import NotificationBell from '@/components/NotificationBell.astro';
 import { getAll } from '@/lib/storage';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
@@ -327,6 +328,12 @@ if (authed) {
 
       <div class="admin-main">
         <h1 class="sr-only">MMAKF content administration</h1>
+        {identity && !identity.shared && identity.principal?.userId != null && (
+          <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:-12px 0 8px">
+            <span style="font-size:.85rem;color:var(--off-white)">Your notifications</span>
+            <NotificationBell />
+          </div>
+        )}
         <div class="admin-toast" id="toast" role="status" aria-live="polite">Saved</div>
 
         <section id="dashboard" class="admin-panel">
@@ -788,7 +795,14 @@ if (authed) {
     .lp-item-body { font-size: 0.9rem; }
     .lp-item-name { font-family: var(--font-display); font-weight: 600; font-size: 0.98rem; color: var(--white); }
     .lp-item-meta { color: var(--muted); font-size: 0.78rem; margin-top: 4px; }
-    .lp-item-actions { display: flex; gap: 8px; }
+    .lp-item-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .lp-item-body { min-width: 0; overflow-wrap: anywhere; }
+    /* On a phone the buttons go under the text instead of pushing the page wider. */
+    @media (max-width: 560px) {
+      .lp-item, .lp-item:has(> .lp-thumb) { grid-template-columns: minmax(0, 1fr); }
+      .lp-item-actions { justify-content: flex-start; }
+      .lp-btn-del, .lp-btn-edit, .lp-btn-move { min-height: 40px; min-width: 40px; }
+    }
     .lp-btn-del, .lp-btn-edit, .lp-btn-move {
       background: transparent;
       border: 1px solid var(--border-2);

@@ -113,6 +113,10 @@ export interface OfficeLiveClass {
   visibility: string;
   published: boolean;
   hasBroadcast: boolean;
+  /** Where it happens (drizzle/0092): youtube | zoom | meet | other. */
+  platform: string;
+  hasJoinUrl: boolean;
+  youtubeChannelId: string | null;
   joined: number;
   questions: Record<string, number>;
   resources: number;
@@ -126,6 +130,7 @@ export async function liveClassesOverview(db: DB, limit = 60): Promise<OfficeLiv
     topic: s.liveClasses.topic, courseId: s.liveClasses.courseId, scheduledStartAt: s.liveClasses.scheduledStartAt,
     status: s.liveClasses.status, visibility: s.liveClasses.visibility, published: s.liveClasses.published,
     broadcastId: s.liveClasses.broadcastId, courseTitle: s.courses.title,
+    platform: s.liveClasses.platform, joinUrl: s.liveClasses.joinUrl, youtubeChannelId: s.liveClasses.youtubeChannelId,
   })
     .from(s.liveClasses)
     .leftJoin(s.courses, eq(s.liveClasses.courseId, s.courses.id))
@@ -154,6 +159,7 @@ export async function liveClassesOverview(db: DB, limit = 60): Promise<OfficeLiv
     courseId: r.courseId ?? null, courseTitle: r.courseTitle ?? null,
     scheduledStartAt: r.scheduledStartAt ?? null, status: String(r.status), visibility: String(r.visibility),
     published: Boolean(r.published), hasBroadcast: r.broadcastId != null,
+    platform: String(r.platform ?? 'youtube'), hasJoinUrl: !!r.joinUrl, youtubeChannelId: r.youtubeChannelId ?? null,
     joined: joined.get(r.id) ?? 0, questions: qs.get(r.id) ?? {}, resources: res.get(r.id) ?? 0,
   }));
 }

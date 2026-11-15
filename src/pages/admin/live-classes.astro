@@ -75,8 +75,21 @@ const past = classes.filter((c) => !upcoming.includes(c));
             <label>Topic<input name="topic" maxlength="200" placeholder="Kata" /></label>
           </div>
           <label>What the class covers<textarea name="summary" rows="2" maxlength="1000"></textarea></label>
+          <div class="lv-row">
+            <label>Where it happens
+              <select name="platform" id="lv-platform">
+                <option value="youtube">YouTube</option>
+                <option value="zoom">Zoom</option>
+                <option value="meet">Google Meet</option>
+                <option value="other">Another meeting link</option>
+              </select>
+            </label>
+            <label>How long (minutes)<input name="durationMinutes" type="number" min="15" max="600" step="5" value="90" /></label>
+          </div>
+          <label data-room="youtube">Instructor's YouTube channel <span class="lv-sub">(optional: the channel ID starting UC, or a link with /channel/UC…). When the class starts, whatever that channel is streaming plays on /live by itself.</span><input name="youtubeChannel" maxlength="200" placeholder="UCxxxxxxxxxxxxxxxxxxxxxx" /></label>
+          <label data-room="link" hidden>Meeting link <span class="lv-sub">(shown only to the people the class is open to, from ten minutes before the start)</span><input name="joinUrl" type="url" maxlength="500" placeholder="https://us06web.zoom.us/j/… or https://meet.google.com/…" /></label>
           <label class="lv-check"><input type="checkbox" name="published" /> Show it on /live now</label>
-          <p class="lv-sub">Without the YouTube connection a class shows on /live with no player: attach the meeting link below once it is scheduled.</p>
+          <p class="lv-sub">A class with a meeting link or an instructor's channel opens on /live at its start time and its learners are told. A YouTube class without a channel waits for the federation's YouTube connection to find the broadcast.</p>
           <button type="submit" class="btn btn-primary">Schedule</button>
         </form>
       </section>
@@ -92,7 +105,7 @@ const past = classes.filter((c) => !upcoming.includes(c));
                     <strong>{c.title}</strong>
                     <div class="lv-sub">{when(c.scheduledStartAt)} · {VIS[c.visibility] ?? c.visibility}{c.courseTitle ? ` · ${c.courseTitle}` : ''} · {c.code}</div>
                     <div class="lv-sub">
-                      {c.published ? 'On /live' : 'Not shown on /live'} · {c.joined} joined · {(c.questions.open ?? 0)} open question{(c.questions.open ?? 0) === 1 ? '' : 's'}{c.questions.answered ? `, ${c.questions.answered} answered` : ''}{c.questions.hidden ? `, ${c.questions.hidden} hidden` : ''} · {c.resources} link{c.resources === 1 ? '' : 's'}{c.hasBroadcast ? ' · YouTube linked' : ''}
+                      {c.published ? 'On /live' : 'Not shown on /live'} · {c.joined} joined · {(c.questions.open ?? 0)} open question{(c.questions.open ?? 0) === 1 ? '' : 's'}{c.questions.answered ? `, ${c.questions.answered} answered` : ''}{c.questions.hidden ? `, ${c.questions.hidden} hidden` : ''} · {c.resources} link{c.resources === 1 ? '' : 's'}{c.hasBroadcast ? ' · YouTube linked' : ''}{c.platform !== 'youtube' ? ` · on ${c.platform === 'meet' ? 'Google Meet' : c.platform === 'zoom' ? 'Zoom' : 'a meeting link'}${c.hasJoinUrl ? '' : ' (no link yet)'}` : c.youtubeChannelId ? ' · plays the instructor’s channel' : ''} · {c.status}
                     </div>
                   </div>
                   <div class="lv-actions">
@@ -134,6 +147,20 @@ const past = classes.filter((c) => !upcoming.includes(c));
     return e;
   };
   const fmt = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+
+  // The channel field for YouTube, the meeting link for everything else.
+  const platformSel = document.getElementById('lv-platform') as HTMLSelectElement | null;
+  const syncRoom = () => {
+    const yt = platformSel?.value === 'youtube';
+    document.querySelectorAll<HTMLElement>('[data-room="youtube"]').forEach((el) => { el.hidden = !yt; });
+    document.querySelectorAll<HTMLElement>('[data-room="link"]').forEach((el) => {
+      el.hidden = yt;
+      const input = el.querySelector('input');
+      if (input) input.required = !yt;
+    });
+  };
+  platformSel?.addEventListener('change', syncRoom);
+  syncRoom();
 
   document.getElementById('lv-new')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -266,6 +293,7 @@ const past = classes.filter((c) => !upcoming.includes(c));
   .lv-card h2 { font-size: 1.05rem; margin: 0 0 12px; }
   .lv-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .lv-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; min-width: 0; }
+  .lv-form label[hidden] { display: none; }
   .lv-form input:not([type=checkbox]), .lv-form select, .lv-form textarea, .lv-input { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg, #fff); color: inherit; min-height: 40px; width: 100%; box-sizing: border-box; }
   .lv-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
   .lv-row > * { min-width: 0; }

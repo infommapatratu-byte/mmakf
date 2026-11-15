@@ -35,8 +35,11 @@ function json(body: unknown, status: number) {
 export const GET: APIRoute = async ({ request }) => {
   if (!isConfigured()) return json({ marks: [], reason: 'not_configured' }, 200);
 
+  // Signed out is the ordinary case on a public page: answered plainly, with
+  // a flag that still tells it apart from "marked nothing", rather than a 401
+  // that every visitor's browser logs as an error on forty technique pages.
   const identity = await identify(request.headers.get('cookie'));
-  if (!identity) return json({ error: 'Not signed in' }, 401);
+  if (!identity) return json({ marks: [], signedIn: false }, 200);
 
   try {
     const marks = await myMarks(db(), identity.principal, 500);

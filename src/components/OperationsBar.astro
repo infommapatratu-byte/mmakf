@@ -27,6 +27,7 @@
 import CommandPalette from '@/components/CommandPalette.astro';
 import GlobalSearch from '@/components/GlobalSearch.astro';
 import Crest from '@/components/Crest.astro';
+import NotificationBell from '@/components/NotificationBell.astro';
 import { canAnywhere, type Action, type Principal } from '@/lib/rbac';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { initialsOf, type AreaGroup } from '@/lib/account-areas';
@@ -179,6 +180,9 @@ const currentOrg = orgList[0] ?? null;
       </button>
 
       <a class="ob-help" href={h('/faq')}>Help</a>
+
+      {/* The person's own notices, pop-ups and browser notifications. */}
+      {principal?.userId != null && <NotificationBell />}
 
       <details class="ob-menu ob-account">
         <summary aria-label="Account">

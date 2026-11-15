@@ -33,6 +33,7 @@ import { eq } from 'drizzle-orm';
 import { registerYouTubeVideo, isCourseAuthoringError, slugify, type TeachingClass } from '@/db/course-authoring';
 import { setDelivery, isCourseDeliveryError } from '@/db/course-delivery';
 import { createCourseFromFee } from '@/db/course-catalogue';
+import { parseRoom, LiveRoomError } from '@/lib/live-rooms';
 
 const deliveryInput = (courseId: number, body: any) => ({
   courseId,
@@ -263,9 +264,15 @@ export const POST: APIRoute = async ({ request }) => {
           if (Number.isNaN(scheduledStartAt.getTime())) return json({ error: 'That start time is not a real date.' }, 400);
         }
         const visibility = ['public', 'members', 'course', 'private'].includes(String(body.visibility)) ? String(body.visibility) as 'public' | 'members' | 'course' | 'private' : 'members';
+        // Where it happens: YouTube (the federation's broadcast or the
+        // instructor's own channel), Zoom, Google Meet or another link.
+        let room;
+        try { room = parseRoom({ platform: body.platform, joinUrl: body.joinUrl, youtubeChannel: body.youtubeChannel, durationMinutes: body.durationMinutes }); }
+        catch (err: any) { if (err instanceof LiveRoomError) return json({ error: err.message }, 400); throw err; }
         const cls = await scheduleLiveClass(db(), ctx, {
           title, summary: text(body.summary, 1000), topic: text(body.topic, 200),
           courseId: int(body.courseId), scheduledStartAt, visibility, published: body.published === true,
+          ...room,
         });
         return json({ ok: true, liveClass: { id: cls.id, code: cls.code } }, 200);
       }

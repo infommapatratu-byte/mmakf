@@ -36,6 +36,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { embedFor } from '../src/lib/live-rooms';
 import path from 'node:path';
 
 // ── parsing vercel.json ─────────────────────────────────────────────────────
@@ -507,7 +508,12 @@ describe('every external origin the site loads is permitted by the policy that g
     expect(has('src/pages/pay/[token].astro', 'script', 'https://checkout.razorpay.com')).toBe(true);
     // And one of each other kind, so a regex that rots is noticed.
     expect(has('src/pages/contact.astro', 'frame', 'https://www.google.com')).toBe(true);
-    expect(has('src/pages/live.astro', 'frame', 'https://www.youtube-nocookie.com')).toBe(true);
+    // The live page's player address is built in src/lib/live-rooms.ts — the
+    // federation's broadcast, or an instructor's own channel — so it is judged
+    // from there, against the same policy.
+    for (const url of [embedFor({ videoId: 'abc123' }), embedFor({ youtubeChannelId: `UC${'a'.repeat(22)}` })]) {
+      expect(judge(CSP, [{ file: 'src/lib/live-rooms.ts', line: 1, kind: 'frame', url: url!, how: 'embedFor()' }])[0].ok, url!).toBe(true);
+    }
     expect(has('src/components/TechnicalPlayer.astro', 'script', 'https://www.youtube.com')).toBe(true);
     expect(has('src/pages/index.astro', 'img', 'https://images.unsplash.com')).toBe(true);
     expect(has('src/styles/global.css', 'style', 'https://fonts.googleapis.com')).toBe(true);

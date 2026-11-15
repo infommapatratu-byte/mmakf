@@ -32,6 +32,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { canAnywhere, ForbiddenError, type Principal } from '@/lib/rbac';
 import { liveNow, upcomingClasses, integrationStatus } from '@/lib/youtube';
 import { liveClassQuestions, AcademyError } from '@/db/academy';
+import { embedFor, PLATFORM_LABEL, type LivePlatform } from '@/lib/live-rooms';
 
 export const prerender = false;
 
@@ -73,6 +74,13 @@ interface ClassView {
   title: string;
   visibility: string | null;
   videoId: string | null;
+  /** What plays here: the broadcast, or the instructor channel's live stream (src/lib/live-rooms.ts). */
+  embed: string | null;
+  /** Where to watch outside this page. */
+  watchUrl: string | null;
+  /** A Zoom, Meet or other meeting link, shown only because the gate let this caller read the class. */
+  joinUrl: string | null;
+  platform: string;
   startedAt: unknown;
   scheduledStartAt: unknown;
   viewers: number | null;
@@ -134,6 +142,10 @@ if (configured) {
           title: row.title,
           visibility: row.visibility ?? null,
           videoId: row.videoId ?? null,
+          embed: embedFor({ videoId: row.videoId, youtubeChannelId: row.youtubeChannelId }),
+          watchUrl: row.videoId ? `https://www.youtube.com/watch?v=${row.videoId}` : row.youtubeChannelId ? `https://www.youtube.com/channel/${row.youtubeChannelId}/live` : null,
+          joinUrl: row.joinUrl ?? null,
+          platform: String(row.platform ?? 'youtube'),
           startedAt: row.startedAt ?? null,
           scheduledStartAt: row.scheduledStartAt ?? null,
           viewers: row.viewers ?? null,
@@ -284,8 +296,8 @@ const signedInButNoPerson = identity != null && personId == null;
           </div>
 
           {/* ── The player ─────────────────────────────────────────────── */}
-          {c.videoId ? (
-            <div class="player" data-code={c.code} data-video={c.videoId} data-participate={canParticipate ? '1' : '0'}>
+          {c.embed ? (
+            <div class="player" data-code={c.code} data-embed={c.embed} data-watch={c.watchUrl ?? ''} data-participate={canParticipate ? '1' : '0'}>
               <div class="player-gate">
                 <p class="card-body" style="margin-bottom:14px">
                   {canParticipate
@@ -294,10 +306,22 @@ const signedInButNoPerson = identity != null && personId == null;
                 </p>
                 <button type="button" class="btn btn-primary join-class">Join the class</button>
                 <p style="margin-top:12px">
-                  <a class="text-gold" href={`https://www.youtube.com/watch?v=${c.videoId}`} target="_blank" rel="noopener noreferrer">
-                    Or watch on the federation's channel →
+                  <a class="text-gold" href={c.watchUrl ?? '#'} target="_blank" rel="noopener noreferrer">
+                    Or watch on YouTube →
                   </a>
                 </p>
+              </div>
+            </div>
+          ) : c.joinUrl ? (
+            <div class="player player-room" data-code={c.code} data-participate={canParticipate ? '1' : '0'}>
+              <div class="player-gate">
+                <p class="card-body" style="margin-bottom:14px">
+                  This class is held on {PLATFORM_LABEL[c.platform as LivePlatform] ?? 'a meeting link'}. The meeting opens in a new tab
+                  {canParticipate ? ', and your attendance is recorded against your member record.' : '. Your attendance is not recorded, because this browser is not signed in as a member.'}
+                </p>
+                <a class="btn btn-primary join-room" href={c.joinUrl} target="_blank" rel="noopener noreferrer">
+                  Join on {PLATFORM_LABEL[c.platform as LivePlatform] ?? 'the meeting link'}<span class="sr-only"> (opens in a new tab)</span>
+                </a>
               </div>
             </div>
           ) : (
@@ -390,7 +414,7 @@ const signedInButNoPerson = identity != null && personId == null;
           <div class="grid grid-2">
             {upcoming.map((c) => (
               <div class="card">
-                <div style="margin-bottom:10px"><span class="pill upcoming">Scheduled</span></div>
+                <div style="margin-bottom:10px"><span class="pill upcoming">Scheduled</span>{c.platform !== 'youtube' && <span class="pill" style="margin-left:8px">{PLATFORM_LABEL[c.platform as LivePlatform] ?? 'Meeting link'}</span>}</div>
                 <div class="card-title">{c.title}</div>
                 <div class="card-body">
                   {fmtTime(c.scheduledStartAt)}
@@ -402,8 +426,9 @@ const signedInButNoPerson = identity != null && personId == null;
         )}
 
         <p class="text-muted" style="font-size:.8rem;margin-top:20px;max-width:70ch">
-          A scheduled class opens for attendance when it goes live. Nothing on this page is a recording of what a class
-          will contain — only what the federation has published about it.
+          A scheduled class opens here ten minutes before it starts: its YouTube stream plays on this page by itself
+          when the instructor goes live, and a class on Zoom or Google Meet shows its join button to the people it is
+          open to. Learners on the class's course are told when it starts.
         </p>
       </div>
     </section>
@@ -526,9 +551,21 @@ const signedInButNoPerson = identity != null && personId == null;
 
   const players = new Map<string, HTMLElement>();
 
-  document.querySelectorAll<HTMLElement>('.player').forEach((player) => {
+  // A class on Zoom, Meet or another link: the link opens the meeting in a new
+  // tab, and the attendance is recorded as it does (the same live-join call).
+  document.querySelectorAll<HTMLElement>('.player-room').forEach((room) => {
+    const code = room.dataset.code as string;
+    room.querySelector('.join-room')?.addEventListener('click', () => {
+      if (room.dataset.participate !== '1' || room.dataset.joined === '1') return;
+      room.dataset.joined = '1';
+      post('live-join', { code, watchedSeconds: 0 }).then((r: any) => { if (r?.ok) startAttendance(code); }).catch(() => {});
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('.player:not(.player-room)').forEach((player) => {
     const code = player.dataset.code as string;
-    const videoId = player.dataset.video as string;
+    const embed = player.dataset.embed as string;
+    const watch = player.dataset.watch || '';
     const participate = player.dataset.participate === '1';
     players.set(code, player);
 
@@ -556,13 +593,13 @@ const signedInButNoPerson = identity != null && personId == null;
         statusLine = `Your attendance at this class is being recorded. ${escapeHtml(result.data?.threshold?.detail ?? '')}`;
       }
 
-      const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`;
+      const src = embed;
       player.innerHTML =
         `<div class="player-frame">` +
         `<iframe src="${src}" title="Live class" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>` +
         `</div>` +
         `<p class="player-status">${statusLine}</p>` +
-        `<p style="margin-top:8px"><a class="text-gold" href="https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}" target="_blank" rel="noopener noreferrer">Open on the federation's channel →</a></p>`;
+        (watch ? `<p style="margin-top:8px"><a class="text-gold" href="${escapeHtml(watch)}" target="_blank" rel="noopener noreferrer">Open on YouTube →</a></p>` : '');
 
       if (participate) startAttendance(code);
     });

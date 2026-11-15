@@ -606,12 +606,16 @@ const payNote = pay.automatic
   .co-more { margin-top: 22px; }
   .co-more[hidden] { display: none; }
   .co-more h3 { margin: 0 0 6px; font-size: 1rem; color: var(--white); }
+  /* The suggestions are written in by the page's script, so scoped styles do
+     not reach them: these are global, and named narrowly. */
   .co-pairs { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
-  .co-pairs a { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-decoration: none; }
-  .co-pairs a:hover { border-color: var(--gold); }
-  .co-pairs img { width: 96px; height: 64px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
-  .co-pairs span { display: grid; gap: 2px; font-size: .88rem; min-width: 0; }
-  .co-pairs small { color: var(--muted); }
+  :global(.co-pairs a) { display: flex; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-decoration: none; min-height: 44px; }
+  :global(.co-pairs a:hover), :global(.co-pairs a:focus-visible) { border-color: var(--gold); }
+  :global(.co-pairs img) { width: 96px; height: 64px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
+  :global(.co-pairs span) { display: grid; gap: 3px; font-size: .88rem; min-width: 0; }
+  :global(.co-pairs strong) { color: var(--white); }
+  :global(.co-pairs small) { color: var(--muted); line-height: 1.45; }
+  :global(.co-pairs b) { color: var(--gold); font-weight: 600; }
   @media (max-width: 520px) { .co-fields { grid-template-columns: 1fr; } }
   .co-fields .full { grid-column: 1 / -1; }
   .co-fields .input { min-height: 44px; }

@@ -1878,6 +1878,11 @@ export async function scheduleLiveClass(
     scheduledStartAt?: Date | null;
     visibility?: 'public' | 'members' | 'course' | 'private';
     published?: boolean;
+    /** Where it happens (src/lib/live-rooms.ts, already checked by parseRoom). */
+    platform?: 'youtube' | 'zoom' | 'meet' | 'other';
+    joinUrl?: string | null;
+    youtubeChannelId?: string | null;
+    durationMinutes?: number | null;
   },
   now: Date = new Date()
 ) {
@@ -1906,6 +1911,10 @@ export async function scheduleLiveClass(
     scheduledStartAt: input.scheduledStartAt ?? null,
     visibility: input.visibility ?? 'members',
     published: input.published ?? false,
+    platform: input.platform ?? 'youtube',
+    joinUrl: input.joinUrl ?? null,
+    youtubeChannelId: input.youtubeChannelId ?? null,
+    durationMinutes: input.durationMinutes ?? null,
   }).returning();
 
   await writeAudit(db, ctx, {

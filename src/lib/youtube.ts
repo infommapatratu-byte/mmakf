@@ -654,9 +654,16 @@ export async function liveNow(db: DB) {
       videoId: s.broadcasts.externalId,
       thumbnailUrl: s.broadcasts.thumbnailUrl,
       viewers: s.broadcasts.concurrentViewers,
+      // A class with a room of its own (drizzle/0092): Zoom, Meet, or the
+      // instructor's channel. Left join, so it is live without a broadcast.
+      platform: s.liveClasses.platform,
+      joinUrl: s.liveClasses.joinUrl,
+      youtubeChannelId: s.liveClasses.youtubeChannelId,
+      scheduledStartAt: s.liveClasses.scheduledStartAt,
+      durationMinutes: s.liveClasses.durationMinutes,
     })
     .from(s.liveClasses)
-    .innerJoin(s.broadcasts, eq(s.liveClasses.broadcastId, s.broadcasts.id))
+    .leftJoin(s.broadcasts, eq(s.liveClasses.broadcastId, s.broadcasts.id))
     .where(and(eq(s.liveClasses.status, 'live'), eq(s.liveClasses.published, true)))
     .orderBy(desc(s.liveClasses.startedAt));
 }
@@ -669,6 +676,7 @@ export async function upcomingClasses(db: DB, limit = 20) {
       scheduledStartAt: s.liveClasses.scheduledStartAt,
       teacherPersonId: s.liveClasses.teacherPersonId,
       thumbnailUrl: s.broadcasts.thumbnailUrl,
+      platform: s.liveClasses.platform,
     })
     .from(s.liveClasses)
     .leftJoin(s.broadcasts, eq(s.liveClasses.broadcastId, s.broadcasts.id))

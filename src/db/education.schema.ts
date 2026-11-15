@@ -231,6 +231,12 @@ export const liveClasses = pgTable('live_classes', {
 
   recordingAssetId: integer('recording_asset_id').references(() => mediaAssets.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+
+  // ── Added in 0092 (src/lib/live-rooms.ts) ──
+  platform: text('platform').notNull().default('youtube'),   // youtube | zoom | meet | other
+  joinUrl: text('join_url'),
+  youtubeChannelId: text('youtube_channel_id'),
+  durationMinutes: integer('duration_minutes'),
 }, (t) => ({
   codeIdx: uniqueIndex('live_classes_code_uk').on(t.code),
   statusIdx: index('live_classes_status_idx').on(t.status, t.scheduledStartAt),

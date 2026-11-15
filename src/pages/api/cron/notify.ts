@@ -81,6 +81,9 @@ export const GET: APIRoute = async ({ request }) => {
   // them: live classes within the hour, booked classes within a day, entered
   // competitions and camps within three days, courses left for a week.
   await step(report, 'reminders', async () => (await import('@/db/engagement-reminders')).runEngagementReminders(db()));
+  // Live classes on Zoom, Meet or an instructor's YouTube channel open at their
+  // start time (telling their learners) and close when their time is over.
+  await step(report, 'liveRooms', async () => (await import('@/db/live-room-schedule')).openAndCloseLiveRooms(db()));
   await step(report, 'feed', async () => {
     const drained = await consume(
       db(),
