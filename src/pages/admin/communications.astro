@@ -17,7 +17,7 @@ import { rateLimit } from '@/lib/ratelimit';
 import { readSubmission } from '@/lib/form-intake';
 import { formatINR } from '@/db/orders';
 import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
-import { checkMailbox, sendEmailNow, transportStatus, retryConfigFailures } from '@/lib/notifications';
+import { checkMailbox, sendEmailNow, transportStatus, retryConfigFailures, emailPause, pauseText, clearEmailPause, closeResolvedMailTasks, EMAIL_PAUSE_MINUTES } from '@/lib/notifications';
 import { contactEmail } from '@/db/sign-in-ids';
 import * as s from '@/db/schema';
 import { and, desc, eq } from 'drizzle-orm';
@@ -45,15 +45,19 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
       // failed only because of the setting goes again.
       const r = await checkMailbox();
       ok = r.ok;
-      const again = r.ok ? await retryConfigFailures(db(), { verify: async () => r }) : { requeued: 0 };
+      // Signed in: a pause for the setting ends now rather than at its time.
+      if (r.ok) await clearEmailPause(db(), 'config');
+      const again = r.ok ? await retryConfigFailures(db(), { verify: async () => r, force: true }) : { requeued: 0 };
       message = r.detail + (again.requeued ? ` ${again.requeued} email${again.requeued === 1 ? '' : 's'} that failed because of the setting will go in the next few minutes.` : '');
       if (!r.ok) throw Object.assign(new Error(message), { keep: true });
     }
     else if (f.get('action') === 'mailbox-test') {
       if (!maySend) throw Object.assign(new Error('Your role cannot send email from the federation mailbox.'), { keep: true });
       const to = String(f.get('to') ?? '').trim();
-      const r = await sendEmailNow(to, 'MMAKF website: test email', `This is a test sent from /admin/communications by ${principal.label}. If it arrived, the website can send email: receipts, password codes and sign-in details will be delivered.`, { db: db(), priority: 'high', label: 'Test email from the communications page' });
+      const r = await sendEmailNow(to, 'MMAKF website: test email', `This is a test sent from /admin/communications by ${principal.label}. If it arrived, the website can send email: receipts, password codes and sign-in details will be delivered.`, { db: db(), priority: 'high', label: 'Test email from the communications page', ignorePause: true });
       if (!r.sent) throw Object.assign(new Error(`Not sent. ${r.reason ?? ''}`), { keep: true });
+      // It went: any pause has ended, and the office's tasks about it close now.
+      await closeResolvedMailTasks(db());
       message = `Test email sent to ${to}. Check that inbox (and spam).`;
     }
     else if (f.get('action') === 'policy') { const r = await applyCommsPolicy(db(), { principal }); message = `${r.switchedOn} WhatsApp automations are switched on to match the policy. Messages leave only to members who opted in, with templates Meta has approved, and only while sending is switched on.`; }
@@ -73,9 +77,11 @@ const policy = policyTable();
 // The mailbox: its setting, the last email that failed, and who to test-send to.
 const emailTransport = transportStatus().find((t) => t.channel === 'email');
 let lastEmailFailure: { reason: string; at: Date } | null = null;
+let pause: Awaited<ReturnType<typeof emailPause>> = null;
 let testTo = '';
 if (principal && isConfigured()) {
   try {
+    pause = await emailPause(db());
     const [f] = await db().select({ reason: s.notifications.failureReason, at: s.notifications.createdAt }).from(s.notifications)
       .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed'))).orderBy(desc(s.notifications.id)).limit(1);
     if (f?.reason) lastEmailFailure = { reason: String(f.reason), at: new Date(f.at) };
@@ -96,7 +102,8 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
   <section class="cm-card">
     <h2>The mailbox</h2>
     <p>{emailTransport?.reason}</p>
-    {lastEmailFailure && <p class="cm-meta">Last email that failed ({lastEmailFailure.at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}): {lastEmailFailure.reason}</p>}
+    {pause && <p class="cm-warn" role="status">{pauseText(pause)}</p>}
+    {lastEmailFailure &&<p class="cm-meta">Last email that failed ({lastEmailFailure.at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}): {lastEmailFailure.reason}</p>}
     <div class="cm-row">
       <form method="post" action={SELF}>
         <input type="hidden" name="action" value="mailbox-check" />
@@ -110,7 +117,7 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
         </form>
       )}
     </div>
-    <p class="cm-meta">"Check the mailbox" signs in and sends nothing. When it works, any email that failed in the last week only because of the mailbox setting is sent again; the site also does this by itself every five minutes.</p>
+    <p class="cm-meta">"Check the mailbox" signs in and sends nothing. When it works, any email that failed in the last week only because of the mailbox setting is sent again. If the mailbox refuses (a wrong setting, or its daily sending limit), email pauses for {EMAIL_PAUSE_MINUTES} minutes at a time instead of trying every message, so the mailbox is not locked for too many failed sign-ins; nothing is lost, and the office's tasks about it close themselves once email is going out again. A test email is sent even while email is paused.</p>
   </section>
 
   <section class="cm-card">
@@ -187,6 +194,7 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
   .cm-test label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
   .cm-test input { min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; min-width: 240px; max-width: 100%; }
   .cm-meta { color: var(--muted); font-size: .88rem; margin: 0; line-height: 1.55; }
+  .cm-warn { margin: 0; padding: 8px 12px; border-left: 4px solid #b26b00; background: #fff7e6; color: #4a3100; border-radius: 6px; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
   .cm-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
   .cm-dl dt { font-weight: 600; }
   .cm-dl dd { margin: 0; }

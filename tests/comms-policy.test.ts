@@ -21,7 +21,8 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import { __setTestClient } from '../src/db';
 import { publish } from '../src/lib/domain-events';
-import { notifyForEvent, queueEmailForEssentialNotifications, deliverQueued, emailQuota, emailsSentToday, sendEmailNow } from '../src/lib/notifications';
+import { notifyForEvent, queueEmailForEssentialNotifications, deliverQueued, emailQuota, emailsSentToday, sendEmailNow, emailPause, clearEmailPause } from '../src/lib/notifications';
+import { createServer, type Socket } from 'node:net';
 import { policyTable } from '../src/db/comms-report';
 import { sendReminder } from '../src/db/shop-merch';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
@@ -302,45 +303,193 @@ describe('mail problems are explained, alerted and recovered', () => {
     expect(auth.text).toMatch(/smtpout\.secureserver\.net/);
     expect(explainSmtpError({ code: 'ECONNECTION', message: 'connect ECONNREFUSED 1.2.3.4:465' }).text).toMatch(/SMTP_HOST and SMTP_PORT/);
     expect(explainSmtpError({ responseCode: 553, message: '553 Sender address rejected: not owned by user' }).text).toMatch(/EMAIL_FROM/);
-    expect(explainSmtpError({ responseCode: 550, message: '550 5.1.1 User unknown' })).toMatchObject({ config: false });
+    expect(explainSmtpError({ responseCode: 550, message: '550 5.1.1 User unknown' })).toMatchObject({ config: false, limit: false });
+    // The provider's sending limit is the mailbox's, not the recipient's, however the reply is coded.
+    const limit = explainSmtpError({ code: 'EENVELOPE', responseCode: 550, message: 'Mail command failed: 550 User has exceeded its 24-hour sending limit. Messages to 500 recipients out of 500 allowed have been sent.' });
+    expect(limit).toMatchObject({ config: false, limit: true });
+    expect(limit.text).toMatch(/sending limit/);
+    expect(limit.text).toMatch(/500 in any 24 hours/);
+    expect(explainSmtpError({ responseCode: 552, message: '552 5.7.1 Already reached per-day limit for messages sent to different external recipients' }).limit).toBe(true);
+    expect(explainSmtpError({ responseCode: 550, message: '550 5.4.5 Daily user sending quota exceeded.' }).limit).toBe(true);
+    // A recipient's full mailbox, or a message too big, is not.
+    expect(explainSmtpError({ responseCode: 452, message: '452 4.2.2 Mailbox full / over quota' }).limit).toBe(false);
+    expect(explainSmtpError({ responseCode: 552, message: '552 5.3.4 Message size exceeds fixed limit' }).limit).toBe(false);
   });
 
   it('email that failed only because of the mailbox setting goes again once the mailbox accepts a sign-in, and nothing else does', async () => {
     const { retryConfigFailures } = await import('../src/lib/notifications');
     await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    await clearEmailPause(db);
     const row = (title: string, failureReason: string) => ({ channel: 'email', title, body: 'b', recipientEmail: 'x@example.com', status: 'failed', failureReason });
     await db.insert(s.notifications).values([
       row('Receipt during the outage', 'SMTP: Invalid login: 535 5.7.8 Error: authentication failed: (reason unavailable)'),
       row('Wrong address', "The recipient's address was refused; check it is spelt correctly. (550 User unknown)"),
     ]);
-    // The mailbox still refuses: nothing moves.
+    // The mailbox still refuses: nothing moves, and email pauses.
     expect(await retryConfigFailures(db, { verify: async () => ({ ok: false }) })).toEqual({ checked: true, requeued: 0 });
-    // Corrected: only the outage's email is queued again.
-    expect(await retryConfigFailures(db, { verify: async () => ({ ok: true }) })).toEqual({ checked: true, requeued: 1 });
+    expect((await emailPause(db))?.kind).toBe('config');
+    // During the pause the mailbox is not asked again, every five minutes...
+    expect(await retryConfigFailures(db, { verify: async () => { throw new Error('should not be asked'); } })).toEqual({ checked: false, requeued: 0 });
+    // ...unless the office asks ("Check the mailbox"). Corrected: only the
+    // outage's email is queued again, and the pause ends.
+    expect(await retryConfigFailures(db, { verify: async () => ({ ok: true }), force: true })).toEqual({ checked: true, requeued: 1 });
+    expect(await emailPause(db)).toBeNull();
     const queued = await db.select().from(s.notifications).where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'queued')));
     expect(queued.map((q: any) => q.title)).toEqual(['Receipt during the outage']);
     // Nothing left to retry: no mailbox sign-in is attempted at all.
     expect(await retryConfigFailures(db, { verify: async () => { throw new Error('should not be asked'); } })).toEqual({ checked: false, requeued: 0 });
   });
 
-  it('a wrong mailbox setting puts one task in front of the office that day', async () => {
+  it('a wrong mailbox setting stops email at the first refusal, pauses it, and puts one task in front of the office that day', async () => {
     await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    await clearEmailPause(db);
     process.env.EMAIL_FROM = 'office@mmakf.in';
     process.env.SMTP_HOST = '127.0.0.1'; process.env.SMTP_PORT = '1'; process.env.SMTP_USER = 'admin@mmakf.in'; process.env.SMTP_PASS = 'wrong';
     try {
       await db.insert(s.notifications).values([
         { channel: 'email', title: 'One', body: 'b', recipientEmail: 'x@example.com', status: 'queued' },
-        { channel: 'email', title: 'Two', body: 'b', recipientEmail: 'y@example.com', status: 'queued' },
+        { channel: 'email', title: 'Two', body: 'b', recipientEmail: 'y@example.com', priority: 'high', status: 'queued' },
       ]);
-      await deliverQueued(db, 10);
-      const failed = await db.select().from(s.notifications).where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed')));
-      expect(failed).toHaveLength(2);
-      expect(failed[0].failureReason).toMatch(/could not be reached/);
-      const raised = (await db.select().from(tasks)).filter((t: any) => String(t.idempotencyKey).startsWith('comms:email-config:'));
+      const r = await deliverQueued(db, 10);
+      // The first refusal stops email: the other message is not tried, and waits.
+      const rows = await db.select().from(s.notifications).where(eq(s.notifications.channel, 'email'));
+      expect(rows.filter((x: any) => x.status === 'failed')).toHaveLength(1);
+      expect(rows.filter((x: any) => x.status === 'queued')).toHaveLength(1);
+      expect(rows.find((x: any) => x.status === 'failed').failureReason).toMatch(/could not be reached/);
+      expect(r.emailPaused).toMatch(/Email is paused until/);
+      expect((await emailPause(db))?.kind).toBe('config');
+      // One task for the mailbox, and none for the formal message that failed with it.
+      const all = await db.select().from(tasks);
+      const raised = all.filter((t: any) => String(t.idempotencyKey).startsWith('comms:email-config:'));
       expect(raised).toHaveLength(1);
       expect(raised[0].title).toMatch(/mailbox setting/);
+      expect(all.filter((t: any) => rows.some((x: any) => t.idempotencyKey === `comms:notification:${x.id}`))).toHaveLength(0);
+      // Within the pause the next run tries nothing...
+      const again = await deliverQueued(db, 10);
+      expect(again).toMatchObject({ failed: 0, deferredPaused: 1 });
+      // ...but a new deployment, the only way the setting can change, tries at once.
+      process.env.VERCEL_URL = 'mmakf-next-deployment.vercel.app';
+      expect(await emailPause(db)).toBeNull();
+      expect((await deliverQueued(db, 10)).failed).toBe(1);
+    } finally {
+      for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'VERCEL_URL']) delete process.env[k];
+      await clearEmailPause(db);
+    }
+  }, 60_000);
+
+  it("the provider's sending limit: the email waits, still queued, email pauses, and the office is told once", async () => {
+    await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    await clearEmailPause(db);
+    const smtp = await refusingMailServer('550 User has exceeded its 24-hour sending limit. Messages to 500 recipients out of 500 allowed have been sent.');
+    process.env.EMAIL_FROM = 'office@mmakf.in';
+    Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_USER: 'admin@mmakf.in', SMTP_PASS: 'right' });
+    try {
+      const [receipt] = await db.insert(s.notifications).values({ channel: 'email', title: 'Your receipt', body: 'b', recipientEmail: 'x@example.com', priority: 'high', status: 'queued' }).returning();
+      await db.insert(s.notifications).values({ channel: 'email', title: 'Your certificate', body: 'b', recipientEmail: 'y@example.com', priority: 'high', status: 'queued' });
+      const r = await deliverQueued(db, 10);
+      // One refusal, not one per email; nothing failed, both wait.
+      expect(smtp.connections()).toBe(1);
+      expect(r).toMatchObject({ failed: 0, deferredPaused: 2 });
+      expect(r.emailPaused).toMatch(/sending limit/);
+      const rows = await db.select().from(s.notifications).where(eq(s.notifications.channel, 'email'));
+      expect(rows.map((x: any) => x.status)).toEqual(['queued', 'queued']);
+      expect(rows.find((x: any) => x.id === receipt.id).failureReason).toMatch(/sending limit/);
+      expect((await emailPause(db))?.kind).toBe('limit');
+      // Within the pause: the next run does not try, and nor does a sign-in email, which says why.
+      await deliverQueued(db, 10);
+      const direct = await sendEmailNow('new@example.com', 'Your MMAKF account', 'text', { db, priority: 'high', label: 'Sign-in details for a new account' });
+      expect(direct.sent).toBe(false);
+      expect(direct.reason).toMatch(/Email is paused until/);
+      expect(smtp.connections()).toBe(1);
+      // The office's test email is tried even so.
+      expect((await sendEmailNow('office@example.com', 'Test', 't', { db, priority: 'high', ignorePause: true })).sent).toBe(false);
+      expect(smtp.connections()).toBe(2);
+      // One task for the mailbox; none per message.
+      const keys = (await db.select().from(tasks)).map((t: any) => String(t.idempotencyKey));
+      expect(keys.filter((k: string) => k.startsWith('comms:email-limit:'))).toHaveLength(1);
+      expect(keys).not.toContain(`comms:notification:${receipt.id}`);
     } finally {
       for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS']) delete process.env[k];
+      await smtp.close();
+      await clearEmailPause(db);
+    }
+  }, 60_000);
+
+  it("the office's mail tasks close themselves once the message has gone, or email is going out again", async () => {
+    const { alertFailedCritical, closeResolvedMailTasks } = await import('../src/lib/notifications');
+    await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    const failed = (title: string) => ({ channel: 'email', title, body: 'b', recipientEmail: 'x@example.com', priority: 'high', status: 'failed', failureReason: 'The mailbox refused the sign-in' });
+    const [gone] = await db.insert(s.notifications).values(failed('Receipt')).returning();
+    const [stuck] = await db.insert(s.notifications).values(failed('Letter')).returning();
+    await alertFailedCritical(db, { key: `notification:${gone.id}`, title: 'A email message could not be sent: Receipt', detail: 'd' });
+    await alertFailedCritical(db, { key: `notification:${stuck.id}`, title: 'A email message could not be sent: Letter', detail: 'd' });
+    await alertFailedCritical(db, { key: 'email-config:2026-11-17', title: 'Email cannot be sent: the mailbox setting needs correcting', detail: 'd' });
+    const task = async (key: string) => (await db.select().from(tasks).where(eq(tasks.idempotencyKey, `comms:${key}`)))[0];
+    // Nothing has gone: nothing closes.
+    expect(await closeResolvedMailTasks(db)).toEqual({ closed: 0 });
+    expect((await task('email-config:2026-11-17')).status).toBe('open');
+    // The receipt goes, once the setting is put right.
+    await db.update(s.notifications).set({ status: 'sent', sentAt: new Date(Date.now() + 1000) }).where(eq(s.notifications.id, gone.id));
+    expect((await closeResolvedMailTasks(db)).closed).toBeGreaterThanOrEqual(2);
+    expect(await task(`notification:${gone.id}`)).toMatchObject({ status: 'done' });
+    expect((await task(`notification:${gone.id}`)).outcome).toMatch(/Nothing to resend/);
+    expect((await task('email-config:2026-11-17')).status).toBe('done');
+    // The letter has still not gone: its task stays in front of the office.
+    expect((await task(`notification:${stuck.id}`)).status).toBe('open');
+  });
+
+  it('a mailbox that refuses again the same day, after its task closed itself, raises a new one', async () => {
+    const { closeResolvedMailTasks } = await import('../src/lib/notifications');
+    await clearEmailPause(db);
+    process.env.EMAIL_FROM = 'office@mmakf.in';
+    Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_USER: 'admin@mmakf.in', SMTP_PASS: 'wrong' });
+    const open = async () => (await db.select().from(tasks)).filter((t: any) => String(t.idempotencyKey).startsWith('comms:email-config:') && t.status === 'open');
+    try {
+      expect((await sendEmailNow('a@example.com', 'Code', 't', { db, priority: 'high' })).sent).toBe(false);
+      expect(await open()).toHaveLength(1);
+      // Email goes out again: the task closes itself.
+      await db.insert(s.notifications).values({ channel: 'email', title: 'Sent', body: 'b', status: 'sent', sentAt: new Date(Date.now() + 1000) });
+      await closeResolvedMailTasks(db);
+      expect(await open()).toHaveLength(0);
+      // The mailbox refuses again (a password changed in the afternoon, say): a new task.
+      await clearEmailPause(db);
+      expect((await sendEmailNow('a@example.com', 'Code', 't', { db, priority: 'high' })).sent).toBe(false);
+      expect(await open()).toHaveLength(1);
+    } finally {
+      for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS']) delete process.env[k];
+      await clearEmailPause(db);
     }
   }, 60_000);
 });
+
+/** A mail server that signs anyone in and refuses every message with `refusal`. */
+async function refusingMailServer(refusal: string) {
+  let connections = 0;
+  const sockets = new Set<Socket>();
+  const server = createServer((sock) => {
+    connections++;
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+    sock.on('error', () => {});
+    let buf = '';
+    sock.write('220 test.local ESMTP\r\n');
+    sock.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      for (let i = buf.indexOf('\r\n'); i >= 0; i = buf.indexOf('\r\n')) {
+        const verb = buf.slice(0, i).split(' ')[0].toUpperCase();
+        buf = buf.slice(i + 2);
+        if (verb === 'EHLO' || verb === 'HELO') sock.write('250-test.local\r\n250 AUTH PLAIN\r\n');
+        else if (verb === 'AUTH') sock.write('235 2.7.0 Authentication successful\r\n');
+        else if (verb === 'MAIL') sock.write(`${refusal}\r\n`);
+        else if (verb === 'QUIT') { sock.write('221 Bye\r\n'); sock.end(); }
+        else sock.write('250 OK\r\n');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  return {
+    port: (server.address() as any).port as number,
+    connections: () => connections,
+    close: () => new Promise<void>((resolve) => { for (const sk of sockets) sk.destroy(); server.close(() => resolve()); }),
+  };
+}

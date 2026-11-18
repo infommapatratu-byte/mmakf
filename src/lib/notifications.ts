@@ -281,6 +281,10 @@ export interface DeliveryReport {
   errors: string[];
   /** Emails left queued because today's quota is spent (or kept for formal mail). */
   deferredQuota?: number;
+  /** Emails left queued because email is paused: the mailbox refused (see emailPause()). */
+  deferredPaused?: number;
+  /** Why email is paused, and until when, when it is. */
+  emailPaused?: string;
 }
 
 // ─── The daily email quota (communication policy, 14 November 2026) ─────────
@@ -306,6 +310,94 @@ export async function emailsSentToday(db: DB, now: Date = new Date()): Promise<n
     .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent'),
       sql`${s.notifications.sentAt} >= (${day}::date::timestamp AT TIME ZONE 'Asia/Kolkata')`));
   return Number(row?.n ?? 0);
+}
+
+// ─── When the mailbox refuses: stop, wait, and do not hammer it ─────────────
+//
+// A wrong password refuses every email the same way, and so does a mailbox at
+// its provider's sending limit. Trying every queued email in turn, every five
+// minutes, is hundreds of refused sign-ins a day (owner, 18 November 2026: the
+// setting was wrong for days), and a provider may lock a mailbox for less,
+// which would shut out the people who use it by hand as well. So the first
+// refusal of either kind stops email for the rest of the run, leaves the rest
+// queued, and pauses email for EMAIL_PAUSE_MINUTES; then it is tried once more.
+// A wrong setting can only be corrected by a new deployment, so a new one tries
+// at once; "Check the mailbox" and a test email that goes end a pause as well.
+// The office is told once a day. Nothing is lost: what waits is still queued.
+export const EMAIL_PAUSE_MINUTES = 15;
+const EMAIL_PAUSE_KEY = 'emailPause';
+
+export interface EmailPause { kind: 'config' | 'limit'; reason: string; until: string; deployment: string }
+
+/** This deployment. SMTP_* values change only with a new one. */
+function deploymentId(): string {
+  return process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_URL || process.env.MMAKF_COMMIT || 'local';
+}
+
+/** The pause on email in force now, if any. */
+export async function emailPause(db: DB, now: Date = new Date()): Promise<EmailPause | null> {
+  try {
+    const [row] = await db.select({ value: s.commsSettings.value }).from(s.commsSettings)
+      .where(eq(s.commsSettings.key, EMAIL_PAUSE_KEY)).limit(1);
+    const p = row?.value as EmailPause | undefined;
+    if (!p?.until || !(new Date(p.until).getTime() > now.getTime())) return null;
+    if (p.kind === 'config' && p.deployment !== deploymentId()) return null;
+    return p;
+  } catch {
+    return null;   // a pause that cannot be read never stops email
+  }
+}
+
+export async function pauseEmail(db: DB, kind: EmailPause['kind'], reason: string, now: Date = new Date()): Promise<EmailPause> {
+  const value: EmailPause = {
+    kind,
+    reason: String(reason).slice(0, 400),
+    until: new Date(now.getTime() + EMAIL_PAUSE_MINUTES * 60_000).toISOString(),
+    deployment: deploymentId(),
+  };
+  try {
+    await db.insert(s.commsSettings).values({ key: EMAIL_PAUSE_KEY, value })
+      .onConflictDoUpdate({ target: s.commsSettings.key, set: { value, updatedAt: now } });
+  } catch (err: any) {
+    log.warn('notifications.pause_failed', { detail: String(err?.message ?? err).slice(0, 200) });
+  }
+  return value;
+}
+
+/** End the pause, or only a pause of one kind: the mailbox signed in, or an email went. */
+export async function clearEmailPause(db: DB, kind?: EmailPause['kind']): Promise<void> {
+  try {
+    await db.delete(s.commsSettings).where(and(
+      eq(s.commsSettings.key, EMAIL_PAUSE_KEY),
+      ...(kind ? [sql`${s.commsSettings.value}->>'kind' = ${kind}`] : []),
+    ));
+  } catch { /* a pause ends by itself */ }
+}
+
+/** "Email is paused until 11:05 am: …", in India's time. */
+export function pauseText(p: EmailPause): string {
+  const until = new Date(p.until).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+  return `Email is paused until ${until}, then tried again. ${p.reason}`;
+}
+
+/** Pause email after the mailbox refused, and tell the office, once a day. */
+async function noteMailboxRefusal(db: DB, kind: EmailPause['kind'], message: string): Promise<EmailPause> {
+  const pause = await pauseEmail(db, kind, message);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  // Once a day, but again the same day if the first task closed itself
+  // (closeResolvedMailTasks()) and the mailbox has refused since.
+  let key = `email-${kind}:${day}`;
+  try {
+    const o = await import('@/db/operations.schema');
+    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(o.tasks)
+      .where(and(sql`${o.tasks.idempotencyKey} like ${`comms:${key}%`}`, inArray(o.tasks.status, ['done', 'cancelled'])));
+    const closed = Number(row?.n ?? 0);
+    if (closed > 0) key = `${key}:${closed + 1}`;
+  } catch { /* the day's key */ }
+  await alertFailedCritical(db, kind === 'config'
+    ? { key, title: 'Email cannot be sent: the mailbox setting needs correcting', detail: `${message} Email is paused and tried again every ${EMAIL_PAUSE_MINUTES} minutes; once the setting is fixed in Vercel and redeployed it goes at once, and email that failed for this reason in the last week is sent again automatically. Check it on /admin/communications. This task closes itself when email is going out again.` }
+    : { key, title: 'Email is waiting: the mailbox reached its sending limit', detail: `${message} Queued email is tried again every ${EMAIL_PAUSE_MINUTES} minutes and goes as soon as the provider allows; nothing is lost. If this happens often, lower EMAIL_DAILY_QUOTA in Vercel so the site stops short of the limit. This task closes itself when email is going out again.` });
+  return pause;
 }
 
 const PRIORITY_ORDER = sql`case ${s.notifications.priority} when 'high' then 0 when 'normal' then 1 else 2 end`;
@@ -369,15 +461,21 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
   // fill the page ahead of in-app rows that need no allowance at all. The check
   // inside the loop only stops one page from overrunning what is left.
   const quota = emailQuota();
+  // The mailbox refused a little while ago (a wrong setting, or its sending
+  // limit): no email is tried until the pause ends. See emailPause().
+  let paused = deliverable.includes('email') ? await emailPause(db) : null;
   let emailRoom = quota.limit == null || !deliverable.includes('email') ? Infinity : quota.limit - await emailsSentToday(db);
-  const held = emailRoom <= 0 ? eq(s.notifications.channel, 'email')
+  const held = paused || emailRoom <= 0 ? eq(s.notifications.channel, 'email')
     : emailRoom <= quota.reserve ? and(eq(s.notifications.channel, 'email'), ne(s.notifications.priority, 'high'))
     : null;
   report.deferredQuota = 0;
+  report.deferredPaused = 0;
+  if (paused) report.emailPaused = pauseText(paused);
   if (held) {
     const [h] = await db.select({ n: sql<number>`count(*)::int` }).from(s.notifications)
       .where(and(eq(s.notifications.status, 'queued'), held));
-    report.deferredQuota = Number(h?.n ?? 0);
+    if (paused) report.deferredPaused = Number(h?.n ?? 0);
+    else report.deferredQuota = Number(h?.n ?? 0);
   }
 
   // Formal and account mail first (communication policy), then oldest first.
@@ -393,6 +491,8 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
     .limit(limit);
 
   for (const n of pending) {
+    // Paused during this run: the rest of the email waits, still queued.
+    if (n.channel === 'email' && paused) { report.deferredPaused = (report.deferredPaused ?? 0) + 1; continue; }
     if (n.channel === 'email' && quota.limit != null) {
       // Spent, or only the reserve left and this is not formal mail: it waits
       // for tomorrow's allowance, still queued, nothing lost.
@@ -418,21 +518,34 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
       if (n.channel === 'email') emailRoom--;
       await sendVia(n.channel, n, db);
       await db.update(s.notifications)
-        .set({ status: 'sent', sentAt: new Date() })
+        .set({ status: 'sent', sentAt: new Date(), failureReason: null })
         .where(eq(s.notifications.id, n.id));
       report.delivered++;
     } catch (err: any) {
       const message = String(err?.message ?? err).slice(0, 400);
-      await db.update(s.notifications)
-        .set({ status: 'failed', failureReason: message })
-        .where(eq(s.notifications.id, n.id));
-      report.failed++;
-      report.errors.push(`#${n.id}: ${message}`);
-      // A mailbox setting that is wrong stops every email at once: the office
-      // is told the same day, once, with the setting to change.
-      if (n.channel === 'email' && isConfigFailure(message)) {
-        const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-        await alertFailedCritical(db, { key: `email-config:${day}`, title: 'Email cannot be sent: the mailbox setting needs correcting', detail: `${message} Fix it in Vercel and redeploy; messages that failed for this reason in the last week are sent again automatically once the mailbox accepts a sign-in. Check it on /admin/communications.` });
+      // The mailbox itself refused (its sending limit, or a wrong setting), so
+      // every other email would be refused the same way: email stops here.
+      const mailbox = n.channel !== 'email' ? null : isLimitRefusal(message) ? 'limit' : isConfigFailure(message) ? 'config' : null;
+      if (mailbox === 'limit') {
+        // Not this message's fault, and not lost: it waits, still queued.
+        await db.update(s.notifications)
+          .set({ status: 'queued', failureReason: message })
+          .where(eq(s.notifications.id, n.id));
+        report.deferredPaused = (report.deferredPaused ?? 0) + 1;
+      } else {
+        await db.update(s.notifications)
+          .set({ status: 'failed', failureReason: message })
+          .where(eq(s.notifications.id, n.id));
+        report.failed++;
+        report.errors.push(`#${n.id}: ${message}`);
+      }
+      if (mailbox) {
+        // One task for the mailbox, not one per message: they all go once it
+        // is put right (a wrong setting's failures are sent again by
+        // retryConfigFailures()).
+        paused = await noteMailboxRefusal(db, mailbox, message);
+        report.emailPaused = pauseText(paused);
+        continue;
       }
       // A formal message that could not be sent is put in front of the office.
       if (n.priority === 'high') await alertFailedCritical(db, { key: `notification:${n.id}`, title: `A ${n.channel} message could not be sent: ${String(n.title).slice(0, 120)}`, detail: `Notification #${n.id} to ${n.recipientName ?? (n.personId ? `person #${n.personId}` : 'a recipient')} failed: ${message}. Send it another way, or correct the address, then resend.` });
@@ -557,6 +670,11 @@ export interface DirectEmailOptions {
   priority?: 'high' | 'normal' | 'low';
   /** What the office sees in the delivery record, e.g. "Sign-in details". */
   label?: string;
+  /**
+   * Try even while email is paused (emailPause()): the office's test email,
+   * which is how it finds out the mailbox works again. Needs `db`.
+   */
+  ignorePause?: boolean;
 }
 
 export async function sendEmailNow(to: string, subject: string, text: string, opts: DirectEmailOptions = {}): Promise<{ sent: boolean; reason: string | null }> {
@@ -564,7 +682,12 @@ export async function sendEmailNow(to: string, subject: string, text: string, op
   if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(address)) return { sent: false, reason: 'That email address cannot be used.' };
   if (!emailConfigured()) return { sent: false, reason: 'The federation mailbox is not connected yet (SMTP_PASS is not set), so it was not emailed.' };
   const priority = opts.priority ?? 'normal';
+  let paused: EmailPause | null = null;
   if (opts.db) {
+    // The mailbox refused a little while ago: this is not tried either, so a
+    // run of sign-in emails cannot become a run of refused sign-ins.
+    paused = await emailPause(opts.db);
+    if (paused && !opts.ignorePause) return { sent: false, reason: `${pauseText(paused)} It was not emailed; send it again after that, or another way.` };
     const quota = emailQuota();
     if (quota.limit != null) {
       const room = quota.limit - await emailsSentToday(opts.db);
@@ -574,7 +697,14 @@ export async function sendEmailNow(to: string, subject: string, text: string, op
     }
   }
   const sent = await sendDirect(address, subject, text);
+  if (!sent.sent && opts.db && sent.reason) {
+    // The mailbox itself refused: email pauses, and the office is told.
+    const kind = isLimitRefusal(sent.reason) ? 'limit' : isConfigFailure(sent.reason) ? 'config' : null;
+    if (kind) await noteMailboxRefusal(opts.db, kind, sent.reason);
+  }
   if (sent.sent && opts.db) {
+    // It went, so the mailbox works: any pause ends.
+    if (paused) await clearEmailPause(opts.db);
     try {
       await opts.db.insert(s.notifications).values({
         channel: 'email', title: (opts.label ?? 'Direct email').slice(0, 200),
@@ -611,35 +741,44 @@ async function sendDirect(address: string, subject: string, text: string): Promi
 }
 
 /**
- * Send one email through the configured SMTP mailbox. The link, which the HTTP
- * provider receives as a field, is appended to the text so it survives in a
- * plain message. A rejection throws, so deliverQueued() marks the row failed
- * with the server's reason.
- */
-/**
  * What a mail server's refusal means, in words the office can act on (owner,
  * 18 November 2026: "SMTP: Invalid login: 535 5.7.8" reached the Accounts page
  * as it came). Configuration problems name the setting to change; the raw
- * reply is kept at the end for whoever fixes it.
+ * reply is kept at the end for whoever fixes it. `config` and `limit` mean the
+ * mailbox refused, not this message: every other email would be refused the
+ * same way, so email pauses (emailPause()).
  */
-export function explainSmtpError(err: any): { text: string; config: boolean } {
+export function explainSmtpError(err: any): { text: string; config: boolean; limit: boolean } {
   const raw = String(err?.message ?? err ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
   const code = String(err?.code ?? '');
   const reply = Number(err?.responseCode ?? (/\b([45]\d\d)\b/.exec(raw)?.[1] ?? 0));
   if (code === 'EAUTH' || reply === 535 || /invalid login|authentication failed/i.test(raw)) {
-    return { config: true, text: `The mailbox refused the sign-in: SMTP_USER or SMTP_PASS in Vercel is wrong, or SMTP_HOST is not this mailbox's server (for GoDaddy mail it is smtpout.secureserver.net). Nothing was sent. (${raw})` };
+    return { config: true, limit: false, text: `The mailbox refused the sign-in: SMTP_USER or SMTP_PASS in Vercel is wrong, or SMTP_HOST is not this mailbox's server (for GoDaddy mail it is smtpout.secureserver.net). Nothing was sent. (${raw})` };
   }
   if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNREFUSED'].includes(code) || /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|getaddrinfo/i.test(raw)) {
-    return { config: true, text: `The mail server could not be reached: check SMTP_HOST and SMTP_PORT in Vercel (465 for a secure connection). Nothing was sent. (${raw})` };
+    return { config: true, limit: false, text: `The mail server could not be reached: check SMTP_HOST and SMTP_PORT in Vercel (465 for a secure connection). Nothing was sent. (${raw})` };
+  }
+  // The provider's own sending limit, before the sender and recipient checks
+  // because its reply can name either: GoDaddy allows a mailbox 500 emails in
+  // any 24 hours and answers past that with, for example, "550 User has
+  // exceeded its 24-hour sending limit".
+  if (SENDING_LIMIT.test(raw) && !/\bsize\b/i.test(raw)) {
+    return { config: false, limit: true, text: `The mailbox has reached its mail provider's sending limit, so no more email can go from it for now (GoDaddy allows 500 in any 24 hours, counting mail sent from the mailbox in Outlook or on a phone, but not from webmail). Queued email waits and goes by itself later; an email sent straight away, such as sign-in details or a test, needs sending again later. (${raw})` };
   }
   if (code === 'EENVELOPE' && /sender|from/i.test(raw) || reply === 553 || /sender address rejected|not owned by user/i.test(raw)) {
-    return { config: true, text: `The mail server refused the sender: EMAIL_FROM in Vercel must be the same mailbox as SMTP_USER (for example "MMAKF <admin@mmakf.in>"). Nothing was sent. (${raw})` };
+    return { config: true, limit: false, text: `The mail server refused the sender: EMAIL_FROM in Vercel must be the same mailbox as SMTP_USER (for example "MMAKF <admin@mmakf.in>"). Nothing was sent. (${raw})` };
   }
   if (reply === 550 || reply === 551 || /recipient|mailbox unavailable|user unknown/i.test(raw)) {
-    return { config: false, text: `The recipient's address was refused; check it is spelt correctly. (${raw})` };
+    return { config: false, limit: false, text: `The recipient's address was refused; check it is spelt correctly. (${raw})` };
   }
-  return { config: false, text: `SMTP: ${raw}` };
+  return { config: false, limit: false, text: `SMTP: ${raw}` };
 }
+
+/**
+ * A provider's refusal for having sent too much, in the words providers use.
+ * Not "over quota", which is a recipient's full mailbox.
+ */
+const SENDING_LIMIT = /\b(exceed|reached)\w*\b.{0,40}\b(limit|quota)|\b(sending|relay|daily|per[- ]day|24[- ]hours?|hourly)\b.{0,20}\b(limit|quota)|\btoo many (messages|recipients|mails?|emails?)\b|\brate[- ]?limit/i;
 
 function smtpTransport(cfg: NonNullable<ReturnType<typeof smtpConfig>>, nodemailer: any) {
   return (nodemailer.default ?? nodemailer).createTransport({
@@ -669,25 +808,41 @@ export async function checkMailbox(): Promise<{ ok: boolean; detail: string }> {
 /** Whether a stored failure reason is a mailbox-setting problem (which a corrected setting cures). */
 export const isConfigFailure = (reason: unknown) => /mailbox refused the sign-in|could not be reached|refused the sender|Invalid login|authentication failed|ECONNREFUSED|ETIMEDOUT/i.test(String(reason ?? ''));
 
+/** Whether a stored failure reason is the provider's sending limit (explainSmtpError()). */
+export const isLimitRefusal = (reason: unknown) => /reached its mail provider's sending limit/i.test(String(reason ?? ''));
+
 /**
  * Email that failed only because the mailbox setting was wrong goes again once
  * the mailbox accepts a sign-in: receipts and confirmations from the last week
- * are not lost to an outage. Run by the cron before delivery.
+ * are not lost to an outage. Run by the cron before delivery. While email is
+ * paused for the setting the mailbox is not asked again until the pause ends,
+ * unless the office asks (`force`, "Check the mailbox").
  */
-export async function retryConfigFailures(db: DB, opts: { days?: number; verify?: () => Promise<{ ok: boolean }> } = {}): Promise<{ checked: boolean; requeued: number }> {
+export async function retryConfigFailures(db: DB, opts: { days?: number; verify?: () => Promise<{ ok: boolean; detail?: string }>; force?: boolean } = {}): Promise<{ checked: boolean; requeued: number }> {
   const since = new Date(Date.now() - (opts.days ?? 7) * 86_400_000);
   const failed = await db.select({ id: s.notifications.id, reason: s.notifications.failureReason }).from(s.notifications)
     .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed'), sql`${s.notifications.createdAt} > ${since.toISOString()}::timestamptz`))
     .limit(500);
   const ids = failed.filter((r: any) => isConfigFailure(r.reason)).map((r: any) => r.id);
   if (!ids.length) return { checked: false, requeued: 0 };
+  if (!opts.force && (await emailPause(db))?.kind === 'config') return { checked: false, requeued: 0 };
   const mailbox = await (opts.verify ?? checkMailbox)();
-  if (!mailbox.ok) return { checked: true, requeued: 0 };
+  if (!mailbox.ok) {
+    await pauseEmail(db, 'config', mailbox.detail ?? 'The mailbox still refuses the sign-in.');
+    return { checked: true, requeued: 0 };
+  }
+  await clearEmailPause(db, 'config');
   const rows = await db.update(s.notifications).set({ status: 'queued', failureReason: null })
     .where(and(inArray(s.notifications.id, ids), eq(s.notifications.status, 'failed'))).returning({ id: s.notifications.id });
   return { checked: true, requeued: rows.length };
 }
 
+/**
+ * Send one email through the configured SMTP mailbox. The link, which the HTTP
+ * provider receives as a field, is appended to the text so it survives in a
+ * plain message. A rejection throws, explained (explainSmtpError()), so
+ * deliverQueued() records the reason.
+ */
 async function sendViaSmtp(to: string, notification: any): Promise<void> {
   const cfg = smtpConfig()!;
   const nodemailer: any = await import('nodemailer');
@@ -805,6 +960,61 @@ export async function alertFailedCritical(db: DB, input: { key: string; title: s
     } as any);
   } catch (err: any) {
     log.warn('notifications.alert_failed', { key: input.key, detail: String(err?.message ?? err).slice(0, 200) });
+  }
+}
+
+/**
+ * Close the office's mail tasks whose problem has gone away, so nobody sends by
+ * hand what has already gone (owner, 18 November 2026: email failed for days
+ * on a wrong setting, and each formal message became a task telling the office
+ * to send it another way). A message's task closes once that message has been
+ * sent; a mailbox task (setting, sending limit) once an email has gone out
+ * since it was raised. Run by the cron after delivery. Never throws.
+ */
+export async function closeResolvedMailTasks(db: DB): Promise<{ closed: number }> {
+  try {
+    const o = await import('@/db/operations.schema');
+    const open = await db.select({ id: o.tasks.id, status: o.tasks.status, key: o.tasks.idempotencyKey, createdAt: o.tasks.createdAt })
+      .from(o.tasks)
+      .where(and(sql`${o.tasks.idempotencyKey} like ${'comms:%'}`, inArray(o.tasks.status, ['open', 'in_progress', 'blocked'])))
+      .limit(200);
+    if (!open.length) return { closed: 0 };
+    const messageId = (key: unknown) => Number(/^comms:notification:(\d+)$/.exec(String(key ?? ''))?.[1] ?? 0);
+    const ids = open.map((t: any) => messageId(t.key)).filter((id: number) => id > 0);
+    const sentAt = new Map<number, Date>();
+    if (ids.length) {
+      const rows = await db.select({ id: s.notifications.id, at: s.notifications.sentAt }).from(s.notifications)
+        .where(and(inArray(s.notifications.id, ids), eq(s.notifications.status, 'sent')));
+      for (const r of rows) sentAt.set(r.id, r.at ? new Date(r.at) : new Date());
+    }
+    const [last] = await db.select({ at: sql<string | Date | null>`max(${s.notifications.sentAt})` }).from(s.notifications)
+      .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent')));
+    const lastEmail = last?.at ? new Date(last.at) : null;
+    const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    const { completeTask, cancelTask } = await import('@/db/tasks');
+    const { legacyAdminPrincipal } = await import('@/lib/rbac');
+    const ctx = { principal: legacyAdminPrincipal(), authority: 'communication policy', reason: 'The problem this task reported has gone away.' } as any;
+    let closed = 0;
+    for (const t of open) {
+      const id = messageId(t.key);
+      const outcome = id && sentAt.has(id)
+        ? `Sent by the website on ${when(sentAt.get(id)!)}, once the problem had cleared. Nothing to resend.`
+        : /^comms:email-(config|limit):/.test(String(t.key)) && lastEmail && lastEmail.getTime() > new Date(t.createdAt).getTime()
+          ? `Email is going out again: the last one went on ${when(lastEmail)}.`
+          : null;
+      if (!outcome) continue;
+      try {
+        if (t.status === 'blocked') await cancelTask(db, ctx, t.id, outcome);
+        else await completeTask(db, ctx, t.id, outcome);
+        closed++;
+      } catch (err: any) {
+        log.warn('notifications.task_close_failed', { taskId: t.id, detail: String(err?.message ?? err).slice(0, 200) });
+      }
+    }
+    return { closed };
+  } catch (err: any) {
+    log.warn('notifications.task_close_failed', { detail: String(err?.message ?? err).slice(0, 200) });
+    return { closed: 0 };
   }
 }
 

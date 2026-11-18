@@ -110,9 +110,13 @@ export const GET: APIRoute = async ({ request }) => {
   await step(report, 'emailFanOut', () => queueEmailForEssentialNotifications(db()));
   await step(report, 'pushFanOut', () => deliverPushForNotifications(db()));
   // Email that failed only because the mailbox setting was wrong goes again,
-  // once the mailbox accepts a sign-in (src/lib/notifications.ts).
+  // once the mailbox accepts a sign-in (src/lib/notifications.ts). While the
+  // mailbox refuses, email pauses and is tried every 15 minutes, not every run.
   await step(report, 'emailRetry', async () => (await import('@/lib/notifications')).retryConfigFailures(db()));
   await step(report, 'delivery', () => deliverQueued(db()));
+  // The office's tasks for mail that has since gone, or for a mailbox problem
+  // that has cleared, close themselves, so nothing is sent twice by hand.
+  await step(report, 'mailTasks', async () => (await import('@/lib/notifications')).closeResolvedMailTasks(db()));
   await step(report, 'pushBacklog', () => deliverQueuedPush(db()));
   // WhatsApp: queue notices for the events the office switched on (after the
   // feed above has created this run's notifications), then send a bounded,

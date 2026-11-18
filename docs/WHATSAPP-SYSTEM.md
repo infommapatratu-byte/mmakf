@@ -207,6 +207,8 @@ policy's one-button switch.
 | Mail waiting for tomorrow's quota is not selected, so it cannot hold up in-app delivery | same | ✓ |
 | Direct sends (sign-in details, shop answers, record decisions to people without an account) held to the quota and counted, keeping neither the text nor the address | `sendEmailNow()` | ✓ |
 | A formal message that fails, by email or WhatsApp, becomes one urgent task for the federation office | `alertFailedCritical()`, `db/whatsapp-outbox.ts` | ✓ |
+| When the mailbox itself refuses (a wrong setting, or the provider's sending limit), email stops at the first refusal and the rest waits, queued; email pauses for 15 minutes at a time instead of trying every message (a new deployment ends a pause for the setting at once), so the mailbox is not locked for failed sign-ins; the office gets one task a day for it, not one per message | `deliverQueued()`, `emailPause()`, `sendEmailNow()` | ✓ |
+| Email that failed on a wrong setting in the last week goes again once the mailbox signs in; the office's mail tasks close themselves once the message has gone, or email is going out again | `retryConfigFailures()`, `closeResolvedMailTasks()` | ✓ |
 | The receipt: one number and one secure link (`/receipt/<invoice>?t=<token>`) in the email and the WhatsApp `mmakf_receipt` template; printable or saved as PDF; issued only from a verified payment | `lib/receipts.ts`, `pages/receipt/[no].astro` | ✓ |
 | WhatsApp automations also reach paying guardians' numbers | `numbersFor()` | ✓ |
 | Office view: email today against the quota, WhatsApp readiness, 14 days of consumption by day, status and category, cost once rates are entered (kept in the database, not here), the policy table, the one-button switch | `/admin/communications`, `db/comms-report.ts` | checked on the built site |
@@ -233,8 +235,10 @@ What the federation still has to do:
      from `/account/recover`, sent at once rather than queued, only to a number
      that agreed to messages. The delivery record holds `******`, never the
      code.
-2. Set `EMAIL_DAILY_QUOTA` in Vercel to the mailbox's own daily limit. Until it
-   is set nothing is held back; the count is only reported.
+2. Done (15 November 2026): `EMAIL_DAILY_QUOTA` is 300. The mailbox is
+   GoDaddy's (`smtpout.secureserver.net`), which allows 500 emails in any
+   24 hours by SMTP; mail sent from Outlook or a phone counts against that,
+   webmail does not, so 300 leaves room for the office's own mail.
 3. Enter Meta's per-message rates for India on `/admin/communications`, so the
    report can show cost.
 4. Press "Switch on the WhatsApp automations the policy calls for" there.
