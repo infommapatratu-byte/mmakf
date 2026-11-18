@@ -109,6 +109,9 @@ export const GET: APIRoute = async ({ request }) => {
   await step(report, 'affiliationRenewals', () => applyPaidRenewals(db()));
   await step(report, 'emailFanOut', () => queueEmailForEssentialNotifications(db()));
   await step(report, 'pushFanOut', () => deliverPushForNotifications(db()));
+  // Email that failed only because the mailbox setting was wrong goes again,
+  // once the mailbox accepts a sign-in (src/lib/notifications.ts).
+  await step(report, 'emailRetry', async () => (await import('@/lib/notifications')).retryConfigFailures(db()));
   await step(report, 'delivery', () => deliverQueued(db()));
   await step(report, 'pushBacklog', () => deliverQueuedPush(db()));
   // WhatsApp: queue notices for the events the office switched on (after the

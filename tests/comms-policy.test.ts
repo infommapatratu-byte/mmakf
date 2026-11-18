@@ -292,3 +292,55 @@ describe('WhatsApp never sends a backlog late', () => {
     expect(receipt.reason).not.toBe('stale');
   });
 });
+
+describe('mail problems are explained, alerted and recovered', () => {
+  it('a mail server refusal becomes words that name the setting to change', async () => {
+    const { explainSmtpError } = await import('../src/lib/notifications');
+    const auth = explainSmtpError({ code: 'EAUTH', responseCode: 535, message: 'Invalid login: 535 5.7.8 Error: authentication failed: (reason unavailable)' });
+    expect(auth.config).toBe(true);
+    expect(auth.text).toMatch(/SMTP_USER or SMTP_PASS/);
+    expect(auth.text).toMatch(/smtpout\.secureserver\.net/);
+    expect(explainSmtpError({ code: 'ECONNECTION', message: 'connect ECONNREFUSED 1.2.3.4:465' }).text).toMatch(/SMTP_HOST and SMTP_PORT/);
+    expect(explainSmtpError({ responseCode: 553, message: '553 Sender address rejected: not owned by user' }).text).toMatch(/EMAIL_FROM/);
+    expect(explainSmtpError({ responseCode: 550, message: '550 5.1.1 User unknown' })).toMatchObject({ config: false });
+  });
+
+  it('email that failed only because of the mailbox setting goes again once the mailbox accepts a sign-in, and nothing else does', async () => {
+    const { retryConfigFailures } = await import('../src/lib/notifications');
+    await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    const row = (title: string, failureReason: string) => ({ channel: 'email', title, body: 'b', recipientEmail: 'x@example.com', status: 'failed', failureReason });
+    await db.insert(s.notifications).values([
+      row('Receipt during the outage', 'SMTP: Invalid login: 535 5.7.8 Error: authentication failed: (reason unavailable)'),
+      row('Wrong address', "The recipient's address was refused; check it is spelt correctly. (550 User unknown)"),
+    ]);
+    // The mailbox still refuses: nothing moves.
+    expect(await retryConfigFailures(db, { verify: async () => ({ ok: false }) })).toEqual({ checked: true, requeued: 0 });
+    // Corrected: only the outage's email is queued again.
+    expect(await retryConfigFailures(db, { verify: async () => ({ ok: true }) })).toEqual({ checked: true, requeued: 1 });
+    const queued = await db.select().from(s.notifications).where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'queued')));
+    expect(queued.map((q: any) => q.title)).toEqual(['Receipt during the outage']);
+    // Nothing left to retry: no mailbox sign-in is attempted at all.
+    expect(await retryConfigFailures(db, { verify: async () => { throw new Error('should not be asked'); } })).toEqual({ checked: false, requeued: 0 });
+  });
+
+  it('a wrong mailbox setting puts one task in front of the office that day', async () => {
+    await db.delete(s.notifications).where(eq(s.notifications.channel, 'email'));
+    process.env.EMAIL_FROM = 'office@mmakf.in';
+    process.env.SMTP_HOST = '127.0.0.1'; process.env.SMTP_PORT = '1'; process.env.SMTP_USER = 'admin@mmakf.in'; process.env.SMTP_PASS = 'wrong';
+    try {
+      await db.insert(s.notifications).values([
+        { channel: 'email', title: 'One', body: 'b', recipientEmail: 'x@example.com', status: 'queued' },
+        { channel: 'email', title: 'Two', body: 'b', recipientEmail: 'y@example.com', status: 'queued' },
+      ]);
+      await deliverQueued(db, 10);
+      const failed = await db.select().from(s.notifications).where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed')));
+      expect(failed).toHaveLength(2);
+      expect(failed[0].failureReason).toMatch(/could not be reached/);
+      const raised = (await db.select().from(tasks)).filter((t: any) => String(t.idempotencyKey).startsWith('comms:email-config:'));
+      expect(raised).toHaveLength(1);
+      expect(raised[0].title).toMatch(/mailbox setting/);
+    } finally {
+      for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS']) delete process.env[k];
+    }
+  }, 60_000);
+});

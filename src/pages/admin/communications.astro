@@ -17,6 +17,10 @@ import { rateLimit } from '@/lib/ratelimit';
 import { readSubmission } from '@/lib/form-intake';
 import { formatINR } from '@/db/orders';
 import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
+import { checkMailbox, sendEmailNow, transportStatus, retryConfigFailures } from '@/lib/notifications';
+import { contactEmail } from '@/db/sign-in-ids';
+import * as s from '@/db/schema';
+import { and, desc, eq } from 'drizzle-orm';
 import { commsReport, policyTable, saveWaRates, rateText } from '@/db/comms-report';
 import { applyCommsPolicy, listAutomations } from '@/db/whatsapp-automations';
 
@@ -36,11 +40,28 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
     if (!limit.ok) throw new Error('Too many changes at once.');
     const f = await readSubmission(Astro.request);
     if (f.get('action') === 'rates') { await saveWaRates(db(), { principal }, { UTILITY: f.get('UTILITY'), MARKETING: f.get('MARKETING'), AUTHENTICATION: f.get('AUTHENTICATION') }); message = 'Rates saved.'; }
+    else if (f.get('action') === 'mailbox-check') {
+      // Signs in to the mailbox and sends nothing; if it works, mail that
+      // failed only because of the setting goes again.
+      const r = await checkMailbox();
+      ok = r.ok;
+      const again = r.ok ? await retryConfigFailures(db(), { verify: async () => r }) : { requeued: 0 };
+      message = r.detail + (again.requeued ? ` ${again.requeued} email${again.requeued === 1 ? '' : 's'} that failed because of the setting will go in the next few minutes.` : '');
+      if (!r.ok) throw Object.assign(new Error(message), { keep: true });
+    }
+    else if (f.get('action') === 'mailbox-test') {
+      if (!maySend) throw Object.assign(new Error('Your role cannot send email from the federation mailbox.'), { keep: true });
+      const to = String(f.get('to') ?? '').trim();
+      const r = await sendEmailNow(to, 'MMAKF website: test email', `This is a test sent from /admin/communications by ${principal.label}. If it arrived, the website can send email: receipts, password codes and sign-in details will be delivered.`, { db: db(), priority: 'high', label: 'Test email from the communications page' });
+      if (!r.sent) throw Object.assign(new Error(`Not sent. ${r.reason ?? ''}`), { keep: true });
+      message = `Test email sent to ${to}. Check that inbox (and spam).`;
+    }
     else if (f.get('action') === 'policy') { const r = await applyCommsPolicy(db(), { principal }); message = `${r.switchedOn} WhatsApp automations are switched on to match the policy. Messages leave only to members who opted in, with templates Meta has approved, and only while sending is switched on.`; }
     else throw new Error('Unknown action.');
     ok = true;
   } catch (e: any) {
-    message = e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : String(e?.message ?? 'The change could not be saved.').slice(0, 300);
+    message = e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : String(e?.message ?? 'The change could not be saved.').slice(0, 500);
+    ok = false;
   }
 }
 let report: Awaited<ReturnType<typeof commsReport>> | null = null;
@@ -49,6 +70,21 @@ if (principal && canAnywhere(principal, 'notification:read') && isConfigured()) 
   try { report = await commsReport(db(), principal, 14); autos = await listAutomations(db()); } catch (e) { console.error('[admin/communications]', e); }
 }
 const policy = policyTable();
+// The mailbox: its setting, the last email that failed, and who to test-send to.
+const emailTransport = transportStatus().find((t) => t.channel === 'email');
+let lastEmailFailure: { reason: string; at: Date } | null = null;
+let testTo = '';
+if (principal && isConfigured()) {
+  try {
+    const [f] = await db().select({ reason: s.notifications.failureReason, at: s.notifications.createdAt }).from(s.notifications)
+      .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed'))).orderBy(desc(s.notifications.id)).limit(1);
+    if (f?.reason) lastEmailFailure = { reason: String(f.reason), at: new Date(f.at) };
+    if (principal.userId != null) {
+      const [u] = await db().select().from(s.users).where(eq(s.users.id, principal.userId)).limit(1);
+      testTo = u ? (await contactEmail(db(), u)) ?? '' : '';
+    }
+  } catch { /* the page still works */ }
+}
 const wa = whatsappStatus();
 const cfg = whatsappConfig();
 const enabledAutos = autos.filter((a: any) => a.enabled).length;
@@ -56,6 +92,26 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
 ---
 <AdminShell title="Communications: WhatsApp first, email reserved" requires="notification:read" intro="Routine notices go on WhatsApp; receipts, certificates, results, confirmations and letters go on WhatsApp and email with the same number and link; account messages by email. This page shows the policy, today's email against the daily quota, and what WhatsApp and email are being used for.">
   {message && <p class:list={['msg', ok ? 'msg-ok' : 'msg-bad']} role="status">{message}</p>}
+
+  <section class="cm-card">
+    <h2>The mailbox</h2>
+    <p>{emailTransport?.reason}</p>
+    {lastEmailFailure && <p class="cm-meta">Last email that failed ({lastEmailFailure.at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}): {lastEmailFailure.reason}</p>}
+    <div class="cm-row">
+      <form method="post" action={SELF}>
+        <input type="hidden" name="action" value="mailbox-check" />
+        <button class="btn btn-sm">Check the mailbox</button>
+      </form>
+      {maySend && (
+        <form method="post" action={SELF} class="cm-test">
+          <input type="hidden" name="action" value="mailbox-test" />
+          <label>Send a test email to <input name="to" type="email" required value={testTo} placeholder="you@example.com" /></label>
+          <button class="btn btn-sm">Send test</button>
+        </form>
+      )}
+    </div>
+    <p class="cm-meta">"Check the mailbox" signs in and sends nothing. When it works, any email that failed in the last week only because of the mailbox setting is sent again; the site also does this by itself every five minutes.</p>
+  </section>
 
   <section class="cm-card">
     <h2>Email today</h2>
@@ -126,6 +182,10 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
 <style is:global>
   .cm-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; min-width: 0; }
   .cm-card h2 { margin: 0; font-size: 1.1rem; }
+  .cm-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .cm-test { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+  .cm-test label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
+  .cm-test input { min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; min-width: 240px; max-width: 100%; }
   .cm-meta { color: var(--muted); font-size: .88rem; margin: 0; line-height: 1.55; }
   .cm-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
   .cm-dl dt { font-weight: 600; }

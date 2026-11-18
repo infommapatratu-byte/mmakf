@@ -428,6 +428,12 @@ export async function deliverQueued(db: DB, limit = 100): Promise<DeliveryReport
         .where(eq(s.notifications.id, n.id));
       report.failed++;
       report.errors.push(`#${n.id}: ${message}`);
+      // A mailbox setting that is wrong stops every email at once: the office
+      // is told the same day, once, with the setting to change.
+      if (n.channel === 'email' && isConfigFailure(message)) {
+        const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+        await alertFailedCritical(db, { key: `email-config:${day}`, title: 'Email cannot be sent: the mailbox setting needs correcting', detail: `${message} Fix it in Vercel and redeploy; messages that failed for this reason in the last week are sent again automatically once the mailbox accepts a sign-in. Check it on /admin/communications.` });
+      }
       // A formal message that could not be sent is put in front of the office.
       if (n.priority === 'high') await alertFailedCritical(db, { key: `notification:${n.id}`, title: `A ${n.channel} message could not be sent: ${String(n.title).slice(0, 120)}`, detail: `Notification #${n.id} to ${n.recipientName ?? (n.personId ? `person #${n.personId}` : 'a recipient')} failed: ${message}. Send it another way, or correct the address, then resend.` });
     }
@@ -600,7 +606,7 @@ async function sendDirect(address: string, subject: string, text: string): Promi
     }
     return { sent: true, reason: null };
   } catch (err: any) {
-    return { sent: false, reason: String(err?.message ?? err).slice(0, 200) };
+    return { sent: false, reason: String(err?.message ?? err).slice(0, 400) };
   }
 }
 
@@ -610,10 +616,33 @@ async function sendDirect(address: string, subject: string, text: string): Promi
  * plain message. A rejection throws, so deliverQueued() marks the row failed
  * with the server's reason.
  */
-async function sendViaSmtp(to: string, notification: any): Promise<void> {
-  const cfg = smtpConfig()!;
-  const nodemailer: any = await import('nodemailer');
-  const transport = (nodemailer.default ?? nodemailer).createTransport({
+/**
+ * What a mail server's refusal means, in words the office can act on (owner,
+ * 18 November 2026: "SMTP: Invalid login: 535 5.7.8" reached the Accounts page
+ * as it came). Configuration problems name the setting to change; the raw
+ * reply is kept at the end for whoever fixes it.
+ */
+export function explainSmtpError(err: any): { text: string; config: boolean } {
+  const raw = String(err?.message ?? err ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const code = String(err?.code ?? '');
+  const reply = Number(err?.responseCode ?? (/\b([45]\d\d)\b/.exec(raw)?.[1] ?? 0));
+  if (code === 'EAUTH' || reply === 535 || /invalid login|authentication failed/i.test(raw)) {
+    return { config: true, text: `The mailbox refused the sign-in: SMTP_USER or SMTP_PASS in Vercel is wrong, or SMTP_HOST is not this mailbox's server (for GoDaddy mail it is smtpout.secureserver.net). Nothing was sent. (${raw})` };
+  }
+  if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNREFUSED'].includes(code) || /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|getaddrinfo/i.test(raw)) {
+    return { config: true, text: `The mail server could not be reached: check SMTP_HOST and SMTP_PORT in Vercel (465 for a secure connection). Nothing was sent. (${raw})` };
+  }
+  if (code === 'EENVELOPE' && /sender|from/i.test(raw) || reply === 553 || /sender address rejected|not owned by user/i.test(raw)) {
+    return { config: true, text: `The mail server refused the sender: EMAIL_FROM in Vercel must be the same mailbox as SMTP_USER (for example "MMAKF <admin@mmakf.in>"). Nothing was sent. (${raw})` };
+  }
+  if (reply === 550 || reply === 551 || /recipient|mailbox unavailable|user unknown/i.test(raw)) {
+    return { config: false, text: `The recipient's address was refused; check it is spelt correctly. (${raw})` };
+  }
+  return { config: false, text: `SMTP: ${raw}` };
+}
+
+function smtpTransport(cfg: NonNullable<ReturnType<typeof smtpConfig>>, nodemailer: any) {
+  return (nodemailer.default ?? nodemailer).createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
@@ -622,6 +651,47 @@ async function sendViaSmtp(to: string, notification: any): Promise<void> {
     greetingTimeout: 10_000,
     socketTimeout: 20_000,
   });
+}
+
+/** Sign in to the mailbox and send nothing: whether email can go out right now. */
+export async function checkMailbox(): Promise<{ ok: boolean; detail: string }> {
+  const cfg = smtpConfig();
+  if (!cfg) return { ok: false, detail: emailConfigured() ? 'Email goes through an HTTP provider; there is no mailbox to sign in to.' : 'No mailbox is set: SMTP_HOST, SMTP_USER and SMTP_PASS are needed in Vercel.' };
+  try {
+    const nodemailer: any = await import('nodemailer');
+    await smtpTransport(cfg, nodemailer).verify();
+    return { ok: true, detail: `Signed in to ${cfg.user} at ${cfg.host}:${cfg.port}. Email can be sent.` };
+  } catch (err: any) {
+    return { ok: false, detail: explainSmtpError(err).text };
+  }
+}
+
+/** Whether a stored failure reason is a mailbox-setting problem (which a corrected setting cures). */
+export const isConfigFailure = (reason: unknown) => /mailbox refused the sign-in|could not be reached|refused the sender|Invalid login|authentication failed|ECONNREFUSED|ETIMEDOUT/i.test(String(reason ?? ''));
+
+/**
+ * Email that failed only because the mailbox setting was wrong goes again once
+ * the mailbox accepts a sign-in: receipts and confirmations from the last week
+ * are not lost to an outage. Run by the cron before delivery.
+ */
+export async function retryConfigFailures(db: DB, opts: { days?: number; verify?: () => Promise<{ ok: boolean }> } = {}): Promise<{ checked: boolean; requeued: number }> {
+  const since = new Date(Date.now() - (opts.days ?? 7) * 86_400_000);
+  const failed = await db.select({ id: s.notifications.id, reason: s.notifications.failureReason }).from(s.notifications)
+    .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'failed'), sql`${s.notifications.createdAt} > ${since.toISOString()}::timestamptz`))
+    .limit(500);
+  const ids = failed.filter((r: any) => isConfigFailure(r.reason)).map((r: any) => r.id);
+  if (!ids.length) return { checked: false, requeued: 0 };
+  const mailbox = await (opts.verify ?? checkMailbox)();
+  if (!mailbox.ok) return { checked: true, requeued: 0 };
+  const rows = await db.update(s.notifications).set({ status: 'queued', failureReason: null })
+    .where(and(inArray(s.notifications.id, ids), eq(s.notifications.status, 'failed'))).returning({ id: s.notifications.id });
+  return { checked: true, requeued: rows.length };
+}
+
+async function sendViaSmtp(to: string, notification: any): Promise<void> {
+  const cfg = smtpConfig()!;
+  const nodemailer: any = await import('nodemailer');
+  const transport = smtpTransport(cfg, nodemailer);
   const link = notification.linkUrl ? `
 
 Open: https://www.mmakf.in${notification.linkUrl}` : '';
@@ -633,7 +703,7 @@ Open: https://www.mmakf.in${notification.linkUrl}` : '';
       text: `${notification.body ?? ''}${link}`,
     });
   } catch (err: any) {
-    throw new NotificationError('provider_rejected', `SMTP: ${String(err?.message ?? err).slice(0, 200)}`);
+    throw new NotificationError('provider_rejected', explainSmtpError(err).text);
   }
 }
 
