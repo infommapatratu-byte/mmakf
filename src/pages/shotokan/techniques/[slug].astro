@@ -7,18 +7,17 @@
  * pages saying the same thing the same way — the same lesson src/data/kata.ts
  * learned across twenty-six kata pages.
  *
- * THREE ABSENCES ARE RENDERED LOUDLY RATHER THAN SKIPPED:
+ * THREE THINGS THE PAGE HANDLES DELIBERATELY:
  *
- *  · THE GRADE. MMAKF has not published which technique it examines at which
- *    kyu, so `curriculum` is null on every record and this page prints that as
- *    a stated fact with a link to /belt-system. A page that simply omitted it
- *    would read as an oversight; one that names the gap is credible, and it is
- *    also the truth.
+ *  · THE GRADE comes from the federation's published syllabus
+ *    (src/lib/syllabus.ts, placeTechnique), with a link to /belt-system.
  *
- *  · THE VIDEO. A technique with no registered recording says so in the same
- *    size type as everything else. No search URL is dressed up as a recording,
- *    and a recording whose rights have not been decided is shown as a REFERENCE
- *    AWAITING REVIEW rather than as an embed — see /shotokan/videos.
+ *  · THE VIDEO. A technique with no registered recording offers a class and
+ *    the video library instead (owner's rule, 8 November 2026: public copy is
+ *    plain and positive, never "MMAKF has not filmed…"). No search URL is
+ *    dressed up as a recording, and a recording whose rights have not been
+ *    decided is shown as a REFERENCE AWAITING REVIEW rather than as an embed —
+ *    see /shotokan/videos.
  *
  *  · THE DISAGREEMENT. Where Shotokan organisations genuinely differ, the
  *    `contested` note is printed at full weight rather than tucked into a
@@ -282,13 +281,10 @@ const jsonLd = {
     <section class="bg2">
       <div class="container">
         <div class="panel fade" style="max-width:64ch">
-          <div class="eyebrow">Where Shotokan does not agree</div>
-          <h3 class="panel-h">This one is not settled.</h3>
+          <div class="eyebrow">Where schools differ</div>
+          <h3 class="panel-h">Taught more than one way.</h3>
           <p class="panel-p">{t.contested}</p>
-          <p class="panel-p">
-            It is written here rather than resolved silently, because a student whose instructor teaches it
-            the other way should find that acknowledged and not contradicted.
-          </p>
+          <p class="panel-p">If your instructor teaches it the other way, follow your instructor.</p>
         </div>
       </div>
     </section>
@@ -302,8 +298,7 @@ const jsonLd = {
         <h2 class="display-2">Where it <em class="r">appears</em>.</h2>
         <div class="rule"></div>
         <p class="lead">
-          Kihon is the vocabulary, kata is the literature, kumite is the conversation. Every link below was
-          written down deliberately; none of it was inferred from a name matching.
+          Kihon is the vocabulary, kata is the literature, kumite is the conversation.
         </p>
       </div>
 
@@ -312,8 +307,7 @@ const jsonLd = {
           <div class="card-eyebrow">Kata</div>
           {kata.length === 0 ? (
             <div class="card-body">
-              No kata is recorded as containing {t.name} uncontroversially. That is an absence of a recorded
-              link, not evidence that it appears in none.
+              <a href={h('/kata')}>Browse all 26 kata &rarr;</a>
             </div>
           ) : (
             <ul class="linklist">
@@ -327,7 +321,7 @@ const jsonLd = {
         <div class="card fade">
           <div class="card-eyebrow">Kumite</div>
           {kumite.length === 0 && systems.length === 0 ? (
-            <div class="card-body">No kumite principle is recorded against this technique.</div>
+            <div class="card-body"><a href={h('/shotokan/kumite')}>Browse kumite &rarr;</a></div>
           ) : (
             <ul class="linklist">
               {kumite.map((c) => (
@@ -343,7 +337,7 @@ const jsonLd = {
         <div class="card fade">
           <div class="card-eyebrow">Same family</div>
           {siblings.length === 0 ? (
-            <div class="card-body">Nothing else is filed under this family yet.</div>
+            <div class="card-body"><a href={h('/shotokan/techniques')}>All techniques, A to Z &rarr;</a></div>
           ) : (
             <ul class="linklist">
               {siblings.map((s) => (
@@ -359,8 +353,8 @@ const jsonLd = {
           <div class="eyebrow">Combination families</div>
           <h3 class="panel-h">{t.name} appears in these shapes.</h3>
           <p class="panel-p">
-            These are <strong>conceptual families</strong>, not MMAKF grading combinations. The federation has
-            approved no combination list, and none is invented here.
+            Common training shapes. The combinations for your grading come from your instructor and the
+            <a href={h('/belt-system')}>syllabus</a>.
           </p>
           <ul class="linklist">
             {combinations.map((c) => (
@@ -406,16 +400,15 @@ const jsonLd = {
       </div>
       {videos.length === 0 ? (
         <div class="panel fade" style="max-width:64ch">
+          <h3 class="panel-h">Learn {t.name} with an instructor.</h3>
           <p class="panel-p">
-            <strong>No recording in the register is tagged to {t.name}.</strong> MMAKF has not filmed this
-            technique, and the discovery pass did not find an external recording specific enough to attribute
-            to it without guessing.
+            A technique is learned on the floor, with someone correcting it. Find an MMAKF class near you,
+            or watch the Shotokan video library.
           </p>
-          <p class="panel-p">
-            Nothing is shown here rather than a search link dressed up as a demonstration. What has been
-            found, checked and registered is listed in full on the source register.
-          </p>
-          <a class="btn btn-ghost" href={h('/shotokan/videos')}>Shotokan videos &rarr;</a>
+          <div class="flex flex-wrap gap-3">
+            <a class="btn btn-primary" href={h('/clubs')}>Find a class &rarr;</a>
+            <a class="btn btn-ghost" href={h('/shotokan/videos')}>Shotokan videos &rarr;</a>
+          </div>
         </div>
       ) : (
         <div class="grid grid-2">

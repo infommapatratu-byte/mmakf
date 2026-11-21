@@ -124,7 +124,10 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
   .rp-card { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; margin: 0 0 18px; }
   .rp-card h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 12px; color: var(--white); }
   .rp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
-  .rp-form label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; color: var(--off-white); }
+  /* minmax(0, 1fr) and min-width: 0: a select is as wide as its longest
+     option, and a fee name 480px long pushed the page sideways on a phone. */
+  .rp-form label { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; font-size: .9rem; font-weight: 600; color: var(--off-white); }
+  .rp-form select { width: 100%; min-width: 0; }
   .rp-form input, .rp-form select { font: inherit; font-weight: 400; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--white); min-height: 44px; }
   .rp-wide { grid-column: 1 / -1; }
   /* display:grid above would otherwise outrank [hidden]. */

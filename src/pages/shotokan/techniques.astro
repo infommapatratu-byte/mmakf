@@ -73,17 +73,13 @@ const jsonLd = {
           </p>
         </div>
         <aside class="fade panel">
-          <div class="eyebrow">Marked &ldquo;not settled&rdquo;</div>
-          <h3 class="panel-h">Where Shotokan disagrees with itself.</h3>
+          <div class="eyebrow">Marked &ldquo;schools differ&rdquo;</div>
+          <h3 class="panel-h">Where Shotokan schools teach it differently.</h3>
           <p class="panel-p">
-            A few entries carry a flag. Those are the techniques where organisations genuinely differ &mdash;
-            most notably <a href={h('/shotokan/techniques/soto-uke')}>soto-uke</a> and
+            A few entries are taught differently between organisations &mdash; most notably
+            {' '}<a href={h('/shotokan/techniques/soto-uke')}>soto-uke</a> and
             {' '}<a href={h('/shotokan/techniques/uchi-uke')}>uchi-uke</a>, whose names are swapped in some
-            schools.
-          </p>
-          <p class="panel-p">
-            The library records the disagreement rather than picking a winner quietly, so a student is never
-            told their own instructor is wrong.
+            schools. Each of those pages explains both ways; follow your own instructor.
           </p>
         </aside>
       </div>
@@ -119,7 +115,7 @@ const jsonLd = {
                 <td lang="ja">{t.kanji ?? '—'}</td>
                 <td>{t.english}</td>
                 <td>{FAMILY_LABEL.get(t.family) ?? t.family}</td>
-                <td>{t.contested ? <span class="pill">Not settled</span> : ''}</td>
+                <td>{t.contested ? <span class="pill">Schools differ</span> : ''}</td>
               </tr>
             ))}
           </tbody>

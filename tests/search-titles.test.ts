@@ -92,6 +92,25 @@ describe('the pages use them', () => {
     }
   });
 
+  it('the pages search visitors land on speak plainly: no sentences about what the federation has not done', async () => {
+    // Owner, 8 November 2026: defensive "not published / has not" copy reads as
+    // a broken site. These are now the pages most visitors arrive on.
+    const visible = (p: string) => {
+      const src = read(p);
+      const template = src.slice(src.indexOf('---', 3) + 3);
+      return template.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
+    };
+    const pages = [
+      'src/pages/shotokan/techniques/[slug].astro', 'src/pages/kata/[slug].astro', 'src/pages/shotokan/terminology.astro',
+      'src/pages/shotokan/techniques.astro', 'src/pages/shotokan/stances.astro', 'src/pages/shotokan/kihon.astro',
+    ];
+    for (const p of pages) {
+      expect(visible(p), p).not.toMatch(/has not (filmed|published|recorded)|Not published|approved no|uncontroversially|dressed up as|false claim|machine translation|Not settled|not settled\./i);
+    }
+    const { VIDEO_POSITION } = await import('../src/data/kata');
+    expect(VIDEO_POSITION).not.toMatch(/has not|will not/i);
+  });
+
   it('hub titles fit a results page', () => {
     for (const [file, re] of [
       ['src/pages/shotokan/stances.astro', /title="([^"]+)"/],

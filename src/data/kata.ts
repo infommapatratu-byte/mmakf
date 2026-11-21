@@ -527,8 +527,10 @@ export const MOVEMENT_COUNT_NOTE =
  * returns HTTP 200 and belongs to a channel called "Iron Man" — the same
  * soft-404 trap the regulations link checker exists to catch.
  */
+// Plain and positive for visitors (owner, 8 November 2026): what the footage
+// is, not what the federation has not filmed. The reasoning above still holds.
 export const VIDEO_POSITION =
-  "MMAKF has not recorded a performance of each kata, and this library will not present another organisation's video as the federation's. Where the federation's own kata footage exists it is published below, described as what it is: training, not a performance of any single form.";
+  "The federation's own kata video is training footage from its classes: general practice, not a performance of one single form. Each kata itself is best learned in the dojo, movement by movement, with an instructor.";
 
 const K = (k: Kata): Kata => k;
 

@@ -177,7 +177,7 @@ const jsonLd = {
           <a class="card hoverable fade" href={h(`/shotokan/techniques/${t.slug}`)}>
             <div class="kata-card-top">
               <span class="kata-kanji" lang="ja">{t.kanji ?? ''}</span>
-              {t.contested && <span class="pill">Not settled</span>}
+              {t.contested && <span class="pill">Schools differ</span>}
             </div>
             <div class="card-title" style="font-size:1.05rem">{t.name}</div>
             <div class="kata-meaning">{t.english}</div>

@@ -310,8 +310,13 @@ describe('no video is published without the evidence of its check', () => {
     expect(detailSrc).not.toMatch(/youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}/);
   });
 
-  it('says so on the page when a kata has no video, instead of rendering nothing', () => {
-    expect(/no (?:verified )?(?:video|recording)/i.test(detailSrc)).toBe(true);
+  it('offers a class and the footage when a kata has no video, instead of rendering nothing', () => {
+    // Plain and positive (owner, 8 November 2026): where there is no verified
+    // video the panel points to a class and to the federation's own footage,
+    // rather than explaining what has not been filmed.
+    expect(detailSrc).toContain('Learn {kata.name} with an instructor.');
+    expect(detailSrc).toContain('href="/clubs"');
+    expect(detailSrc).toContain('{VIDEO_POSITION}');
   });
 
   it('holds the federation\'s own footage with the same evidence discipline', () => {

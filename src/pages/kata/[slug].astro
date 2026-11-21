@@ -24,7 +24,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import {
   kataBySlug, kataTerms, kataNeighbours,
-  FEDERATION_KATA_FOOTAGE, MOVEMENT_COUNT_NOTE, VIDEO_POSITION,
+  MOVEMENT_COUNT_NOTE, VIDEO_POSITION,
 } from '@/data/kata';
 import { canonicalFor, type Surface } from '@/lib/surface';
 import { kataTitle, kataDescription } from '@/lib/seo';
@@ -113,20 +113,24 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
             <dt>Meaning</dt>
             <dd>{kata.meaning}</dd>
 
-            <dt>Okinawan name</dt>
-            <dd>{kata.formerName ?? <span class="text-muted">Not renamed, or no earlier name is recorded here.</span>}</dd>
+            {kata.formerName && (
+              <>
+                <dt>Okinawan name</dt>
+                <dd>{kata.formerName}</dd>
+              </>
+            )}
 
             <dt>Series</dt>
             <dd>{kata.series ?? <span class="text-muted">Stands alone.</span>}</dd>
 
             <dt>Movements</dt>
-            <dd>{kata.movements !== null ? kata.movements : <span class="text-muted">Not published here — the counts differ too much to state one.</span>}</dd>
+            <dd>{kata.movements !== null ? kata.movements : <span class="text-muted">Varies between schools</span>}</dd>
 
             <dt>Kiai</dt>
-            <dd>{kata.kiai ? `On movements ${kata.kiai.join(' and ')}` : <span class="text-muted">Not published here — no single placing is standard enough to print.</span>}</dd>
+            <dd>{kata.kiai ? `On movements ${kata.kiai.join(' and ')}` : <span class="text-muted">Varies between schools</span>}</dd>
 
             <dt>MMAKF grade</dt>
-            <dd><span class="text-muted">Not published by the federation.</span></dd>
+            <dd><a href="/belt-system">{placement.heading}</a></dd>
           </dl>
           <p class="facts-note">{MOVEMENT_COUNT_NOTE}</p>
         </aside>
@@ -211,19 +215,12 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
         </div>
       ) : (
         <div class="gap-panel fade">
-          <h3 class="gap-h">There is no verified video of {kata.name} here.</h3>
+          <h3 class="gap-h">Learn {kata.name} with an instructor.</h3>
           <p class="gap-p">{VIDEO_POSITION}</p>
-          <p class="gap-p">
-            This page would rather carry no recording than a guessed one. A video is published here only with
-            the evidence of its check attached &mdash; the id, the channel it actually resolved to, the date and
-            the method &mdash; and nothing that has not been loaded and read is linked as though it had been.
-          </p>
-          {FEDERATION_KATA_FOOTAGE.length > 0 && (
-            <p class="gap-p">
-              The federation&rsquo;s own kata training footage &mdash; general practice, not a performance of this
-              or any other single form &mdash; is listed on <a href="/kata">the library index</a>.
-            </p>
-          )}
+          <div class="flex flex-wrap gap-3">
+            <a class="btn btn-primary" href="/clubs">Find a class &rarr;</a>
+            <a class="btn btn-ghost" href="/kata">The kata library and footage &rarr;</a>
+          </div>
         </div>
       )}
     </div>
