@@ -33,6 +33,9 @@ import { createUser, grantRole, resolvePrincipal } from '../src/db/users';
 import { approve } from '../src/lib/approvals';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
 
+/** A membership end date that is always in the future when the suite runs. */
+const A_YEAR_ON = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+
 const ENV = { WHATSAPP_PHONE_NUMBER_ID: '1234567890', WHATSAPP_ACCESS_TOKEN: 'test-token-not-real', WHATSAPP_APP_SECRET: 'secret-not-real', WHATSAPP_VERIFY_TOKEN: 'v' };
 const dry = whatsappConfig(ENV)!;
 const live = whatsappConfig({ ...ENV, WHATSAPP_SEND_ENABLED: 'true' })!;
@@ -85,10 +88,12 @@ describe('the WhatsApp federation messaging system', () => {
     const coach = await person('MMAKF-MEM-2026-000203', 'Coach Meena', '9876500003', { st: state1, di: district1, dj: dojo1 });
     const bihar = await person('MMAKF-MEM-2026-000204', 'Bihar Athlete', '9876500004', { st: state2 });
     await person('MMAKF-MEM-2026-000205', 'No Phone', null, { st: state1 });
+    // Valid until a year from today, never a fixed date: the coach's ran to
+    // 2026-11-20 and every segment count was one short from 21 November 2026.
     for (const pid of [memberPersonId, child, bihar]) {
-      await db.insert(s.memberships).values({ personId: pid, category: 'athlete', validFrom: '2026-01-01', validTo: '2026-12-31', status: 'active' } as any);
+      await db.insert(s.memberships).values({ personId: pid, category: 'athlete', validFrom: '2026-01-01', validTo: A_YEAR_ON, status: 'active' } as any);
     }
-    await db.insert(s.memberships).values({ personId: coach, category: 'instructor', validFrom: '2026-01-01', validTo: '2026-11-20', status: 'active' } as any);
+    await db.insert(s.memberships).values({ personId: coach, category: 'instructor', validFrom: '2026-01-01', validTo: A_YEAR_ON, status: 'active' } as any);
     const ops = await import('../src/db/operations.schema');
     await db.insert(ops.coachProfiles).values({ personId: coach, status: 'active' } as any);
     [{ id: eventId }] = await db.insert(s.competitionEvents).values({ code: 'JH-26', title: 'Jharkhand State Championship', kind: 'state_championship', status: 'published', startsOn: '2026-11-10', endsOn: '2026-11-11' } as any).returning();
@@ -304,7 +309,7 @@ describe('the WhatsApp federation messaging system', () => {
     }));
     const people = await db.insert(s.persons).values(rows).returning({ id: s.persons.id, phone: s.persons.phone });
     for (const p of people) {
-      await db.insert(s.memberships).values({ personId: p.id, category: 'athlete', validFrom: '2026-01-01', validTo: '2026-12-31', status: 'active' } as any);
+      await db.insert(s.memberships).values({ personId: p.id, category: 'athlete', validFrom: '2026-01-01', validTo: A_YEAR_ON, status: 'active' } as any);
     }
     await db.insert(whatsappContacts).values(people.map((p: any) => ({ waId: `91${p.phone}`, optedInAt: new Date(), optInSource: 'office' })));
     const ctx = await staffCtx(staffUser);

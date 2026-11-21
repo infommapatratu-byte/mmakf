@@ -23,7 +23,7 @@ import PageHero from '@/components/PageHero.astro';
 import { kumiteSystem, kumiteConcept, techniqueBySlug, terms as resolveTerms } from '@/data/shotokan';
 import { kataBySlug } from '@/data/kata';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
-import { metaDescription } from '@/lib/seo';
+import { kumiteTitle, kumiteDescription } from '@/lib/seo';
 import { syllabusRows, placeKumite } from '@/lib/syllabus';
 
 export const prerender = false;
@@ -81,7 +81,7 @@ const worldLabel =
  * is the text a searcher reads, not an internal detail. It would also throw
  * outright on a record carrying no summary.
  */
-const description = metaDescription(record.name, record.kanji, record.english, record.summary);
+const description = kumiteDescription(record, system ? 'system' : 'concept');
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -102,7 +102,7 @@ const jsonLd = {
 ---
 
 <Base
-  title={`${record.name} (${record.english}) — Shotokan kumite — MMAKF`}
+  title={kumiteTitle(record)}
   description={description}
   breadcrumbs={[
     { name: 'Shotokan', url: '/shotokan' },

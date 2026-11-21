@@ -12,6 +12,15 @@ export const prerender = false;
 
 const key = String(Astro.params.category ?? '');
 const category = isShopCategory(key) ? SHOP_CATEGORIES.find((c) => c.key === key)! : null;
+// The words people search with (Search Console, 21 November 2026: "karate
+// referee uniform", "karate judge uniform", "karate dress for kids"); the page
+// heading keeps the collection's own name.
+const SEARCH_TITLE: Record<string, string> = {
+  'karate-gi': 'Karate Gi (Karate Dress) for Kids and Adults',
+  'practice-kit': 'Karate Practice Kit: Gi, Belts, Gloves and Guards',
+  'wkf-athlete-kits': 'WKF Kata and Kumite Athlete Kits',
+  'referee-judge-kits': 'Karate Referee and Judge Uniform and Kit',
+};
 let products: ShopProductView[] = [];
 let loadFailed = false;
 if (category && isConfigured()) {
@@ -38,7 +47,7 @@ const itemList = category && products.length ? {
 ---
 
 <Base
-  title={category ? `${category.title} — MMAKF Shop` : 'Shop category not found — MMAKF'}
+  title={category ? `${SEARCH_TITLE[category.key] ?? category.title} — MMAKF Shop` : 'Shop category not found — MMAKF'}
   description={category ? `${category.blurb} ${prices.length ? `From ${formatINR(Math.min(...prices))}. ` : ''}Free delivery anywhere in India.` : 'This shop category does not exist.'}
   breadcrumbs={category ? [{ name: 'Shop', url: '/shop' }, { name: category.title, url: `/shop/${category.key}` }] : []}
   noindex={!category}

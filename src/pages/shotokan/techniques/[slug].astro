@@ -32,7 +32,7 @@ import PageHero from '@/components/PageHero.astro';
 import PracticeMark from '@/components/PracticeMark.astro';
 import { techniqueGraph, familyByKey } from '@/data/shotokan';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
-import { metaDescription } from '@/lib/seo';
+import { techniqueTitle, techniqueDescription } from '@/lib/seo';
 import { syllabusRows, placeTechnique } from '@/lib/syllabus';
 
 export const prerender = false;
@@ -101,7 +101,26 @@ const mechanics = MECHANIC_LABELS
  * of them from another; it was already rendered under "What it is" below and
  * already in the JSON-LD, and it is what the description carries now.
  */
-const description = metaDescription(t.name, t.kanji, t.english, t.summary);
+const description = techniqueDescription({ name: t.name, english: t.english, family: t.family, summary: t.summary, errors: t.commonErrors.length });
+
+/**
+ * Other ways the name is written, from the record's own aliases: people search
+ * "enpi uchi", "tettsui uchi" and "hiji ate" for the same technique (Search
+ * Console, 21 November 2026). The spaced form of the name and the English gloss
+ * are left out, since the page already says both.
+ */
+const plain = (s: string) => s.toLowerCase().replace(/[-\s]+/g, ' ').trim();
+const squash = (s: string) => plain(s).replace(/ /g, '');
+const seen = new Set([plain(t.name), plain(t.english)]);
+const alsoWritten: string[] = [];
+for (const alias of t.aliases ?? []) {
+  const p = plain(alias);
+  // Not the name again, the gloss again, or the name run together ("mawashigeri").
+  if (!p || seen.has(p) || squash(alias) === squash(t.name)) continue;
+  seen.add(p);
+  alsoWritten.push(p);
+  if (alsoWritten.length === 6) break;
+}
 
 /**
  * Structured data. Only what is on the page.
@@ -135,7 +154,7 @@ const jsonLd = {
 ---
 
 <Base
-  title={`${t.name} (${t.english}) — Shotokan technique — MMAKF`}
+  title={techniqueTitle(t)}
   description={description}
   breadcrumbs={[
     { name: 'Shotokan', url: '/shotokan' },
@@ -166,6 +185,9 @@ const jsonLd = {
           <div class="rule"></div>
           <p class="body-txt">{t.summary}</p>
           <p class="body-txt"><strong>Application.</strong> {t.application}</p>
+          {alsoWritten.length > 0 && (
+            <p class="body-txt also"><strong>Also written:</strong> {alsoWritten.join(', ')}.</p>
+          )}
         </div>
 
         <aside class="fade panel" aria-labelledby="in-syllabus">

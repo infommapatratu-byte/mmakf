@@ -18,7 +18,7 @@
  */
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
-import { allTerms, termsWithHindi, TECHNIQUES, techniqueBySlug } from '@/data/shotokan';
+import { allTerms, termsWithHindi, TECHNIQUES, techniqueBySlug, techniqueGroups } from '@/data/shotokan';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -28,6 +28,18 @@ const h = (p: string) => surfaceHref(surface, p);
 
 const terms = allTerms();
 const hindiCount = termsWithHindi().length;
+
+/**
+ * From English to Japanese. People search "back kick in Japanese", "elbow strike
+ * in Japanese", "karate punches names in Japanese" (Search Console, 21 November
+ * 2026), so the techniques are also listed by their English name, family by
+ * family, each linking to its page. Built from the technique records, so the
+ * two lists cannot disagree.
+ */
+const byEnglish = techniqueGroups().map((g) => ({
+  label: g.family.english,
+  rows: [...g.members].sort((a, b) => a.english.localeCompare(b.english)),
+}));
 
 /**
  * A term that is also a technique gets a link to its page.
@@ -54,8 +66,8 @@ const jsonLd = {
 ---
 
 <Base
-  title="Shotokan karate terminology — Japanese terms explained — MMAKF"
-  description={`${terms.length} Japanese terms used in Shotokan karate — stances, techniques, levels, contact surfaces and tactical concepts — each translated into English and then explained properly, with the kanji where it is certain.`}
+  title="Karate Terms in Japanese: Shotokan Terminology Explained"
+  description={`Karate terms in Japanese with their English meanings: ${terms.length} Shotokan terms explained, and every technique by its English name — back kick, roundhouse kick, elbow strike and more.`}
   breadcrumbs={[
     { name: 'Shotokan', url: '/shotokan' },
     { name: 'Terminology', url: '/shotokan/terminology' },
@@ -69,6 +81,36 @@ const jsonLd = {
     lead="Translated, and then explained — because &ldquo;kokutsu-dachi = back stance&rdquo; tells a beginner nothing about where the weight goes or what the stance is for."
     pills={[`${terms.length} terms`, `${hindiCount} with Hindi`, 'Kanji where it is certain']}
   />
+
+  {/* ═══════ ENGLISH TO JAPANESE ═══════ */}
+  <section id="in-japanese" aria-labelledby="in-japanese-h">
+    <div class="container">
+      <div class="section-head fade">
+        <div class="eyebrow">English to Japanese</div>
+        <h2 id="in-japanese-h" class="display-2">Karate techniques <em class="r">in Japanese</em></h2>
+        <div class="rule"></div>
+        <p class="lead">Look a technique up by its English name: stances, punches, blocks, strikes and kicks.</p>
+      </div>
+      <div class="ej fade">
+        {byEnglish.map((g) => (
+          <div class="ej-group">
+            <h3 class="ej-h">{g.label}</h3>
+            <dl class="ej-list">
+              {g.rows.map((t) => (
+                <div class="ej-row">
+                  <dt>{t.english}</dt>
+                  <dd>
+                    <a href={h(`/shotokan/techniques/${t.slug}`)}>{t.name}</a>
+                    {t.kanji && <span class="ej-kanji" lang="ja">{t.kanji}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
 
   {/* ═══════ THE TWO RULES ═══════ */}
   <section>
@@ -181,6 +223,18 @@ const jsonLd = {
   .gloss-en { margin: 0 0 6px; }
   .gloss-ex { margin: 0 0 8px; }
   .gloss-see { margin: 0; font-size: .9rem; }
+
+  .ej { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 28px 36px; }
+  .ej-h { font-size: 1rem; font-weight: 600; margin: 0 0 8px; }
+  .ej-list { margin: 0; }
+  .ej-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;
+    padding: 9px 0; border-top: 1px solid var(--line, rgba(0, 0, 0, .08));
+  }
+  .ej-row dt { margin: 0; color: var(--off-white); }
+  .ej-row dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+  .ej-row a { font-weight: 600; }
+  .ej-kanji { color: var(--muted); font-size: .9rem; }
 
   @media (max-width: 720px) {
     .gloss-row { grid-template-columns: 1fr; gap: 8px; }

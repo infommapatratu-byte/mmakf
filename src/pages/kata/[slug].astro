@@ -27,6 +27,7 @@ import {
   FEDERATION_KATA_FOOTAGE, MOVEMENT_COUNT_NOTE, VIDEO_POSITION,
 } from '@/data/kata';
 import { canonicalFor, type Surface } from '@/lib/surface';
+import { kataTitle, kataDescription } from '@/lib/seo';
 import { syllabusRows, placeKata } from '@/lib/syllabus';
 
 export const prerender = false;
@@ -64,8 +65,8 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
 ---
 
 <Base
-  title={`${kata.name} — Shotokan Kata — MMAKF`}
-  description={`${kata.name} (${kata.kanji ?? kata.name}), "${kata.meaning}". What the form is, what it develops, and the Japanese terminology it uses, translated and explained.`}
+  title={kataTitle(kata)}
+  description={kataDescription(kata)}
   breadcrumbs={[
     { name: 'Shotokan', url: '/shotokan' },
     { name: 'Kata', url: '/kata' },

@@ -697,6 +697,125 @@ export function metaDescription(
   return /[.!?…]$/.test(cut) ? cut : cut + '…';
 }
 
+// ── Titles that answer the search (Search Console, 21 November 2026) ──────
+//
+// Sixteen months of Search Console: nearly all of MMAKF's search impressions
+// come from the technical library. People type a technique's name the way it
+// is said ("mawashi geri", "empi uchi", "sanbon kumite"), mostly on phones,
+// from India and abroad, and the pages already sit on the first results page
+// for many of those names, with almost no clicks. A title that read
+// "Mawashi-geri (Roundhouse kick) — Shotokan technique — MMAKF" named the
+// thing and promised nothing. These name it the way it is searched, say what it
+// is in English, and say what the page does for the reader, within the length a
+// results page shows.
+
+/** Romaji particles kept in lower case inside a name: "Go no Sen". */
+const ROMAJI_PARTICLES = new Set(['no']);
+/** English words kept in lower case inside a title, unless they open it. */
+const SMALL_WORDS = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'or', 'the', 'to', 'with']);
+
+/** Capital first letter, after any opening quote or bracket: "figure → "Figure. */
+const cap = (w: string) => w.replace(/^([^\p{L}]*)(\p{L})/u, (_m, lead: string, ch: string) => lead + ch.toUpperCase());
+
+/** "Mawashi-geri" → "Mawashi Geri", "Go-no-sen" → "Go no Sen": a name as people type it. */
+export function searchName(name: string): string {
+  return name
+    .split(/[-\s]+/)
+    .filter(Boolean)
+    .map((w, i) => (i > 0 && ROMAJI_PARTICLES.has(w.toLowerCase()) ? w.toLowerCase() : cap(w)))
+    .join(' ');
+}
+
+/** "Jab, leading-hand punch" → "Jab, Leading-Hand Punch". */
+export function titleCase(text: string): string {
+  return text
+    .split(' ')
+    .map((word, i) =>
+      word
+        .split('-')
+        .map((part, j) => ((i > 0 || j > 0) && SMALL_WORDS.has(part.toLowerCase()) ? part.toLowerCase() : cap(part)))
+        .join('-'))
+    .join(' ');
+}
+
+/** The first candidate that fits a results page, or the last one shortened. */
+export function firstFitting(candidates: string[], max = TITLE_MAX): string {
+  return candidates.find((c) => c.length <= max) ?? seoTitle(candidates[candidates.length - 1], max);
+}
+
+/** Cut at a word inside `limit`, with no dangling punctuation. */
+export function clipText(text: string, limit = 155): string {
+  const full = text.replace(/\s+/g, ' ').trim();
+  if (full.length <= limit) return full;
+  const over = full.slice(0, limit + 1);
+  const space = over.lastIndexOf(' ');
+  const cut = (space > 0 ? over.slice(0, space) : over.slice(0, limit)).replace(/[ ,;:–—-]+$/, '');
+  return /[.!?…]$/.test(cut) ? cut : cut + '…';
+}
+
+/** A technique page: "Mawashi Geri (Roundhouse Kick): How to Do It & Common Errors". */
+export function techniqueTitle(t: { name: string; english: string; family?: string | null }): string {
+  const n = searchName(t.name);
+  const e = titleCase(t.english);
+  // The first of several English names, when all of them will not fit.
+  const e1 = titleCase(t.english.split(/,\s*/)[0]);
+  const how = t.family === 'dachi' ? 'How to Stand' : 'How to Do It';
+  return firstFitting([
+    `${n} (${e}): ${how} & Common Errors`,
+    `${n} (${e1}): ${how} & Common Errors`,
+    `${n} (${e}): ${how}`,
+    `${n} (${e1}): ${how}`,
+    `${n} (${e})`,
+    `${n} (${e1})`,
+  ]);
+}
+
+/** A technique page's description: the promise first, then what tells this technique apart. */
+export function techniqueDescription(t: { name: string; english: string; family?: string | null; summary?: string | null; errors: number }): string {
+  const how = t.family === 'dachi' ? 'How to stand in' : 'How to do';
+  const fixes = t.errors > 0 ? `, with ${t.errors} common error${t.errors === 1 ? '' : 's'} and how to fix ${t.errors === 1 ? 'it' : 'them'}` : '';
+  return clipText(`${how} ${searchName(t.name)} (${t.english.toLowerCase()}) in Shotokan karate${fixes}. ${t.summary ?? ''}`);
+}
+
+/** A kumite exercise or principle: "Sanbon Kumite (Three-Step Sparring) in Shotokan Karate, Explained". */
+export function kumiteTitle(r: { name: string; english: string }): string {
+  const n = searchName(r.name);
+  const e = titleCase(r.english);
+  const e1 = titleCase(r.english.split(/,\s*/)[0]);
+  return firstFitting([
+    `${n} (${e}) in Shotokan Karate, Explained`,
+    `${n} (${e1}) in Shotokan Karate, Explained`,
+    `${n} (${e}): Explained`,
+    `${n} (${e1}): Explained`,
+    `${n} (${e})`,
+    `${n} in Shotokan Kumite`,
+  ]);
+}
+
+export function kumiteDescription(r: { name: string; english: string; summary?: string | null }, kind: 'system' | 'concept'): string {
+  const lead = kind === 'system'
+    ? `What ${searchName(r.name)} (${r.english.toLowerCase()}) is and how it is practised in Shotokan karate.`
+    : `${searchName(r.name)} (${r.english.toLowerCase()}) in Shotokan kumite, explained.`;
+  return clipText(`${lead} ${r.summary ?? ''}`);
+}
+
+/** A kata page: "Heian Godan Kata: Meaning, 23 Movements and What It Develops". */
+export function kataTitle(k: { name: string; movements: number | null }): string {
+  return firstFitting([
+    `${k.name} Kata: Meaning${k.movements ? `, ${k.movements} Movements` : ''} and What It Develops`,
+    `${k.name} Kata: Meaning${k.movements ? ` and ${k.movements} Movements` : ' and What It Develops'}`,
+    `${k.name} Kata: Meaning`,
+  ]);
+}
+
+export function kataDescription(k: { name: string; kanji: string | null; meaning: string; movements: number | null; kiai: readonly number[] | null }): string {
+  const kiai = k.kiai && k.kiai.length
+    ? ` with kiai on movement${k.kiai.length === 1 ? '' : 's'} ${k.kiai.length === 1 ? k.kiai[0] : `${k.kiai.slice(0, -1).join(', ')} and ${k.kiai[k.kiai.length - 1]}`}`
+    : '';
+  const form = k.movements ? `A ${k.movements}-movement Shotokan kata${kiai}` : `A Shotokan kata${kiai}`;
+  return clipText(`${k.name}${k.kanji ? ` (${k.kanji})` : ''} means “${k.meaning}”. ${form}: what it develops, and the Japanese terms it uses, explained.`);
+}
+
 /**
  * A Product, or null.
  *
