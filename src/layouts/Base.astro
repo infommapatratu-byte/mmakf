@@ -3,6 +3,9 @@ import '@/styles/global.css';
 // Loaded AFTER global.css so the audit utilities (.sr-only, .skip-link) are
 // defined once for every surface. See docs/ACCESSIBILITY.md.
 import '@/styles/a11y.css';
+// The operations look (owner, 21 November 2026): every rule in it is scoped to
+// html.admin-ui, set below on /admin and on admin.mmakf.in only.
+import '@/styles/admin.css';
 import Crest from '@/components/Crest.astro';
 import { get } from '@/lib/storage';
 import { CREST_ABSOLUTE } from '@/lib/brand';
@@ -14,6 +17,7 @@ import {
 import { isPrivatePath, breadcrumbGraph, websiteGraph, seoTitle, EXCLUSIONS, type Crumb } from '@/lib/seo';
 import { federationChannels } from '@/lib/people';
 import { viewerFor, type Viewer } from '@/lib/viewer';
+import OperationsBar from '@/components/OperationsBar.astro';
 import FloatingDock from '@/components/FloatingDock.astro';
 import { initialsOf, shortNameOf } from '@/lib/account-areas';
 import { displayNumber } from '@/lib/whatsapp';
@@ -69,6 +73,13 @@ export interface Props {
   feed?: { title: string; href: string } | null;
   /** Keep this page out of search: a preview, or a page that is empty for now. */
   noindex?: boolean;
+  /**
+   * Draw the operations header (OperationsBar) for a signed-in caller. For the
+   * older operations pages that draw their own sidebar rather than using
+   * AdminShell, so every operations page has the same header (owner,
+   * 21 November 2026: "the admin panel is so messy").
+   */
+  opsBar?: boolean;
 }
 
 const {
@@ -83,6 +94,7 @@ const {
   ogImage = null,
   feed = null,
   noindex = false,
+  opsBar = false,
 } = Astro.props;
 const shareImage = ogImage && /^https:\/\//i.test(ogImage) ? ogImage : CREST_ABSOLUTE;
 
@@ -104,6 +116,8 @@ const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const h = (p: string) => linkTo(surface, p);
 
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+// Operations pages wear the operations look (src/styles/admin.css).
+const adminUi = surface === 'admin' || currentPath === '/admin' || currentPath.startsWith('/admin/');
 // The federation's WhatsApp number, from WHATSAPP_DISPLAY_NUMBER. The chat
 // button appears only when it is set; no number is written into the code.
 const waNumber = surface === 'public' ? displayNumber() : null;
@@ -142,6 +156,15 @@ if (showNav) {
     viewer = await viewerFor(Astro);
   } catch {
     viewer = null;
+  }
+}
+// The operations header, where a page asks for it (opsBar) and someone is signed in.
+let opsViewer: Viewer | null = null;
+if (opsBar && !showNav) {
+  try {
+    opsViewer = await viewerFor(Astro);
+  } catch {
+    opsViewer = null;
   }
 }
 const primaryArea = viewer
@@ -249,7 +272,7 @@ const orgSchema = {
 ---
 
 <!doctype html>
-<html lang="en" data-build={BUILD_ID}>
+<html lang="en" data-build={BUILD_ID} class:list={[adminUi && 'admin-ui']}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -427,6 +450,16 @@ const orgSchema = {
       </nav>
     )}
 
+    {opsViewer?.identity && (
+      <OperationsBar
+        principal={opsViewer.identity.principal ?? null}
+        surface={surface}
+        product="Operations"
+        accountLabel={opsViewer.name ?? null}
+        accountSubtitle={opsViewer.subtitle ?? null}
+        areas={opsViewer.areas ?? []}
+      />
+    )}
     <main id="main-content" tabindex="-1" class={showNav ? undefined : 'no-nav'}>
       {crumbs.length >= 2 && (
         <nav class="crumbs container" aria-label="Breadcrumb">

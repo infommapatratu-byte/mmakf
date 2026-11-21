@@ -1,10 +1,12 @@
 ---
 import Base from '@/layouts/Base.astro';
 import ListPanel from '@/components/ListPanel.astro';
-import NotificationBell from '@/components/NotificationBell.astro';
+import OperationsBar from '@/components/OperationsBar.astro';
 import { getAll } from '@/lib/storage';
 import { identify } from '@/lib/session';
-import { canAnywhere } from '@/lib/rbac';
+import { canAnywhere, type Action } from '@/lib/rbac';
+import { viewerFor } from '@/lib/viewer';
+import { adminNavFor, href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
 
@@ -46,6 +48,22 @@ if (authed) {
   unitAccessList = (await get<any[]>('unitAccess')) || [];
   eventRegList = await getList('eventRegs', 300);
 }
+
+// ONE HOME FOR THE WHOLE OPERATIONS PLATFORM (owner, 21 November 2026: "the
+// admin panel is so messy, it should be like the Apple website"). This page
+// was a second, older admin of its own — a different header, a different
+// sidebar, and no way to the sixty operations modules but a few links. It now
+// carries the same header as every operations page and opens on every area the
+// account can reach, as cards; the website content editor follows below.
+const viewer = authed ? await viewerFor(Astro) : null;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const opsHref = (p: string) => surfaceHref(surface, p);
+const principal = identity?.principal ?? null;
+const launch = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
+// A first name, never an email address standing in for one.
+const firstName = /@/.test(String(viewer?.name ?? '')) ? '' : (String(viewer?.name ?? '').trim().split(/\s+/)[0] || '');
+const hourIST = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date()));
+const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon' : 'Good evening';
 ---
 
 <Base title="MMAKF Admin" showNav={false} showFooter={false}>
@@ -164,7 +182,8 @@ if (authed) {
         // button simply does nothing, which is what it did before and is now
         // deliberate rather than accidental.
         if (!target) return;
-        window.scrollTo({ top: target.offsetTop - 20, behavior: 'smooth' });
+        // Below the sticky header: the section's scroll-margin-top keeps it clear.
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
 
       // REVEAL THE PASSWORD.
@@ -277,14 +296,24 @@ if (authed) {
       });
     </script>
   ) : (
-    <div class="admin-wrap">
-      <aside class="admin-side">
+    <>
+    <OperationsBar
+      principal={principal}
+      surface={surface}
+      product="Operations"
+      accountLabel={viewer?.name ?? null}
+      accountSubtitle={viewer?.subtitle ?? null}
+      areas={viewer?.areas ?? []}
+    />
+    <div class="admin-wrap admin-wrap-home">
+      <aside class="admin-side" aria-label="Website content">
         <div class="admin-brand">
-          <div class="admin-brand-1">MMAKF</div>
-          <div class="admin-brand-2">Admin</div>
+          <div class="admin-brand-1">Website content</div>
+          <div class="admin-brand-2">What the public site shows</div>
         </div>
         <nav class="admin-nav" aria-label="Content sections">
-          <a href="#dashboard" class="active">Dashboard</a>
+          <a href="#home" class="active">Home</a>
+          <a href="#dashboard">At a glance</a>
           <a href="#federation">Federation Profile</a>
           <a href="#leadership">Leadership</a>
           <a href="#programs">Programs</a>
@@ -319,25 +348,52 @@ if (authed) {
           <a href="#press">Press Coverage</a>
           <a href="#leads">Enrolment Leads</a>
         </nav>
-        <div style="padding:16px;border-top:1px solid var(--border)">
-          <a class="btn btn-ghost" href="/admin/password" style="width:100%;justify-content:center;margin-bottom:8px">Change password</a>
-          <button class="btn btn-ghost" style="width:100%;justify-content:center" id="logoutBtn">Logout</button>
-          <a href="/" target="_blank" class="btn-link" style="display:block;text-align:center;margin-top:10px">View Site →</a>
+        <div class="admin-side-foot">
+          <a class="btn btn-ghost btn-sm" href="/admin/password">Change password</a>
+          <button class="btn btn-ghost btn-sm" id="logoutBtn">Sign out</button>
+          <a href="/" target="_blank" class="btn-link">View the website ↗</a>
         </div>
       </aside>
 
       <div class="admin-main">
-        <h1 class="sr-only">MMAKF content administration</h1>
-        {identity && !identity.shared && identity.principal?.userId != null && (
-          <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:-12px 0 8px">
-            <span style="font-size:.85rem;color:var(--off-white)">Your notifications</span>
-            <NotificationBell />
-          </div>
-        )}
         <div class="admin-toast" id="toast" role="status" aria-live="polite">Saved</div>
 
+        {/* HOME. Every area this account can reach, as cards — the same list,
+            from the same function, as the sidebar on every operations page, so
+            the two cannot disagree. The bell and the account menu are in the
+            header above, as on every other operations page. */}
+        <section id="home" class="admin-panel admin-home" aria-labelledby="home-h">
+          <p class="home-greet">{greeting}{firstName ? `, ${firstName}` : ''}</p>
+          <h1 id="home-h" class="home-title">Operations</h1>
+          <p class="home-sub">Everything you can work on, in one place. The website’s own pages, news and lists are edited further down this page.</p>
+          {launch.length > 0 && (
+            <div class="home-grid">
+              {launch.map((g) => (
+                <div class="home-card">
+                  <h2 class="home-card-h">{g.label}</h2>
+                  <ul class="home-links">
+                    {g.modules.slice(0, 5).map((m) => (
+                      <li><a href={opsHref(m.href)}>{m.label}</a></li>
+                    ))}
+                  </ul>
+                  {g.modules.length > 5 && (
+                    <details class="home-more">
+                      <summary>{g.modules.length - 5} more</summary>
+                      <ul class="home-links">
+                        {g.modules.slice(5).map((m) => (
+                          <li><a href={opsHref(m.href)}>{m.label}</a></li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         <section id="dashboard" class="admin-panel">
-          <h2 class="admin-h">Dashboard</h2>
+          <h2 class="admin-h">Website at a glance</h2>
           <div class="grid grid-4" style="margin-top:24px">
             <div class="card"><div class="card-eyebrow">Programs</div><div class="admin-stat">{data!.programs.length}</div></div>
             <div class="card"><div class="card-eyebrow">Events</div><div class="admin-stat">{data!.events.length}</div></div>
@@ -687,62 +743,47 @@ if (authed) {
         </section>
       </div>
     </div>
+    </>
   )}
 </Base>
 
 {authed && (
   <style is:global>
-    body { background: var(--bg); }
-    .admin-wrap { display: grid; grid-template-columns: 260px 1fr; min-height: 100vh; }
-    /* WCAG 1.4.10: a grid item defaults to min-width:auto, so it cannot shrink
-       below its content and the whole console scrolled sideways at 320px
-       (measured 461px on /admin/approvals). */
-    .admin-wrap > * { min-width: 0; }
-    @media (max-width: 800px) { .admin-wrap { grid-template-columns: 1fr; } }
+    /* The layout — header, sidebar, main column — is the one every older
+       operations page shares, in src/styles/admin.css. What follows is this
+       page's own: the home cards, the counts, the toast and the lists. */
+    .admin-stat { font-size: 2.4rem; font-weight: 700; color: var(--white); margin-top: 6px; line-height: 1; }
 
-    .admin-side {
-      background: var(--bg-2);
-      border-right: 1px solid var(--border);
-      padding: 24px 0;
-      display: flex; flex-direction: column;
-      position: sticky; top: 0; align-self: start;
-      height: 100vh;
+    /* Home: the platform's areas as cards. */
+    .admin-home { padding-bottom: 48px; }
+    .home-greet { margin: 0; color: var(--muted); font-size: 1rem; font-weight: 500; }
+    .home-title { margin: 4px 0 0; font-size: clamp(2.2rem, 4.5vw, 3.2rem); font-weight: 700; line-height: 1.05; }
+    .home-sub { margin: 12px 0 0; color: var(--muted); font-size: 1.05rem; max-width: 60ch; line-height: 1.55; }
+    .home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; margin-top: 32px; }
+    .home-card {
+      background: var(--card); border-radius: 18px; padding: 20px 22px 14px;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, .05), 0 1px 3px rgba(0, 0, 0, .04);
     }
-    @media (max-width: 800px) { .admin-side { position: static; height: auto; } }
-    .admin-brand { padding: 0 24px 24px; border-bottom: 1px solid var(--border); }
-    .admin-brand-1 { font-family: var(--font-display); font-size: 1.4rem; font-weight: 700; letter-spacing: 0.06em; }
-    .admin-brand-2 { font-family: var(--font-display); font-size: 0.66rem; letter-spacing: 0.22em; text-transform: uppercase; color: var(--gold); margin-top: 4px; }
-    .admin-nav { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 2px; }
-    .admin-nav a {
-      padding: 10px 14px;
-      font-family: var(--font-display);
-      font-size: 0.78rem;
-      letter-spacing: 0.08em;
-      color: var(--off-white);
-      border-radius: var(--radius);
-      transition: all 0.18s;
+    .home-card-h { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
+    .home-links { list-style: none; margin: 0; padding: 0; }
+    .home-links a {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 0; border-top: 1px solid var(--border);
+      color: var(--gold-2); font-size: 0.93rem; line-height: 1.35;
     }
-    .admin-nav a:hover, .admin-nav a.active { background: var(--card); color: var(--gold); }
+    .home-links li:first-child a { border-top: 0; }
+    .home-links a::after {
+      content: ''; width: 6px; height: 6px; flex: none;
+      border-right: 1.5px solid currentColor; border-top: 1.5px solid currentColor;
+      transform: rotate(45deg); opacity: .5;
+    }
+    .home-links a:hover { color: var(--gold-3); }
+    .home-more > summary { cursor: pointer; padding: 8px 0 4px; color: var(--muted); font-size: 0.88rem; list-style: none; border-top: 1px solid var(--border); }
+    .home-more > summary::-webkit-details-marker { display: none; }
+    .home-more[open] > summary { color: var(--white); }
 
-    .admin-main { padding: 32px 36px 64px; max-width: 1100px; }
-    @media (max-width: 600px) { .admin-main { padding: 24px 18px 48px; } }
-
-    .admin-panel { padding: 36px 0; border-bottom: 1px solid var(--border); scroll-margin-top: 20px; }
-    .admin-panel:first-of-type { padding-top: 0; }
-    .admin-h {
-      font-family: var(--font-display);
-      font-size: 1.5rem;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-    }
-    .admin-sub { color: var(--muted); font-size: 0.88rem; margin-top: 6px; }
-    .admin-stat {
-      font-family: var(--font-display);
-      font-size: 2.4rem;
-      font-weight: 600;
-      color: var(--gold);
-      margin-top: 6px;
-      line-height: 1;
+    @media (max-width: 900px) {
+      .home-links a, .home-more > summary { min-height: 44px; display: flex; align-items: center; }
     }
 
     .admin-toast {

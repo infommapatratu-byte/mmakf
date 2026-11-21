@@ -87,6 +87,8 @@ const h = (p: string) => surfaceHref(surface, p);
 const permitted = !!principal && canAnywhere(principal, requires);
 const groups = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+// The module this page is, named on the folded phone menu.
+const here = groups.flatMap((g) => g.modules).find((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) ?? null;
 ---
 
 {/* Signed in, the operations bar IS the header: the public masthead above it
@@ -112,30 +114,49 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
     <div class="container ad-grid">
 
       <aside class="ad-side" aria-label="Operations modules">
-        <p class="ad-side-h">Operations</p>
         {groups.length === 0 ? (
           <p class="ad-side-empty">No modules are available to this account.</p>
         ) : (
-          // CURATED, NOT A WALL OF LINKS. Forty-odd modules printed at once made
-          // every screen read as clutter. Each group is a disclosure: the one
-          // holding this page is open, the rest show only their name — every
-          // module is still one click away and still in the DOM.
-          groups.map((g) => (
-            <details class="ad-group" open={g.modules.some((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) || groups.length <= 2}>
-              <summary class="ad-group-h">{g.label}<span class="ad-group-n">{g.modules.length}</span></summary>
-              <ul aria-label={g.label}>
-                {g.modules.map((m) => (
-                  <li>
-                    <a
-                      href={h(m.href)}
-                      class={currentPath === m.href ? 'active' : ''}
-                      aria-current={currentPath === m.href ? 'page' : undefined}
-                    >{m.label}</a>
-                  </li>
+          // ONE MENU, FOLDED ON A PHONE. On a desktop it is the sidebar, always
+          // open. On a phone it was a wall of links above the page, so the work
+          // started a screen and a half down; there it folds to one line, "All
+          // modules", naming the page you are on, and the page comes first.
+          // Rendered open, so a phone without JavaScript still has every link.
+          <>
+            <details class="ad-menu" open>
+              <summary class="ad-menu-btn">
+                <svg class="ad-menu-ico" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M2.5 4.5h13M2.5 9h13M2.5 13.5h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+                <span class="ad-menu-lbl">All modules</span>
+                {here && <span class="ad-menu-here">{here.label}</span>}
+              </summary>
+              <div class="ad-groups">
+                {groups.map((g) => (
+                  // CURATED, NOT A WALL OF LINKS. Each group is a disclosure: the
+                  // one holding this page is open, the rest show only their name.
+                  <details class="ad-group" open={g.modules.some((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) || groups.length <= 2}>
+                    <summary class="ad-group-h">{g.label}</summary>
+                    <ul aria-label={g.label}>
+                      {g.modules.map((m) => (
+                        <li>
+                          <a
+                            href={h(m.href)}
+                            class={currentPath === m.href ? 'active' : ''}
+                            aria-current={currentPath === m.href ? 'page' : undefined}
+                          >{m.label}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 ))}
-              </ul>
+              </div>
             </details>
-          ))
+            <script is:inline>
+              (function () {
+                var d = document.currentScript && document.currentScript.previousElementSibling;
+                if (d && window.matchMedia('(max-width: 900px)').matches) d.open = false;
+              })();
+            </script>
+          </>
         )}
       </aside>
 
@@ -201,100 +222,96 @@ const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 </Base>
 
 <style>
+  /* The operations look (src/styles/admin.css): a quiet sidebar like a
+     settings window, white cards on grey, sentence case throughout. */
   .ad { padding: 92px 0 72px; }
   .ad-grid {
     display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
-    gap: 0 44px;
+    grid-template-columns: 236px minmax(0, 1fr);
+    gap: 0 48px;
     align-items: start;
+    max-width: var(--max-w-wide);
   }
 
-  .ad-side { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow-y: auto; padding-right: 6px; }
+  .ad-side { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow-y: auto; padding: 0 4px 24px 0; }
   .ad-side, .ad-main { min-width: 0; }
-  .ad-side-h {
-    font-family: var(--font-display); font-size: .78rem;
-    letter-spacing: .18em; text-transform: uppercase;
-    color: var(--muted); margin: 0 0 18px;
-  }
   .ad-side-empty { color: var(--muted); font-size: .88rem; line-height: 1.6; }
-  .ad-group { margin-bottom: 6px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-  .ad-group:last-of-type { border-bottom: 0; }
+
+  /* On a desktop the menu is simply the sidebar: no button. */
+  .ad-menu > summary { display: none; }
+  .ad-menu-btn {
+    list-style: none; cursor: pointer;
+    align-items: center; gap: 10px;
+    min-height: 44px; padding: 10px 16px;
+    background: var(--card); border-radius: 12px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
+    font-size: .95rem; font-weight: 600; color: var(--white);
+  }
+  .ad-menu-btn::-webkit-details-marker { display: none; }
+  .ad-menu-ico { flex: none; color: var(--gold-2); }
+  .ad-menu-here { margin-left: auto; font-weight: 400; color: var(--muted); font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+
+  .ad-group { margin: 0 0 4px; }
   .ad-group-h {
-    font-size: .72rem; letter-spacing: .14em; text-transform: uppercase;
-    color: var(--muted); margin: 0; padding: 8px 0; cursor: pointer;
-    list-style: none; display: flex; justify-content: space-between; align-items: center;
+    list-style: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; margin: 0 -10px; border-radius: 8px;
+    font-size: .8rem; font-weight: 600; color: var(--muted);
   }
+  .ad-group-h:hover { background: rgba(0, 0, 0, .04); color: var(--white); }
   .ad-group-h::-webkit-details-marker { display: none; }
-  .ad-group-h::after { content: '▸'; font-size: .7rem; opacity: .6; transition: transform .15s; }
-  .ad-group[open] > .ad-group-h::after { transform: rotate(90deg); }
-  .ad-group[open] > .ad-group-h { color: var(--gold-2); }
-  .ad-group-n { margin-left: auto; margin-right: 8px; font-size: .7rem; letter-spacing: 0; color: var(--muted); }
-  .ad-group ul { padding-bottom: 6px !important; }
-  .ad-group ul { list-style: none; margin: 0; padding: 0; }
+  .ad-group-h::after {
+    content: ''; width: 6px; height: 6px; flex: none;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg); opacity: .55; transition: transform .2s;
+  }
+  .ad-group[open] > .ad-group-h::after { transform: rotate(45deg); }
+  .ad-group[open] > .ad-group-h { color: var(--white); }
+  .ad-group ul { list-style: none; margin: 2px 0 8px; padding: 0; }
   .ad-group a {
-    display: block; padding: 6px 10px; margin-left: -10px;
-    border-radius: 6px; font-size: .89rem; text-decoration: none;
-    color: var(--muted); line-height: 1.4;
+    display: block; padding: 7px 10px; margin: 1px -10px;
+    border-radius: 8px; font-size: .9rem; text-decoration: none;
+    color: var(--off-white); line-height: 1.35;
   }
-  .ad-group a:hover { background: var(--bg-2); color: var(--off-white, inherit); }
-  .ad-group a.active {
-    background: var(--bg-2); color: var(--gold-2);
-    box-shadow: inset 2px 0 0 var(--gold);
-  }
+  .ad-group a:hover { background: rgba(0, 0, 0, .04); color: var(--white); }
+  .ad-group a.active { background: rgba(0, 113, 227, .1); color: var(--gold-3); font-weight: 600; }
 
-  .ad-head { margin-bottom: 26px; }
+  .ad-head { margin-bottom: 28px; }
+  .ad-head :global(h1) { font-size: clamp(1.9rem, 3.2vw, 2.6rem); font-weight: 700; }
 
-  /* Where a page supplies its own PageHeader, the shell owns two things the
-     header cannot know from inside itself.
-
-     The first is where "stuck" is. PageHeader defaults to the 96px band
-     global.css reserves with scroll-padding-top; this shell parks its sidebar
-     at 92px because that is where its own chrome ends, and a header that stopped
-     four pixels lower than the column beside it would read as a misalignment
-     rather than as a decision.
-
-     The second is the gap beneath it. A header that reserved its own bottom
-     margin would reserve it wherever it was used, including where it is not the
-     top of a column — so the space belongs to whatever places it, which here is
-     this shell. :global() because the element is rendered by PageHeader and
-     carries PageHeader's scope, not this file's. */
+  /* Where a page supplies its own PageHeader, the shell owns where "stuck" is
+     and the gap beneath it. :global() because the element is rendered by
+     PageHeader and carries PageHeader's scope, not this file's. */
   .ad-main { --ph-sticky-top: 92px; }
   .ad-main > :global(header[data-page-header]) { margin-bottom: var(--space-6); }
 
   /* Signed in, the operations bar (sticky, --shell-header-h tall) is the only
      header, so the gap reserved for the public masthead is given back. */
-  .ad-solo { padding-top: 28px; }
-  .ad-solo .ad-side { top: calc(var(--shell-header-h, 60px) + 20px); }
-  .ad-solo .ad-main { --ph-sticky-top: calc(var(--shell-header-h, 60px) + 8px); }
-  .ad-lede { color: var(--muted); line-height: 1.7; max-width: 62ch; margin: 12px 0 0; }
+  .ad-solo { padding-top: 36px; }
+  .ad-solo .ad-side { top: calc(var(--shell-header-h, 56px) + 24px); max-height: calc(100vh - var(--shell-header-h, 56px) - 40px); }
+  .ad-solo .ad-main { --ph-sticky-top: calc(var(--shell-header-h, 56px) + 8px); }
+  .ad-lede { color: var(--muted); font-size: 1.05rem; line-height: 1.6; max-width: 62ch; margin: 12px 0 0; }
   .ad-refuse { padding: 40px 0; }
   .ad-refuse code {
-    font-family: var(--font-accent, monospace); background: var(--bg-2);
-    padding: 2px 7px; border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #E8E8ED;
+    padding: 2px 7px; border-radius: 6px;
   }
 
   /* ── Phone ────────────────────────────────────────────────────────────────
-     PART AL: admin critical actions must work on mobile. The sidebar becomes a
-     horizontal scroller above the content rather than a 224px column squeezed
-     into a 360px screen — which would leave the workspace 100px wide. */
+     PART AL: admin critical actions must work on mobile. The menu folds to one
+     line above the page instead of filling the first screen with links. */
   @media (max-width: 900px) {
     .ad { padding: 76px 0 56px; }
-    .ad.ad-solo { padding-top: 16px; }
+    .ad.ad-solo { padding-top: 14px; }
     /* minmax(0, 1fr), not 1fr: a plain 1fr column grows to its widest table or
        word and pushes the workspace past the edge of a phone. */
-    .ad-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-    .ad-side {
-      position: static;
-      max-height: none;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 14px;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
+    .ad-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .ad-side, .ad-solo .ad-side { position: static; max-height: none; overflow: visible; padding: 0; }
+    .ad-menu > summary { display: flex; }
+    .ad-menu[open] > .ad-groups {
+      margin-top: 8px; padding: 8px 16px 4px;
+      background: var(--card); border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
     }
-    .ad-side-h { display: none; }
-    .ad-group { display: block; margin: 0; }
-    .ad-group ul { display: flex; flex-wrap: wrap; gap: 4px; }
-    .ad-group a { white-space: nowrap; padding: 9px 12px; margin-left: 0; min-height: 44px; }
-    .ad-group a.active { box-shadow: inset 0 -2px 0 var(--gold); }
+    .ad-group a, .ad-group-h { min-height: 44px; display: flex; align-items: center; }
   }
 </style>

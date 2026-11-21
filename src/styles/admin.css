@@ -1,0 +1,252 @@
+/* ═══════════════════════════════════════════════════════════════
+   THE OPERATIONS LOOK
+   Owner, 21 November 2026: "the admin panel is so messy, it should be
+   like the Apple website."
+
+   Applies only under html.admin-ui, which Base.astro sets on /admin and
+   on admin.mmakf.in, so the public site keeps its own identity.
+
+   Mostly done by re-pointing the design tokens every admin page already
+   uses, so the sixty-odd operations pages change together without each
+   one being edited:
+     · one quiet system typeface, sentence case, no letter-spaced capitals
+     · a light grey ground with white, softly rounded cards and no rules
+     · blue for what can be pressed or is selected; red only for danger
+     · pill buttons; a translucent header
+
+   Contrast is kept where it was measured (docs/ACCESSIBILITY.md):
+   --muted #6E6E73 is 4.96:1 on white and 4.56:1 on #F5F5F7; the
+   control border #86868B is 3.6:1 on white; link blue #0066CC is 5.6:1.
+═══════════════════════════════════════════════════════════════ */
+
+html.admin-ui {
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Inter', system-ui, sans-serif;
+  --font-body:    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Inter', system-ui, sans-serif;
+  --font-accent:  var(--font-display);
+
+  --bg:        #F5F5F7;
+  --bg-2:      #FFFFFF;
+  --card:      #FFFFFF;
+  --card-2:    #F5F5F7;
+  --border:    #E5E5EA;
+  --border-2:  #D2D2D7;
+  --control-border: #86868B;
+  --line:      rgba(0, 0, 0, 0.08);
+
+  --white:     #1D1D1F;   /* text */
+  --off-white: #424245;   /* secondary text */
+  --muted:     #6E6E73;
+  --muted-2:   #D2D2D7;   /* decorative only */
+
+  /* The accent that was gold becomes the blue of a link or a selection. */
+  --gold:      #0066CC;
+  --gold-2:    #0066CC;
+  --gold-3:    #004F9E;
+  --gold-dim:  rgba(0, 102, 204, 0.32);
+
+  /* Red is for danger and errors only. */
+  --red:       #D70015;
+  --red-2:     #B8000F;
+  --red-3:     #F4C7CB;
+  --red-glow:  rgba(215, 0, 21, 0.14);
+  --numeral:   #6E6E73;
+
+  --blue:      #0071E3;   /* filled buttons */
+  --blue-2:    #0062C4;   /* hover: darker, so white text stays above 4.5:1 */
+
+  --radius:    12px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --shadow-1:  0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-2:  0 8px 30px rgba(0, 0, 0, 0.08);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.12);
+  --shell-header-h: 56px;
+}
+
+html.admin-ui body {
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: -0.006em;
+}
+html.admin-ui ::selection { background: rgba(0, 113, 227, 0.22); color: inherit; }
+
+/* ── Type: sentence case everywhere ───────────────────────────────────────
+   Sixty files set small letter-spaced capitals on labels, table heads and
+   buttons. In one typeface at a normal case they read as one product. */
+html.admin-ui * { text-transform: none !important; letter-spacing: normal !important; }
+html.admin-ui :is(h1, .display-1, .display-2, .ph-title) { letter-spacing: -0.025em !important; }
+html.admin-ui :is(h2, h3, .card-title, .admin-h) { letter-spacing: -0.015em !important; }
+
+html.admin-ui :is(h1, h2, h3, h4) { font-family: var(--font-display); font-weight: 600; color: var(--white); }
+html.admin-ui .display-1 { font-weight: 700; font-size: clamp(2.2rem, 4.5vw, 3.2rem); line-height: 1.06; }
+html.admin-ui .display-2 { font-weight: 700; font-size: clamp(1.75rem, 3vw, 2.4rem); line-height: 1.08; }
+html.admin-ui :is(.display-1, .display-2) em { font-family: inherit; font-style: normal; font-weight: inherit; color: inherit; }
+html.admin-ui .rule { display: none; }
+html.admin-ui :is(.eyebrow, .card-eyebrow, .input-label) {
+  font-family: var(--font-body); font-size: 0.82rem; font-weight: 600; color: var(--muted);
+}
+html.admin-ui .eyebrow::before { display: none; }
+html.admin-ui .card-title { font-family: var(--font-display); font-size: 1.06rem; font-weight: 600; }
+html.admin-ui :is(.lead, .body-txt) { color: var(--off-white); }
+html.admin-ui a.text-gold, html.admin-ui .text-gold { color: var(--gold); }
+
+/* ── Buttons: pills ───────────────────────────────────────────────────── */
+html.admin-ui :is(.btn, .ph-btn) {
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 0.94rem;
+  border-radius: 980px;
+  min-height: 40px;
+  padding: 9px 20px;
+  box-shadow: none;
+}
+html.admin-ui .btn.btn-sm { min-height: 34px; padding: 6px 15px; font-size: 0.86rem; }
+html.admin-ui :is(.btn-primary, .ph-btn-primary) { background: var(--blue); color: #fff; border-color: transparent; }
+html.admin-ui :is(.btn-primary, .ph-btn-primary):hover { background: var(--blue-2); color: #fff; box-shadow: none; }
+html.admin-ui :is(.btn-ghost, .ph-btn-ghost) { background: #fff; color: var(--white); border-color: var(--control-border); }
+html.admin-ui :is(.btn-ghost, .ph-btn-ghost):hover { background: var(--bg); color: var(--white); border-color: var(--control-border); }
+html.admin-ui .btn-gold { background: transparent; color: var(--gold); border-color: var(--gold-dim); }
+html.admin-ui .btn-gold:hover { background: rgba(0, 113, 227, 0.06); color: var(--gold-3); border-color: var(--gold); }
+html.admin-ui .btn-link { font-family: var(--font-body); font-size: 0.9rem; color: var(--gold); }
+
+/* ── Surfaces: white cards on grey, no hard edges ─────────────────────── */
+html.admin-ui :is(.card, .panel, .lp-form, .cm-card) {
+  background: var(--card);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+html.admin-ui .card { padding: 24px; }
+html.admin-ui .card:hover { border-color: transparent; }
+
+/* ── Fields ───────────────────────────────────────────────────────────── */
+html.admin-ui :is(.input, .ad-main input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']), .ad-main select, .ad-main textarea) {
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--control-border);
+  background: #fff;
+  color: var(--white);
+}
+html.admin-ui :is(.input, .ad-main input, .ad-main select, .ad-main textarea):focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.22);
+}
+html.admin-ui :is(.input, .ad-main input, .ad-main select, .ad-main textarea):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+html.admin-ui input[type='checkbox'], html.admin-ui input[type='radio'] { accent-color: var(--blue); }
+
+/* ── Tables ───────────────────────────────────────────────────────────── */
+html.admin-ui th { font-family: var(--font-body); font-weight: 600; color: var(--muted); }
+
+/* ── Disclosures ──────────────────────────────────────────────────────── */
+html.admin-ui details > summary { font-family: var(--font-body); }
+
+/* ── The operations header ────────────────────────────────────────────── */
+html.admin-ui .ob {
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+html.admin-ui .ob-inner { gap: 12px; padding-top: 6px; padding-bottom: 6px; }
+html.admin-ui .ob-brand-name { font-family: var(--font-display); font-weight: 600; font-size: 0.98rem; }
+html.admin-ui .ob-brand-product { font-size: 0.78rem; }
+html.admin-ui :is(.ob-menu > summary, .ob-help) { font-size: 0.88rem; color: var(--white); border-radius: 980px; }
+html.admin-ui .ob-menu > summary:hover, html.admin-ui .ob-help:hover { background: rgba(0, 0, 0, 0.05); color: var(--white); }
+html.admin-ui .ob-pop { border: 0; border-radius: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 12px 40px rgba(0, 0, 0, 0.14); }
+html.admin-ui .ob-pop-h, html.admin-ui .ob-pop-group { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+html.admin-ui .ob-plist a { border-radius: 8px; color: var(--white); }
+html.admin-ui .ob-plist a:hover { background: rgba(0, 113, 227, 0.08); color: var(--gold); }
+html.admin-ui .ob-k { border-radius: 8px; border-color: var(--border-2); }
+html.admin-ui .ob-avatar { background: #E8E8ED; border: 0; font-weight: 600; color: var(--white); }
+
+/* The search: a pill field with a small button, on one line. */
+html.admin-ui .ob .gs-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+html.admin-ui .ob .gs-row { flex-wrap: nowrap; gap: 8px; align-items: center; }
+html.admin-ui .ob .gs-input {
+  min-height: 36px; height: 36px; padding: 6px 16px; border-radius: 980px;
+  background: #fff; font-size: 0.9rem;
+}
+html.admin-ui .ob .gs-submit { min-height: 36px; height: 36px; padding: 6px 16px; font-size: 0.86rem; flex: none; }
+
+/* ── The page header (§12) ────────────────────────────────────────────── */
+html.admin-ui .ph { background: transparent; border-bottom: 0; }
+html.admin-ui .ph-sticky { background: rgba(245, 245, 247, 0.86); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+html.admin-ui .ph-title { font-weight: 700; font-size: clamp(1.75rem, 3vw, 2.4rem); }
+html.admin-ui .ph-id { flex-direction: column; align-items: flex-start; gap: 10px; }
+html.admin-ui .ph-desc { font-size: 1rem; color: var(--muted); }
+html.admin-ui .ph-tabs a { font-weight: 500; }
+html.admin-ui .ph-tabs a.is-current { color: var(--gold); border-bottom-color: var(--blue); }
+html.admin-ui .ph-tabs a.is-current .ph-count { background: rgba(0, 113, 227, 0.12); color: var(--gold); }
+
+/* ── Empty states: no ornament ────────────────────────────────────────── */
+html.admin-ui .es-rule { display: none; }
+
+/* ── The shell around every operations page ───────────────────────────── */
+html.admin-ui .ad-main > :is(section, form, .card, .panel, div):not(:first-child) { scroll-margin-top: 80px; }
+
+/* ── The older operations pages ───────────────────────────────────────────
+   The content editor at /admin and ten more pages (grading, competition,
+   governance, cases, approvals, the approval queue …) draw their own sidebar
+   as .admin-wrap / .admin-side, each with its own copy of the styles. They
+   now sit under the same header (Base.astro, opsBar) and share one layout:
+   a quiet sidebar beside a main column, as in AdminShell. */
+html.admin-ui .admin-wrap {
+  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 0 48px;
+  max-width: var(--max-w-wide); margin: 0 auto; padding: 36px var(--gutter) 0;
+  min-height: calc(100vh - var(--shell-header-h));
+}
+html.admin-ui .admin-wrap > * { min-width: 0; }
+html.admin-ui .admin-side {
+  background: transparent; border: 0; padding: 0;
+  display: flex; flex-direction: column;
+  position: sticky; top: calc(var(--shell-header-h) + 24px); align-self: start;
+  height: auto; max-height: calc(100vh - var(--shell-header-h) - 40px);
+}
+html.admin-ui .admin-brand { padding: 0 0 12px; border: 0; }
+html.admin-ui .admin-brand-1 { font-family: var(--font-display); font-size: 0.95rem; font-weight: 600; color: var(--white); }
+html.admin-ui .admin-brand-2 { font-family: var(--font-body); font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+html.admin-ui .admin-nav { flex: 1; overflow-y: auto; padding: 4px 0 16px; display: flex; flex-direction: column; gap: 1px; }
+html.admin-ui .admin-nav a {
+  padding: 7px 10px; margin: 0 -10px;
+  font-family: var(--font-body); font-size: 0.9rem; line-height: 1.35;
+  color: var(--off-white); border-radius: 8px; background: transparent;
+}
+html.admin-ui .admin-nav a:hover { background: rgba(0, 0, 0, 0.04); color: var(--white); }
+html.admin-ui .admin-nav a.active, html.admin-ui .admin-nav a[aria-current] { background: rgba(0, 113, 227, 0.1); color: var(--gold-3); font-weight: 600; }
+html.admin-ui :is(.admin-foot, .admin-side-foot) { padding: 12px 0 0; border-top: 1px solid var(--border); display: grid; gap: 8px; }
+html.admin-ui .admin-main { padding: 0 0 72px; max-width: 1080px; }
+html.admin-ui .admin-panel { padding: 40px 0; border-bottom: 1px solid var(--border); scroll-margin-top: calc(var(--shell-header-h) + 16px); }
+html.admin-ui .admin-panel:first-of-type { padding-top: 0; }
+html.admin-ui .admin-h { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; }
+html.admin-ui .admin-sub { color: var(--muted); font-size: 0.95rem; margin-top: 6px; }
+
+@media (max-width: 900px) {
+  html.admin-ui body { font-size: 15px; }
+  html.admin-ui .ob .gs-submit { padding: 6px 12px; }
+
+  html.admin-ui .admin-wrap { grid-template-columns: minmax(0, 1fr); padding: 20px var(--gutter-sm) 0; gap: 0; }
+  html.admin-ui .admin-side { position: static; max-height: none; margin: 0 0 20px; }
+  /* The page's own sections become a row of chips, not a column of links. */
+  html.admin-ui .admin-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; overflow: visible; padding: 0; }
+  html.admin-ui .admin-nav a {
+    margin: 0; min-height: 40px; display: flex; align-items: center;
+    background: var(--card); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
+  /* On the content editor the home cards come first and its sections follow. */
+  html.admin-ui .admin-wrap-home .admin-side { order: 2; margin: 8px 0 32px; }
+  /* Elsewhere the page's own sections stay first, without the name and the
+     sign-out button above the work: the header carries both. */
+  html.admin-ui .admin-wrap:not(.admin-wrap-home) :is(.admin-brand, .admin-foot) { display: none; }
+}
+
+@media print {
+  html.admin-ui .ob { display: none; }
+}

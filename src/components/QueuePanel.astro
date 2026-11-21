@@ -297,7 +297,9 @@ const open = total - closed;
     padding: 12px 14px;
   }
   .q-count.is-final { border-style: dashed; }
-  .q-count.is-zero { opacity: 0.62; }
+  /* An empty status is quieter, not fainter: a count faded with opacity fell
+     below 4.5:1 (axe, 21 November 2026). The number turns grey instead. */
+  .q-count.is-zero .q-count-n { color: var(--muted); }
   /* A status the queue does not declare — flagged, not hidden. */
   .q-count.is-odd { border-color: var(--red-3); }
   .q-count.is-odd .q-count-n { color: var(--red-2); }
