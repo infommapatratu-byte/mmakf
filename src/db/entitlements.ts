@@ -811,6 +811,20 @@ async function decideEventEntry(tx: DB, c: LineContext): Promise<Decision> {
     };
   }
 
+  // The fee paid must be the fee the entry's category charges. The checkout
+  // refuses a mismatch before an order exists (src/db/entry-fees.ts); this is
+  // the same rule at the moment the money would clear the entry, so a cheaper
+  // fee that reached an order some other way still cannot confirm it.
+  const category = (await tx.select({ feeCode: s.eventCategories.feeCode }).from(s.eventCategories)
+    .where(eq(s.eventCategories.id, entry.categoryId)).limit(1))[0];
+  if (category?.feeCode && c.line.feeCode && c.line.feeCode !== category.feeCode) {
+    return {
+      activate: false,
+      reason: `Entry ${entry.entryNo} is charged ${category.feeCode}; this payment was for ${c.line.feeCode}, so it does not clear the entry. Refund or re-charge it at the desk.`,
+      detail: { entryId, paidFeeCode: c.line.feeCode, categoryFeeCode: category.feeCode },
+    };
+  }
+
   const event = (await tx.select().from(s.competitionEvents)
     .where(eq(s.competitionEvents.id, entry.eventId)).limit(1))[0];
   if (event && entriesAreLocked(event)) {

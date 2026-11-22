@@ -17,6 +17,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { clientIp } from '@/lib/session';
 import { orderToken } from '@/lib/order-token';
 import { formatMoney } from '@/db/currency';
+import { assertEntryLinesPayable, EntryFeeError } from '@/db/entry-fees';
 
 export const prerender = false;
 
@@ -96,6 +97,11 @@ export const POST: APIRoute = async ({ request, url }) => {
     }
     if (!provider) return json({ error: 'No payment method is configured.', code: 'no_provider' }, 503);
 
+    // A competition entry fee names the entry it pays for; that it is a live,
+    // unpaid entry charged its own category's fee is checked before an order
+    // number is taken (src/db/entry-fees.ts).
+    await assertEntryLinesPayable(db(), lines);
+
     const order = await createOrder(db(), null, {
       buyerName: typeof body.name === 'string' ? body.name : undefined,
       email: typeof body.email === 'string' ? body.email : undefined,
@@ -147,6 +153,9 @@ export const POST: APIRoute = async ({ request, url }) => {
       orderUrl: `/shop/order/${encodeURIComponent(order.orderNo)}?t=${token}`,
     }, 200);
   } catch (err: any) {
+    if (err instanceof EntryFeeError) {
+      return json({ error: err.message, code: err.code }, 400);
+    }
     if (err instanceof OrderError) {
       // Out of stock and unpublished fees are the customer's business; the rest
       // are reported plainly without leaking internals.

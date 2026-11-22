@@ -15,13 +15,15 @@ describe('the home page', () => {
     expect(home).toMatch(/<h1 id="hp-title"[^>]*>Forging warriors through <em>discipline<\/em>, <em>lineage<\/em> and <em>purpose<\/em>\.<\/h1>/);
   });
 
-  it('shows competition straight after the banner, from the register, with only confirmed league facts', () => {
+  it('shows competition straight after the banner, from the register; a league fact is confirmed, marked Proposed, or "To be confirmed"', () => {
     const comp = home.indexOf('id="competition"');
     expect(comp).toBeGreaterThan(0);
     expect(comp).toBeLessThan(home.indexOf('id="news"'));
     expect(comp).toBeLessThan(home.indexOf('id="member-services"'));
     expect(home).toContain('seriesEditions(fedDb())');
-    expect(home).toContain("league.facts.dates.confirmed ? league.facts.dates.value : 'To be confirmed'");
+    // The brief (22 Nov 2026): proposed dates and venue are published "with
+    // appropriate status indicators", never as confirmed.
+    expect(home).toContain(`league.facts.dates.confirmed ? league.facts.dates.value : league.facts.dates.proposed ? <>{league.facts.dates.proposed} <em class="hp-proposed">Proposed</em></> : 'To be confirmed'`);
     expect(home).toContain('href="/competitions"');
   });
 

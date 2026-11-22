@@ -23,6 +23,10 @@ import { registerScale, recordWeighing, correctWeighing, requestException, decid
 import { NKL_POLICY_V1 } from '@/data/nkl-policy';
 import { checkIn } from '@/db/competition';
 import { cloneEventConfiguration } from '@/db/event-clone';
+import { setupEdition, planCategories, sanctionCandidates, entryFeeOptions, DEFAULT_ENTRY_FEES, DISCIPLINES, EditionSetupError } from '@/db/edition-setup';
+import { WKF_AGE_GROUPS, WKF_RULES, DISCIPLINE_LABEL, ageRange } from '@/data/wkf-categories';
+import { NKL_2027_BRIEF } from '@/data/nkl-2027-brief';
+import { formatMinor } from '@/lib/inr';
 
 export const prerender = false;
 const SELF = '/admin/nkl';
@@ -30,7 +34,7 @@ const identity = await identify(Astro.request.headers.get('cookie'));
 const principal = identity?.principal ?? null;
 const url = Astro.url;
 const TABS = [
-  ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
+  ['new', 'Set up an edition'], ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
   ['withdrawals', 'Withdrawals and substitutions'], ['weigh-in', 'Weigh-in'],
 ] as const;
 const tab = (TABS.find(([k]) => k === url.searchParams.get('tab'))?.[0] ?? 'settings') as string;
@@ -39,6 +43,7 @@ const delegationParam = Number(url.searchParams.get('delegation')) || null;
 
 let message = '';
 let ok = false;
+let setupDone = false;
 let resultRows: any[] = [];
 
 const kgToGrams = (v: unknown) => {
@@ -84,6 +89,36 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
           factStatus: facts as any,
         });
         message = 'Edition settings saved.';
+        break;
+      }
+      case 'setup-edition': {
+        // One act: event, categories, facts, policy, sanction, publication and
+        // (when ticked) registration — src/db/edition-setup.ts. The person is
+        // either picked from the list or named by federation ID.
+        const picked = num('sanctionPersonId');
+        const byId = str('sanctionFederationId') ? await personByFederationId(str('sanctionFederationId')) : null;
+        const categories: Array<{ group: any; discipline: any }> = [];
+        for (const g of WKF_AGE_GROUPS) for (const d of DISCIPLINES) if (f.get(`cat_${g.key}_${d}`) === 'on') categories.push({ group: g.key, discipline: d });
+        const fees: Record<string, string> = {};
+        for (const d of DISCIPLINES) if (str(`fee_${d}`)) fees[d] = str(`fee_${d}`);
+        if (f.get('confirm') !== 'yes') throw new Error('Tick the confirmation: setting up an edition records the sanction in your name.');
+        const closes = str('closesOn');
+        const r = await setupEdition(db(), ctx, {
+          title: str('title'), editionLabel: str('editionLabel'),
+          startsOn: str('startsOn'), endsOn: str('endsOn') || null, datesStatus: str('datesStatus') === 'confirmed' ? 'confirmed' : 'proposed',
+          city: str('city') || null, cityStatus: str('cityStatus') === 'confirmed' ? 'confirmed' : 'proposed',
+          venue: str('venue') || null, venueStatus: str('venueStatus') === 'confirmed' ? 'confirmed' : 'proposed',
+          registrationClosesAt: closes ? new Date(`${closes}T23:59:59+05:30`) : null,
+          contactEmail: str('contactEmail') || null, contactPhone: str('contactPhone') || null,
+          categories, fees: fees as any,
+          approvePolicy: f.get('approvePolicy') === 'yes',
+          sanctionedByPersonId: byId?.id ?? picked ?? null,
+          sanctionReference: str('sanctionReference'),
+          openRegistration: f.get('openRegistration') === 'yes',
+        });
+        eventId = r.event.id;
+        setupDone = true;
+        message = `${r.event.title} (${r.event.code}) is ${r.opened ? 'open for registration' : 'published'} with ${r.categories} categories${r.policy?.approvedNow ? `; policy version ${r.policy.version} approved` : ''}. Clubs register at /compete/${r.event.code}.`;
         break;
       }
       case 'clone': {
@@ -286,6 +321,29 @@ const link = (q: Record<string, string | number | null | undefined>) => {
   return `${SELF}?${p}`;
 };
 const mayDecide = Boolean(principal && canAnywhere(principal, 'competition:sanction'));
+
+// ── The "set up an edition" form ────────────────────────────────────────────
+const hasEdition = events.some((e) => e.seriesCode === NKL_SERIES);
+const showSetup = Boolean(principal && configured && !setupDone && (tab === 'new' || !hasEdition));
+let setupPeople: Array<{ personId: number; label: string }> = [];
+let setupFees: Array<{ code: string; label: string; amountPaise: number }> = [];
+let setupPolicy: { approved: boolean; title: string; version: string; body: string } | null = null;
+if (showSetup && mayDecide) {
+  try {
+    setupPeople = await sanctionCandidates(db(), await myPersonId());
+    setupFees = await entryFeeOptions(db());
+    const approved = await activePolicy(db(), NKL_POLICY_V1.code);
+    setupPolicy = approved
+      ? { approved: true, title: approved.title, version: approved.version, body: approved.body }
+      : { approved: false, title: NKL_POLICY_V1.title, version: NKL_POLICY_V1.version, body: NKL_POLICY_V1.body };
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const DEFAULT_TICKS = new Set(['kata', 'kumite']);
+const ticked = (group: string, d: string) => DEFAULT_TICKS.has(d) || (d === 'team_kata' && group === 'SEN');
+const countFor = (group: any, d: any) => planCategories([{ group, discipline: d }]).length;
+const rupees = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
 const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 'athlete');
 ---
 <AdminShell title="National Karate League" requires="competition:read" intro="Run an NKL edition: its settings and confirmed facts, the participation policy, delegations, withdrawals and substitutions, and the weigh-in. Every athlete, entry and result stays in the one competition register.">
@@ -299,6 +357,101 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
       <ul class="nk-list">
         {resultRows.map((r) => <li class={r.ok ? 'nk-good' : 'nk-refused'}>{r.ok ? `${r.entryNo} — ${String(r.status).replace(/_/g, ' ')}` : `Refused: ${r.reason}`}</li>)}
       </ul>
+    </section>
+  )}
+
+  {showSetup && (
+    <section class="nk-card" aria-labelledby="nk-setup-h">
+      <h2 id="nk-setup-h">Set up an edition</h2>
+      {!mayDecide ? (
+        <p class="nk-dim">Setting up an edition records its sanction, so it needs the authority to sanction competitions (federation administration or the President).</p>
+      ) : (
+        <form method="post" action={`${SELF}?tab=new`} class="nk-form">
+          <input type="hidden" name="action" value="setup-edition" />
+          <p class="nk-dim nk-wide">One step creates the edition, its categories, the public facts, the participation policy and the sanction, publishes it and opens registration. Nothing is kept if any part is refused. The facts below are the brief’s; a proposed fact is published with the word “Proposed” and never as confirmed.</p>
+
+          <label>Title <input name="title" required maxlength="160" value={NKL_2027_BRIEF.title} /></label>
+          <label>Edition <input name="editionLabel" maxlength="40" value={NKL_2027_BRIEF.editionLabel} /></label>
+          <label>First day of competition <input name="startsOn" type="date" required value={NKL_2027_BRIEF.startsOn} /></label>
+          <label>Last day <input name="endsOn" type="date" value={NKL_2027_BRIEF.endsOn} /></label>
+          <label>The dates are
+            <select name="datesStatus"><option value="proposed" selected>Proposed</option><option value="confirmed">Confirmed</option></select>
+          </label>
+          <label>City <input name="city" maxlength="120" value={NKL_2027_BRIEF.city} /></label>
+          <label>The city is
+            <select name="cityStatus"><option value="proposed" selected>Proposed</option><option value="confirmed">Confirmed</option></select>
+          </label>
+          <label>Venue <input name="venue" maxlength="200" placeholder="Leave empty until it is known" /></label>
+          <label>The venue is
+            <select name="venueStatus"><option value="proposed" selected>Proposed</option><option value="confirmed">Confirmed</option></select>
+          </label>
+          <label>Registration closes (end of the day, IST) <input name="closesOn" type="date" /></label>
+          <label>Contact email <input name="contactEmail" type="email" maxlength="254" value="admin@mmakf.in" /></label>
+          <label>Contact phone <input name="contactPhone" type="tel" maxlength="20" /></label>
+
+          <fieldset class="nk-facts nk-cats">
+            <legend>Categories: WKF age groups and weight divisions ({WKF_RULES.title}, version {WKF_RULES.version}). Age is taken on the first day of competition.</legend>
+            <div class="nk-scroll nk-wide">
+              <table class="nk-t">
+                <thead><tr><th scope="col">Age group</th>{DISCIPLINES.map((d) => <th scope="col">{DISCIPLINE_LABEL[d]}</th>)}</tr></thead>
+                <tbody>
+                  {WKF_AGE_GROUPS.map((g) => (
+                    <tr>
+                      <th scope="row">{g.name} <span class="nk-dim">({ageRange(g)})</span></th>
+                      {DISCIPLINES.map((d) => (
+                        <td>
+                          <label class="nk-check">
+                            <input type="checkbox" name={`cat_${g.key}_${d}`} checked={ticked(g.key, d)} data-count={countFor(g.key, d)} />
+                            {countFor(g.key, d)} {countFor(g.key, d) === 1 ? 'category' : 'categories'}
+                          </label>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p class="nk-dim nk-wide" data-cat-total>Kumite is one category per WKF weight division, men and women separately. Team kata is three competitors; team kumite five men or three women. Categories the WKF does not define (under-12s, for example) can be added in Admin → Competition at any time while registration is open.</p>
+          </fieldset>
+
+          <fieldset class="nk-facts">
+            <legend>Entry fee for each discipline (approved fees in force)</legend>
+            {setupFees.length === 0 ? <p class="nk-dim nk-wide">No approved event-entry fee is in force. Approve one at Admin → Fees first: entries cannot be free.</p> : DISCIPLINES.map((d) => (
+              <label>{DISCIPLINE_LABEL[d]}
+                <select name={`fee_${d}`}>
+                  {setupFees.map((fee) => <option value={fee.code} selected={fee.code === DEFAULT_ENTRY_FEES[d]}>{fee.label} — {rupees(fee.amountPaise)}</option>)}
+                </select>
+              </label>
+            ))}
+          </fieldset>
+
+          {setupPolicy && (
+            <fieldset class="nk-facts">
+              <legend>Participation policy</legend>
+              <details class="nk-more nk-wide"><summary>{setupPolicy.title}, version {setupPolicy.version}{setupPolicy.approved ? ' (approved)' : ' (not yet approved)'}</summary><pre class="nk-pre">{setupPolicy.body}</pre></details>
+              {setupPolicy.approved
+                ? <p class="nk-dim nk-wide">Approved already: entrants accept this version.</p>
+                : <label class="nk-check nk-wide"><input type="checkbox" name="approvePolicy" value="yes" checked /> Approve this text; entrants accept it before they enter. The approval is recorded in your name.</label>}
+            </fieldset>
+          )}
+
+          <fieldset class="nk-facts">
+            <legend>Sanction</legend>
+            <label>Sanctioned by
+              <select name="sanctionPersonId">
+                {setupPeople.length === 0 && <option value="">Name the person by federation ID</option>}
+                {setupPeople.map((p) => <option value={p.personId}>{p.label}</option>)}
+              </select>
+            </label>
+            <label>Or by federation ID <input name="sanctionFederationId" maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+            <label class="nk-wide">Federation reference <input name="sanctionReference" required maxlength="200" placeholder="The circular or decision number the edition is sanctioned under" /></label>
+          </fieldset>
+
+          <label class="nk-check nk-wide"><input type="checkbox" name="openRegistration" value="yes" checked /> Open registration now (clubs, states and athletes can enter at once)</label>
+          <label class="nk-check nk-wide"><input type="checkbox" name="confirm" value="yes" required /> I confirm MMAKF sanctions this edition under the reference above.</label>
+          <button class="btn btn-primary">Create the edition</button>
+        </form>
+      )}
     </section>
   )}
 
@@ -711,6 +864,10 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
 
 <style>
   .nk-msg { padding: 10px 14px; border-radius: 12px; margin: 0 0 16px; }
+  .nk-cats { grid-template-columns: minmax(0, 1fr) !important; }
+  .nk-form .nk-check input[type=checkbox] { width: 20px; height: 20px; min-height: 0; padding: 0; flex: none; }
+  .nk-form label.nk-check.nk-wide { justify-content: flex-start; }
+  .nk-cats .nk-t td { white-space: nowrap; }
   .nk-ok { background: #e8f5ec; color: #0b5b2b; }
   .nk-bad { background: #fdeceb; color: #8a1010; }
   .nk-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 0 0 16px; }

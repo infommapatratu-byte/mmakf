@@ -46,7 +46,7 @@ const STATUS: Record<string, string> = {
                 <span class="nk-ed-title">{e.title}{e.editionLabel ? ` · ${e.editionLabel}` : ''}</span>
                 <span class="nk-ed-status">{STATUS[e.status] ?? e.status.replace(/_/g, ' ')}</span>
                 <span class="nk-ed-facts">
-                  {Object.values(e.facts).map((f) => <span><strong>{f.label}:</strong> {f.confirmed ? f.value : 'To be confirmed'}</span>)}
+                  {Object.values(e.facts).map((f) => <span><strong>{f.label}:</strong> {f.confirmed ? f.value : f.proposed ? <>{f.proposed} <em class="nk-proposed">Proposed</em></> : 'To be confirmed'}</span>)}
                 </span>
               </a>
             </li>
@@ -84,6 +84,7 @@ const STATUS: Record<string, string> = {
   .nk-ed-title { font-family: var(--font-display); font-size: 1.2rem; color: var(--white); }
   .nk-ed-status { color: var(--gold-2); font-weight: 600; font-size: .9rem; }
   .nk-ed-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--off-white); font-size: .92rem; }
+  .nk-proposed { display: inline-block; margin-left: 2px; padding: 0 7px; border-radius: 999px; background: #F4ECD8; color: #6B4A00; font-style: normal; font-size: .7rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
   .nk-how ol { max-width: 64ch; line-height: 1.7; padding-left: 1.2em; }
   .nk-how li { margin-bottom: 8px; }
   .nk-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }

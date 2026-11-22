@@ -166,4 +166,26 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   competitions beside the office's calendar. Walked through on a local build as a club
   administrator, with the office approving. Production lists nothing yet because no competition
   has been created and published there: that is the office's step (Admin → Competition).
+- **22 Nov 2026 — Registration made live-able: edition setup, WKF categories, entry-fee payment.** The
+  owner: "make it live for registration". Production had no competition at all, and three things stood
+  between the office and an open NKL 2027: (1) setting an edition up by hand meant ~60 category forms and a
+  sanction form asking for an internal person id; (2) there was no category data to start from; (3) an entry
+  in a category with a fee became `fee_pending` and nothing let anyone pay it (an engine with no door).
+  Built: `src/db/edition-setup.ts` (one transaction: event, categories, series facts and their status,
+  policy approval, technical and sanction review, sanction, publication, registration; any refusal
+  writes nothing; a second edition with the same label is refused); `src/data/wkf-categories.ts`
+  (WKF Kumite Competition Rules 2024.00, Appendix 3 and Article 16.1, verified against the PDF: U14,
+  Cadet, Junior, U21, Senior, every weight division; team kata 3; team kumite 5 men / 3 women);
+  `/admin/nkl` "Set up an edition" form prefilled with the brief's proposed facts (Guwahati, Assam;
+  9–11 April 2027, both marked proposed); `src/db/entry-fees.ts` + checkout guard (an entry fee line
+  must name a live unpaid entry and its own category's fee) + a fee-code check when the money arrives
+  (`decideEventEntry`); pay buttons on the team workspace (/compete/<code>) and the individual entry
+  form (/events); missing gender/date of birth requested from the office through the governed-field
+  change requests; proposed facts published with a "Proposed" label everywhere (NKL pages, home,
+  /compete, /events, /competitions), never in structured data. Approved entry fees used: event.kata
+  ₹500, event.kumite ₹500, event.tournament.team-entry ₹1,500. Walked through on a local build: setup
+  form → edition open with 60 categories → club team → office approval → entry `fee_pending` → ₹500
+  checkout opened (manual UPI on the preview); individual entry → fee offered → checkout opened.
+  Production still needs the owner's step: sign in, Admin → National Karate League → Set up an edition,
+  give the sanction reference, Create.
 

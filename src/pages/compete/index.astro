@@ -12,6 +12,7 @@ import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { entryOpenCatalogue } from '@/db/competition';
 import { publicEvents } from '@/pages/api/competition/[...action]';
+import { proposedSuffix } from '@/lib/event-facts';
 
 export const prerender = false;
 
@@ -35,7 +36,10 @@ if (isConfigured()) {
 }
 const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
 const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null);
-const dates = (e: any) => [day(e.startsOn), e.endsOn && e.endsOn !== e.startsOn ? day(e.endsOn) : null].filter(Boolean).join(' – ') || 'Dates to follow';
+const dates = (e: any) => {
+  const text = [day(e.startsOn), e.endsOn && e.endsOn !== e.startsOn ? day(e.endsOn) : null].filter(Boolean).join(' – ');
+  return text ? `${text}${proposedSuffix(e, 'dates')}` : 'Dates to follow';
+};
 ---
 
 <Base
@@ -67,11 +71,11 @@ const dates = (e: any) => [day(e.startsOn), e.endsOn && e.endsOn !== e.startsOn 
         <ul class="cp-list" role="list">
           {open.map((e) => (
             <li class="cp-ev cp-ev-open">
-              <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}</span>}</div>
+              <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}{proposedSuffix(e, 'city')}</span>}</div>
               <div class="cp-body">
                 <p class="cp-status cp-status-open">Registration open{e.registrationClosesAt ? ` · closes ${when(e.registrationClosesAt)}` : ''}</p>
                 <h3 class="cp-t">{e.title}</h3>
-                <p class="cp-meta">{e.categories.length} categor{e.categories.length === 1 ? 'y' : 'ies'}{e.policy ? ` · ${e.policy.title}, version ${e.policy.version}` : ''}</p>
+                <p class="cp-meta">{e.categories.length + e.teamCategories} categor{e.categories.length + e.teamCategories === 1 ? 'y' : 'ies'}{e.policy ? ` · ${e.policy.title}, version ${e.policy.version}` : ''}</p>
               </div>
               <div class="cp-acts">
                 <a class="btn btn-primary" href={`/compete/${encodeURIComponent(e.code)}`}>Register a team</a>
@@ -93,7 +97,7 @@ const dates = (e: any) => [day(e.startsOn), e.endsOn && e.endsOn !== e.startsOn 
           <ul class="cp-list" role="list">
             {others.map((e) => (
               <li class="cp-ev">
-                <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}</span>}</div>
+                <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}{proposedSuffix(e, 'city')}</span>}</div>
                 <div class="cp-body">
                   <p class="cp-status">{STATUS[e.status] ?? e.status}</p>
                   <h3 class="cp-t">{e.title}</h3>

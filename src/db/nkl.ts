@@ -124,11 +124,20 @@ export async function setSeriesSettings(db: DB, ctx: AuditContext, eventId: numb
 
 // ─── The public view of an edition ──────────────────────────────────────────
 
-export interface PublicFact { label: string; value: string | null; confirmed: boolean }
+export interface PublicFact {
+  label: string;
+  /** The value, only when the federation has marked it confirmed. */
+  value: string | null;
+  confirmed: boolean;
+  /** The value the federation has PROPOSED, shown with the word "Proposed" and never as fact. */
+  proposed: string | null;
+}
 
 /**
  * An edition as the public may see it. A fact is shown as a fact only when it
- * is marked confirmed; a proposed or unmarked one reads "To be confirmed".
+ * is marked confirmed. A proposed one is shown as proposed — the brief asks for
+ * the proposed dates and city to be published "with appropriate status
+ * indicators" — and an unmarked one reads "To be confirmed".
  */
 export function publicEdition(event: any) {
   const status: Record<string, string> = (event.factStatus as any) ?? {};
@@ -138,7 +147,8 @@ export function publicEdition(event: any) {
     : null;
   const fact = (field: FactField, value: string | null): PublicFact => {
     const confirmed = status[field] === 'confirmed' && Boolean(value);
-    return { label: FACT_FIELDS[field], value: confirmed ? value : null, confirmed };
+    const proposed = !confirmed && status[field] === 'proposed' && value ? value : null;
+    return { label: FACT_FIELDS[field], value: confirmed ? value : null, confirmed, proposed };
   };
   return {
     code: event.code as string,

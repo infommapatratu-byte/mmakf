@@ -1911,6 +1911,7 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     id: s.competitionEvents.id,
     registrationClosesAt: s.competitionEvents.registrationClosesAt,
     policyCode: s.competitionEvents.policyCode,
+    factStatus: s.competitionEvents.factStatus,
   })
     .from(s.competitionEvents)
     .where(and(
@@ -1954,6 +1955,9 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     venue: e.venue,
     city: e.city,
     registrationClosesAt: e.registrationClosesAt,
+    factStatus: e.factStatus ?? null,
+    // Team categories are entered by a club or state team (/compete), not here.
+    teamCategories: (categories as any[]).filter((c) => c.eventId === e.id && TEAM_DISCIPLINES.includes(c.discipline)).length,
     policy: e.policyCode && policies.get(e.policyCode)
       ? { code: policies.get(e.policyCode).code, version: policies.get(e.policyCode).version, title: policies.get(e.policyCode).title, body: policies.get(e.policyCode).body }
       : null,

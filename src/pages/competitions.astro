@@ -20,6 +20,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured } from '@/db';
 import { publicEvents, publicEventDetail } from '@/pages/api/competition/[...action]';
+import { proposedSuffix } from '@/lib/event-facts';
 
 export const prerender = false;
 
@@ -123,6 +124,8 @@ const medalWord = (m: string | null) => (m ? m : '');
               <p class="lead" style="margin-top:10px">
                 {words(detail.event.kind)} · {fmtDay(detail.event.startsOn)}
                 {detail.event.endsOn && detail.event.endsOn !== detail.event.startsOn ? ` – ${fmtDay(detail.event.endsOn)}` : ''}
+                {proposedSuffix(detail.event, 'dates')}
+                {detail.event.city ? ` · ${detail.event.city}${proposedSuffix(detail.event, 'city')}` : ''}
               </p>
             </div>
             <span class="pill featured"><span class="pill-dot"></span>{words(detail.event.status)}</span>
@@ -131,13 +134,13 @@ const medalWord = (m: string | null) => (m ? m : '');
           <div class="grid grid-3 mt-6">
             <div class="card" style="padding:18px">
               <div class="cp-k">Venue</div>
-              <div class="cp-v">{detail.event.venue ?? 'to be announced'}{detail.event.city ? `, ${detail.event.city}` : ''}</div>
+              <div class="cp-v">{detail.event.venue ? `${detail.event.venue}${proposedSuffix(detail.event, 'venue')}` : 'to be announced'}{detail.event.city ? `, ${detail.event.city}${proposedSuffix(detail.event, 'city')}` : ''}</div>
             </div>
             <div class="card" style="padding:18px">
               <div class="cp-k">Entries</div>
               <div class="cp-v">
                 {detail.event.status === 'registration_open'
-                  ? `open until ${fmtWhen(detail.event.registrationClosesAt)}`
+                  ? (detail.event.registrationClosesAt ? `open until ${fmtWhen(detail.event.registrationClosesAt)}` : 'open now')
                   : detail.event.registrationOpensAt
                     ? `open from ${fmtWhen(detail.event.registrationOpensAt)}`
                     : 'to be announced'}
@@ -154,6 +157,12 @@ const medalWord = (m: string | null) => (m ? m : '');
           )}
 
           <div class="flex flex-wrap gap-3 mt-6">
+            {detail.event.status === 'registration_open' && (
+              <>
+                <a class="btn btn-primary" href={`/compete/${encodeURIComponent(detail.event.code)}`}>Register a team</a>
+                <a class="btn btn-ghost" href="/events#register">Individual entry</a>
+              </>
+            )}
             {(detail.event.status === 'live' || detail.event.status === 'check_in') && (
               <a class="btn btn-primary" href={`/scoreboard?event=${detail.event.id}`}>Live scoreboard →</a>
             )}
@@ -328,12 +337,12 @@ const medalWord = (m: string | null) => (m ? m : '');
                     <div class="cp-code">{e.code}</div>
                     <div class="card-title" style="margin-top:6px">{e.title}</div>
                     <div class="cp-meta">
-                      {words(e.kind)} · {fmtDay(e.startsOn)}
-                      {e.city ? ` · ${e.city}` : ''}
+                      {words(e.kind)} · {fmtDay(e.startsOn)}{proposedSuffix(e, 'dates')}
+                      {e.city ? ` · ${e.city}${proposedSuffix(e, 'city')}` : ''}
                     </div>
                     <div class="cp-meta">
                       {e.status === 'registration_open'
-                        ? `Entries close ${fmtWhen(e.registrationClosesAt)}`
+                        ? (e.registrationClosesAt ? `Entries close ${fmtWhen(e.registrationClosesAt)}` : 'Entries open')
                         : words(e.status)}
                     </div>
                   </a>

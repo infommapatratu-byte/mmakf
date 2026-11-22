@@ -30,6 +30,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { clientIp } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { CompetitionError, submitPublicEntry } from '@/db/competition';
+import { entryFeesDue } from '@/db/entry-fees';
 import { ForbiddenError } from '@/lib/rbac';
 
 export const prerender = false;
@@ -101,6 +102,10 @@ export const POST: APIRoute = async ({ request }) => {
       { ip: clientIp(request) }
     );
 
+    // An entry whose category charges a fee waits for it. What it owes comes
+    // from the fee register, so the page can offer to pay it at once.
+    const [due] = await entryFeesDue(db(), [result.entryId]).catch(() => []);
+
     // `duplicate` is reported rather than hidden: a competitor who submits
     // twice is told they already have this entry and given the same number,
     // which is the truthful answer and the one that stops them trying again.
@@ -109,6 +114,7 @@ export const POST: APIRoute = async ({ request }) => {
         ok: true,
         ref: result.entryNo,
         status: result.status,
+        fee: due ? { entryId: due.entryId, code: due.feeCode, label: due.feeLabel, amountPaise: due.amountPaise } : null,
         duplicate: result.duplicate,
         event: result.eventTitle,
         category: result.categoryLabel,

@@ -486,6 +486,9 @@ const PUBLIC_EVENT_COLUMNS = {
   contactPhone: s.competitionEvents.contactPhone,
   description: s.competitionEvents.description,
   resultsFinalisedAt: s.competitionEvents.resultsFinalisedAt,
+  // Which of the dates, city and venue the federation has confirmed and which
+  // it has only proposed, so a list never prints a proposed date as a fact.
+  factStatus: s.competitionEvents.factStatus,
 };
 
 export async function publicEvents(limit = 60) {

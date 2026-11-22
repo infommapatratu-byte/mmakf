@@ -33,6 +33,7 @@ import { viewerFor } from '@/lib/viewer';
 import { entryOpenCatalogue } from '@/db/competition';
 import { seriesEditions, publicEdition } from '@/db/nkl';
 import { publicEvents } from '@/pages/api/competition/[...action]';
+import { isProposed } from '@/lib/event-facts';
 import { PHOTO_CREDITS, creditLine } from '@/data/photo-credits';
 
 export const prerender = false;
@@ -208,8 +209,8 @@ const EXPLORE = [
             <dl class="hp-league-facts">
               <div><dt>Edition</dt><dd>{league.editionLabel ?? league.title}</dd></div>
               <div><dt>Status</dt><dd>{STATUS_LABEL[league.status] ?? league.status}</dd></div>
-              <div><dt>Dates</dt><dd>{league.facts.dates.confirmed ? league.facts.dates.value : 'To be confirmed'}</dd></div>
-              <div><dt>City</dt><dd>{league.facts.city.confirmed ? league.facts.city.value : 'To be confirmed'}</dd></div>
+              <div><dt>Dates</dt><dd>{league.facts.dates.confirmed ? league.facts.dates.value : league.facts.dates.proposed ? <>{league.facts.dates.proposed} <em class="hp-proposed">Proposed</em></> : 'To be confirmed'}</dd></div>
+              <div><dt>City</dt><dd>{league.facts.city.confirmed ? league.facts.city.value : league.facts.city.proposed ? <>{league.facts.city.proposed} <em class="hp-proposed">Proposed</em></> : 'To be confirmed'}</dd></div>
             </dl>
           ) : (
             <p class="hp-league-p">The next edition is announced here, with its categories and how to enter. Academies and state associations can prepare now by registering their athletes with MMAKF.</p>
@@ -217,7 +218,7 @@ const EXPLORE = [
           <div class="hp-league-acts">
             <a class="btn btn-primary" href={league ? `/national-karate-league/${league.code}` : '/national-karate-league'}>About the league</a>
             {league?.registrationOpen
-              ? <a class="btn hp-btn-light" href="/events#register">Enter now</a>
+              ? <a class="btn hp-btn-light" href="/compete">Register now</a>
               : <a class="btn hp-btn-line" href="/compete">Online registration</a>}
           </div>
         </article>
@@ -228,7 +229,7 @@ const EXPLORE = [
               {competitions.map((e) => (
                 <li>
                   <a href={`/competitions?event=${e.id}`}>
-                    <span class="hp-comp-date">{fmtDay(e.startsOn) ?? 'Date to follow'}</span>
+                    <span class="hp-comp-date">{fmtDay(e.startsOn) ?? 'Date to follow'}{isProposed(e, 'dates') && fmtDay(e.startsOn) ? ' · proposed' : ''}</span>
                     <span class="hp-comp-name">{e.title}</span>
                     <span class="hp-comp-meta">{[e.city, STATUS_LABEL[e.status] ?? e.status].filter(Boolean).join(' · ')}</span>
                   </a>
@@ -622,6 +623,7 @@ const EXPLORE = [
   .hp-league-facts { margin: 0 0 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, .12); }
   .hp-league-facts div { padding: 10px 12px; background: rgba(20, 18, 15, .55); }
   .hp-league-facts dt { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #C9C1B3; }
+  .hp-proposed { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #F3E9D2; font-style: normal; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; vertical-align: 1px; }
   .hp-league-facts dd { margin: 2px 0 0; font-weight: 600; color: #FFFFFF; overflow-wrap: anywhere; }
   .hp-league-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .hp-league-acts .btn { width: 100%; min-height: 48px; padding-left: 10px; padding-right: 10px; white-space: normal; text-align: center; }

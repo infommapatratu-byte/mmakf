@@ -67,7 +67,7 @@ const jsonLd = v && v.confirmedStart ? {
     {v ? (
       <>
         <dl class="ne-facts">
-          {Object.values(v.facts).map((f) => <div><dt>{f.label}</dt><dd>{f.confirmed ? f.value : 'To be confirmed'}</dd></div>)}
+          {Object.values(v.facts).map((f) => <div><dt>{f.label}</dt><dd>{f.confirmed ? f.value : f.proposed ? <>{f.proposed} <em class="ne-proposed">Proposed</em></> : 'To be confirmed'}</dd></div>)}
           <div><dt>Event code</dt><dd>{v.code}</dd></div>
         </dl>
 
@@ -120,6 +120,7 @@ const jsonLd = v && v.confirmedStart ? {
   .ne-facts div { border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 14px 16px; background: var(--card); }
   .ne-facts dt { color: var(--muted); font-size: .84rem; }
   .ne-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .ne-proposed { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: #F4ECD8; color: #6B4A00; font-style: normal; font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; vertical-align: 1px; }
   .ne-box { margin-top: 32px; padding: 20px 22px; border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); background: var(--card); }
   .ne-box h2 { margin-top: 0; }
   .ne-box p { max-width: 64ch; line-height: 1.7; }

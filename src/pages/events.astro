@@ -7,6 +7,7 @@ import { upcomingEvents, pastEvents } from '@/lib/events';
 import { isConfigured, db } from '@/db';
 import { entryOpenCatalogue } from '@/db/competition';
 import { publicEvents } from '@/pages/api/competition/[...action]';
+import { isProposed, proposedSuffix } from '@/lib/event-facts';
 
 export const prerender = false;
 
@@ -68,9 +69,9 @@ const programs = await get<any[]>('programs');
               {e.startsOn && <div class="event-yr">{String(e.startsOn).slice(0, 4)}</div>}
             </div>
             <div>
-              <div class="event-type">Competition · {COMP_STATUS[e.status] ?? e.status}</div>
+              <div class="event-type">Competition · {COMP_STATUS[e.status] ?? e.status}{isProposed(e, 'dates') ? ' · Proposed dates' : ''}</div>
               <div class="event-title">{e.title}</div>
-              {e.city && <div class="event-loc">{e.city}</div>}
+              {e.city && <div class="event-loc">{e.city}{proposedSuffix(e, 'city')}</div>}
             </div>
             <div class="event-right">
               {e.status === 'registration_open'
@@ -137,7 +138,7 @@ const programs = await get<any[]>('programs');
                 <select class="input" id="ev-cat" name="entry" required>
                   <option value="">Choose a category</option>
                   {openEntries.map((e) => (
-                    <optgroup label={`${e.title}${e.startsOn ? ` · ${day(e.startsOn)}` : ''}`} data-title={e.title}>
+                    <optgroup label={`${e.title}${e.startsOn ? ` · ${day(e.startsOn)}${proposedSuffix(e, 'dates')}` : ''}`} data-title={e.title}>
                       {e.categories.map((c) => <option value={`${e.code}::${c.code}`}>{c.label}</option>)}
                     </optgroup>
                   ))}
@@ -189,6 +190,17 @@ const programs = await get<any[]>('programs');
           <p id="evRegRef" class="ev-ref"></p>
           <p id="evRegWhat" class="body-txt ev-what"></p>
           <ul id="evRegWhy" class="ev-why" hidden></ul>
+          <div id="evPay" class="ev-pay" hidden>
+            <p class="ev-pay-h">Entry fee <span id="evPayAmt"></span></p>
+            <p class="ev-small">The entry is confirmed when the fee is paid, by UPI, card or net banking.</p>
+            <div class="ev-fields">
+              <div><label class="input-label" for="ev-pay-email">Email for the receipt</label><input id="ev-pay-email" class="input" type="email" autocomplete="email" maxlength="254" /></div>
+              <div><label class="input-label" for="ev-pay-phone">Mobile</label><input id="ev-pay-phone" class="input" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" /></div>
+            </div>
+            <button type="button" id="evPayBtn" class="btn btn-primary ev-submit">Pay the entry fee</button>
+            <p id="evPayMsg" class="ev-msg" role="status" hidden></p>
+            <div id="evPayBox"></div>
+          </div>
           <p class="body-txt ev-small">Quote the reference in all correspondence.</p>
         </div>
       </div>
@@ -286,6 +298,8 @@ const programs = await get<any[]>('programs');
 </Base>
 
 <script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+  import { formatMinor } from '@/lib/inr';
   // A calendar row's Register link selects that competition's first category,
   // when the competition is open for entries.
   const sel = document.getElementById('ev-cat') as HTMLSelectElement | null;
@@ -305,6 +319,47 @@ const programs = await get<any[]>('programs');
   };
   sel?.addEventListener('change', showPolicy);
   showPolicy();
+
+  // The entry fee, when the category charges one: the entry and its fee code
+  // are named; the amount is the fee register's, never the page's.
+  let payFee: { entryId: number; code: string; label: string; amountPaise: number } | null = null;
+  let payRef = '';
+  const payEl = document.getElementById('evPay') as HTMLElement | null;
+  const payMsg = document.getElementById('evPayMsg') as HTMLElement | null;
+  const paySay = (t: string) => { if (payMsg) { payMsg.textContent = t; payMsg.hidden = !t; } };
+  function showPay(fee: typeof payFee, ref: string) {
+    payFee = fee; payRef = ref;
+    if (!payEl) return;
+    payEl.hidden = !fee;
+    if (fee) (document.getElementById('evPayAmt') as HTMLElement).textContent = formatMinor(fee.amountPaise).replace(/\.00$/, '');
+  }
+  document.getElementById('evPayBtn')?.addEventListener('click', async () => {
+    if (!payFee) return;
+    const btn = document.getElementById('evPayBtn') as HTMLButtonElement;
+    const email = (document.getElementById('ev-pay-email') as HTMLInputElement).value.trim();
+    const phone = (document.getElementById('ev-pay-phone') as HTMLInputElement).value.trim();
+    if (!email && !phone) return paySay('Give an email or a mobile number for the receipt.');
+    btn.disabled = true;
+    paySay('Opening the payment…');
+    try {
+      const res = await fetch('/api/payments/checkout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, phone, lines: [{ kind: 'event_entry', refType: 'event_entry', refId: payFee.entryId, feeCode: payFee.code, description: `${payFee.label}: ${payRef}` }] }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) { paySay(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
+      const r = await openCheckout(data, document.getElementById('evPayBox') as HTMLElement, {
+        description: `Entry fee · ${payRef}`,
+        onPaid: () => { paySay(`Payment received. Entry ${payRef} is confirmed as soon as the bank confirms the payment, and the receipt is sent to you.`); btn.hidden = true; },
+        onClosed: () => { paySay('The payment window was closed. Nothing was charged.'); btn.disabled = false; },
+      });
+      if (r.kind === 'unavailable') { paySay('Online payment is not available just now. Please try again shortly.'); btn.disabled = false; }
+      if (r.kind === 'upi') paySay('');
+    } catch {
+      paySay('The payment could not be started. Check your connection and try again.');
+      btn.disabled = false;
+    }
+  });
 
   const evForm = document.getElementById('evRegForm') as HTMLFormElement | null;
   const msg = document.getElementById('ev-msg') as HTMLElement | null;
@@ -339,7 +394,8 @@ const programs = await get<any[]>('programs');
       (document.getElementById('evRegRef') as HTMLElement).textContent = data.ref;
       (document.getElementById('evRegWhat') as HTMLElement).textContent = data.duplicate
         ? `You had already entered ${data.category} at ${data.event}; this is that entry.`
-        : `${data.category}, ${data.event}. ${data.eligible ? 'The Tournament Commission reviews it and confirms your category.' : 'It does not meet the category\'s rules:'}`;
+        : `${data.category}, ${data.event}. ${!data.eligible ? 'It does not meet the category\'s rules:' : data.fee ? 'Pay the entry fee below to confirm it.' : 'The Tournament Commission reviews it and confirms your category.'}`;
+      showPay(data.eligible ? data.fee : null, data.ref);
       const why = document.getElementById('evRegWhy') as HTMLElement;
       why.replaceChildren(...(Array.isArray(data.reasons) ? data.reasons : []).map((r: string) => { const li = document.createElement('li'); li.textContent = r; return li; }));
       why.hidden = !why.childElementCount;
@@ -368,6 +424,9 @@ const programs = await get<any[]>('programs');
   .ev-full { grid-column: 1 / -1; }
   .ev-form { padding: 24px; }
   .ev-team { margin: 0 0 12px; font-size: .92rem; color: var(--off-white); }
+  .ev-pay { margin: 18px 0 0; padding: 16px; border: 1px solid var(--border-2); border-radius: 14px; background: var(--card-2); }
+  .ev-pay[hidden] { display: none; }
+  .ev-pay-h { margin: 0 0 4px; font-family: var(--font-display); font-weight: 600; font-size: 1.1rem; color: var(--white); }
   .ev-team a { color: var(--red); text-decoration: underline; font-weight: 600; }
   .ev-form[hidden], #evRegForm[hidden] { display: none; }
   .ev-none-h { margin: 0; font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--white); }

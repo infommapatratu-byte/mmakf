@@ -24,6 +24,11 @@ import {
 } from '@/db/nkl';
 import { publicFeeList, findFee, priceText } from '@/db/public-fees';
 import { isPublicEventStatus } from '@/db/competition.schema';
+import { delegationFeesDue } from '@/db/entry-fees';
+import { requestProfileChange, IdentityError } from '@/db/identity';
+import * as idn from '@/db/identity.schema';
+import { proposedSuffix } from '@/lib/event-facts';
+import { formatMinor } from '@/lib/inr';
 
 export const prerender = false;
 
@@ -116,13 +121,31 @@ if (Astro.request.method === 'POST' && principal && event) {
         message = out.every((r) => r.ok) ? 'Entry recorded.' : 'Some entries were refused; the reasons are below.';
         break;
       }
+      case 'record-detail': {
+        // Gender and date of birth decide a competition category, so neither is
+        // set from here: the club ASKS the office to record a missing one
+        // (src/db/identity.ts requestProfileChange), and the entry can be made
+        // once the office has approved it.
+        const field = str('field');
+        if (field !== 'gender' && field !== 'dob') throw new Error('Only a missing gender or date of birth can be requested here.');
+        const personId = num('personId')!;
+        const [person] = await db().select({ gender: s.persons.gender, dob: s.persons.dob }).from(s.persons).where(eq(s.persons.id, personId)).limit(1);
+        if (!person) throw new Error('That member is not on the register.');
+        if ((person as any)[field]) throw new Error('The register already holds this. A correction goes to the office through the member’s profile.');
+        const value = str('value');
+        if (field === 'gender' && value !== 'male' && value !== 'female') throw new Error('Choose male or female.');
+        if (field === 'dob' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Give the date of birth.');
+        const r = await requestProfileChange(db(), ctx, { personId, field, newValue: value });
+        message = `Sent to the office for approval (request ${r.ref}). The athlete can be entered once it is approved.`;
+        break;
+      }
       default:
         throw new Error('Unknown action.');
     }
     ok = true;
   } catch (e: any) {
     message = e instanceof ForbiddenError ? 'Your role cannot do this for that team.'
-      : e instanceof NklError || e instanceof CompetitionError ? e.message
+      : e instanceof NklError || e instanceof CompetitionError || e instanceof IdentityError ? e.message
       : String(e?.message ?? e).slice(0, 300);
   }
 }
@@ -135,6 +158,9 @@ let categories: any[] = [];
 let policy: any = null;
 let accepted = false;
 let fees = new Map<number, string>();
+let feesDue: Awaited<ReturnType<typeof delegationFeesDue>> = [];
+const details = new Map<number, { gender: string | null; dob: string | null }>();
+const pending = new Set<string>();
 if (principal && event) {
   const dojoIds = dojos.map((d) => d.id);
   const stateIds = states.map((x) => x.id);
@@ -163,6 +189,19 @@ if (principal && event) {
       policy = await activePolicy(db(), event.policyCode);
       accepted = (await hasAcceptedPolicy(db(), { eventId: event.id, delegationId: current.id })).accepted;
     }
+    // What each team member is missing for a category check, and what the
+    // office has already been asked to record.
+    const ids = dash.members.map((m: any) => m.personId);
+    if (ids.length) {
+      for (const p of await db().select({ id: s.persons.id, gender: s.persons.gender, dob: s.persons.dob }).from(s.persons).where(inArray(s.persons.id, ids))) {
+        details.set(p.id, { gender: p.gender ?? null, dob: p.dob ?? null });
+      }
+      for (const r of await db().select({ personId: idn.profileChangeRequests.personId, field: idn.profileChangeRequests.field }).from(idn.profileChangeRequests)
+        .where(and(inArray(idn.profileChangeRequests.personId, ids), inArray(idn.profileChangeRequests.status, ['submitted', 'under_review'] as any)))) {
+        pending.add(`${r.personId}:${r.field}`);
+      }
+    }
+    feesDue = await delegationFeesDue(db(), current.id);
   }
 }
 const TEAM_STATUS: Record<string, string> = {
@@ -178,6 +217,7 @@ const age = (dob: string | null) => {
   return `${a}`;
 };
 const athletes = (dash?.members ?? []).filter((m: any) => m.role === 'athlete');
+const inr = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
 const nameOf = new Map((dash?.members ?? []).map((m: any) => [m.personId, m.name]));
 const teamDisciplines = ['team_kata', 'team_kumite'];
 const editable = dash && ['draft', 'rejected'].includes(dash.delegation.status);
@@ -197,7 +237,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
         <>
           <h1 class="tw-h1">{event.title}</h1>
           <p class="tw-sub">
-            {[day(event.startsOn), event.city].filter(Boolean).join(' · ') || 'Dates to follow'}
+            {[day(event.startsOn) ? `${day(event.startsOn)}${proposedSuffix(event, 'dates')}` : null, event.city ? `${event.city}${proposedSuffix(event, 'city')}` : null].filter(Boolean).join(' · ') || 'Dates to follow'}
             {' · '}<strong class:list={['tw-pill', { 'tw-open': isOpen }]}>{isOpen ? 'Registration open' : 'Registration not open'}</strong>
           </p>
 
@@ -268,6 +308,23 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                           <li>
                             <span class="tw-m-name">{m.name}</span>
                             <span class="tw-m-meta">{ROLE[m.role] ?? m.role} · {m.federationId ?? 'no ID'}</span>
+                            {m.role === 'athlete' && (['gender', 'dob'] as const).filter((f) => !details.get(m.personId)?.[f]).map((f) => (
+                              pending.has(`${m.personId}:${f}`)
+                                ? <span class="tw-m-warn">{f === 'gender' ? 'Gender' : 'Date of birth'} sent to the office for approval</span>
+                                : (
+                                  <form method="post" action={SELF} class="tw-m-fix">
+                                    <input type="hidden" name="action" value="record-detail" />
+                                    <input type="hidden" name="team" value={dash!.delegation.id} />
+                                    <input type="hidden" name="personId" value={m.personId} />
+                                    <input type="hidden" name="field" value={f} />
+                                    <span class="tw-m-warn">{f === 'gender' ? 'No gender on record' : 'No date of birth on record'}: categories cannot be checked.</span>
+                                    {f === 'gender'
+                                      ? <select name="value" aria-label={`Gender of ${m.name}`}><option value="female">Female</option><option value="male">Male</option></select>
+                                      : <input name="value" type="date" required aria-label={`Date of birth of ${m.name}`} />}
+                                    <button class="tw-link">Ask the office to record it</button>
+                                  </form>
+                                )
+                            ))}
                             {editable && (
                               <form method="post" action={SELF}>
                                 <input type="hidden" name="action" value="remove-member" />
@@ -362,7 +419,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                                   <td>{e.entryNo}</td>
                                   <td>{e.personId != null ? nameOf.get(e.personId) ?? '—' : 'Team'}</td>
                                   <td>{e.category}</td>
-                                  <td>{String(e.status).replace(/_/g, ' ')}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td>
+                                  <td>{e.status === 'fee_pending' ? 'fee to pay' : String(e.status).replace(/_/g, ' ')}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -370,6 +427,30 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {feesDue.length > 0 && (
+                    <section class="tw-card tw-pay" aria-labelledby="tw-pay-h" data-pay-root>
+                      <h2 id="tw-pay-h">Entry fees</h2>
+                      <p class="tw-dim">An entry is confirmed when its fee is paid. Pay for all of them at once by UPI, card or net banking.</p>
+                      <ul class="tw-fees" role="list">
+                        {feesDue.map((f) => (
+                          <li data-fee-line data-entry-id={f.entryId} data-fee-code={f.feeCode} data-desc={`${f.feeLabel}: ${f.entryNo}`}>
+                            <span><b>{f.entryNo}</b> · {f.personId != null ? nameOf.get(f.personId) ?? '—' : 'Team'} · {f.categoryLabel}</span>
+                            <span class="tw-fee-amt">{inr(f.amountPaise)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p class="tw-fee-total">Total <b>{inr(feesDue.reduce((a, f) => a + f.amountPaise, 0))}</b> for {feesDue.length} entr{feesDue.length === 1 ? 'y' : 'ies'}</p>
+                      <div class="tw-form tw-pay-who">
+                        <label>Name on the receipt <input name="payName" value={dash.delegation.name} maxlength="120" autocomplete="organization" /></label>
+                        <label>Email for the receipt <input name="payEmail" type="email" value={dash.delegation.contactEmail ?? ''} maxlength="254" autocomplete="email" /></label>
+                        <label>Mobile <input name="payPhone" type="tel" inputmode="tel" value={dash.delegation.contactPhone ?? ''} maxlength="20" autocomplete="tel" /></label>
+                      </div>
+                      <button type="button" class="btn btn-primary" data-pay-button>Pay {inr(feesDue.reduce((a, f) => a + f.amountPaise, 0))}</button>
+                      <p class="tw-msg" data-pay-msg role="status" hidden></p>
+                      <div data-pay-box></div>
+                    </section>
                   )}
 
                   {isOpen && (dojos.length + states.length > teams.length) && (
@@ -385,9 +466,12 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
             {categories.length === 0 && !principal
               ? <p class="tw-dim"><a href={`/competitions?event=${event.id}`}>See the categories on the event page</a>.</p>
               : categories.length === 0 ? <p class="tw-dim">The categories are published here once they are set.</p> : (
-                <ul class="tw-catlist" role="list">
-                  {categories.map((c) => <li><span>{c.label}</span>{fees.get(c.id) && <b>{fees.get(c.id)}</b>}</li>)}
-                </ul>
+                <details class="tw-catwrap" open={!dash || categories.length <= 12}>
+                  <summary>{categories.length} categor{categories.length === 1 ? 'y' : 'ies'} with their entry fees</summary>
+                  <ul class="tw-catlist" role="list">
+                    {categories.map((c) => <li><span>{c.label}</span>{fees.get(c.id) && <b>{fees.get(c.id)}</b>}</li>)}
+                  </ul>
+                </details>
               )}
           </div>
         </>
@@ -395,6 +479,51 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
     </div>
   </section>
 </Base>
+
+<script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+  // Entry fees: the server lists what is due; the browser only names the
+  // entries and their fee codes. The checkout prices every line from the fee
+  // register and refuses an entry that is not waiting for that fee.
+  const root = document.querySelector<HTMLElement>('[data-pay-root]');
+  const btn = root?.querySelector<HTMLButtonElement>('[data-pay-button]');
+  const msg = root?.querySelector<HTMLElement>('[data-pay-msg]');
+  const box = root?.querySelector<HTMLElement>('[data-pay-box]');
+  const say = (t: string) => { if (msg) { msg.textContent = t; msg.hidden = !t; } };
+  btn?.addEventListener('click', async () => {
+    if (!root || !box) return;
+    const val = (n: string) => (root.querySelector<HTMLInputElement>(`[name="${n}"]`)?.value ?? '').trim();
+    const email = val('payEmail');
+    const phone = val('payPhone');
+    if (!email && !phone) { say('Give an email or a mobile number for the receipt.'); return; }
+    const lines = Array.from(root.querySelectorAll<HTMLElement>('[data-fee-line]')).map((li) => ({
+      kind: 'event_entry', refType: 'event_entry', refId: Number(li.dataset.entryId), feeCode: li.dataset.feeCode, description: li.dataset.desc,
+    }));
+    btn.disabled = true;
+    say('Opening the payment…');
+    try {
+      const res = await fetch('/api/payments/checkout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines, name: val('payName'), email, phone }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) { say(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
+      const r = await openCheckout(data, box, {
+        description: `Entry fees · ${lines.length} entr${lines.length === 1 ? 'y' : 'ies'}`,
+        onPaid: () => {
+          say('Payment received. Each entry is confirmed as soon as the bank confirms the payment; this page refreshes in a moment.');
+          setTimeout(() => location.reload(), 6000);
+        },
+        onClosed: () => { say('The payment window was closed. Nothing was charged.'); btn.disabled = false; },
+      });
+      if (r.kind === 'unavailable') { say('Online payment is not available just now. Please try again shortly.'); btn.disabled = false; }
+      if (r.kind === 'upi') say('');
+    } catch {
+      say('The payment could not be started. Check your connection and try again.');
+      btn.disabled = false;
+    }
+  });
+</script>
 
 <style>
   .tw { padding: 40px 0 64px; }
@@ -448,9 +577,21 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
   .tw-teams a { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border-2); min-height: 40px; display: inline-flex; align-items: center; }
   .tw-teams a[aria-current] { background: var(--red); color: #fff; border-color: var(--red); }
   .tw-scroll { overflow-x: auto; }
+  .tw-m-warn { grid-column: 1; font-size: .82rem; color: #8a4b00; }
+  .tw-m-fix { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .tw-m-fix select, .tw-m-fix input { min-height: 40px; padding: 6px 10px; border: 1px solid var(--control-border); border-radius: 8px; background: #fff; font: inherit; font-size: .88rem; }
+  .tw-fees { list-style: none; margin: 0; padding: 0; }
+  .tw-fees li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: .9rem; }
+  .tw-fees li:first-child { border-top: 0; }
+  .tw-fees li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .tw-fee-amt { flex: none; font-weight: 700; }
+  .tw-fee-total { margin: 0; padding-top: 10px; border-top: 2px solid var(--border-2); }
+  @media (min-width: 760px) { .tw-pay-who { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .tw-pay .btn { justify-self: start; min-height: 48px; }
   .tw-t { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 520px; }
   .tw-t th, .tw-t td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); vertical-align: top; }
   .tw-t thead th { border-top: 0; font-size: .76rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .tw-catwrap > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--red); font-weight: 600; }
   .tw-catlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 0 20px; }
   .tw-catlist li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: .9rem; }
 </style>
