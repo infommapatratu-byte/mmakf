@@ -49,6 +49,10 @@ async function load(path: string) {
 }
 
 const OK_ROUTES = [
+  // ── Online competition registration (22 November 2026) ──
+  '/compete',
+  '/events',
+
   // ── The two that were 404ing on production ──
   '/training/individual',
   '/training/estimate',

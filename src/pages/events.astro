@@ -6,6 +6,7 @@ import { get } from '@/lib/storage';
 import { upcomingEvents, pastEvents } from '@/lib/events';
 import { isConfigured, db } from '@/db';
 import { entryOpenCatalogue } from '@/db/competition';
+import { publicEvents } from '@/pages/api/competition/[...action]';
 
 export const prerender = false;
 
@@ -18,6 +19,20 @@ export const prerender = false;
 // read and accepted (NKL brief, Part 12).
 let openEntries: Awaited<ReturnType<typeof entryOpenCatalogue>> = [];
 try { if (isConfigured()) openEntries = await entryOpenCatalogue(db()); } catch (err) { console.error('[events] open entries', err); }
+// The competitions on the register (published onwards), beside the office's
+// calendar of gradings and seminars, so a competition never waits for a
+// second, hand-kept list to be updated.
+let competitions: any[] = [];
+try {
+  if (isConfigured()) {
+    const today = new Date().toISOString().slice(0, 10);
+    competitions = ((await publicEvents(60)) as any[]).filter((e) => !['results_final', 'archived'].includes(e.status) && (!e.endsOn || e.endsOn >= today));
+  }
+} catch (err) { console.error('[events] competitions', err); }
+const COMP_STATUS: Record<string, string> = {
+  published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
+  check_in: 'Check-in', live: 'Under way', results_pending: 'Results to follow',
+};
 const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 
 const fed = await get('federation');
@@ -45,9 +60,28 @@ const programs = await get<any[]>('programs');
   <section>
     <div class="container">
       <div class="events-list fade">
-        {events.length === 0 && (
+        {competitions.map((e: any) => (
+          <div class="event-row">
+            <div class="event-date">
+              <div class="event-day">{e.startsOn ? String(Number(String(e.startsOn).slice(8, 10))) : '—'}</div>
+              <div class="event-mo">{e.startsOn ? new Date(`${e.startsOn}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }) : ''}</div>
+              {e.startsOn && <div class="event-yr">{String(e.startsOn).slice(0, 4)}</div>}
+            </div>
+            <div>
+              <div class="event-type">Competition · {COMP_STATUS[e.status] ?? e.status}</div>
+              <div class="event-title">{e.title}</div>
+              {e.city && <div class="event-loc">{e.city}</div>}
+            </div>
+            <div class="event-right">
+              {e.status === 'registration_open'
+                ? <a href={`/compete/${encodeURIComponent(e.code)}`} class="btn btn-primary">Register a team</a>
+                : <a href={`/competitions?event=${e.id}`} class="btn btn-ghost">Event page</a>}
+            </div>
+          </div>
+        ))}
+        {events.length === 0 && competitions.length === 0 && (
           <div class="card" style="text-align:center;color:var(--muted);padding:32px">
-            No events are currently open for entry. The next season's calendar will be announced here and circulated to all units.
+            No competition or event is announced yet. Each one appears here as soon as the federation publishes it, and clubs register their teams in <a class="text-gold" href="/compete">online registration</a>.
           </div>
         )}
         {events.map((e: any) => (
@@ -89,6 +123,7 @@ const programs = await get<any[]>('programs');
         </p>
       </div>
       <div class="fade">
+        <p class="ev-team">Registering a club or state team? Use <a href="/compete">online team registration</a>.</p>
         {openEntries.length === 0 ? (
           <div class="card ev-form">
             <p class="ev-none-h">No competition is open for entries just now.</p>
@@ -332,6 +367,8 @@ const programs = await get<any[]>('programs');
   @media (max-width: 520px) { .ev-fields { grid-template-columns: 1fr; } }
   .ev-full { grid-column: 1 / -1; }
   .ev-form { padding: 24px; }
+  .ev-team { margin: 0 0 12px; font-size: .92rem; color: var(--off-white); }
+  .ev-team a { color: var(--red); text-decoration: underline; font-weight: 600; }
   .ev-form[hidden], #evRegForm[hidden] { display: none; }
   .ev-none-h { margin: 0; font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--white); }
   .ev-none { margin: 8px 0 0; color: var(--off-white); line-height: 1.6; }

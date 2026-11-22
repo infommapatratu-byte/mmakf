@@ -156,3 +156,14 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   raw SQL, which breaks on the production driver; fixed, and the driver-date guard now covers every
   `*At` column. Readiness tab and edition cloning added. Walked through on a local build against
   the postgres.js driver: a member entered, a wrong number refused with the engine's message.
+- **22 Nov 2026 — Online team registration (/compete).** The owner: "no competition is listed and all
+  registration things like sportsdata". /compete lists every competition the register says is open,
+  with its deadline and categories, and the announced ones; /compete/<code> is the team workspace
+  a club administrator (dojo:write) or a state team manager uses: register the team, add athletes
+  and coaches from the member register, accept the participation policy, submit; once the office
+  approves the team in /admin/nkl, enter athletes into individual or team categories, with the
+  register's eligibility checks and reasons. The events page now lists the register's
+  competitions beside the office's calendar. Walked through on a local build as a club
+  administrator, with the office approving. Production lists nothing yet because no competition
+  has been created and published there: that is the office's step (Admin → Competition).
+

@@ -94,6 +94,7 @@ const fmtDay = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLoc
 // WKF opens its page with tabs by kind of competition; these are ours.
 const SPORT_TABS = [
   { href: '/national-karate-league', t: 'National Karate League' },
+  { href: '/compete', t: 'Online registration' },
   { href: '/competitions', t: 'Competitions and results' },
   { href: '/events', t: 'Calendar' },
   { href: '/rankings', t: 'Rankings' },
@@ -217,7 +218,7 @@ const EXPLORE = [
             <a class="btn btn-primary" href={league ? `/national-karate-league/${league.code}` : '/national-karate-league'}>About the league</a>
             {league?.registrationOpen
               ? <a class="btn hp-btn-light" href="/events#register">Enter now</a>
-              : <a class="btn hp-btn-line" href="/register">Register athletes</a>}
+              : <a class="btn hp-btn-line" href="/compete">Online registration</a>}
           </div>
         </article>
         <div class="hp-comp-side">

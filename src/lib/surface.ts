@@ -352,6 +352,7 @@ export const PUBLIC_NAV: NavItem[] = [
     href: '/competitions', label: 'Competition', primary: true,
     children: [
       { href: '/competitions', label: 'Competitions' },
+      { href: '/compete', label: 'Online registration' },
       { href: '/events', label: 'Calendar of events' },
       { href: '/rankings', label: 'Rankings' },
       { href: '/athletes', label: 'Athletes' },

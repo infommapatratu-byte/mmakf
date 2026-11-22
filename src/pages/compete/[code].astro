@@ -1,0 +1,456 @@
+---
+// /compete/<event code> — a team's registration workspace for one competition,
+// the way clubs work in Sportdata: register the team, add athletes and coaches
+// from the member register, accept the participation policy, submit, and —
+// once the office approves the team — enter each athlete into a category.
+//
+// Every step is the competition register's own (src/db/nkl.ts): a club's
+// administrator runs their club's team (dojo:write), a state's team manager
+// their state's; eligibility is checked against each athlete's record and a
+// refusal records nothing but its reasons. The office decides the team in
+// /admin/nkl. Signed-in only, and never indexed.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import * as s from '@/db/schema';
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { identify, clientIp } from '@/lib/session';
+import { can, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { CompetitionError } from '@/db/competition';
+import {
+  NklError, createDelegation, addDelegationMember, removeDelegationMember, submitDelegation, enterForDelegation,
+  delegationDashboard, acceptPolicy, hasAcceptedPolicy, activePolicy,
+} from '@/db/nkl';
+import { publicFeeList, findFee, priceText } from '@/db/public-fees';
+import { isPublicEventStatus } from '@/db/competition.schema';
+
+export const prerender = false;
+
+const code = String(Astro.params.code ?? '').toUpperCase().slice(0, 64);
+const SELF = `/compete/${encodeURIComponent(code)}`;
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity?.principal ?? null;
+
+const [event] = isConfigured() ? await db().select().from(s.competitionEvents).where(eq(s.competitionEvents.code, code)).limit(1) : [];
+if (!event || !isPublicEventStatus(event.status)) Astro.response.status = 404;
+const now = new Date();
+const isOpen = Boolean(event && event.status === 'registration_open'
+  && (!event.registrationOpensAt || new Date(event.registrationOpensAt) <= now)
+  && (!event.registrationClosesAt || new Date(event.registrationClosesAt) >= now));
+
+let message = '';
+let ok = false;
+let results: Array<{ ok: boolean; text: string }> = [];
+const teamParam = Number(Astro.url.searchParams.get('team')) || null;
+let teamId: number | null = teamParam;
+
+// The clubs and states this person may register a team for.
+let dojos: any[] = [];
+let states: any[] = [];
+if (principal && event) {
+  const allDojos = await db().select({ id: s.dojos.id, name: s.dojos.name, stateUnitId: s.dojos.stateUnitId }).from(s.dojos).where(eq(s.dojos.status, 'active')).orderBy(asc(s.dojos.name));
+  dojos = allDojos.filter((d: any) => can(principal, 'dojo:write', { dojoId: d.id, stateUnitId: d.stateUnitId }) || can(principal, 'competition:write', { dojoId: d.id, stateUnitId: d.stateUnitId }));
+  const allStates = await db().select({ id: s.stateUnits.id, name: s.stateUnits.name, state: s.stateUnits.state }).from(s.stateUnits).orderBy(asc(s.stateUnits.state));
+  states = allStates.filter((st: any) => can(principal, 'competition:write', { stateUnitId: st.id }));
+}
+
+if (Astro.request.method === 'POST' && principal && event) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'compete', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'Team registration (/compete)' };
+    const num = (k: string) => (f.get(k) == null || f.get(k) === '' ? null : Number(f.get(k)));
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    teamId = num('team') ?? teamId;
+    switch (str('action')) {
+      case 'create-team': {
+        const [kind, rawId] = str('owner').split(':');
+        const id = Number(rawId);
+        const dojo = kind === 'dojo' ? dojos.find((d) => d.id === id) : null;
+        const state = kind === 'state' ? states.find((x) => x.id === id) : null;
+        if (!dojo && !state) throw new Error('Choose the club or state this team represents.');
+        const row = await createDelegation(db(), ctx, {
+          eventId: event.id, name: str('name') || (dojo ? dojo.name : `${state.state} team`),
+          organisationKind: dojo ? 'dojo' : 'state', dojoId: dojo?.id ?? null, stateUnitId: state?.id ?? null,
+          contactPhone: str('phone') || null, contactEmail: str('email') || null,
+        }, now);
+        teamId = row.id;
+        message = `Team ${row.code} registered. Add your athletes and at least one coach or team manager.`;
+        break;
+      }
+      case 'add-member': {
+        await addDelegationMember(db(), ctx, { delegationId: teamId!, personId: num('personId')!, role: str('role') as any }, now);
+        message = 'Added to the team.';
+        break;
+      }
+      case 'remove-member': {
+        await removeDelegationMember(db(), ctx, { memberId: num('memberId')!, reason: 'Removed by the team manager before entry.' }, now);
+        message = 'Removed from the team.';
+        break;
+      }
+      case 'accept-policy': {
+        if (f.get('accept') !== 'yes') throw new Error('Tick the box to accept the policy.');
+        await acceptPolicy(db(), ctx, { eventId: event.id, acceptedName: str('acceptedName'), delegationId: teamId!, actingAs: 'delegation' }, now);
+        message = 'Policy accepted for the team.';
+        break;
+      }
+      case 'submit': {
+        await submitDelegation(db(), ctx, teamId!, now);
+        message = 'Team submitted. The office reviews it; once it is approved you enter each athlete into a category here.';
+        break;
+      }
+      case 'enter': {
+        const personIds = f.getAll('personId').map(Number).filter(Boolean);
+        const categoryId = num('categoryId')!;
+        const category = (await db().select().from(s.eventCategories).where(eq(s.eventCategories.id, categoryId)).limit(1))[0];
+        const team = category && ['team_kata', 'team_kumite'].includes(category.discipline);
+        const out = await enterForDelegation(db(), ctx, {
+          delegationId: teamId!,
+          entries: team ? [{ categoryId, members: personIds.map((personId, i) => ({ personId, position: i + 1 })) }] : personIds.map((personId) => ({ categoryId, personId })),
+        }, now);
+        results = out.map((r) => ({ ok: r.ok, text: r.ok ? `Entered: ${r.entryNo} (${String(r.status).replace(/_/g, ' ')})` : `Not entered: ${r.reason}` }));
+        message = out.every((r) => r.ok) ? 'Entry recorded.' : 'Some entries were refused; the reasons are below.';
+        break;
+      }
+      default:
+        throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot do this for that team.'
+      : e instanceof NklError || e instanceof CompetitionError ? e.message
+      : String(e?.message ?? e).slice(0, 300);
+  }
+}
+
+// The teams this person runs for this event.
+let teams: any[] = [];
+let dash: Awaited<ReturnType<typeof delegationDashboard>> | null = null;
+let candidates: any[] = [];
+let categories: any[] = [];
+let policy: any = null;
+let accepted = false;
+let fees = new Map<number, string>();
+if (principal && event) {
+  const dojoIds = dojos.map((d) => d.id);
+  const stateIds = states.map((x) => x.id);
+  const conds: any[] = [];
+  if (principal.userId != null) conds.push(eq(s.delegations.managerUserId, principal.userId));
+  if (dojoIds.length) conds.push(inArray(s.delegations.dojoId, dojoIds));
+  if (stateIds.length) conds.push(and(eq(s.delegations.organisationKind, 'state'), inArray(s.delegations.stateUnitId, stateIds)));
+  teams = conds.length
+    ? await db().select().from(s.delegations).where(and(eq(s.delegations.eventId, event.id), or(...conds))).orderBy(asc(s.delegations.id))
+    : [];
+  const current = teams.find((t) => t.id === teamId) ?? teams[0] ?? null;
+  teamId = current?.id ?? null;
+  categories = await db().select().from(s.eventCategories).where(eq(s.eventCategories.eventId, event.id)).orderBy(asc(s.eventCategories.displayOrder), asc(s.eventCategories.code));
+  try {
+    const list = await publicFeeList(db());
+    for (const c of categories) if (c.feeCode) { const fee = findFee(list, c.feeCode); if (fee) fees.set(c.id, priceText(fee)); }
+  } catch { /* fees are shown when the register can be read */ }
+  if (current) {
+    dash = await delegationDashboard(db(), principal, current.id);
+    const memberIds = new Set(dash.members.map((m: any) => m.personId));
+    const where = current.dojoId != null ? eq(s.persons.dojoId, current.dojoId) : eq(s.persons.stateUnitId, current.stateUnitId);
+    candidates = (await db().select({ id: s.persons.id, fullName: s.persons.fullName, federationId: s.persons.federationId, dob: s.persons.dob, gender: s.persons.gender })
+      .from(s.persons).where(and(where, eq(s.persons.status, 'active'))).orderBy(asc(s.persons.fullName)).limit(400))
+      .filter((p: any) => !memberIds.has(p.id));
+    if (event.policyCode) {
+      policy = await activePolicy(db(), event.policyCode);
+      accepted = (await hasAcceptedPolicy(db(), { eventId: event.id, delegationId: current.id })).accepted;
+    }
+  }
+}
+const TEAM_STATUS: Record<string, string> = {
+  draft: 'Draft: add athletes and a coach, then submit', submitted: 'Submitted: waiting for the office', approved: 'Approved: enter your athletes',
+  rejected: 'Returned by the office: correct it and submit again', withdrawn: 'Withdrawn',
+};
+const ROLE: Record<string, string> = { athlete: 'Athlete', coach: 'Coach', team_manager: 'Team manager', official: 'Official', medical: 'Medical', other: 'Other' };
+const age = (dob: string | null) => {
+  if (!dob) return '';
+  const b = new Date(`${dob}T00:00:00Z`);
+  let a = now.getUTCFullYear() - b.getUTCFullYear();
+  if (now.getUTCMonth() < b.getUTCMonth() || (now.getUTCMonth() === b.getUTCMonth() && now.getUTCDate() < b.getUTCDate())) a--;
+  return `${a}`;
+};
+const athletes = (dash?.members ?? []).filter((m: any) => m.role === 'athlete');
+const nameOf = new Map((dash?.members ?? []).map((m: any) => [m.personId, m.name]));
+const teamDisciplines = ['team_kata', 'team_kumite'];
+const editable = dash && ['draft', 'rejected'].includes(dash.delegation.status);
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null);
+---
+
+<Base title={event ? `Register a team — ${event.title}` : 'Competition not found — MMAKF'} description="Team registration for an MMAKF competition." noindex>
+  <section class="tw">
+    <div class="container">
+      <p class="tw-crumb"><a href="/compete">Online registration</a></p>
+      {!event || !isPublicEventStatus(event.status) ? (
+        <>
+          <h1 class="tw-h1">This competition is not published.</h1>
+          <p><a class="btn btn-primary" href="/compete">See the competitions</a></p>
+        </>
+      ) : (
+        <>
+          <h1 class="tw-h1">{event.title}</h1>
+          <p class="tw-sub">
+            {[day(event.startsOn), event.city].filter(Boolean).join(' · ') || 'Dates to follow'}
+            {' · '}<strong class:list={['tw-pill', { 'tw-open': isOpen }]}>{isOpen ? 'Registration open' : 'Registration not open'}</strong>
+          </p>
+
+          {message && <p class:list={['tw-msg', ok ? 'tw-ok' : 'tw-bad']} role="status">{message}</p>}
+          {results.length > 0 && <ul class="tw-results">{results.map((r) => <li class={r.ok ? 'tw-good' : 'tw-refused'}>{r.text}</li>)}</ul>}
+
+          {!principal ? (
+            <div class="tw-card">
+              <h2>Sign in to register your team</h2>
+              <p>Team registration is for a club's administrator or a state's team manager.</p>
+              <p class="tw-row"><a class="btn btn-primary" href={`/my?next=${encodeURIComponent(SELF)}`}>Sign in</a> <a class="btn btn-ghost" href="/register">Register</a></p>
+            </div>
+          ) : !isOpen && teams.length === 0 ? (
+            <div class="tw-card"><p>Registration for this competition is not open. <a href={`/competitions?event=${event.id}`}>See the event page</a>.</p></div>
+          ) : (
+            <>
+              {teams.length > 1 && (
+                <nav class="tw-teams" aria-label="Your teams">
+                  {teams.map((t) => <a href={`${SELF}?team=${t.id}`} aria-current={t.id === teamId ? 'true' : undefined}>{t.name}</a>)}
+                </nav>
+              )}
+
+              {(teams.length === 0 || Astro.url.searchParams.get('new') === '1') && isOpen && (
+                dojos.length + states.length === 0 ? (
+                  <div class="tw-card">
+                    <h2>Register a team</h2>
+                    <p>Your account does not manage a club or a state on the register, so it cannot register a team. Ask your club's administrator, or <a href="/contact">contact the office</a>. An athlete can enter alone with the <a href="/events#register">individual entry form</a>.</p>
+                  </div>
+                ) : (
+                  <form method="post" action={SELF} class="tw-card tw-form">
+                    <h2>Register a team</h2>
+                    <input type="hidden" name="action" value="create-team" />
+                    <label>Team of
+                      <select name="owner" required>
+                        {dojos.map((d) => <option value={`dojo:${d.id}`}>{d.name}</option>)}
+                        {states.map((x) => <option value={`state:${x.id}`}>{x.state} (state team)</option>)}
+                      </select>
+                    </label>
+                    <label>Team name <input name="name" maxlength="160" placeholder="As it should appear on entry lists" /></label>
+                    <label>Contact mobile <input name="phone" type="tel" maxlength="20" inputmode="tel" /></label>
+                    <label>Contact email <input name="email" type="email" maxlength="254" /></label>
+                    <button class="btn btn-primary">Register the team</button>
+                  </form>
+                )
+              )}
+
+              {dash && (
+                <>
+                  <div class="tw-card tw-status">
+                    <div>
+                      <p class="tw-k">Team {dash.delegation.code}</p>
+                      <h2>{dash.delegation.name}</h2>
+                      <p class="tw-st">{TEAM_STATUS[dash.delegation.status] ?? dash.delegation.status}</p>
+                      {dash.delegation.decisionNote && <p class="tw-note">Office: {dash.delegation.decisionNote}</p>}
+                    </div>
+                    <dl class="tw-counts">
+                      <div><dt>Athletes</dt><dd>{athletes.length}</dd></div>
+                      <div><dt>Coaches and staff</dt><dd>{dash.members.length - athletes.length}</dd></div>
+                      <div><dt>Entries</dt><dd>{dash.entries.filter((e: any) => e.status !== 'withdrawn').length}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div class="tw-card">
+                    <h2>Team members</h2>
+                    {dash.members.length === 0 ? <p class="tw-dim">Nobody yet. Add athletes and at least one coach or team manager below.</p> : (
+                      <ul class="tw-members" role="list">
+                        {dash.members.map((m: any) => (
+                          <li>
+                            <span class="tw-m-name">{m.name}</span>
+                            <span class="tw-m-meta">{ROLE[m.role] ?? m.role} · {m.federationId ?? 'no ID'}</span>
+                            {editable && (
+                              <form method="post" action={SELF}>
+                                <input type="hidden" name="action" value="remove-member" />
+                                <input type="hidden" name="team" value={dash!.delegation.id} />
+                                <input type="hidden" name="memberId" value={m.id} />
+                                <button class="tw-link">Remove</button>
+                              </form>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {editable && (
+                      candidates.length > 0 ? (
+                        <form method="post" action={SELF} class="tw-form tw-add">
+                          <input type="hidden" name="action" value="add-member" />
+                          <input type="hidden" name="team" value={dash.delegation.id} />
+                          <label>Member
+                            <select name="personId" required>
+                              {candidates.map((p) => <option value={p.id}>{p.fullName}{p.federationId ? ` · ${p.federationId}` : ''}{p.dob ? ` · ${age(p.dob)} yrs` : ''}{p.gender ? ` · ${p.gender}` : ''}</option>)}
+                            </select>
+                          </label>
+                          <label>As
+                            <select name="role">
+                              <option value="athlete">Athlete</option>
+                              <option value="coach">Coach</option>
+                              <option value="team_manager">Team manager</option>
+                              <option value="official">Official</option>
+                              <option value="medical">Medical</option>
+                            </select>
+                          </label>
+                          <button class="btn btn-primary">Add to the team</button>
+                        </form>
+                      ) : <p class="tw-dim">Everyone on your member register is already in the team. A new athlete is first <a href="/register">registered with MMAKF</a>.</p>
+                    )}
+                  </div>
+
+                  {event.policyCode && (
+                    <div class="tw-card">
+                      <h2>Participation policy</h2>
+                      {!policy ? <p class="tw-dim">The federation has not approved this competition's policy yet; entries open once it does.</p>
+                        : accepted ? <p class="tw-good-line">Accepted for the team: {policy.title}, version {policy.version}.</p> : (
+                        <form method="post" action={SELF} class="tw-form">
+                          <input type="hidden" name="action" value="accept-policy" />
+                          <input type="hidden" name="team" value={dash.delegation.id} />
+                          <details class="tw-policy"><summary>Read: {policy.title}, version {policy.version}</summary><div>{policy.body}</div></details>
+                          <label class="tw-check"><input type="checkbox" name="accept" value="yes" /> I accept this policy on behalf of the team.</label>
+                          <label>Your full name <input name="acceptedName" required maxlength="120" autocomplete="name" /></label>
+                          <button class="btn btn-primary">Accept for the team</button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                  {editable && (
+                    <form method="post" action={SELF} class="tw-card tw-form">
+                      <input type="hidden" name="action" value="submit" />
+                      <input type="hidden" name="team" value={dash.delegation.id} />
+                      <h2>Submit the team</h2>
+                      <p class="tw-dim">The office checks the team and approves it. You then enter each athlete into a category here.</p>
+                      <button class="btn btn-primary">Submit to the office</button>
+                    </form>
+                  )}
+
+                  {dash.delegation.status === 'approved' && (
+                    <div class="tw-card">
+                      <h2>Enter athletes into categories</h2>
+                      {!isOpen && <p class="tw-dim">Registration is closed; no new entries can be made.</p>}
+                      {isOpen && athletes.length > 0 && categories.length > 0 && (
+                        <form method="post" action={SELF} class="tw-form">
+                          <input type="hidden" name="action" value="enter" />
+                          <input type="hidden" name="team" value={dash.delegation.id} />
+                          <label>Category
+                            <select name="categoryId" required>
+                              {categories.map((c) => <option value={c.id}>{c.label}{teamDisciplines.includes(c.discipline) ? ` (team of ${c.teamSize ?? '—'})` : ''}{fees.get(c.id) ? ` · entry ${fees.get(c.id)}` : ''}</option>)}
+                            </select>
+                          </label>
+                          <fieldset class="tw-pick">
+                            <legend>Athletes (one per individual entry; tick the whole team for a team category)</legend>
+                            {athletes.map((a: any) => <label class="tw-check"><input type="checkbox" name="personId" value={a.personId} /> {a.name}</label>)}
+                          </fieldset>
+                          <button class="btn btn-primary">Enter</button>
+                        </form>
+                      )}
+                      {dash.entries.length > 0 && (
+                        <div class="tw-scroll">
+                          <table class="tw-t">
+                            <thead><tr><th scope="col">Entry</th><th scope="col">Athlete</th><th scope="col">Category</th><th scope="col">Status</th></tr></thead>
+                            <tbody>
+                              {dash.entries.map((e: any) => (
+                                <tr>
+                                  <td>{e.entryNo}</td>
+                                  <td>{e.personId != null ? nameOf.get(e.personId) ?? '—' : 'Team'}</td>
+                                  <td>{e.category}</td>
+                                  <td>{String(e.status).replace(/_/g, ' ')}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isOpen && (dojos.length + states.length > teams.length) && (
+                    <p class="tw-dim"><a href={`${SELF}?new=1`}>Register another team</a> for a club or state you manage.</p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+
+          <div class="tw-card tw-cats">
+            <h2>Categories</h2>
+            {categories.length === 0 && !principal
+              ? <p class="tw-dim"><a href={`/competitions?event=${event.id}`}>See the categories on the event page</a>.</p>
+              : categories.length === 0 ? <p class="tw-dim">The categories are published here once they are set.</p> : (
+                <ul class="tw-catlist" role="list">
+                  {categories.map((c) => <li><span>{c.label}</span>{fees.get(c.id) && <b>{fees.get(c.id)}</b>}</li>)}
+                </ul>
+              )}
+          </div>
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .tw { padding: 40px 0 64px; }
+  .tw-crumb { margin: 0 0 8px; font-size: .86rem; }
+  .tw-crumb a { color: var(--red); }
+  .tw-h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.1; }
+  .tw-sub { margin: 8px 0 20px; color: var(--off-white); }
+  .tw-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--card-2); font-size: .82rem; }
+  .tw-open { background: #E4EFE7; color: #1E4D33; }
+  .tw-msg { padding: 12px 14px; border-radius: 12px; margin: 0 0 14px; }
+  .tw-ok { background: #e8f5ec; color: #0b5b2b; } .tw-bad { background: #fdeceb; color: #8a1010; }
+  .tw-results { margin: 0 0 14px; padding-left: 18px; }
+  .tw-good { color: #0b5b2b; } .tw-refused { color: #8a1010; }
+  .tw-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; margin: 0 0 14px; display: grid; gap: 10px; min-width: 0; }
+  .tw-card h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; }
+  .tw-card p { margin: 0; }
+  .tw-card a { color: var(--red); text-decoration: underline; }
+  .tw-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tw-row a.btn { text-decoration: none; }
+  .tw-form { display: grid; gap: 12px; }
+  .tw-form label { display: grid; gap: 4px; font-size: .88rem; font-weight: 600; min-width: 0; }
+  .tw-form input:not([type=checkbox]), .tw-form select { width: 100%; min-width: 0; min-height: 46px; padding: 8px 12px; border: 1px solid var(--control-border); border-radius: 10px; background: #fff; font: inherit; font-weight: 400; }
+  .tw-form .btn { justify-self: start; min-height: 48px; }
+  @media (min-width: 760px) { .tw-add { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; } }
+  .tw-check { display: flex !important; grid-template-columns: none; gap: 10px; align-items: center; font-weight: 400 !important; min-height: 40px; }
+  .tw-check input { width: 20px; height: 20px; accent-color: var(--red); flex: none; }
+  .tw-pick { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 2px 14px; min-width: 0; }
+  .tw-pick legend { font-size: .84rem; font-weight: 600; padding: 0 4px; }
+  .tw-status { grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 760px) { .tw-status { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
+  .tw-k { font-size: .74rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--red); }
+  .tw-st { color: var(--off-white); }
+  .tw-note { color: #8a1010; }
+  .tw-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; border-radius: 12px; overflow: hidden; background: var(--border); }
+  .tw-counts div { background: var(--card-2); padding: 10px 14px; text-align: center; }
+  .tw-counts dt { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .tw-counts dd { margin: 2px 0 0; font-family: var(--font-display); font-size: 1.4rem; font-weight: 600; }
+  .tw-members { list-style: none; margin: 0; padding: 0; }
+  .tw-members li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+  .tw-members li:first-child { border-top: 0; }
+  .tw-m-name { font-weight: 600; }
+  .tw-m-meta { grid-column: 1; font-size: .84rem; color: var(--muted); }
+  .tw-members form { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .tw-link { background: none; border: 0; color: var(--red); text-decoration: underline; min-height: 44px; padding: 0 4px; font: inherit; font-size: .88rem; }
+  .tw-dim { color: var(--muted); font-size: .92rem; }
+  .tw-good-line { color: #0b5b2b; }
+  .tw-policy { border: 1px solid var(--border); border-radius: 10px; }
+  .tw-policy summary { cursor: pointer; padding: 10px 12px; min-height: 44px; font-weight: 600; color: var(--red); }
+  .tw-policy div { padding: 0 12px 12px; max-height: 300px; overflow: auto; white-space: pre-line; font-size: .86rem; color: var(--off-white); }
+  .tw-teams { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+  .tw-teams a { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border-2); min-height: 40px; display: inline-flex; align-items: center; }
+  .tw-teams a[aria-current] { background: var(--red); color: #fff; border-color: var(--red); }
+  .tw-scroll { overflow-x: auto; }
+  .tw-t { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 520px; }
+  .tw-t th, .tw-t td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+  .tw-t thead th { border-top: 0; font-size: .76rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .tw-catlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 0 20px; }
+  .tw-catlist li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: .9rem; }
+</style>

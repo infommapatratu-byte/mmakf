@@ -1,0 +1,154 @@
+---
+// /compete — online registration for MMAKF competitions, as clubs know it from
+// Sportdata: every competition with its status and deadline, and a team
+// workspace (/compete/<code>) where a club's or a state's team manager
+// registers the team, adds athletes and coaches from the member register,
+// accepts the participation policy, and enters each athlete into a category.
+//
+// Everything is read from the competition register (src/db/competition.ts,
+// src/db/nkl.ts). Nothing is listed that the federation has not published.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { entryOpenCatalogue } from '@/db/competition';
+import { publicEvents } from '@/pages/api/competition/[...action]';
+
+export const prerender = false;
+
+const STATUS: Record<string, string> = {
+  published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
+  check_in: 'Check-in', live: 'Under way', results_pending: 'Results to follow', results_final: 'Results final', archived: 'Archived',
+};
+let open: Awaited<ReturnType<typeof entryOpenCatalogue>> = [];
+let others: any[] = [];
+let failed = false;
+if (isConfigured()) {
+  try {
+    open = await entryOpenCatalogue(db());
+    const openCodes = new Set(open.map((e) => e.code));
+    const today = new Date().toISOString().slice(0, 10);
+    others = ((await publicEvents(120)) as any[]).filter((e) => !openCodes.has(e.code) && !['archived'].includes(e.status) && (!e.endsOn || e.endsOn >= today || ['results_pending', 'results_final'].includes(e.status)));
+  } catch (err) {
+    console.error('[compete] list', err);
+    failed = true;
+  }
+}
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null);
+const dates = (e: any) => [day(e.startsOn), e.endsOn && e.endsOn !== e.startsOn ? day(e.endsOn) : null].filter(Boolean).join(' – ') || 'Dates to follow';
+---
+
+<Base
+  title="Online Competition Registration — MMAKF"
+  description="Register your club's or state's karate team for MMAKF competitions online: athletes and coaches from the member register, categories, the participation policy and entry status in one place."
+  breadcrumbs={[{ name: 'Competition', url: '/competitions' }, { name: 'Online registration', url: '/compete' }]}
+>
+  <PageHero
+    image="/media/commons/international-tournament-kumite.jpg"
+    eyebrow="Online registration"
+    title={`Register your <em>team</em>.`}
+    lead="Clubs and state associations register their athletes for MMAKF competitions here: the team, its athletes and coaches from the member register, the categories, and the status of every entry."
+    pills={['Clubs and dojos', 'State associations', 'Entries checked against the register']}
+  />
+
+  <section class="cp">
+    <div class="container">
+      <div class="cp-head">
+        <div>
+          <p class="cp-k">Competitions</p>
+          <h2 class="cp-h2">Open for registration</h2>
+        </div>
+        <a class="cp-more" href="/competitions">Entry lists, draws and results <span aria-hidden="true">→</span></a>
+      </div>
+
+      {failed && <p class="cp-note" role="alert">The competition register could not be read just now. Please try again in a minute.</p>}
+
+      {open.length > 0 ? (
+        <ul class="cp-list" role="list">
+          {open.map((e) => (
+            <li class="cp-ev cp-ev-open">
+              <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}</span>}</div>
+              <div class="cp-body">
+                <p class="cp-status cp-status-open">Registration open{e.registrationClosesAt ? ` · closes ${when(e.registrationClosesAt)}` : ''}</p>
+                <h3 class="cp-t">{e.title}</h3>
+                <p class="cp-meta">{e.categories.length} categor{e.categories.length === 1 ? 'y' : 'ies'}{e.policy ? ` · ${e.policy.title}, version ${e.policy.version}` : ''}</p>
+              </div>
+              <div class="cp-acts">
+                <a class="btn btn-primary" href={`/compete/${encodeURIComponent(e.code)}`}>Register a team</a>
+                <a class="btn btn-ghost" href="/events#register">Individual entry</a>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div class="cp-empty">
+          <p class="cp-empty-h">No competition is open for registration yet.</p>
+          <p>When the federation publishes a competition and opens registration, it appears here with its categories and its deadline, and team managers can register at once.</p>
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <>
+          <h2 class="cp-h3">Announced and recent</h2>
+          <ul class="cp-list" role="list">
+            {others.map((e) => (
+              <li class="cp-ev">
+                <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}</span>}</div>
+                <div class="cp-body">
+                  <p class="cp-status">{STATUS[e.status] ?? e.status}</p>
+                  <h3 class="cp-t">{e.title}</h3>
+                </div>
+                <div class="cp-acts"><a class="btn btn-ghost" href={`/competitions?event=${e.id}`}>Event page</a></div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  </section>
+
+  <section class="cp cp-alt">
+    <div class="container">
+      <div class="cp-head"><div><p class="cp-k">How it works</p><h2 class="cp-h2">From team to tatami</h2></div></div>
+      <ol class="cp-steps">
+        <li><strong>Sign in</strong> as your club's administrator or your state's team manager. Not registered yet? <a href="/register">Register</a>; athletes must be MMAKF members.</li>
+        <li><strong>Register your team</strong> for the competition: its name and a contact.</li>
+        <li><strong>Add athletes and coaches</strong> from your member register. A team needs at least one coach or team manager.</li>
+        <li><strong>Accept the participation policy</strong> where the competition has one, and submit the team.</li>
+        <li><strong>The office approves the team.</strong> You then enter each athlete into a category; age, gender, grade and weight are checked against the register, and an entry that does not fit is refused with the reason.</li>
+        <li><strong>Follow the competition</strong>: entry lists when registration closes, the draw when it is published, results when they are final, on the <a href="/competitions">competitions page</a>.</li>
+      </ol>
+      <p class="cp-small">An athlete entering alone uses the <a href="/events#register">individual entry form</a> with a membership number and date of birth.</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cp { padding: 56px 0; }
+  .cp-alt { background: var(--bg-2); }
+  .cp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; margin-bottom: 22px; }
+  .cp-k { margin: 0 0 6px; font-family: var(--font-display); font-size: .8rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--red); }
+  .cp-h2 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(1.6rem, 5vw, 2.4rem); line-height: 1.1; }
+  .cp-h3 { margin: 36px 0 14px; font-family: var(--font-display); font-weight: 600; font-size: 1.3rem; }
+  .cp-more { font-family: var(--font-display); font-size: .82rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--red); min-height: 44px; display: inline-flex; align-items: center; }
+  .cp-note { padding: 12px 14px; border-radius: 12px; background: #fdecea; color: #8e1212; }
+  .cp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .cp-ev { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); }
+  .cp-ev-open { border-left: 4px solid var(--red); }
+  @media (min-width: 860px) { .cp-ev { grid-template-columns: 170px minmax(0, 1fr) auto; align-items: center; gap: 20px; } }
+  .cp-date { display: grid; gap: 2px; font-family: var(--font-display); font-weight: 600; color: var(--white); }
+  .cp-date span + span { font-family: var(--font-body); font-weight: 400; font-size: .86rem; color: var(--muted); }
+  .cp-status { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .cp-status-open { color: #1E6B3A; }
+  .cp-t { margin: 4px 0 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; line-height: 1.2; }
+  .cp-meta { margin: 4px 0 0; font-size: .88rem; color: var(--off-white); }
+  .cp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cp-acts .btn { min-height: 46px; }
+  .cp-empty { padding: 24px; border-radius: 16px; border: 1px dashed var(--border-2); background: var(--card); }
+  .cp-empty-h { margin: 0 0 6px; font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--white); }
+  .cp-empty p:last-child { margin: 0; color: var(--off-white); max-width: 70ch; }
+  .cp-steps { margin: 0; padding-left: 22px; display: grid; gap: 12px; max-width: 78ch; color: var(--off-white); line-height: 1.6; }
+  .cp-steps strong { color: var(--white); }
+  .cp-steps a, .cp-small a { color: var(--red); text-decoration: underline; }
+  .cp-small { margin: 18px 0 0; font-size: .9rem; color: var(--muted); }
+</style>
