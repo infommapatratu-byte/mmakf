@@ -1,0 +1,91 @@
+---
+// /national-karate-league — the NKL hub (docs/NKL-IMPLEMENTATION-PLAN.md).
+// Every edition listed here is a public competition event in the one register
+// (series_code 'NKL'). A date, venue or city is stated as fact only once the
+// office has marked it confirmed; until then it reads "To be confirmed".
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { seriesEditions, publicEdition } from '@/db/nkl';
+
+export const prerender = false;
+
+let editions: ReturnType<typeof publicEdition>[] = [];
+try {
+  editions = isConfigured() ? (await seriesEditions(db())).map(publicEdition) : [];
+} catch {
+  editions = [];
+}
+const STATUS: Record<string, string> = {
+  published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
+  check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
+  results_final: 'Completed', archived: 'Archive',
+};
+---
+<Base
+  title="National Karate League (NKL) — MMAKF"
+  description="The National Karate League by the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team, for athletes, academies and state delegations. Editions, categories, entry and results."
+  breadcrumbs={[{ name: 'National Karate League', url: '/national-karate-league' }]}
+>
+  <PageHero
+    eyebrow="MMAKF competition"
+    title={`National <em>Karate League</em>`}
+    lead="Kata and kumite, individual and team, for athletes from academies and state delegations across India — organised by the Modern Martial Arts Karate-Do Federation of India."
+  />
+
+  <div class="container nk">
+    <section aria-labelledby="ed-h">
+      <h2 id="ed-h">Editions</h2>
+      {editions.length === 0 ? (
+        <p class="nk-lead">The next edition is announced here, with its categories and how to enter. Academies and state associations can prepare now: register your athletes with MMAKF so their member records are ready.</p>
+      ) : (
+        <ul class="nk-eds">
+          {editions.map((e) => (
+            <li>
+              <a href={`/national-karate-league/${encodeURIComponent(e.code)}`} class="nk-ed">
+                <span class="nk-ed-title">{e.title}{e.editionLabel ? ` · ${e.editionLabel}` : ''}</span>
+                <span class="nk-ed-status">{STATUS[e.status] ?? e.status.replace(/_/g, ' ')}</span>
+                <span class="nk-ed-facts">
+                  {Object.values(e.facts).map((f) => <span><strong>{f.label}:</strong> {f.confirmed ? f.value : 'To be confirmed'}</span>)}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+
+    <section class="nk-how" aria-labelledby="how-h">
+      <h2 id="how-h">How it works</h2>
+      <ol>
+        <li><strong>Register with MMAKF.</strong> Every athlete has one permanent member ID, used at every championship.</li>
+        <li><strong>Join a delegation.</strong> Your academy or state association enters its athletes, coaches and team manager together.</li>
+        <li><strong>Enter categories.</strong> Each entry is checked for age, division, weight and grade; the fee is the category’s own.</li>
+        <li><strong>Weigh in, compete, and see results live.</strong> Draws, bouts, results and medals are published as they happen.</li>
+      </ol>
+      <p class="nk-actions">
+        <a class="btn btn-primary" href="/register">Register with MMAKF</a>
+        <a class="btn btn-ghost" href="/shotokan/competition">Kumite rules</a>
+        <a class="btn btn-ghost" href="/scoreboard">Live scoreboard</a>
+        <a class="btn btn-ghost" href="/rankings">Rankings</a>
+      </p>
+      <p class="nk-note">NKL rankings are MMAKF’s own league rankings.</p>
+    </section>
+  </div>
+</Base>
+
+<style>
+  .nk { padding-bottom: 88px; }
+  .nk h2 { font-family: var(--font-display); font-size: 1.4rem; margin: 40px 0 14px; }
+  .nk-lead { max-width: 62ch; line-height: 1.7; }
+  .nk-eds { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .nk-ed { display: grid; gap: 6px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); background: var(--card); text-decoration: none; }
+  .nk-ed:hover { border-color: var(--gold-dim); }
+  .nk-ed-title { font-family: var(--font-display); font-size: 1.2rem; color: var(--white); }
+  .nk-ed-status { color: var(--gold-2); font-weight: 600; font-size: .9rem; }
+  .nk-ed-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--off-white); font-size: .92rem; }
+  .nk-how ol { max-width: 64ch; line-height: 1.7; padding-left: 1.2em; }
+  .nk-how li { margin-bottom: 8px; }
+  .nk-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .nk-note { color: var(--muted); font-size: .88rem; margin-top: 14px; }
+</style>

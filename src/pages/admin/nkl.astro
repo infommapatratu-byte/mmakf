@@ -1,0 +1,711 @@
+---
+// /admin/nkl — the National Karate League operations screen
+// (docs/NKL-IMPLEMENTATION-PLAN.md, phase A). One edition at a time, five tabs:
+// settings, participation policy, delegations, withdrawals and substitutions,
+// and the weigh-in. Every action posts to this page and runs the same module
+// functions the API and the tests use (src/db/nkl.ts, withdrawals.ts,
+// weigh-in.ts), so the screen cannot do anything the rules do not allow.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { asc, desc, eq } from 'drizzle-orm';
+import {
+  NKL_SERIES, FACT_FIELDS, setSeriesSettings, publicEdition, draftPolicy, approvePolicy, policyVersions, activePolicy, acceptPolicy,
+  createDelegation, addDelegationMember, removeDelegationMember, submitDelegation, decideDelegation, enterForDelegation,
+  delegationDashboard, eventDelegations, DELEGATION_ROLES,
+} from '@/db/nkl';
+import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals, REFUND_BASES, OPEN_STATUSES } from '@/db/withdrawals';
+import { registerScale, recordWeighing, correctWeighing, requestException, decideException, closeWeighIn, weighInBoard } from '@/db/weigh-in';
+import { NKL_POLICY_V1 } from '@/data/nkl-policy';
+import { checkIn } from '@/db/competition';
+
+export const prerender = false;
+const SELF = '/admin/nkl';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const url = Astro.url;
+const TABS = [
+  ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
+  ['withdrawals', 'Withdrawals and substitutions'], ['weigh-in', 'Weigh-in'],
+] as const;
+const tab = (TABS.find(([k]) => k === url.searchParams.get('tab'))?.[0] ?? 'settings') as string;
+let eventId = Number(url.searchParams.get('event')) || null;
+const delegationParam = Number(url.searchParams.get('delegation')) || null;
+
+let message = '';
+let ok = false;
+let resultRows: any[] = [];
+
+const kgToGrams = (v: unknown) => {
+  const n = Number(String(v ?? '').replace(',', '.').trim());
+  return Number.isFinite(n) ? Math.round(n * 1000) : NaN;
+};
+async function personByFederationId(raw: unknown) {
+  const id = String(raw ?? '').trim().toUpperCase();
+  if (!id) return null;
+  const [p] = await db().select().from(s.persons).where(eq(s.persons.federationId, id)).limit(1);
+  if (!p) throw new Error(`No one on the register has the ID ${id}.`);
+  return p;
+}
+async function myPersonId() {
+  if (principal?.userId == null) return null;
+  const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, principal.userId)).limit(1);
+  return u?.personId ?? null;
+}
+
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'nkl-admin', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: String(f.get('reason') ?? '') || null };
+    const action = String(f.get('action') ?? '');
+    const num = (k: string) => (f.get(k) == null || f.get(k) === '' ? null : Number(f.get(k)));
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    eventId = num('eventId') ?? eventId;
+    switch (action) {
+      case 'settings': {
+        const facts: Record<string, string> = {};
+        for (const k of Object.keys(FACT_FIELDS)) if (str(`fact_${k}`)) facts[k] = str(`fact_${k}`);
+        const tol = str('toleranceGrams');
+        await setSeriesSettings(db(), ctx, eventId!, {
+          seriesCode: str('seriesCode') || null, editionLabel: str('editionLabel') || null,
+          withdrawalDeadlineAt: str('withdrawalDeadlineAt') ? new Date(`${str('withdrawalDeadlineAt')}:00+05:30`) : null,
+          substitutionDeadlineAt: str('substitutionDeadlineAt') ? new Date(`${str('substitutionDeadlineAt')}:00+05:30`) : null,
+          substitutionAfterDraw: str('substitutionAfterDraw') as any || 'directorate',
+          policyCode: str('policyCode') || null, weightToleranceGrams: tol === '' ? null : Number(tol),
+          factStatus: facts as any,
+        });
+        message = 'Edition settings saved.';
+        break;
+      }
+      case 'policy-load-v1': {
+        await draftPolicy(db(), ctx, NKL_POLICY_V1);
+        message = 'The federation’s policy text is loaded as a draft. It is shown to entrants only after it is approved.';
+        break;
+      }
+      case 'policy-draft': {
+        await draftPolicy(db(), ctx, { code: str('code'), version: str('version'), title: str('title'), body: str('body') });
+        message = 'Draft saved.';
+        break;
+      }
+      case 'policy-approve': {
+        await approvePolicy(db(), ctx, { policyId: num('policyId')!, note: str('note') });
+        message = 'Approved. Entrants now accept this version.';
+        break;
+      }
+      case 'delegation-create': {
+        const d = await createDelegation(db(), ctx, {
+          eventId: eventId!, name: str('name'), organisationKind: str('organisationKind') as any,
+          dojoId: num('dojoId'), stateUnitId: num('stateUnitId'), managerUserId: num('managerUserId'),
+          contactPhone: str('contactPhone') || null, contactEmail: str('contactEmail') || null,
+        });
+        message = `Delegation ${d.code} created.`;
+        break;
+      }
+      case 'delegation-add': {
+        const p = await personByFederationId(f.get('federationId'));
+        await addDelegationMember(db(), ctx, { delegationId: num('delegationId')!, personId: p!.id, role: str('role') as any });
+        message = `${p!.fullName} added.`;
+        break;
+      }
+      case 'delegation-remove': {
+        await removeDelegationMember(db(), ctx, { memberId: num('memberId')!, reason: str('reason') });
+        message = 'Removed.';
+        break;
+      }
+      case 'delegation-submit': {
+        await submitDelegation(db(), ctx, num('delegationId')!);
+        message = 'Submitted for approval.';
+        break;
+      }
+      case 'delegation-decide': {
+        await decideDelegation(db(), ctx, { delegationId: num('delegationId')!, decision: str('decision') as any, note: str('note') });
+        message = 'Decision recorded.';
+        break;
+      }
+      case 'delegation-accept': {
+        await acceptPolicy(db(), ctx, { eventId: eventId!, acceptedName: str('acceptedName'), delegationId: num('delegationId'), actingAs: 'delegation' });
+        message = 'Policy accepted for the delegation.';
+        break;
+      }
+      case 'delegation-enter': {
+        const personIds = f.getAll('personId').map((v) => Number(v)).filter(Boolean);
+        const categoryId = num('categoryId')!;
+        resultRows = await enterForDelegation(db(), ctx, { delegationId: num('delegationId')!, entries: personIds.map((personId) => ({ categoryId, personId })) });
+        const good = resultRows.filter((r) => r.ok).length;
+        message = `${good} of ${resultRows.length} entered.` + (good < resultRows.length ? ' The others were refused; the reasons are listed below.' : '');
+        ok = good > 0;
+        break;
+      }
+      case 'withdrawal-request': {
+        const [entry] = await db().select().from(s.eventEntries).where(eq(s.eventEntries.entryNo, str('entryNo').toUpperCase())).limit(1);
+        if (!entry) throw new Error('No entry has that number.');
+        const replacement = await personByFederationId(f.get('replacementFederationId'));
+        const member = await personByFederationId(f.get('memberFederationId'));
+        const w = await requestWithdrawal(db(), ctx, { entryId: entry.id, reason: str('why'), replacementPersonId: replacement?.id ?? null, memberPersonId: member?.id ?? null });
+        message = `Request ${w.ref} recorded.`;
+        break;
+      }
+      case 'withdrawal-review': {
+        await reviewWithdrawal(db(), ctx, num('withdrawalId')!);
+        message = 'Taken under review.';
+        break;
+      }
+      case 'withdrawal-decide': {
+        const basis = str('refundBasis');
+        const amount = str('refundRupees');
+        await decideWithdrawal(db(), ctx, {
+          withdrawalId: num('withdrawalId')!, decision: str('decision') as any, note: str('note'),
+          refund: basis ? { basis, amountPaise: Math.round(Number(amount) * 100) } : null,
+        });
+        message = 'Decision recorded.';
+        break;
+      }
+      case 'withdrawal-close': {
+        await closeWithdrawal(db(), ctx, { withdrawalId: num('withdrawalId')!, note: str('note') });
+        message = 'Closed.';
+        break;
+      }
+      case 'scale-register': {
+        await registerScale(db(), ctx, {
+          eventId: eventId!, code: str('code'), label: str('label'), calibratedOn: str('calibratedOn') || null,
+          certificateRef: str('certificateRef') || null,
+          checkWeightGrams: str('checkKg') ? kgToGrams(f.get('checkKg')) : null, checkReadingGrams: str('readingKg') ? kgToGrams(f.get('readingKg')) : null,
+        });
+        message = 'Scale registered.';
+        break;
+      }
+      case 'weigh': {
+        const operator = (await personByFederationId(f.get('operatorFederationId')))?.id ?? await myPersonId();
+        if (!operator) throw new Error('Name the weigh-in official by member ID; your account has no member record.');
+        const r = await recordWeighing(db(), ctx, { entryId: num('entryId')!, kind: str('kind') as any, grams: kgToGrams(f.get('kg')), scaleCode: str('scaleCode') || null, operatorPersonId: operator });
+        message = `Recorded: ${r.outcome === 'no_limit' ? 'no weight limit in this category' : r.outcome}.`;
+        ok = r.outcome !== 'failed';
+        break;
+      }
+      case 'weigh-correct': {
+        const r = await correctWeighing(db(), ctx, { recordId: num('recordId')!, grams: kgToGrams(f.get('kg')), reason: str('why') });
+        message = `Corrected: ${r.outcome}. The original record is kept.`;
+        break;
+      }
+      case 'weigh-exception': {
+        await requestException(db(), ctx, { entryId: num('entryId')!, reason: str('why') });
+        message = 'Exception requested.';
+        break;
+      }
+      case 'weigh-exception-decide': {
+        await decideException(db(), ctx, { exceptionId: num('exceptionId')!, decision: str('decision') as any, note: str('note') });
+        message = 'Decision recorded.';
+        break;
+      }
+      case 'check-in': {
+        await checkIn(db(), ctx, num('entryId')!);
+        message = 'Checked in.';
+        break;
+      }
+      case 'weigh-close': {
+        await closeWeighIn(db(), ctx, { entryId: num('entryId')!, outcome: str('outcome') as any, reason: str('why') });
+        message = 'Recorded.';
+        break;
+      }
+      default:
+        throw new Error('Unknown action.');
+    }
+    if (action !== 'delegation-enter' && action !== 'weigh') ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot do that for this event.' : String(e?.message ?? 'That could not be saved.').slice(0, 600);
+    ok = false;
+  }
+}
+
+// ── What the page shows ─────────────────────────────────────────────────────
+const configured = isConfigured();
+let events: any[] = [];
+let event: any = null;
+let categories: any[] = [];
+let view: any = null;
+let policies: any[] = [];
+let policyInForce: any = null;
+let delegations: any[] = [];
+let dash: any = null;
+let withdrawals: any[] = [];
+let board: any = null;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status, seriesCode: s.competitionEvents.seriesCode, startsOn: s.competitionEvents.startsOn })
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn)).limit(200);
+    if (!eventId) eventId = events.find((e) => e.seriesCode === NKL_SERIES)?.id ?? events[0]?.id ?? null;
+    if (eventId) {
+      [event] = await db().select().from(s.competitionEvents).where(eq(s.competitionEvents.id, eventId)).limit(1);
+      if (event) {
+        view = publicEdition(event);
+        categories = await db().select().from(s.eventCategories).where(eq(s.eventCategories.eventId, event.id)).orderBy(asc(s.eventCategories.displayOrder), asc(s.eventCategories.code));
+        if (tab === 'policy' || tab === 'settings') {
+          policies = event.policyCode ? await policyVersions(db(), event.policyCode) : [];
+          policyInForce = event.policyCode ? await activePolicy(db(), event.policyCode) : null;
+        }
+        if (tab === 'delegations') {
+          delegations = await eventDelegations(db(), principal, event.id);
+          if (delegationParam) dash = await delegationDashboard(db(), principal, delegationParam);
+          policyInForce = event.policyCode ? await activePolicy(db(), event.policyCode) : null;
+        }
+        if (tab === 'withdrawals') withdrawals = await eventWithdrawals(db(), principal, event.id);
+        if (tab === 'weigh-in' && canAnywhere(principal, 'competition:write')) board = await weighInBoard(db(), principal, event.id);
+      }
+    }
+  } catch (e: any) {
+    loadError = e instanceof ForbiddenError ? 'Your role cannot see this event.' : String(e?.message ?? e).slice(0, 300);
+  }
+}
+const istLocal = (d: any) => (d ? new Date(new Date(d).getTime() + 5.5 * 3600e3).toISOString().slice(0, 16) : '');
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+const kg = (g: number | null | undefined) => (g == null ? '—' : `${(g / 1000).toFixed(2)} kg`);
+const link = (q: Record<string, string | number | null | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries({ event: eventId, tab, ...q })) if (v != null && v !== '') p.set(k, String(v));
+  return `${SELF}?${p}`;
+};
+const mayDecide = Boolean(principal && canAnywhere(principal, 'competition:sanction'));
+const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 'athlete');
+---
+<AdminShell title="National Karate League" requires="competition:read" intro="Run an NKL edition: its settings and confirmed facts, the participation policy, delegations, withdrawals and substitutions, and the weigh-in. Every athlete, entry and result stays in the one competition register.">
+  {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+  {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+  {!configured && <p class="nk-msg nk-bad">The federation database is not configured on this deployment.</p>}
+
+  {resultRows.length > 0 && (
+    <section class="nk-card" aria-label="Entry results">
+      <h2>Entries</h2>
+      <ul class="nk-list">
+        {resultRows.map((r) => <li class={r.ok ? 'nk-good' : 'nk-refused'}>{r.ok ? `${r.entryNo} — ${String(r.status).replace(/_/g, ' ')}` : `Refused: ${r.reason}`}</li>)}
+      </ul>
+    </section>
+  )}
+
+  <form method="get" action={SELF} class="nk-pick">
+    <label>Edition
+      <select name="event">
+        {events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.seriesCode === NKL_SERIES ? 'NKL · ' : ''}{e.title} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}
+      </select>
+    </label>
+    <input type="hidden" name="tab" value={tab} />
+    <button class="btn btn-ghost btn-sm">Open</button>
+  </form>
+
+  {event && (
+    <>
+      <nav class="nk-tabs" aria-label="Sections">
+        {TABS.map(([k, label]) => <a href={`${SELF}?event=${event.id}&tab=${k}`} aria-current={k === tab ? 'page' : undefined}>{label}</a>)}
+      </nav>
+
+      {tab === 'settings' && (
+        <section class="nk-card">
+          <h2>{event.title}</h2>
+          <p class="nk-meta">{event.code} · {String(event.status).replace(/_/g, ' ')}{event.seriesCode ? ` · series ${event.seriesCode}` : ''}{event.editionLabel ? ` · edition ${event.editionLabel}` : ''}</p>
+          <form method="post" action={SELF + `?event=${event.id}&tab=settings`} class="nk-form">
+            <input type="hidden" name="action" value="settings" /><input type="hidden" name="eventId" value={event.id} />
+            <label>Series code <input name="seriesCode" value={event.seriesCode ?? ''} placeholder="NKL" /></label>
+            <label>Edition <input name="editionLabel" value={event.editionLabel ?? ''} placeholder="2027" /></label>
+            <label>Withdrawal deadline (IST) <input type="datetime-local" name="withdrawalDeadlineAt" value={istLocal(event.withdrawalDeadlineAt)} /></label>
+            <label>Substitution deadline (IST) <input type="datetime-local" name="substitutionDeadlineAt" value={istLocal(event.substitutionDeadlineAt)} /></label>
+            <label>After the draw is published
+              <select name="substitutionAfterDraw">
+                <option value="directorate" selected={event.substitutionAfterDraw !== 'never'}>Substitutions need the directorate’s approval</option>
+                <option value="never" selected={event.substitutionAfterDraw === 'never'}>No substitutions</option>
+              </select>
+            </label>
+            <label>Weight tolerance (grams) <input type="number" name="toleranceGrams" min="0" max="5000" value={event.weightToleranceGrams ?? ''} /></label>
+            <label>Participation policy code <input name="policyCode" value={event.policyCode ?? ''} placeholder={NKL_POLICY_V1.code} /></label>
+            <fieldset class="nk-facts">
+              <legend>Public facts: shown as fact only when confirmed</legend>
+              {Object.entries(FACT_FIELDS).map(([k, label]) => (
+                <label>{label}
+                  <select name={`fact_${k}`}>
+                    <option value="proposed" selected={(event.factStatus as any)?.[k] !== 'confirmed'}>Proposed (shown as “to be confirmed”)</option>
+                    <option value="confirmed" selected={(event.factStatus as any)?.[k] === 'confirmed'}>Confirmed</option>
+                  </select>
+                </label>
+              ))}
+            </fieldset>
+            <button class="btn btn-primary">Save settings</button>
+          </form>
+          <h3>What the public sees</h3>
+          <dl class="nk-dl">
+            {Object.values(view.facts).map((fct: any) => <><dt>{fct.label}</dt><dd>{fct.confirmed ? fct.value : 'To be confirmed'}</dd></>)}
+            <dt>Policy in force</dt><dd>{policyInForce ? `${policyInForce.title}, version ${policyInForce.version}` : 'None approved yet'}</dd>
+          </dl>
+          {event.seriesCode === NKL_SERIES && <p class="nk-meta">Public page: <a href={`/national-karate-league/${event.code}`}>/national-karate-league/{event.code}</a></p>}
+        </section>
+      )}
+
+      {tab === 'policy' && (
+        <section class="nk-card">
+          <h2>Participation policy</h2>
+          {!event.policyCode ? (
+            <p>Set the policy code in the edition settings first (for the NKL: <code>{NKL_POLICY_V1.code}</code>).</p>
+          ) : (
+            <>
+              <p class="nk-meta">Entrants accept the approved version before payment. A published text is never edited: a change is a new version, approved again.</p>
+              <table class="nk-t">
+                <thead><tr><th scope="col">Version</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Approved</th><th scope="col"></th></tr></thead>
+                <tbody>
+                  {policies.map((p) => (
+                    <tr>
+                      <td>{p.version}</td><td>{p.title}</td><td>{p.status}</td><td>{p.approvedAt ? `${when(p.approvedAt)} — ${p.approvalNote ?? ''}` : '—'}</td>
+                      <td>
+                        {p.status === 'draft' && mayDecide && (
+                          <form method="post" action={link({})} class="nk-inline">
+                            <input type="hidden" name="action" value="policy-approve" /><input type="hidden" name="policyId" value={p.id} /><input type="hidden" name="eventId" value={event.id} />
+                            <label>Approval note <input name="note" required placeholder="Approved by … under …" /></label>
+                            <button class="btn btn-primary btn-sm">Approve</button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {policies.length === 0 && <tr><td colspan="5">No version yet.</td></tr>}
+                </tbody>
+              </table>
+              {event.policyCode === NKL_POLICY_V1.code && !policies.some((p) => p.version === NKL_POLICY_V1.version) && (
+                <form method="post" action={link({})}>
+                  <input type="hidden" name="action" value="policy-load-v1" /><input type="hidden" name="eventId" value={event.id} />
+                  <button class="btn btn-ghost">Load the federation’s policy text (version 1) as a draft</button>
+                </form>
+              )}
+              <details class="nk-more"><summary>Add a new version</summary>
+                <form method="post" action={link({})} class="nk-form">
+                  <input type="hidden" name="action" value="policy-draft" /><input type="hidden" name="eventId" value={event.id} />
+                  <input type="hidden" name="code" value={event.policyCode} />
+                  <label>Version <input name="version" required /></label>
+                  <label>Title <input name="title" required value={NKL_POLICY_V1.title} /></label>
+                  <label class="nk-wide">Text <textarea name="body" rows="10" required></textarea></label>
+                  <button class="btn btn-primary">Save draft</button>
+                </form>
+              </details>
+              {policies.filter((p) => p.status === 'approved').map((p) => <details class="nk-more"><summary>Read version {p.version}</summary><pre class="nk-pre">{p.body}</pre></details>)}
+            </>
+          )}
+        </section>
+      )}
+
+      {tab === 'delegations' && (
+        <>
+          <section class="nk-card">
+            <h2>Delegations</h2>
+            <table class="nk-t">
+              <thead><tr><th scope="col">Delegation</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Athletes</th><th scope="col">Entries</th></tr></thead>
+              <tbody>
+                {delegations.map((d) => <tr><td><a href={link({ delegation: d.id })}>{d.name}</a><br /><span class="nk-meta">{d.code}</span></td><td>{d.organisationKind}</td><td>{d.status}</td><td>{d.athletes}</td><td>{d.entries}</td></tr>)}
+                {delegations.length === 0 && <tr><td colspan="5">No delegation yet.</td></tr>}
+              </tbody>
+            </table>
+            <details class="nk-more"><summary>Create a delegation</summary>
+              <form method="post" action={link({})} class="nk-form">
+                <input type="hidden" name="action" value="delegation-create" /><input type="hidden" name="eventId" value={event.id} />
+                <label>Name <input name="name" required placeholder="Ranchi Karate Academy" /></label>
+                <label>From
+                  <select name="organisationKind"><option value="dojo">A dojo or academy</option><option value="state">A state association</option><option value="district">A district association</option><option value="institution">A school or university</option><option value="other">Another body</option></select>
+                </label>
+                <label>Dojo number (for a dojo) <input name="dojoId" inputmode="numeric" /></label>
+                <label>State unit number (for a state) <input name="stateUnitId" inputmode="numeric" /></label>
+                <label>Manager’s account number (optional) <input name="managerUserId" inputmode="numeric" /></label>
+                <label>Contact phone <input name="contactPhone" /></label>
+                <label>Contact email <input name="contactEmail" type="email" /></label>
+                <button class="btn btn-primary">Create</button>
+              </form>
+            </details>
+          </section>
+
+          {dash && (
+            <section class="nk-card">
+              <h2>{dash.delegation.name} <span class="nk-meta">{dash.delegation.code} · {dash.delegation.status}</span></h2>
+              {dash.delegation.decisionNote && <p class="nk-meta">Office note: {dash.delegation.decisionNote}</p>}
+              <h3>Members</h3>
+              <table class="nk-t">
+                <thead><tr><th scope="col">Name</th><th scope="col">Member ID</th><th scope="col">Role</th><th scope="col"></th></tr></thead>
+                <tbody>
+                  {dash.members.map((m: any) => (
+                    <tr><td>{m.name}</td><td>{m.federationId}</td><td>{String(m.role).replace(/_/g, ' ')}</td>
+                      <td><form method="post" action={link({ delegation: dash.delegation.id })} class="nk-inline">
+                        <input type="hidden" name="action" value="delegation-remove" /><input type="hidden" name="memberId" value={m.id} />
+                        <input name="reason" required placeholder="Reason" aria-label={`Reason for removing ${m.name}`} /><button class="btn btn-ghost btn-sm">Remove</button>
+                      </form></td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <form method="post" action={link({ delegation: dash.delegation.id })} class="nk-inline">
+                <input type="hidden" name="action" value="delegation-add" /><input type="hidden" name="delegationId" value={dash.delegation.id} />
+                <label>Member ID <input name="federationId" required placeholder="MMAKF-MEM-2026-000123" /></label>
+                <label>Role <select name="role">{DELEGATION_ROLES.map((r) => <option value={r}>{r.replace(/_/g, ' ')}</option>)}</select></label>
+                <button class="btn btn-ghost btn-sm">Add</button>
+              </form>
+              <div class="nk-row">
+                {(dash.delegation.status === 'draft' || dash.delegation.status === 'rejected') && (
+                  <form method="post" action={link({ delegation: dash.delegation.id })}>
+                    <input type="hidden" name="action" value="delegation-submit" /><input type="hidden" name="delegationId" value={dash.delegation.id} />
+                    <button class="btn btn-primary btn-sm">Submit for approval</button>
+                  </form>
+                )}
+                {dash.delegation.status === 'submitted' && (
+                  <form method="post" action={link({ delegation: dash.delegation.id })} class="nk-inline">
+                    <input type="hidden" name="action" value="delegation-decide" /><input type="hidden" name="delegationId" value={dash.delegation.id} />
+                    <label>Decision <select name="decision"><option value="approve">Approve</option><option value="reject">Send back</option></select></label>
+                    <label>Note <input name="note" placeholder="Required to send back" /></label>
+                    <button class="btn btn-primary btn-sm">Record</button>
+                  </form>
+                )}
+              </div>
+              {dash.delegation.status === 'approved' && (
+                <>
+                  <h3>Policy</h3>
+                  {policyInForce ? (
+                    <form method="post" action={link({ delegation: dash.delegation.id })} class="nk-inline">
+                      <input type="hidden" name="action" value="delegation-accept" /><input type="hidden" name="delegationId" value={dash.delegation.id} /><input type="hidden" name="eventId" value={event.id} />
+                      <label>Accept “{policyInForce.title}” v{policyInForce.version} for the delegation — type your full name <input name="acceptedName" required /></label>
+                      <button class="btn btn-ghost btn-sm">I accept</button>
+                    </form>
+                  ) : <p class="nk-meta">No participation policy is in force for this event.</p>}
+                  <h3>Enter athletes</h3>
+                  <form method="post" action={link({ delegation: dash.delegation.id })} class="nk-form">
+                    <input type="hidden" name="action" value="delegation-enter" /><input type="hidden" name="delegationId" value={dash.delegation.id} />
+                    <label class="nk-wide">Category
+                      <select name="categoryId" required>{categories.map((c) => <option value={c.id}>{c.label} ({c.code})</option>)}</select>
+                    </label>
+                    <fieldset class="nk-wide nk-checks"><legend>Athletes</legend>
+                      {athletesOf(dash).map((m: any) => <label class="nk-check"><input type="checkbox" name="personId" value={m.personId} /> {m.name}</label>)}
+                    </fieldset>
+                    <button class="btn btn-primary">Enter the selected athletes</button>
+                  </form>
+                </>
+              )}
+              <h3>Entries</h3>
+              <table class="nk-t">
+                <thead><tr><th scope="col">Entry</th><th scope="col">Category</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  {dash.entries.map((e: any) => <tr><td>{e.entryNo}</td><td>{e.category}</td><td>{String(e.status).replace(/_/g, ' ')}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td></tr>)}
+                  {dash.entries.length === 0 && <tr><td colspan="3">No entries yet.</td></tr>}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </>
+      )}
+
+      {tab === 'withdrawals' && (
+        <>
+          <section class="nk-card">
+            <h2>Withdrawals and substitutions</h2>
+            <p class="nk-meta">
+              {event.withdrawalDeadlineAt ? `Withdrawal deadline ${when(event.withdrawalDeadlineAt)}. ` : 'No withdrawal deadline set. '}
+              {event.substitutionDeadlineAt ? `Substitution deadline ${when(event.substitutionDeadlineAt)}. ` : 'No substitution deadline set. '}
+              After the draw: {event.substitutionAfterDraw === 'never' ? 'no substitutions.' : 'substitutions need the directorate’s approval.'}
+            </p>
+            <table class="nk-t">
+              <thead><tr><th scope="col">Request</th><th scope="col">Athlete</th><th scope="col">Replacement</th><th scope="col">Status</th><th scope="col">Decide</th></tr></thead>
+              <tbody>
+                {withdrawals.map((w) => (
+                  <tr>
+                    <td>{w.ref}<br /><span class="nk-meta">{w.entryNo} · {w.category} · {when(w.requestedAt)}{w.withdrawalDeadlineMet === false ? ' · after the deadline' : ''} · {String(w.phase).replace(/_/g, ' ')}</span><br />{w.reason}</td>
+                    <td>{w.athlete ?? '—'}</td>
+                    <td>{w.replacement ?? '—'}</td>
+                    <td>{w.statusLabel}{w.refundBasis ? ` · refund: ${REFUND_BASES[w.refundBasis]} (₹${(w.refundAmountPaise / 100).toLocaleString('en-IN')})` : ''}{w.decisionNote ? ` · ${w.decisionNote}` : ''}</td>
+                    <td>
+                      {(w.status === 'withdrawal_requested' || w.status === 'replacement_requested') && (
+                        <form method="post" action={link({})}><input type="hidden" name="action" value="withdrawal-review" /><input type="hidden" name="withdrawalId" value={w.id} /><button class="btn btn-ghost btn-sm">Take under review</button></form>
+                      )}
+                      {(OPEN_STATUSES as readonly string[]).includes(w.status) && (
+                        <form method="post" action={link({})} class="nk-stack">
+                          <input type="hidden" name="action" value="withdrawal-decide" /><input type="hidden" name="withdrawalId" value={w.id} />
+                          <select name="decision" aria-label="Decision">
+                            <option value="approve">{w.replacement ? 'Approve with the replacement' : 'Approve the withdrawal'}</option>
+                            {w.replacement && <option value="approve_withdrawal_only">Approve the withdrawal, refuse the replacement</option>}
+                            <option value="reject">Reject</option>
+                          </select>
+                          <input name="note" placeholder="Note to the delegation" aria-label="Note" />
+                          <select name="refundBasis" aria-label="Refund exception"><option value="">No refund</option>{Object.entries(REFUND_BASES).map(([k, v]) => <option value={k}>Refund: {v}</option>)}</select>
+                          <input name="refundRupees" inputmode="decimal" placeholder="Refund amount ₹" aria-label="Refund amount in rupees" />
+                          <button class="btn btn-primary btn-sm">Record decision</button>
+                        </form>
+                      )}
+                      {['approved', 'rejected', 'replacement_approved', 'replacement_rejected'].includes(w.status) && (
+                        <form method="post" action={link({})}><input type="hidden" name="action" value="withdrawal-close" /><input type="hidden" name="withdrawalId" value={w.id} /><button class="btn btn-ghost btn-sm">Close</button></form>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {withdrawals.length === 0 && <tr><td colspan="5">No requests.</td></tr>}
+              </tbody>
+            </table>
+            <p class="nk-meta">A refund is never granted for withdrawing. A recorded refund exception is paid by the finance office through the verified refund flow.</p>
+          </section>
+          <section class="nk-card">
+            <h2>Record a request</h2>
+            <form method="post" action={link({})} class="nk-form">
+              <input type="hidden" name="action" value="withdrawal-request" /><input type="hidden" name="eventId" value={event.id} />
+              <label>Entry number <input name="entryNo" required placeholder="MMAKF-ENT-2027-000123" /></label>
+              <label>Team member leaving (team entries) <input name="memberFederationId" placeholder="Member ID" /></label>
+              <label>Replacement athlete (optional) <input name="replacementFederationId" placeholder="Member ID" /></label>
+              <label class="nk-wide">Reason <textarea name="why" rows="3" required></textarea></label>
+              <button class="btn btn-primary">Record the request</button>
+            </form>
+          </section>
+        </>
+      )}
+
+      {tab === 'weigh-in' && (
+        board ? (
+          <>
+            <section class="nk-card">
+              <h2>Scales</h2>
+              <table class="nk-t">
+                <thead><tr><th scope="col">Scale</th><th scope="col">Calibrated</th><th scope="col">Certificate</th><th scope="col">Check</th></tr></thead>
+                <tbody>
+                  {board.scales.map((sc: any) => <tr><td>{sc.code} — {sc.label}</td><td>{sc.calibratedOn ?? '—'}</td><td>{sc.certificateRef ?? '—'}</td><td>{sc.checkWeightGrams ? `${kg(sc.checkWeightGrams)} read ${kg(sc.checkReadingGrams)}` : '—'}</td></tr>)}
+                  {board.scales.length === 0 && <tr><td colspan="4">No scale registered. An official weighing needs a calibrated scale.</td></tr>}
+                </tbody>
+              </table>
+              <details class="nk-more"><summary>Register a scale</summary>
+                <form method="post" action={link({})} class="nk-form">
+                  <input type="hidden" name="action" value="scale-register" /><input type="hidden" name="eventId" value={event.id} />
+                  <label>Code <input name="code" required placeholder="S1" /></label>
+                  <label>Description <input name="label" required /></label>
+                  <label>Calibrated on <input type="date" name="calibratedOn" /></label>
+                  <label>Certificate reference <input name="certificateRef" /></label>
+                  <label>Check weight (kg) <input name="checkKg" inputmode="decimal" /></label>
+                  <label>Scale read (kg) <input name="readingKg" inputmode="decimal" /></label>
+                  <button class="btn btn-primary">Register</button>
+                </form>
+              </details>
+            </section>
+            <section class="nk-card">
+              <h2>Weigh-in board</h2>
+              <p class="nk-meta">Tolerance {event.weightToleranceGrams ?? 0} g. Weights are recorded in kilograms to the gram; corrections keep the original.</p>
+              <div class="nk-scroll">
+                <table class="nk-t">
+                  <thead><tr><th scope="col">Athlete</th><th scope="col">Category / limit</th><th scope="col">Status</th><th scope="col">Last</th><th scope="col">Record</th></tr></thead>
+                  <tbody>
+                    {board.rows.map((r: any) => (
+                      <tr>
+                        <td>{r.name ?? 'Team'}<br /><span class="nk-meta">{r.entryNo}</span></td>
+                        <td>{r.category}<br /><span class="nk-meta">{r.minGrams ? `${kg(r.minGrams)} – ` : 'up to '}{kg(r.maxGrams)}</span></td>
+                        <td><span class={`nk-st nk-st-${r.status}`}>{r.statusLabel}</span>{r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</td>
+                        <td>{kg(r.lastGrams)}</td>
+                        <td>
+                          {r.status === 'not_checked_in' && (
+                            <form method="post" action={link({})} class="nk-stack">
+                              <input type="hidden" name="action" value="check-in" /><input type="hidden" name="entryId" value={r.entryId} />
+                              <button class="btn btn-ghost btn-sm">Check in</button>
+                            </form>
+                          )}
+                          <form method="post" action={link({})} class="nk-stack">
+                            <input type="hidden" name="action" value="weigh" /><input type="hidden" name="entryId" value={r.entryId} />
+                            <select name="kind" aria-label="Kind"><option value="official">Official</option><option value="unofficial">Unofficial check</option></select>
+                            <input name="kg" inputmode="decimal" required placeholder="kg, e.g. 61.25" aria-label="Weight in kilograms" />
+                            <select name="scaleCode" aria-label="Scale">{board.scales.map((sc: any) => <option value={sc.code}>{sc.code}</option>)}</select>
+                            <input name="operatorFederationId" placeholder="Official’s member ID (blank: you)" aria-label="Official" />
+                            <button class="btn btn-primary btn-sm">Record</button>
+                          </form>
+                          {r.records.filter((x: any) => x.kind === 'official').slice(0, 1).map((x: any) => (
+                            <details class="nk-more"><summary>Correct {kg(x.grams)}</summary>
+                              <form method="post" action={link({})} class="nk-stack">
+                                <input type="hidden" name="action" value="weigh-correct" /><input type="hidden" name="recordId" value={x.id} />
+                                <input name="kg" inputmode="decimal" required placeholder="Correct kg" aria-label="Correct weight" />
+                                <input name="why" required placeholder="Why the record was wrong" aria-label="Reason" />
+                                <button class="btn btn-ghost btn-sm">Correct</button>
+                              </form>
+                            </details>
+                          ))}
+                          {r.status === 'failed_weight' && (
+                            <form method="post" action={link({})} class="nk-stack">
+                              <input type="hidden" name="action" value="weigh-exception" /><input type="hidden" name="entryId" value={r.entryId} />
+                              <input name="why" required placeholder="Grounds for an exception" aria-label="Grounds" />
+                              <button class="btn btn-ghost btn-sm">Request exception</button>
+                            </form>
+                          )}
+                          {r.exceptions.filter((x: any) => x.status === 'pending').map((x: any) => mayDecide && (
+                            <form method="post" action={link({})} class="nk-stack">
+                              <input type="hidden" name="action" value="weigh-exception-decide" /><input type="hidden" name="exceptionId" value={x.id} />
+                              <span class="nk-meta">Exception asked: {x.reason}</span>
+                              <select name="decision" aria-label="Decision"><option value="approve">Approve</option><option value="reject">Refuse</option></select>
+                              <input name="note" required placeholder="Decision note" aria-label="Note" />
+                              <button class="btn btn-primary btn-sm">Decide</button>
+                            </form>
+                          ))}
+                          {['failed_weight', 'official_pending', 'not_checked_in'].includes(r.status) && (
+                            <form method="post" action={link({})} class="nk-stack">
+                              <input type="hidden" name="action" value="weigh-close" /><input type="hidden" name="entryId" value={r.entryId} />
+                              <select name="outcome" aria-label="Outcome"><option value="disqualified">Disqualify for weight</option><option value="absent">Absent from the weigh-in</option></select>
+                              <input name="why" required placeholder="Reason" aria-label="Reason" />
+                              <button class="btn btn-ghost btn-sm">Record</button>
+                            </form>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {board.rows.length === 0 && <tr><td colspan="5">No category in this event has a weight limit.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        ) : <section class="nk-card"><p>The weigh-in is for officials who can record competition results.</p></section>
+      )}
+    </>
+  )}
+  {!event && configured && !loadError && <section class="nk-card"><p>No competition event yet. Create one under <a href="/admin/competition">Competitions</a>, then set its series to NKL here.</p></section>}
+</AdminShell>
+
+<style>
+  .nk-msg { padding: 10px 14px; border-radius: 12px; margin: 0 0 16px; }
+  .nk-ok { background: #e8f5ec; color: #0b5b2b; }
+  .nk-bad { background: #fdeceb; color: #8a1010; }
+  .nk-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 0 0 16px; }
+  .nk-pick label { display: grid; gap: 4px; font-weight: 600; font-size: .88rem; min-width: 0; flex: 1 1 320px; }
+  .nk-pick select { min-height: 40px; width: 100%; min-width: 0; }
+  .nk-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  .nk-tabs a { padding: 8px 14px; border-radius: 980px; background: var(--card); box-shadow: 0 0 0 1px rgba(0,0,0,.06); color: var(--white); font-size: .9rem; }
+  .nk-tabs a[aria-current] { background: rgba(0,113,227,.1); color: var(--gold-3); font-weight: 600; }
+  .nk-card { background: var(--card); border-radius: 18px; padding: 20px 22px; margin: 0 0 16px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); display: grid; gap: 12px; min-width: 0; }
+  .nk-card h2 { margin: 0; font-size: 1.2rem; }
+  .nk-card h3 { margin: 8px 0 0; font-size: 1rem; }
+  .nk-meta { color: var(--muted); font-size: .86rem; margin: 0; }
+  .nk-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; align-items: end; }
+  .nk-form label, .nk-inline label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; min-width: 0; }
+  .nk-form input, .nk-form select, .nk-form textarea, .nk-inline input, .nk-inline select, .nk-stack input, .nk-stack select { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; }
+  .nk-wide { grid-column: 1 / -1; }
+  .nk-facts { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+  .nk-facts legend { font-weight: 600; font-size: .86rem; padding: 0 4px; }
+  .nk-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .nk-check { display: flex !important; gap: 6px; align-items: center; font-weight: 400 !important; }
+  .nk-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+  .nk-stack { display: grid; gap: 6px; margin: 0 0 6px; min-width: 0; }
+  .nk-row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .nk-t { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .nk-t th, .nk-t td { text-align: left; padding: 8px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  .nk-t thead th { border-top: 0; color: var(--muted); font-size: .8rem; }
+  .nk-scroll { overflow-x: auto; }
+  .nk-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+  .nk-dl dt { font-weight: 600; } .nk-dl dd { margin: 0; }
+  .nk-more > summary { cursor: pointer; color: var(--gold-2); font-size: .9rem; }
+  .nk-pre { white-space: pre-wrap; font-family: inherit; font-size: .88rem; background: var(--bg); padding: 12px; border-radius: 10px; }
+  .nk-list { margin: 0; padding-left: 1.2em; }
+  .nk-good { color: #0b5b2b; } .nk-refused { color: #8a1010; }
+  .nk-st { display: inline-block; padding: 2px 8px; border-radius: 980px; background: var(--bg); font-size: .8rem; }
+  .nk-st-passed, .nk-st-approved_exception { background: #e8f5ec; color: #0b5b2b; }
+  .nk-st-failed_weight, .nk-st-disqualified { background: #fdeceb; color: #8a1010; }
+  .nk-st-exception_pending, .nk-st-official_pending { background: #fff4e0; color: #6b4300; }
+  @media (max-width: 720px) {
+    .nk-t, .nk-t tbody, .nk-t tr, .nk-t td { display: block; width: 100%; }
+    .nk-t thead { display: none; }
+    .nk-t tr { border-top: 1px solid var(--border); padding: 8px 0; }
+    .nk-t td { border: 0; padding: 4px 0; }
+  }
+</style>

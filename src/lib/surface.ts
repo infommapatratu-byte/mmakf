@@ -606,6 +606,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
     label: 'Sport',
     modules: [
       { href: '/admin/competition', label: 'Competitions', action: 'competition:read' },
+      // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
+      // participation policy, delegations, withdrawals and substitutions, weigh-in.
+      { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },
       { href: '/admin/grading', label: 'Grading', action: 'grading:read' },
       // The technical knowledge library and its review queue. Gated on
       // 'technical:read' rather than 'content:read', because deciding that a

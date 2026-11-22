@@ -1,0 +1,136 @@
+---
+// /national-karate-league/<event code> — one NKL edition, from the register.
+// A fact the office has not confirmed reads "To be confirmed", and the
+// SportsEvent structured data is emitted only when the dates are confirmed,
+// with a place only when the venue is (brief, Parts 2 and 35).
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicEditionByCode, activePolicy } from '@/db/nkl';
+
+export const prerender = false;
+
+const code = String(Astro.params.code ?? '');
+let found: Awaited<ReturnType<typeof publicEditionByCode>> = null;
+let policy: any = null;
+try {
+  found = isConfigured() ? await publicEditionByCode(db(), code) : null;
+  if (found?.event.policyCode) policy = await activePolicy(db(), found.event.policyCode);
+} catch {
+  found = null;
+}
+if (!found) Astro.response.status = 404;
+const v = found?.view;
+const STATUS: Record<string, string> = {
+  published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
+  check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
+  results_final: 'Completed', archived: 'Archive',
+};
+const DISCIPLINE: Record<string, string> = { kata: 'Kata', kumite: 'Kumite', team_kata: 'Team kata', team_kumite: 'Team kumite' };
+const kg = (g: number | null) => (g == null ? null : `${(g / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg`);
+const limits = (c: any) => {
+  const bits: string[] = [];
+  if (c.minAgeYears != null || c.maxAgeYears != null) bits.push(`${c.minAgeYears ?? ''}${c.minAgeYears != null && c.maxAgeYears != null ? '–' : c.minAgeYears != null ? '+' : 'up to '}${c.maxAgeYears ?? ''} years`);
+  if (c.minWeightGrams != null && c.maxWeightGrams != null) bits.push(`${kg(c.minWeightGrams)}–${kg(c.maxWeightGrams)}`);
+  else if (c.maxWeightGrams != null) bits.push(`−${kg(c.maxWeightGrams)}`);
+  else if (c.minWeightGrams != null) bits.push(`+${kg(c.minWeightGrams)}`);
+  if (c.teamSize) bits.push(`teams of ${c.teamSize}`);
+  return bits.join(' · ');
+};
+const jsonLd = v && v.confirmedStart ? {
+  '@context': 'https://schema.org',
+  '@type': 'SportsEvent',
+  name: `${v.title}${v.editionLabel ? ` ${v.editionLabel}` : ''}`,
+  sport: 'Karate',
+  startDate: v.confirmedStart,
+  ...(v.confirmedEnd ? { endDate: v.confirmedEnd } : {}),
+  eventStatus: 'https://schema.org/EventScheduled',
+  url: `https://www.mmakf.in/national-karate-league/${encodeURIComponent(v.code)}`,
+  organizer: { '@type': 'SportsOrganization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+  ...(v.facts.venue.confirmed ? {
+    location: { '@type': 'Place', name: v.facts.venue.value, ...(v.facts.city.confirmed ? { address: { '@type': 'PostalAddress', addressLocality: v.facts.city.value, addressCountry: 'IN' } } : {}) },
+  } : {}),
+} : null;
+---
+<Base
+  title={v ? `${v.title}${v.editionLabel ? ` ${v.editionLabel}` : ''} — National Karate League` : 'Edition not found — MMAKF'}
+  description={v ? `${v.title}: ${STATUS[v.status] ?? v.status}. Categories, how to enter, the participation policy and results.` : 'This NKL edition is not published.'}
+  breadcrumbs={v ? [{ name: 'National Karate League', url: '/national-karate-league' }, { name: v.title, url: `/national-karate-league/${encodeURIComponent(v.code)}` }] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
+>
+  {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
+  <PageHero
+    eyebrow="National Karate League"
+    title={v ? `${v.title.replace(/[&<>"']/g, '')}${v.editionLabel ? ` <em>${v.editionLabel.replace(/[&<>"']/g, '')}</em>` : ''}` : 'Edition not found'}
+    lead={v ? (STATUS[v.status] ?? v.status) : undefined}
+  />
+  <div class="container ne">
+    {v ? (
+      <>
+        <dl class="ne-facts">
+          {Object.values(v.facts).map((f) => <div><dt>{f.label}</dt><dd>{f.confirmed ? f.value : 'To be confirmed'}</dd></div>)}
+          <div><dt>Event code</dt><dd>{v.code}</dd></div>
+        </dl>
+
+        {v.registrationOpen && (
+          <section class="ne-box">
+            <h2>Enter</h2>
+            <p>Academies and state associations enter through their delegation: the office approves the delegation, then its manager enters each athlete into a category. Every entry is checked for age, division, weight and grade.</p>
+            <p class="ne-actions"><a class="btn btn-primary" href="/contact">Register a delegation</a> <a class="btn btn-ghost" href="/events">Individual entry</a></p>
+          </section>
+        )}
+
+        <section aria-labelledby="cat-h">
+          <h2 id="cat-h">Categories</h2>
+          {found!.categories.length === 0 ? <p>The categories are published here once they are set.</p> : (
+            <div class="ne-scroll">
+              <table class="ne-t">
+                <thead><tr><th scope="col">Category</th><th scope="col">Discipline</th><th scope="col">Limits</th></tr></thead>
+                <tbody>
+                  {found!.categories.map((c: any) => <tr><td>{c.label}</td><td>{DISCIPLINE[c.discipline] ?? c.discipline}</td><td>{limits(c) || '—'}</td></tr>)}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {policy && (
+          <section aria-labelledby="pol-h">
+            <h2 id="pol-h">{policy.title}</h2>
+            <p class="ne-meta">Version {policy.version}. Entrants accept it before payment.</p>
+            <details class="ne-pol"><summary>Read the policy</summary><div class="ne-pre">{policy.body}</div></details>
+          </section>
+        )}
+
+        <section class="ne-box">
+          <h2>Results</h2>
+          <p>Draws, bouts and results appear on the live scoreboard as the competition runs, and every result goes on each athlete’s permanent record.</p>
+          <p class="ne-actions"><a class="btn btn-ghost" href="/scoreboard">Live scoreboard</a> <a class="btn btn-ghost" href="/rankings">Rankings</a> <a class="btn btn-ghost" href="/national-karate-league">All editions</a></p>
+        </section>
+      </>
+    ) : (
+      <p class="ne-nf">This edition is not published. <a href="/national-karate-league">See the National Karate League</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .ne { padding-bottom: 88px; }
+  .ne h2 { font-family: var(--font-display); font-size: 1.35rem; margin: 36px 0 12px; }
+  .ne-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin: 32px 0 0; }
+  .ne-facts div { border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 14px 16px; background: var(--card); }
+  .ne-facts dt { color: var(--muted); font-size: .84rem; }
+  .ne-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .ne-box { margin-top: 32px; padding: 20px 22px; border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); background: var(--card); }
+  .ne-box h2 { margin-top: 0; }
+  .ne-box p { max-width: 64ch; line-height: 1.7; }
+  .ne-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .ne-scroll { overflow-x: auto; }
+  .ne-t { width: 100%; border-collapse: collapse; }
+  .ne-t th, .ne-t td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); }
+  .ne-t thead th { border-top: 0; color: var(--muted); font-size: .85rem; }
+  .ne-meta { color: var(--muted); }
+  .ne-pol summary { cursor: pointer; color: var(--gold-2); }
+  .ne-pre { white-space: pre-wrap; line-height: 1.7; max-width: 72ch; margin-top: 12px; }
+  .ne-nf { padding-top: 24px; }
+  .ne-nf a { text-decoration: underline; }
+</style>

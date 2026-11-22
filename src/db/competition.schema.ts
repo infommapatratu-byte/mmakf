@@ -133,6 +133,22 @@ export const competitionEvents = pgTable('competition_events', {
   resultsFinalisedAt: timestamp('results_finalised_at', { withTimezone: true }),
   resultsFinalisedByUserId: integer('results_finalised_by_user_id'),
 
+  // ── National Karate League and series (0093) ──
+  /** The series an event belongs to, e.g. 'NKL'. Null for a stand-alone event. */
+  seriesCode: text('series_code'),
+  /** The edition as the public sees it, e.g. "2026–27". */
+  editionLabel: text('edition_label'),
+  withdrawalDeadlineAt: timestamp('withdrawal_deadline_at', { withTimezone: true }),
+  substitutionDeadlineAt: timestamp('substitution_deadline_at', { withTimezone: true }),
+  /** 'directorate' (allowed with stricter approval) | 'never', once a draw is published. */
+  substitutionAfterDraw: text('substitution_after_draw').notNull().default('directorate'),
+  /** The participation policy in force, by code; its approved version is what entrants accept. */
+  policyCode: text('policy_code'),
+  /** Per public fact, 'confirmed' or 'proposed': { venue, dates, city, ... }. */
+  factStatus: jsonb('fact_status'),
+  /** Weight tolerance at the weigh-in, in grams. Null: none. */
+  weightToleranceGrams: integer('weight_tolerance_grams'),
+
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -211,6 +227,9 @@ export const eventEntries = pgTable('event_entries', {
   orderId: integer('order_id'),                  // entry fee
 
   withdrawnReason: text('withdrawn_reason'),
+  // 0093: the delegation that entered it, and the entry it replaced (substitution).
+  delegationId: integer('delegation_id'),
+  replacesEntryId: integer('replaces_entry_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

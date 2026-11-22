@@ -577,6 +577,8 @@ export * from './shop-commerce.schema';
 export * from './comms.schema';
 // Password recovery (0090): one-time codes and recovery questions.
 export * from './auth-recovery.schema';
+// National Karate League foundations (0093). Lazy references only.
+export * from './nkl.schema';
 
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the

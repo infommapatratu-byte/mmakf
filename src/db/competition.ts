@@ -860,6 +860,20 @@ export async function enterEvent(
      * by a request body, so a public submission cannot confirm itself.
      */
     reviewRequired?: boolean;
+    /** The delegation entering this competitor (src/db/nkl.ts), stored on the entry. */
+    delegationId?: number | null;
+    /**
+     * An approved substitution (src/db/withdrawals.ts) — set by that module,
+     * never by a request body. A replacement is entered after registration has
+     * closed, so the registration status and window are not applied to it;
+     * every eligibility rule still is, and the event must be sanctioned and
+     * not yet finished.
+     */
+    substitution?: {
+      replacesEntryId: number;
+      /** The replaced entry's fee was settled, so it carries over to the replacement. */
+      feeCarriedOver: boolean;
+    };
   },
   now: Date = new Date()
 ) {
@@ -920,20 +934,27 @@ export async function enterEvent(
       'This event has not been sanctioned by the federation and cannot take entries.'
     );
   }
-  if (event.status !== 'registration_open') {
+  if (input.substitution) {
+    if (!['registration_open', 'registration_closed', 'check_in', 'live'].includes(event.status)) {
+      throw new CompetitionError(
+        'substitution_closed',
+        `A replacement cannot be entered: this event is ${event.status.replace(/_/g, ' ')}.`
+      );
+    }
+  } else if (event.status !== 'registration_open') {
     throw new CompetitionError(
       'registration_closed',
       `Entries are not open: this event is ${event.status.replace(/_/g, ' ')}.`
     );
   }
   // An unset window is not enforced, and the stored snapshot below says so.
-  if (event.registrationOpensAt && now.getTime() < new Date(event.registrationOpensAt).getTime()) {
+  if (!input.substitution && event.registrationOpensAt && now.getTime() < new Date(event.registrationOpensAt).getTime()) {
     throw new CompetitionError(
       'registration_not_yet_open',
       `Registration opens ${new Date(event.registrationOpensAt).toISOString()}.`
     );
   }
-  if (event.registrationClosesAt && now.getTime() > new Date(event.registrationClosesAt).getTime()) {
+  if (!input.substitution && event.registrationClosesAt && now.getTime() > new Date(event.registrationClosesAt).getTime()) {
     throw new CompetitionError(
       'registration_closed',
       `Registration closed ${new Date(event.registrationClosesAt).toISOString()}.`
@@ -1016,7 +1037,7 @@ export async function enterEvent(
       : {}),
   };
 
-  const feeOutstanding = Boolean(category.feeCode) && input.orderId == null;
+  const feeOutstanding = Boolean(category.feeCode) && input.orderId == null && !input.substitution?.feeCarriedOver;
   const status: EntryStatus = !eligible
     ? 'ineligible'
     : feeOutstanding
@@ -1061,6 +1082,8 @@ export async function enterEvent(
       },
       ineligibleReason: eligible ? null : eligibility.reasons.join(' '),
       orderId: input.orderId ?? null,
+      delegationId: input.delegationId ?? null,
+      replacesEntryId: input.substitution?.replacesEntryId ?? null,
     }).returning();
   } catch (err) {
     if (isUniqueViolation(err)) {

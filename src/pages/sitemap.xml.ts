@@ -39,6 +39,7 @@ import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
 import { publishedDocuments, PRIVACY_NOTICE_CODE } from '@/db/public-documents';
 import { statesWithClubs } from '@/db/state-pages';
+import { seriesEditions } from '@/db/nkl';
 import { liveArticleSlugs } from '@/db/knowledge';
 import { publicVacancies } from '@/db/workforce';
 import { publicCatalogue } from '@/db/course-catalogue';
@@ -366,6 +367,16 @@ async function stateRoutes(): Promise<string[]> {
   }
 }
 
+/** Every public NKL edition (src/db/nkl.ts). */
+async function nklRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    return (await seriesEditions(db())).map((e: any) => `/national-karate-league/${encodeURIComponent(e.code)}`);
+  } catch {
+    return [];
+  }
+}
+
 async function documentCodes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -393,6 +404,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
   if (routes.includes('/karate/[state]')) paths.push(...(await stateRoutes()));
+  if (routes.includes('/national-karate-league/[code]')) paths.push(...(await nklRoutes()));
   if (routes.includes('/knowledge/[slug]')) paths.push(...(await articleRoutes()));
   if (routes.includes('/styles/[slug]')) paths.push(...(await styleRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
