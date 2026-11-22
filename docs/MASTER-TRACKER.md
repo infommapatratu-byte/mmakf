@@ -84,6 +84,24 @@ Last updated: 22 November 2026.
 | PRO-01 | Protest evidence, hearing and appeal stage | P2 | Partial | `protests` | — |
 | INC-01 | Competition incidents and return-to-competition clearance | P2 | Partial | medical records (restricted) | — |
 
+### Public site: home page and the UI/UX audit (November 2026)
+
+The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the owner's brief of
+22 November ("the home page design is too poor, its images are not related").
+
+| ID | Task | Status | Evidence / files |
+|---|---|---|---|
+| WEB-01 | Home page redesigned phone first: real photographs only, one heading system, sideways rails, no marquee or slideshow | Verified | `src/pages/index.astro`; phone page 18,852px → 12,910px tall |
+| WEB-02 | Stock photographs (boxing, gym, yoga, grappling) removed from every page hero; the selfie "The dojo" and the stock rows removed from the gallery | Verified | `PageHero` `dark` variant; `src/data/seed.ts` gallery |
+| WEB-03 | A large search box in the hero (audit 1) | Verified | `index.astro` `.hp-search` |
+| WEB-04 | Review before payment: course summary, duration, payment terms, inclusions and total, then "Confirm and pay" (audit 2, 3, 4) | Verified | `src/pages/fees.astro` dialog; `payLink` no longer sends `go=1` |
+| WEB-05 | Duration and payment terms on every course, only from records (audit 6) | Verified | `src/lib/course-facts.ts`, `tests/course-facts.test.ts` |
+| WEB-06 | Course options compared side by side; tier inclusions on the fee list (audit 7) | Verified | `CourseFamily.astro` compare table |
+| WEB-07 | Fee groups as distinct cards, aligned action column, visible "enrolled automatically" (audit 5, 8) | Verified | `fees.astro`, `CourseCards.astro`, `programs.astro` |
+| WEB-08 | "The Shotokan path" header (audit 9); White Belt programme lists its grade's syllabus and examination (audit 10) | Verified | `BeltPath.astro`, `courses/programmes/[code].astro` |
+| WEB-09 | Academy page: stage cards with grouped "How you pay" (audit 11, 12), schools carousel with View all (13), centred FAQ accordion (14) | Verified | `src/pages/courses/index.astro` |
+| WEB-10 | More of the federation's own photographs | **Governance** | Upload in Admin → Gallery with "own" set to Yes |
+
 ### Advanced (P3)
 
 | ID | Task | Pri | Status | Next |
@@ -122,3 +140,10 @@ Last updated: 22 November 2026.
   Walked through in a browser: register tatamis, preview and apply a schedule, call and start a
   bout. Operations pages no longer inherit the public site's 108px section gaps. The schedules
   wizard's accent buttons now carry white text (dark text on the operations blue was 3.4:1).
+- **22 Nov 2026 — Public site: home page and the UI/UX audit.** WEB-01 to WEB-09 verified on a
+  local build: 14 pages at 360, 390, 768, 1024 and 1366px with no sideways scroll, axe clean
+  (serious and critical) at phone and desktop width, the review dialog opened from a course link
+  and read before payment, the schools carousel and the FAQ driven in a browser. Payment links no
+  longer jump straight to the gateway (`go=1` retired); the tests that pinned the old rule now pin
+  the review. A scrolling list keeps its list role (`src/scripts/scroll-regions.ts`). WCAG 2.2.2
+  item O1 closed: nothing on the home page moves by itself.

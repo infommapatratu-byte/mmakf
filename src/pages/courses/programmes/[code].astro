@@ -20,6 +20,8 @@ import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
 import { RETIRED_FEES } from '@/data/fee-additions-2026-11-08';
+import { courseFacts, levelYearsOf } from '@/lib/course-facts';
+import { academyFacts } from '@/lib/academy';
 
 export const prerender = false;
 
@@ -45,7 +47,9 @@ const outcomes = [...new Set(programmes.flatMap((p) => p.outcomes))];
 const viewer = await viewerFor(Astro).catch(() => null);
 const signedIn = viewer?.identity?.userId != null;
 const payable = !!fee && isPayableNow(fee);
-const go = fee ? (payable ? payLink(fee, signedIn) : { href: signedIn ? `/fees#${feeAnchor(fee.code)}` : `/register?next=${encodeURIComponent(`/fees#${feeAnchor(fee.code)}`)}`, label: signedIn ? 'See the fee' : 'Register' }) : null;
+const go0 = fee ? (payable ? payLink(fee, signedIn) : { href: signedIn ? `/fees#${feeAnchor(fee.code)}` : `/register?next=${encodeURIComponent(`/fees#${feeAnchor(fee.code)}`)}`, label: signedIn ? 'See the fee' : 'Register' }) : null;
+// "Pay now" opens the review of this course and its total, not the payment window.
+const go = go0 ? { ...go0, label: go0.label === 'Pay now' ? 'Enrol now' : go0.label } : null;
 const admission = list ? findFee(list, ADMISSION_CODE) : null;
 const admissionText = admission && admission.amountPaise != null ? priceText(admission) : null;
 const addsAdmission = !!fee && (fee.kind === 'training' || fee.kind === 'course');
@@ -58,6 +62,23 @@ const stage = stages[0] ?? null;
 const school = programmes[0]?.school ?? null;
 const programmeNames = [...new Set(programmes.map((p) => p.name))];
 const levels = programmes.map((p) => p.levels).filter((m, i, a) => a.indexOf(m) === i);
+
+// How long it runs and how it is paid, only where a record says
+// (src/lib/course-facts.ts): the register's note, or the federation's
+// published minimum time in grade for a course between Dan grades.
+const academy = await academyFacts().catch(() => null);
+const cf = fee ? courseFacts(fee, levelYearsOf(academy?.levels ?? [])) : null;
+// A course that trains one grade (UI/UX audit, November 2026: "the White Belt
+// programme lists nothing it delivers"): what the federation's syllabus sets
+// for that grade, and the examination that follows it, with its fee.
+const GRADE_OF: Record<string, string> = {
+  'programme.white-belt': 'white-belt',
+  'course.shotokan.01-taste-the-discipline': 'white-belt',
+  'programme.yellow-belt.3-months': 'yellow-belt',
+};
+const grade = academy && GRADE_OF[code] ? academy.levels.find((l) => l.level.slug === GRADE_OF[code]) ?? null : null;
+const nextGrade = grade && academy ? academy.levels.find((l) => l.level.order === grade.level.order + 1) ?? null : null;
+const gradingFee = nextGrade?.level.gradingFeeCode && list ? findFee(list, nextGrade.level.gradingFeeCode) : null;
 
 const ld = fee && fee.amountPaise != null ? {
   '@context': 'https://schema.org',
@@ -114,7 +135,8 @@ const familyLd = familyView && familyView.fees.length ? {
             <dl class="pg-facts">
               <div><dt>Who it is for</dt><dd>{levels.length ? levels.join(' · ') : 'Every grade'}</dd></div>
               <div><dt>How it is taught</dt><dd>{modes.length ? modes.join(' · ') : (/\.online\./.test(code) ? 'Online' : /\.onsite\./.test(code) ? 'At the dojo or on-site' : 'Online or at the dojo')}</dd></div>
-              <div><dt>Billing</dt><dd>{fee!.perMonth ? 'Monthly — pay one to twelve months at a time' : 'One payment for the programme'}</dd></div>
+              {cf?.duration && <div><dt>Duration</dt><dd>{cf.duration.text}{cf.duration.source && <small class="pg-src">{cf.duration.source}</small>}</dd></div>}
+              <div><dt>Payment</dt><dd>{cf?.payment ?? (fee!.perMonth ? 'Monthly: pay 1 to 12 months at a time' : 'One payment at enrolment')}</dd></div>
               {programmes[0] && <div><dt>School</dt><dd><a class="text-gold" href={`/courses/schools/${programmes[0].school.slug}`}>{programmes[0].school.name}</a></dd></div>}
               {stages[0] && <div><dt>Stage of the journey</dt><dd><a class="text-gold" href={`/courses#stage-${stages[0].key}`}>{stages[0].order}. {stages[0].name}</a></dd></div>}
             </dl>
@@ -134,6 +156,20 @@ const familyLd = familyView && familyView.fees.length ? {
                   </>
                 )}
                 {stage?.howYouPay && <p class="pg-p pg-muted">{stage.howYouPay}</p>}
+              </section>
+            )}
+
+            {grade?.syllabus && (
+              <section class="pg-sec" aria-labelledby="pg-grade">
+                <h2 class="pg-h2" id="pg-grade">The grade it trains: {grade.level.name} ({grade.level.grade})</h2>
+                <p class="pg-p pg-muted">From the federation's syllabus for {grade.syllabus.grade}.</p>
+                <dl class="pg-syl">
+                  <div><dt>Kihon</dt><dd>{grade.syllabus.kihon}</dd></div>
+                  <div><dt>Kata</dt><dd>{grade.syllabus.kata}</dd></div>
+                  <div><dt>Kumite</dt><dd>{grade.syllabus.kumite}</dd></div>
+                  {nextGrade && <div><dt>Grading</dt><dd>The {nextGrade.level.name} ({nextGrade.level.grade}) examination{gradingFee ? `: ${priceText(gradingFee)}, paid separately` : ', with its own fee'}</dd></div>}
+                </dl>
+                <p class="pg-p pg-muted"><a class="text-gold" href={`/courses/levels/${grade.level.slug}`}>Everything about the {grade.level.name.toLowerCase()} grade →</a></p>
               </section>
             )}
 
@@ -195,7 +231,15 @@ const familyLd = familyView && familyView.fees.length ? {
   .pg-facts div { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 12px 14px; }
   .pg-facts dt { font-size: .78rem; color: var(--muted); font-weight: 600; }
   .pg-facts dd { margin: 4px 0 0; color: var(--white); }
-  .pg-sec { margin-top: 28px; }
+  .pg-src { display: block; margin-top: 2px; font-size: .78rem; color: var(--muted); }
+  .pg-syl { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: 0 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+  .pg-syl div { display: contents; }
+  .pg-syl dt, .pg-syl dd { padding: 10px 14px; border-top: 1px solid var(--border); }
+  .pg-syl div:first-child dt, .pg-syl div:first-child dd { border-top: 0; }
+  .pg-syl dt { font-weight: 700; color: var(--white); background: var(--card-2); }
+  .pg-syl dd { margin: 0; color: var(--off-white); overflow-wrap: anywhere; }
+  /* An inner section: not the page-level section padding and divider. */
+  .pg-sec { margin-top: 28px; padding: 0; border-top: 0; }
   .pg-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
   .pg-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
   .pg-p { color: var(--off-white); margin: 0 0 10px; }

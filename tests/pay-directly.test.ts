@@ -107,19 +107,24 @@ describe('the owner puts every new proposed fee on sale in one action', () => {
   });
 });
 
-describe('every payment path opens the payment window directly', () => {
-  it('a signed-in "Pay now" and a visitor\'s "Register and pay" both arrive with the payment going', async () => {
+// UI/UX audit, November 2026: "Enrol now" went straight to the payment
+// gateway. Every path now lands on the fee's review (what the course is, how
+// long it runs, how it is paid, the total), one tap from a card, and the
+// payment window opens only when the learner confirms.
+describe('every payment path opens the review, and payment follows a confirmation', () => {
+  it('a signed-in "Pay now" and a visitor\'s "Register and pay" both arrive at the open review', async () => {
     const fee = findFee(await publicFeeList(db), 'training.online.standard.month')!;
-    expect(payLink(fee, true).href).toBe('/fees?pay=1&go=1#fee-training-online-standard-month');
-    expect(decodeURIComponent(payLink(fee, false).href)).toBe('/register?next=/fees?pay=1&go=1#fee-training-online-standard-month');
+    expect(payLink(fee, true).href).toBe('/fees?pay=1#fee-training-online-standard-month');
+    expect(decodeURIComponent(payLink(fee, false).href)).toBe('/register?next=/fees?pay=1#fee-training-online-standard-month');
   });
-  it('/fees goes on to the payment window when the student\'s details are filled in', () => {
+  it('/fees opens the review on arrival and never submits the payment by itself', () => {
     const page = readFileSync('src/pages/fees.astro', 'utf8');
     const script = page.slice(page.lastIndexOf('<script>'));
-    expect(script).toContain("arrival.get('go') === '1'");
-    expect(script).toContain('form.requestSubmit()');
-    // After the payment form's own handler, never before it.
-    expect(script.indexOf("form?.addEventListener('submit'")).toBeLessThan(script.indexOf('form.requestSubmit()'));
+    expect(script).toContain("arrival.get('pay') === '1'");
+    expect(script).not.toContain('form.requestSubmit()');
+    expect(page).toContain('Review and pay');
+    expect(page).toContain('Confirm and pay');
+    expect(page).toContain('data-review=');
   });
   it('registration signs the new account in with the password just chosen, and keeps it no longer than that', () => {
     const page = readFileSync('src/pages/register.astro', 'utf8');

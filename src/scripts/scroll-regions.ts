@@ -36,7 +36,9 @@ export function markScrollRegions(root: ParentNode = document): number {
     if (!scrolls || el.hasAttribute('tabindex') || el.querySelector(FOCUSABLE)) return;
     el.setAttribute('tabindex', '0');
     el.dataset.scrollRegion = 'auto';
-    if (!el.getAttribute('role')) el.setAttribute('role', 'region');
+    // A list that scrolls stays a list: role="region" on a <ul>/<ol> would take
+    // its items out of it (axe "listitem"). It is focusable and named all the same.
+    if (!el.getAttribute('role') && !/^(UL|OL)$/.test(el.tagName)) el.setAttribute('role', 'region');
     if (!el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) el.setAttribute('aria-label', nameFor(el));
     marked++;
   });

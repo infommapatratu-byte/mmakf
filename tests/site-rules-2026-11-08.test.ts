@@ -50,7 +50,7 @@ describe('nothing is free', () => {
   it('registration asks for the course, and sends the learner on to pay for it', () => {
     const page = readFileSync('src/pages/register.astro', 'utf8');
     expect(page).toContain('name="course"');
-    expect(page).toContain('/fees?pay=1&go=1#');
+    expect(page).toContain('/fees?pay=1#');
     const fees = readFileSync('src/pages/fees.astro', 'utf8');
     expect(fees).toContain("get('pay') === '1'");
   });
@@ -104,7 +104,7 @@ describe('every course is visible, and every path ends at payment', () => {
     expect(page.indexOf('id="enrol"')).toBeLessThan(page.indexOf('id="journey"'));
     expect(readFileSync('src/pages/index.astro', 'utf8')).toContain('only={FEATURED}');
     const fee = offers[0].fees[0];
-    expect(payLink(fee, true).href).toMatch(/^\/fees\?pay=1&go=1#fee-/);
+    expect(payLink(fee, true).href).toMatch(/^\/fees\?pay=1#fee-/);
     expect(payLink(fee, false).href).toMatch(/^\/register\?next=/);
   });
   it('the individual intake prices from the register and ends at payment', async () => {

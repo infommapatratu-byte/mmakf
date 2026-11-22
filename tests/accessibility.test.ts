@@ -678,17 +678,15 @@ describe('WCAG 2.2.2 — auto-updating information can be stopped', () => {
     expect(sb).toMatch(/clearInterval\(timer\)/);
   });
 
-  it('every auto-animation still honours prefers-reduced-motion', () => {
-    // The homepage ticker and hero slideshow are recorded as OPEN under 2.2.2
-    // in docs/ACCESSIBILITY.md; this keeps the mitigation that does exist from
-    // being deleted along the way.
+  it('nothing on the home page moves by itself (2.2.2, O1 closed)', () => {
+    // The ticker and the hero slideshow were recorded as OPEN under 2.2.2 in
+    // docs/ACCESSIBILITY.md. The home page redesign of November 2026 removed
+    // both, so there is nothing left to pause. Keep it that way, or give
+    // whatever comes back a pause control.
     const index = read('src/pages/index.astro');
-    expect(index).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,200}\.ticker-track \{ animation: none/,
-    );
-    expect(index).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,200}\.hero-slide \{ animation: none/,
-    );
+    expect(index).not.toMatch(/@keyframes/);
+    expect(index).not.toMatch(/animation:\s*(?!none)[a-z]/);
+    expect(index).not.toMatch(/class="ticker|hero-slide/);
   });
 });
 

@@ -69,8 +69,8 @@ const courseGroups = (feeList?.groups ?? [])
 const courseFees = courseGroups.flatMap((g) => g.fees);
 const admissionFee = feeList ? findFee(feeList, ADMISSION_CODE) : null;
 const admissionText = admissionFee && admissionFee.amountPaise != null ? priceText(admissionFee) : null;
-// go=1: the payment window opens by itself on arrival.
-const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1&go=1#${feeAnchor(f.code)}`);
+// pay=1: the fee's review opens on arrival; the payment window opens when the learner confirms.
+const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1#${feeAnchor(f.code)}`);
 // Arriving from a fee's "Register to pay" button preselects that fee.
 let chosenCourse = courseFees.find((f) => !!next && (next === payNext(f) || next.endsWith(`#${feeAnchor(f.code)}`)))?.code ?? '';
 let courseMissing = false;

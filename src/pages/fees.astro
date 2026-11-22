@@ -6,7 +6,10 @@
 // read feeds /llms.txt and the Offer markup below, so a visitor, a search engine
 // and an AI answer are quoted the same figures.
 //
-// WHAT "PAY ONLINE" DOES. It sends the fee's code (and, for a monthly fee, the
+// WHAT "PAY ONLINE" DOES. It opens a review of the fee first: the course, what
+// it includes, how long it runs (only where a record says), how it is paid and
+// the total (UI/UX audit, November 2026). "Confirm and pay" then sends the
+// fee's code (and, for a monthly fee, the
 // number of months) to POST /api/pay/fee, which prices the order from the
 // register; this page never sends an amount. Razorpay takes the payment, and the
 // signed webhook confirms it and emails the receipt. A course fee is paid on the
@@ -25,6 +28,9 @@ import { feeCatalogGraph, faqGraph } from '@/lib/seo';
 import { activeProvider } from '@/lib/payments';
 import { viewerFor } from '@/lib/viewer';
 import { childrenFor } from '@/db/family';
+import { courseFacts, reviewData, levelYearsOf } from '@/lib/course-facts';
+import { tierOf } from '@/lib/course-tiers';
+import { academyFacts } from '@/lib/academy';
 
 export const prerender = false;
 
@@ -76,7 +82,11 @@ const chosenStudent = students.find((x) => x.id === wantStudent)?.id ?? students
 
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
-const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1&go=1#${feeAnchor(code)}`)}`;
+const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1#${feeAnchor(code)}`)}`;
+// Duration and payment terms on every course row, from the records (src/lib/course-facts.ts).
+const levels = levelYearsOf((await academyFacts().catch(() => null))?.levels ?? []);
+const describes = (f: PublicFee) => f.kind === 'training' || f.kind === 'course' || f.kind === 'grading';
+const factsOf = new Map(all.filter(({ f }) => describes(f)).map(({ f }) => [f.code, courseFacts(f, levels)]));
 const signInHref = `/my?next=${encodeURIComponent('/fees')}`;
 
 // Offers: payable fees only. A figure still to be confirmed is never marked up as a price.
@@ -119,7 +129,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Fees and payments', url: '/fees' }]}
 >
   <PageHero
-    image="https://images.unsplash.com/photo-1593810450967-f9c42742e326?auto=format&fit=crop&w=1800&q=70"
+    dark
     eyebrow="Fees"
     title={`Fees and <em>payments</em>.`}
     lead="Every fee the federation office has published, in one place. Approved fees are paid online here, securely, with the receipt emailed to you."
@@ -163,8 +173,10 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
 
       {groups.map((g) => (
         <section class="fee-group" aria-labelledby={g.key}>
-          <h2 class="fee-group-h" id={g.key}>{g.title}</h2>
-          {g.blurb && <p class="fee-blurb">{g.blurb}</p>}
+          <div class="fee-group-top">
+            <h2 class="fee-group-h" id={g.key}>{g.title}</h2>
+            {g.blurb && <p class="fee-blurb">{g.blurb}</p>}
+          </div>
           <table class="fee-table">
             <thead class="sr-only"><tr><th scope="col">Fee</th><th scope="col">Amount</th><th scope="col">How to pay</th></tr></thead>
             <tbody>
@@ -176,17 +188,29 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                       {f.state === 'scheduled' ? `Approved · from ${fromLabel(f.from)}` : STATE_LABEL[f.state]}
                     </span>
                     {f.note && <span class="fee-note">{f.note}</span>}
+                    {factsOf.has(f.code) && (
+                      <span class="fee-facts">
+                        {factsOf.get(f.code)!.duration && <span><b>Duration</b> {factsOf.get(f.code)!.duration!.text}{factsOf.get(f.code)!.duration!.source ? ` (${factsOf.get(f.code)!.duration!.source})` : ''}</span>}
+                        <span><b>Payment</b> {factsOf.get(f.code)!.payment}</span>
+                      </span>
+                    )}
+                    {tierOf(f.code) && (factsOf.get(f.code)?.includes.length ?? 0) > 0 && (
+                      <span class="fee-inc" role="list" aria-label="Included">
+                        {factsOf.get(f.code)!.includes.map((x) => <span role="listitem">{x}</span>)}
+                      </span>
+                    )}
                   </th>
                   <td class:list={['fee-amount', { 'fee-tbc': f.amountPaise == null }]}>
                     {f.amountPaise != null ? (
                       <>{rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}</>
                     ) : 'Fee to be confirmed'}
                   </td>
-                  <td class="fee-act">
+                  <td class="fee-act"><div class="fee-act-in">
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && payer && (
                       <button type="button" class="btn btn-primary btn-sm fee-pay"
                         data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}
-                        data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-admits={admissionApplies(f) ? '1' : ''} data-prepay={f.action.prepay ? '1' : ''}>
+                        data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-admits={admissionApplies(f) ? '1' : ''} data-prepay={f.action.prepay ? '1' : ''}
+                        data-review={describes(f) ? reviewData(f, levels) : ''}>
                         {f.action.prepay ? 'Pay and reserve your place' : 'Pay online'}
                       </button>
                     )}
@@ -196,7 +220,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                         : <a class="btn btn-primary btn-sm" href={registerHref(f.code)}>Register to pay</a>
                     )}
                     {f.action.kind === 'pay' && f.action.prepay && isPayableNow(f) && (
-                      <span class="fee-later">Enrolled automatically when the course opens</span>
+                      <span class="fee-later"><span aria-hidden="true">●</span> Opening soon: you are enrolled automatically when the course opens</span>
                     )}
                     {f.action.kind === 'course' && (
                       <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
@@ -204,7 +228,10 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                     {f.action.kind === 'link' && (
                       <a class="text-gold fee-link" href={f.action.href}>{f.action.label} →</a>
                     )}
-                  </td>
+                    {(f.kind === 'training' || f.kind === 'course') && factsOf.has(f.code) && (
+                      <a class="fee-details" href={factsOf.get(f.code)!.href}>Course details →</a>
+                    )}
+                  </div></td>
                 </tr>
               ))}
             </tbody>
@@ -233,10 +260,20 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   <dialog id="pay-dialog" class="pay-dialog" aria-labelledby="pay-title">
     <form id="pay-form" class="pay-form" novalidate data-no-upgrade>
       <div class="pay-head">
-        <h2 id="pay-title">Pay a fee</h2>
+        <div>
+          <p class="pay-step">Check the details, then pay</p>
+          <h2 id="pay-title" tabindex="-1">Review and pay</h2>
+        </div>
         <button type="button" class="pay-close" data-close aria-label="Close">×</button>
       </div>
-      <p class="pay-fee"><strong id="pay-fee-label"></strong><span id="pay-fee-price"></span></p>
+      <div class="pay-body">
+      <div class="pay-summary">
+        <p class="pay-fee"><strong id="pay-fee-label"></strong><span id="pay-fee-price"></span></p>
+        <p id="pay-about" class="pay-about" hidden></p>
+        <dl id="pay-facts" class="pay-facts" hidden></dl>
+        <ul id="pay-includes" class="pay-includes" aria-label="Included" hidden></ul>
+        <a id="pay-details" class="pay-details" href="/courses" hidden>Full course details →</a>
+      </div>
       <input type="hidden" name="feeCode" id="pay-code" />
 
       <div id="pay-months-row" class="pay-row" hidden>
@@ -283,10 +320,11 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
       <p class="pay-note">A coupon or scholarship is taken off by the federation's system; the amount you pay is shown in the payment window before you confirm.</p>
       <p id="pay-error" class="pay-error" role="alert" hidden></p>
       <div class="pay-actions">
-        <button type="submit" class="btn btn-primary" id="pay-submit">Continue to payment</button>
+        <button type="submit" class="btn btn-primary" id="pay-submit">Confirm and pay</button>
         <button type="button" class="btn btn-ghost" data-close>Cancel</button>
       </div>
       <p class="pay-small">The amount is set by the federation's fee register, not by this form. You are charged only when you complete the Razorpay checkout.</p>
+      </div>
     </form>
   </dialog>
   <noscript><p class="container fee-notice">Online payment needs JavaScript. To pay without it, write to admin@mmakf.in.</p></noscript>
@@ -309,6 +347,36 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     const adm = $('pay-admission') as HTMLElement;
     adm.hidden = !current.admission;
     adm.textContent = current.admission ? `+ ${money(current.admission)} one-time admission, as a new student. It is never charged again.` : '';
+  }
+
+  // The review: what the course is, how long it runs, how it is paid, what it
+  // includes, from the row's data-review (src/lib/course-facts.ts). Built with
+  // textContent only.
+  function showReview(raw: string | undefined) {
+    let r: any = null;
+    try { r = raw ? JSON.parse(raw) : null; } catch { r = null; }
+    const about = $('pay-about') as HTMLElement;
+    const facts = $('pay-facts') as HTMLElement;
+    const inc = $('pay-includes') as HTMLElement;
+    const more = $('pay-details') as HTMLAnchorElement;
+    about.textContent = r?.about ?? '';
+    about.hidden = !r?.about;
+    facts.replaceChildren();
+    for (const [k, v] of [['For', r?.who], ['How', r?.how], ['Duration', r?.duration], ['Payment', r?.payment]] as Array<[string, string | null]>) {
+      if (!v) continue;
+      const row = document.createElement('div');
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v;
+      row.append(dt, dd);
+      facts.append(row);
+    }
+    facts.hidden = !facts.childElementCount;
+    inc.replaceChildren();
+    for (const x of Array.isArray(r?.includes) ? r.includes : []) {
+      const li = document.createElement('li'); li.textContent = String(x); inc.append(li);
+    }
+    inc.hidden = !inc.childElementCount;
+    if (r?.href) { more.href = r.href; more.hidden = false; } else { more.hidden = true; }
   }
 
   function say(text: string) {
@@ -344,6 +412,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
       admission: admits ? studentAdmission(Number(b.dataset.admission || 0)) : 0, prepay: b.dataset.prepay === '1', admits,
     };
     showAdmission();
+    showReview(b.dataset.review);
     ($('pay-prepay') as HTMLElement).hidden = !current.prepay;
     ($('pay-code') as HTMLInputElement).value = current.code;
     ($('pay-fee-label') as HTMLElement).textContent = current.label;
@@ -353,7 +422,11 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     error('');
     total();
     dialog.showModal();
-    ($('pay-email') as HTMLInputElement).focus();
+    // The review is read first: the dialog opens at its top, with focus on its
+    // title, so the course and its terms are what is seen and announced. An
+    // empty field is pointed out when "Confirm and pay" is pressed.
+    dialog.scrollTop = 0;
+    ($('pay-title') as HTMLElement).focus({ preventScroll: true });
   }));
   $('pay-months')?.addEventListener('change', total);
   studentSel?.addEventListener('change', () => {
@@ -426,21 +499,19 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
       error('The payment could not be started. Nothing has been charged — please check your connection and try again.');
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Continue to payment';
+      submit.textContent = 'Confirm and pay';
     }
   });
 
   // Straight from registration or a course card: /fees?pay=1#<fee> opens that
-  // fee's payment, and with go=1 goes on to the payment window itself when the
-  // student's details are already filled in from their record.
+  // fee's review. The payment window opens only when the learner chooses
+  // "Confirm and pay" (UI/UX audit, November 2026). An older link carrying
+  // go=1 opens the same review and no longer goes on by itself.
   const arrival = new URLSearchParams(location.search);
   if (arrival.get('pay') === '1' && location.hash.length > 1) {
-    const row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    const payBtn = row?.querySelector<HTMLButtonElement>('.fee-pay');
-    if (payBtn) {
-      payBtn.click();
-      if (arrival.get('go') === '1' && form && form.checkValidity()) form.requestSubmit();
-    }
+    // After the page has loaded and scrolled to the fee's row, so nothing moves the review afterwards.
+    const open = () => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.querySelector<HTMLButtonElement>('.fee-pay')?.click();
+    if (document.readyState === 'complete') open(); else window.addEventListener('load', open, { once: true });
   }
 </script>
 
@@ -449,10 +520,12 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   .fee-jump a { text-decoration: none; }
   .fee-notice { padding: 12px 16px; border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: var(--radius); background: var(--card); margin: 0 0 24px; font-size: .92rem; }
   .fee-msg { padding: 14px 18px; border: 1px solid #a5d6a7; background: #eef7ee; border-radius: var(--radius); margin: 0 0 24px; font-size: .95rem; }
-  .fee-group { margin: 0 0 40px; scroll-margin-top: 90px; }
-  .fee-group-h { font-family: var(--font-display); font-size: 1.35rem; letter-spacing: .02em; margin: 0 0 6px; scroll-margin-top: 90px; }
-  .fee-blurb { color: var(--off-white); margin: 0 0 12px; max-width: 72ch; }
-  .fee-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+  /* Each group is its own card, with a dark band that names it. */
+  .fee-group { padding: 0; margin: 0 0 32px; scroll-margin-top: 90px; background: var(--card); border: 1px solid var(--border-2); border-radius: 18px; overflow: hidden; box-shadow: 0 2px 10px rgba(26, 23, 19, .05); }
+  .fee-group-top { background: #1F1B16; padding: 18px 20px 16px; }
+  .fee-group-h { font-family: var(--font-display); font-size: 1.4rem; font-weight: 600; letter-spacing: .02em; margin: 0; color: #F7F4EE; scroll-margin-top: 90px; }
+  .fee-blurb { color: #D9D3C8; margin: 6px 0 0; max-width: 72ch; font-size: .92rem; }
+  .fee-table { width: 100%; border-collapse: collapse; background: var(--card); }
   .fee-table tr { border-top: 1px solid var(--border); scroll-margin-top: 90px; }
   .fee-table tr:first-child { border-top: 0; }
   .fee-table tr:target { background: #fbf6e7; }
@@ -463,12 +536,22 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   .fee-state-payable { border-color: #a5d6a7; background: #eef7ee; color: #1b5e20; }
   .fee-state-scheduled, .fee-state-opening { border-color: var(--gold-dim); color: var(--gold-3); }
   .fee-note { display: block; margin-top: 6px; font-size: .84rem; color: var(--muted); line-height: 1.5; }
+  .fee-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: .84rem; color: var(--off-white); }
+  .fee-facts b { color: var(--muted); font-weight: 600; margin-right: 4px; }
+  .fee-inc { display: grid; gap: 3px; margin-top: 8px; }
+  .fee-inc span { position: relative; padding-left: 16px; font-size: .82rem; line-height: 1.45; color: var(--off-white); }
+  .fee-inc span::before { content: ''; position: absolute; left: 3px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--gold-2); }
   .fee-amount { white-space: nowrap; font-weight: 700; font-size: 1.05rem; color: var(--white); }
   .fee-per { font-weight: 400; font-size: .82rem; color: var(--muted); }
-  .fee-act { text-align: right !important; white-space: nowrap; }
-  .fee-later { font-size: .82rem; color: var(--muted); white-space: normal; display: inline-block; max-width: 22ch; }
+  /* One action column, one width: every button lines up with the next. */
+  .fee-act { width: 230px; }
+  .fee-act-in { display: grid; gap: 8px; justify-items: stretch; }
+  .fee-act .btn { width: 100%; min-height: 44px; white-space: normal; text-align: center; }
+  .fee-later { display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: #FBF3DC; border: 1px solid #E7D29A; color: #4A3A0C; font-size: .8rem; font-weight: 600; line-height: 1.4; white-space: normal; }
+  .fee-later > span { color: #9A7414; font-size: .65rem; line-height: 1.9; }
   .fee-link { font-size: .88rem; }
-  .fee-faq { margin: 8px 0 32px; }
+  .fee-details { font-size: .84rem; font-weight: 600; color: var(--red); text-align: center; padding: 4px 0; }
+  .fee-faq { margin: 8px 0 32px; padding: 0; }
   .fee-q { border-top: 1px solid var(--border); padding: 12px 0; }
   .fee-q summary { cursor: pointer; font-weight: 600; }
   .fee-q p { margin: 8px 0 0; color: var(--off-white); max-width: 75ch; line-height: 1.6; }
@@ -478,22 +561,39 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     .fee-table, .fee-table tbody, .fee-table tr, .fee-table th, .fee-table td { display: block; width: auto; }
     .fee-table th { padding-bottom: 4px; }
     .fee-table td { padding-top: 4px; }
-    .fee-act { text-align: left !important; padding-bottom: 16px !important; }
+    .fee-act { padding-bottom: 18px !important; }
+    .fee-group-top { padding: 16px; }
   }
 
   /* margin: auto restores the centring the browser gives a modal dialog, which
      the global reset (margin: 0 on everything) otherwise removes. */
   .pay-dialog { margin: auto; border: 0; border-radius: var(--radius-lg); padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.25); }
   .pay-dialog::backdrop { background: rgba(20, 16, 12, .55); }
-  .pay-form { padding: 22px 24px 20px; }
-  .pay-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .pay-head h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0; }
-  .pay-close { background: none; border: 0; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--muted); padding: 4px 8px; }
-  .pay-fee { margin: 8px 0 16px; color: var(--off-white); }
+  .pay-form { padding: 0; }
+  /* A dark band and a heavy title: the review reads as a step of its own. */
+  .pay-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; background: #1B1814; padding: 18px 22px 16px; position: sticky; top: 0; z-index: 1; }
+  .pay-step { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #D9BC66; }
+  .pay-head h2 { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; letter-spacing: .01em; margin: 2px 0 0; color: #FFFFFF; }
+  .pay-close { background: none; border: 0; font-size: 1.8rem; line-height: 1; cursor: pointer; color: #E4DED2; padding: 2px 8px; min-width: 44px; min-height: 44px; }
+  .pay-body { padding: 18px 22px 20px; }
+  .pay-summary { padding: 14px 16px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--border); }
+  .pay-fee { margin: 0; color: var(--off-white); font-size: 1.02rem; }
+  .pay-fee strong { color: var(--white); }
+  .pay-about { margin: 8px 0 0; font-size: .88rem; line-height: 1.55; color: var(--off-white); }
+  /* The review's rows are built by the script, so they carry no scoping
+     attribute: their rules are :global() under the scoped container. */
+  .pay-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: 10px 0 0; font-size: .86rem; }
+  .pay-facts :global(div) { display: contents; }
+  .pay-facts :global(dt), .pay-facts :global(dd) { padding: 6px 0; border-top: 1px solid var(--border); }
+  .pay-facts :global(dt) { color: var(--muted); font-weight: 600; padding-right: 14px; }
+  .pay-facts :global(dd) { margin: 0; color: var(--white); overflow-wrap: anywhere; }
+  .pay-includes { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: .86rem; color: var(--off-white); }
+  .pay-details { display: inline-block; margin-top: 10px; font-size: .86rem; font-weight: 600; color: var(--red); }
+  .pay-details[hidden] { display: none; }
   .pay-row { margin-top: 14px; }
   .pay-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 520px) { .pay-two { grid-template-columns: 1fr; } }
-  .pay-total { margin: 18px 0 0; font-size: 1.05rem; }
+  .pay-total { margin: 18px 0 0; font-size: 1.1rem; padding-top: 14px; border-top: 1px solid var(--border); }
   .pay-note { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
   .pay-error { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius); background: #fdecea; color: #8e1212; font-size: .9rem; }
   .pay-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }

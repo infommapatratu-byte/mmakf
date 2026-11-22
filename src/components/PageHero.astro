@@ -5,7 +5,13 @@
 //
 // Light theme: photo heroes are dark bands with light text (federation
 // convention — dark hero over a white page); heroes without a photo render
-// as light bands using the global ink tokens.
+// as light bands using the global ink tokens, or, with `dark`, as the same
+// dark band without a photograph.
+//
+// A photograph here is the federation's own (/media/archive/…). Stock
+// photographs of boxing, yoga, gyms and grappling stood behind these titles
+// until November 2026 and said nothing true about MMAKF; a page with no
+// fitting photograph of its own uses `dark` instead.
 
 interface Props {
   eyebrow: string;
@@ -13,11 +19,13 @@ interface Props {
   lead?: string;
   pills?: string[];
   image?: string;     // background photograph URL (dark-treated automatically)
+  /** The dark band without a photograph. */
+  dark?: boolean;
 }
-const { eyebrow, title, lead, pills = [], image } = Astro.props;
+const { eyebrow, title, lead, pills = [], image, dark = false } = Astro.props;
 ---
 
-<section class="page-hero" class:list={[{ 'has-img': !!image }]}>
+<section class="page-hero" class:list={[{ 'has-img': !!image, 'is-dark': !image && dark }]}>
   {image && (
     <div class="page-hero-photo" aria-hidden="true">
       <img src={image} alt="" loading="eager" fetchpriority="high" />
@@ -46,9 +54,14 @@ const { eyebrow, title, lead, pills = [], image } = Astro.props;
     border-bottom: 1px solid var(--border);
   }
   .page-hero.has-img { padding: 128px 0 96px; background: #14120F; border-bottom: 0; }
+  .page-hero.is-dark { padding: 112px 0 80px; border-bottom: 0;
+    background:
+      radial-gradient(1200px 420px at 85% -10%, rgba(142, 18, 18, .38), transparent 60%),
+      linear-gradient(180deg, #1B1814 0%, #14120F 100%); }
   @media (max-width: 640px) {
     .page-hero { padding: 64px 0 48px; }
     .page-hero.has-img { padding: 88px 0 64px; }
+    .page-hero.is-dark { padding: 72px 0 52px; }
   }
   .page-hero-photo {
     position: absolute; inset: 0;
@@ -67,11 +80,11 @@ const { eyebrow, title, lead, pills = [], image } = Astro.props;
   }
 
   /* Light text inside dark photo heroes */
-  .page-hero.has-img :global(.display-1) { color: #F7F4EE; }
-  .page-hero.has-img :global(.display-1 em) { color: #D9BC66; }
-  .page-hero.has-img :global(.lead) { color: #D9D3C8; }
-  .page-hero.has-img :global(.eyebrow) { color: #D9BC66; }
-  .page-hero.has-img :global(.eyebrow)::before { background: rgba(217, 188, 102, 0.55); }
-  .page-hero.has-img :global(.pill) { color: #E4DED2; border-color: rgba(255, 255, 255, 0.28); }
-  .page-hero.has-img :global(.pill.featured) { color: #D9BC66; border-color: rgba(217, 188, 102, 0.45); }
+  .page-hero:is(.has-img, .is-dark) :global(.display-1) { color: #F7F4EE; }
+  .page-hero:is(.has-img, .is-dark) :global(.display-1 em) { color: #D9BC66; }
+  .page-hero:is(.has-img, .is-dark) :global(.lead) { color: #D9D3C8; }
+  .page-hero:is(.has-img, .is-dark) :global(.eyebrow) { color: #D9BC66; }
+  .page-hero:is(.has-img, .is-dark) :global(.eyebrow)::before { background: rgba(217, 188, 102, 0.55); }
+  .page-hero:is(.has-img, .is-dark) :global(.pill) { color: #E4DED2; border-color: rgba(255, 255, 255, 0.28); }
+  .page-hero:is(.has-img, .is-dark) :global(.pill.featured) { color: #D9BC66; border-color: rgba(217, 188, 102, 0.45); }
 </style>

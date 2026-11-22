@@ -18,8 +18,8 @@ describe('course cards describe; the course page prices', () => {
     expect(card).toContain('/courses/programmes/${f.code}');
   });
 
-  it('a card says who the course is for, how it is taught, how it is billed and what is learned — from the catalogue', () => {
-    for (const part of ['<dt>For</dt>', '<dt>How</dt>', '<dt>Billing</dt>', 'crs-learn', 'programmesForFee(']) expect(card).toContain(part);
+  it('a card says who the course is for, how it is taught, how long it runs, how it is paid and what is learned — from the records', () => {
+    for (const part of ['<dt>For</dt>', '<dt>How</dt>', '<dt>Duration</dt>', '<dt>Payment</dt>', 'crs-learn', 'courseFacts(', 'programmesForFee(']) expect(card).toContain(part);
     const { programmes, stages } = programmesForFee('course.shotokan.01-taste-the-discipline');
     expect(programmes[0].levels).toBeTruthy();
     expect(stages[0].focus.length).toBeGreaterThan(0);

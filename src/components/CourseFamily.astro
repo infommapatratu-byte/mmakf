@@ -5,7 +5,7 @@
 // here borrows another fee's figure. (src/lib/course-tiers.ts)
 import { payLink, isPayableNow, priceText, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
-import { MODE_LABEL, MODE_NOTE, TIER_LABEL, type FamilyOffer, type TierOption } from '@/lib/course-tiers';
+import { MODE_LABEL, MODE_NOTE, TIER_LABEL, OFFERED, type FamilyOffer, type TierOption, type Tier } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import WhatToBring from '@/components/WhatToBring.astro';
@@ -27,6 +27,16 @@ function action(o: TierOption): { href: string; label: string; note: string | nu
   return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask the office', note };
 }
 const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
+// Every option side by side (UI/UX audit, November 2026: "Online Batch and
+// Premium have no details"): a row per tier, a column per way of training.
+const tiers: Tier[] = (['batch', 'premium', 'one-to-one'] as Tier[]).filter((t) => offer.modes.some((m) => m.options.some((o) => o.tier === t)));
+const cell = (mode: string, tier: Tier) => {
+  const m = offer.modes.find((x) => x.mode === mode);
+  const o = m?.options.find((x) => x.tier === tier) ?? null;
+  if (!m || !OFFERED[m.mode].includes(tier)) return { text: 'Not offered', o: null };
+  if (!o) return { text: 'Not offered', o: null };
+  return { text: o.fee ? priceText(o.fee) : 'Fee on request', o };
+};
 ---
 
 <div class="cf">
@@ -53,6 +63,32 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
   <section class="cf-sec" id="choose" aria-labelledby="cf-choose">
     <h2 class="cf-h2" id="cf-choose">Choose how you train</h2>
     {admissionText && <p class="cf-muted">A new student also pays the one-time admission of {admissionText} with the first payment. It is never charged twice.</p>}
+    {tiers.length > 1 && (
+      <div class="cf-compare-wrap">
+        <table class="cf-compare">
+          <caption>Every option at a glance</caption>
+          <thead>
+            <tr><th scope="col">Option</th>{offer.modes.map((m) => <th scope="col">{MODE_LABEL[m.mode]}</th>)}</tr>
+          </thead>
+          <tbody>
+            {tiers.map((t) => (
+              <tr>
+                <th scope="row">{TIER_LABEL[t]}</th>
+                {offer.modes.map((m) => {
+                  const c = cell(m.mode, t);
+                  return (
+                    <td class:list={{ 'cf-none': !c.o }}>
+                      {c.o ? <a href={`#${c.o.anchor}`}>{c.text}</a> : c.text}
+                      {c.o && c.o.includes[0] && <span class="cf-cmp-note">{c.o.includes[0]}</span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
     {offer.modes.map((m) => (
       <div class="cf-mode" aria-labelledby={`cf-mode-${m.mode}`}>
         <h3 class="cf-h3" id={`cf-mode-${m.mode}`}>{MODE_LABEL[m.mode]} <span>{MODE_NOTE[m.mode]}</span></h3>
@@ -97,7 +133,7 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
   .cf-facts dt { font-size: .78rem; color: var(--muted); font-weight: 600; }
   .cf-facts dd { margin: 4px 0 0; color: var(--white); overflow-wrap: anywhere; }
   .cf-share { margin-top: 14px; }
-  .cf-sec { margin-top: 30px; scroll-margin-top: 90px; }
+  .cf-sec { margin-top: 30px; padding: 0; border-top: 0; scroll-margin-top: 90px; }
   .cf-h2 { font-family: var(--font-display); font-size: 1.35rem; color: var(--white); margin: 0 0 12px; }
   .cf-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
   .cf-muted { color: var(--muted); font-size: .92rem; margin: 0 0 14px; }
@@ -114,4 +150,14 @@ const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
   .cf-note { margin: 0; color: var(--muted); font-size: .86rem; }
   .cf-go { width: 100%; min-height: 48px; justify-content: center; text-align: center; margin-top: 4px; }
   .cf-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--off-white); }
+  .cf-compare-wrap { overflow-x: auto; margin: 0 0 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+  .cf-compare { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 420px; }
+  .cf-compare caption { text-align: left; padding: 12px 16px 0; font-weight: 700; color: var(--white); }
+  .cf-compare th, .cf-compare td { padding: 12px 16px; text-align: left; vertical-align: top; border-top: 1px solid var(--border); }
+  .cf-compare thead th { border-top: 0; font-size: .76rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .cf-compare tbody th { font-family: var(--font-display); font-weight: 600; color: var(--white); white-space: nowrap; }
+  .cf-compare td a { font-weight: 700; color: var(--white); text-decoration: none; border-bottom: 1px solid var(--gold-dim); }
+  .cf-compare td a:hover { color: var(--red); }
+  .cf-cmp-note { display: block; margin-top: 4px; font-size: .8rem; color: var(--muted); line-height: 1.45; }
+  .cf-none { color: var(--muted); }
 </style>

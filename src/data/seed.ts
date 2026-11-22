@@ -354,22 +354,20 @@ export const SEED = {
     { q: 'Do you prepare students for tournaments?',          a: 'Yes. The Competitive / WKF Track takes students from district championships to state, national and WKF-registered international competition, with dedicated kumite and kata coaching.' },
   ],
 
-  // KARATE FIRST. MMAKF is a modern martial arts federation and other disciplines
-  // belong here, but karate is what it teaches, examines and competes in, so it
-  // leads.
+  // THE FEDERATION'S OWN PHOTOGRAPHS ONLY (November 2026).
   //
   // `own: true` marks a PHOTOGRAPH THE FEDERATION HOLDS — its own people, its own
-  // events. Everything else is illustrative stock, and the page labels it as such
-  // rather than letting a visitor read a stranger as an MMAKF member. That
-  // distinction exists because a stock photograph of a girl exercising was once
-  // published on this site beside a news item about Sensei Vikas Pathak.
+  // events. The gallery used to pad these out with stock photographs, labelled
+  // "Illustrative": a boxing ring captioned "Kumite", boxing gloves, a barbell,
+  // battle ropes, a cup of coffee for "Terminology and theory", a beach at
+  // sunset for "Kata". None of it was karate, none of it was MMAKF, and the home
+  // page showed it under "The federation in action". It is gone. So is the row
+  // titled "The dojo", whose image (dojo-group.jpg) is a personal selfie, not a
+  // photograph of the dojo.
   //
-  // Every URL below returned 200 when it was added. One candidate returned 404
-  // and was dropped rather than shipped.
+  // A new photograph is added in Admin → Gallery with "own" set to Yes; the
+  // /gallery page still labels any row that is not the federation's own.
   gallery: [
-    { icon: 'karate-gi',  title: 'The dojo',                     cat: 'Karate',       own: true,
-      desc: 'MMAKF students and instructors at the Patratu dojo.',
-      img: '/media/archive/dojo-group.jpg' },
     { icon: 'black-belt', title: 'Grading examination',          cat: 'Grading',      own: true,
       desc: 'Candidates receiving certificates after examination on kihon, kata and kumite.',
       img: '/media/archive/grading-certificate-ceremony.jpg' },
@@ -379,30 +377,6 @@ export const SEED = {
     { icon: 'women',      title: 'School self-defence class',    cat: 'Community',    own: true,
       desc: 'The self-defence curriculum running in a partner school.',
       img: '/media/archive/selfdefence-school-class.jpg' },
-
-    // Illustrative. Karate first, then the wider martial arts the federation name
-    // covers. None of these depicts an MMAKF member or an MMAKF event.
-    { icon: 'kata',       title: 'Kata',                         cat: 'Karate',       own: false,
-      desc: 'Form — the foundation of every grade from white belt to Dan.',
-      img: 'https://images.unsplash.com/photo-1555597673-b21d5c935865?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'kumite',     title: 'Kumite',                       cat: 'Karate',       own: false,
-      desc: 'Sparring, controlled and supervised at every level.',
-      img: 'https://images.unsplash.com/photo-1509563268479-0f004cf3f58b?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'star',       title: 'Training camp',                cat: 'Karate',       own: false,
-      desc: 'Gasshuku — intensive multi-day training.',
-      img: 'https://images.unsplash.com/photo-1599058917212-d750089bc07e?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'book',       title: 'Terminology and theory',       cat: 'Karate',       own: false,
-      desc: 'The Japanese vocabulary, the rulebooks and the syllabus manuals.',
-      img: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'kumite',     title: 'Impact and pad work',          cat: 'Martial arts', own: false,
-      desc: 'Striking practice shared across the martial arts MMAKF covers.',
-      img: 'https://images.unsplash.com/photo-1591117207239-788bf8de6c3b?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'women',      title: 'Self-defence',                 cat: 'Martial arts', own: false,
-      desc: 'Practical defence, situational awareness and confidence.',
-      img: 'https://images.unsplash.com/photo-1574680096145-d05b474e2155?auto=format&fit=crop&w=1000&q=70' },
-    { icon: 'dumbbell',   title: 'Strength and conditioning',    cat: 'Martial arts', own: false,
-      desc: 'Sport-specific strength, speed and mobility.',
-      img: 'https://images.unsplash.com/photo-1605296867304-46d5465a13f1?auto=format&fit=crop&w=1000&q=70' },
   ],
 
 

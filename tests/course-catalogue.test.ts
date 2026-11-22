@@ -106,9 +106,9 @@ describe('wired so a visitor can find a course', () => {
 
   it("the homepage's women's programme leads to the course, not to #enroll; and offers the catalogue", () => {
     const home = readFileSync('src/pages/index.astro', 'utf8');
-    expect(home).not.toContain('href="#enroll" class="btn btn-primary mt-8">Join the program');
-    expect(home).toContain('<a href={womenHref} class="btn btn-primary mt-8">Join the program</a>');
-    expect(home).toContain('<a href="/courses" class="ms-card">');
+    expect(home).not.toContain('href="#enroll"');
+    expect(home).toContain('<a href={womenHref} class="btn btn-primary hp-cta">Join the programme</a>');
+    expect(home).toContain("{ href: '/courses', icon: 'karate-gi', k: 'Courses', t: 'Enrol in a course'");
   });
 
   it('the masthead, the academy page and the sitemap all reach /courses', () => {

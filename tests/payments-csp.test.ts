@@ -515,7 +515,9 @@ describe('every external origin the site loads is permitted by the policy that g
       expect(judge(CSP, [{ file: 'src/lib/live-rooms.ts', line: 1, kind: 'frame', url: url!, how: 'embedFor()' }])[0].ok, url!).toBe(true);
     }
     expect(has('src/components/TechnicalPlayer.astro', 'script', 'https://www.youtube.com')).toBe(true);
-    expect(has('src/pages/index.astro', 'img', 'https://images.unsplash.com')).toBe(true);
+    // An external image: the home page no longer has one (its photographs are
+    // the federation's own files), so the image rule is checked on a sample.
+    expect(findLoads('src/pages/sample.astro', '<img src="https://images.unsplash.com/photo-1.jpg" alt="" />').some((l) => l.kind === 'img')).toBe(true);
     expect(has('src/styles/global.css', 'style', 'https://fonts.googleapis.com')).toBe(true);
   });
 

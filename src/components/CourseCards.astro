@@ -4,14 +4,21 @@
 //
 // The owner, 10 November 2026: "the fees should be inside; tell more about the
 // course in full detail." So a card says what the course IS — who it is for,
-// how it is taught, how it is billed, what you learn (the academy catalogue's
-// own words) — and the fee sits on the course's own page with the pay button,
-// one tap away. A visitor still enrols straight from the card: the payment
-// window states the amount before anything is paid.
+// how it is taught, how long it runs and how it is paid (src/lib/course-facts.ts,
+// from the register and the federation's published minimum times), what you
+// learn (the academy catalogue's own words) — and the fee sits on the course's
+// own page with the pay button, one tap away. Enrolling from a card opens the
+// review of the course and its total first (UI/UX audit, November 2026), and
+// the payment window only after the learner confirms.
+//
+// rail: on a phone the cards scroll sideways, one and a bit at a time, instead
+// of stacking six screens deep (the home page); from 1024px they are a grid.
 
 import { payLink, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
 import { foldTiers, MODE_LABEL, TIER_LABEL } from '@/lib/course-tiers';
+import { courseFacts, levelYearsOf, type LevelYears } from '@/lib/course-facts';
+import { academyFacts } from '@/lib/academy';
 
 interface Props {
   groups: Array<{ key: string; title: string; fees: PublicFee[] }>;
@@ -20,8 +27,13 @@ interface Props {
   only?: string[];
   /** Show each group's title above its cards. */
   headings?: boolean;
+  /** Sideways-scrolling cards on a phone (the home page). */
+  rail?: boolean;
+  /** The published minimum time in each grade, when the page has read it already. */
+  levels?: LevelYears[];
 }
-const { groups, signedIn, only, headings = true } = Astro.props;
+const { groups, signedIn, only, headings = true, rail = false } = Astro.props;
+const levels: LevelYears[] = Astro.props.levels ?? levelYearsOf((await academyFacts().catch(() => null))?.levels ?? []);
 
 const shortLabel = (label: string) => label
   .replace(/ \((per (student|participant), )?per month\)$/i, '')
@@ -38,21 +50,6 @@ function modes(f: PublicFee): string[] {
   else if (/\.premium\./.test(c)) out.push('Premium batch');
   if (f.perMonth) out.push('Monthly');
   return out;
-}
-
-/** What the catalogue says about the course, for the card. Nothing is written here. */
-function about(f: PublicFee) {
-  const { programmes, stages } = programmesForFee(f.code);
-  const pr = programmes[0] ?? null;
-  const learn = [...new Set([...programmes.flatMap((x) => x.outcomes), ...(stages[0]?.focus ?? [])])].slice(0, 3);
-  const how = pr?.mode ?? (/\.online\./.test(f.code) ? 'Online' : /\.onsite\./.test(f.code) ? 'At the dojo or on-site' : null);
-  return {
-    who: pr?.levels ?? null,
-    how,
-    billing: f.perMonth ? 'Monthly' : 'One payment',
-    learn,
-    school: pr?.school.name ?? null,
-  };
 }
 
 function status(f: PublicFee): string | null {
@@ -72,7 +69,7 @@ const shown = only
 {shown.map((g) => (
   <div class="crs-group" id={headings && g.title ? `courses-${g.key}` : undefined}>
     {headings && g.title && <h3 class="crs-h">{g.title}</h3>}
-    <div class="crs-grid">
+    <div class:list={['crs-grid', { 'crs-rail': rail }]}>
       {foldTiers(g.fees, allFees).map((item) => {
         if (item.kind === 'family') {
           // One course with its tiers: the options are listed, the fees are inside.
@@ -86,41 +83,46 @@ const shown = only
               <dl class="crs-facts">
                 <div><dt>For</dt><dd>{o.family.forWhom}</dd></div>
                 {o.modes.map((m) => <div><dt>{MODE_LABEL[m.mode]}</dt><dd>{m.options.map((x) => TIER_LABEL[x.tier]).join(' · ')}</dd></div>)}
+                <div><dt>Payment</dt><dd>{o.family.billing ?? 'Monthly: pay 1 to 12 months at a time'}</dd></div>
               </dl>
               <ul class="crs-learn" aria-label="What the course covers">{o.family.covers.slice(0, 3).map((x) => <li>{x}</li>)}</ul>
               <div class="crs-acts">
                 <a class="btn btn-primary crs-view" href={page}>Options &amp; fees</a>
-                <a class="btn btn-ghost crs-go" href={`${page}#choose`}>Choose and enrol</a>
+                <a class="btn btn-ghost crs-go" href={`${page}#choose`}>Compare and enrol</a>
               </div>
             </article>
           );
         }
         const f = item.fee;
         const row = `/fees#${feeAnchor(f.code)}`;
+        const page = `/courses/programmes/${f.code}`;
         const go = isPayableNow(f) ? payLink(f, signedIn)
           : signedIn ? { href: row, label: 'See the fee' }
           : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register' };
         const why = status(f);
-        const a = about(f);
-        const page = `/courses/programmes/${f.code}`;
+        const facts = courseFacts(f, levels);
+        const pr = programmesForFee(f.code).programmes[0] ?? null;
+        const prepay = f.action.kind === 'pay' && f.action.prepay && isPayableNow(f);
         return (
           <article class="crs-card">
             <p class="crs-kicker">{modes(f).join(' · ') || 'Course'}</p>
             <h4 class="crs-title"><a href={page}>{shortLabel(f.label)}</a></h4>
             {f.note && <p class="crs-note">{f.note}</p>}
             <dl class="crs-facts">
-              {a.who && <div><dt>For</dt><dd>{a.who}</dd></div>}
-              {a.how && <div><dt>How</dt><dd>{a.how}</dd></div>}
-              <div><dt>Billing</dt><dd>{a.billing}</dd></div>
-              {a.school && <div><dt>School</dt><dd>{a.school}</dd></div>}
+              {facts.who && <div><dt>For</dt><dd>{facts.who}</dd></div>}
+              {facts.how && <div><dt>How</dt><dd>{facts.how}</dd></div>}
+              {facts.duration && <div><dt>Duration</dt><dd>{facts.duration.text}{facts.duration.source && <span class="crs-src"> · {facts.duration.source}</span>}</dd></div>}
+              <div><dt>Payment</dt><dd>{facts.payment}</dd></div>
+              {pr?.school && <div><dt>School</dt><dd>{pr.school.name}</dd></div>}
             </dl>
-            {a.learn.length > 0 && (
-              <ul class="crs-learn" aria-label="What you learn">{a.learn.map((x) => <li>{x}</li>)}</ul>
+            {facts.includes.length > 0 && (
+              <ul class="crs-learn" aria-label="What you learn">{facts.includes.slice(0, 3).map((x) => <li>{x}</li>)}</ul>
             )}
+            {prepay && <p class="crs-badge"><span aria-hidden="true">●</span> Opening soon: pay now to reserve your place, and you are enrolled automatically when it opens.</p>}
             {why && <p class="crs-why">{why}</p>}
             <div class="crs-acts">
               <a class="btn btn-primary crs-view" href={page}>Full details &amp; fee</a>
-              <a class="btn btn-ghost crs-go" href={go.href}>{go.label === 'Pay now' ? 'Enrol now' : go.label}</a>
+              <a class="btn btn-ghost crs-go" href={go.href}>{go.label === 'Pay now' ? (prepay ? 'Reserve a place' : 'Enrol now') : go.label}</a>
             </div>
           </article>
         );
@@ -131,22 +133,37 @@ const shown = only
 
 <style>
   .crs-group { margin: 0 0 28px; scroll-margin-top: 90px; }
-  .crs-h { font-family: var(--font-display); font-size: 1.15rem; letter-spacing: .02em; color: var(--white); margin: 0 0 12px; }
-  .crs-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-  @media (min-width: 640px) { .crs-grid { grid-template-columns: repeat(2, 1fr); } }
-  @media (min-width: 1024px) { .crs-grid { grid-template-columns: repeat(3, 1fr); } }
-  .crs-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
-  .crs-kicker { font-size: .78rem; color: var(--gold-2, var(--gold)); font-weight: 600; margin: 0 0 6px; }
-  .crs-title { font-family: var(--font-display); font-size: 1.12rem; line-height: 1.25; color: var(--white); margin: 0 0 6px; }
+  .crs-h { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; letter-spacing: .02em; color: var(--white); margin: 0 0 12px; }
+  .crs-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: stretch; }
+  @media (min-width: 640px) { .crs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .crs-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  /* A sideways rail below 1024px: the next card peeks in from the right. */
+  @media (max-width: 1023px) {
+    .crs-grid.crs-rail {
+      grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(86%, 340px);
+      overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory;
+      margin: 0 -20px; padding: 4px 20px 16px; scroll-padding-inline: 20px;
+    }
+    .crs-grid.crs-rail > .crs-card { scroll-snap-align: start; }
+  }
+  @media (min-width: 641px) and (max-width: 1023px) { .crs-grid.crs-rail { margin: 0 -28px; padding: 4px 28px 16px; scroll-padding-inline: 28px; } }
+  .crs-card { display: flex; flex-direction: column; min-width: 0; height: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); transition: border-color .2s, box-shadow .2s; }
+  .crs-card:hover { border-color: var(--border-2); box-shadow: 0 10px 28px rgba(26, 23, 19, .08); }
+  .crs-kicker { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--red); font-weight: 700; margin: 0 0 8px; }
+  .crs-title { font-family: var(--font-display); font-size: 1.22rem; font-weight: 600; line-height: 1.22; color: var(--white); margin: 0 0 8px; }
   .crs-title a { color: inherit; text-decoration: none; }
   .crs-title a:hover { text-decoration: underline; }
-  .crs-note { font-size: .88rem; color: var(--off-white); margin: 0 0 8px; }
-  .crs-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 2px 0 8px; font-size: .86rem; }
+  .crs-note { font-size: .9rem; line-height: 1.55; color: var(--off-white); margin: 0 0 12px; }
+  .crs-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0; margin: 0 0 12px; font-size: .86rem; border-top: 1px solid var(--border); }
   .crs-facts div { display: contents; }
-  .crs-facts dt { color: var(--muted); font-weight: 600; }
-  .crs-facts dd { margin: 0; color: var(--off-white); min-width: 0; overflow-wrap: anywhere; }
-  .crs-learn { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 3px; font-size: .86rem; color: var(--off-white); }
-  .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 4px; }
-  .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 12px; }
-  .crs-acts .btn { width: 100%; min-height: 46px; justify-content: center; text-align: center; padding-left: 10px; padding-right: 10px; white-space: normal; }
+  .crs-facts dt, .crs-facts dd { padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .crs-facts dt { color: var(--muted); font-weight: 600; padding-right: 14px; }
+  .crs-facts dd { margin: 0; color: var(--white); min-width: 0; overflow-wrap: anywhere; }
+  .crs-src { color: var(--muted); }
+  .crs-learn { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: .86rem; color: var(--off-white); }
+  .crs-badge { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: #FBF3DC; border: 1px solid #E7D29A; color: #4A3A0C; font-size: .84rem; font-weight: 600; line-height: 1.45; }
+  .crs-badge span { color: #9A7414; font-size: .7rem; line-height: 1.9; }
+  .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 6px; }
+  .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 4px; }
+  .crs-acts .btn { width: 100%; min-height: 48px; justify-content: center; text-align: center; padding-left: 10px; padding-right: 10px; white-space: normal; }
 </style>

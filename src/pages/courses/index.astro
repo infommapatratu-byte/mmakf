@@ -20,7 +20,9 @@ import { DELIVERY_LABEL } from '@/db/course-delivery';
 import { formatINR } from '@/db/fees';
 import { itemListGraph, faqGraph } from '@/lib/seo';
 import { academyFacts } from '@/lib/academy';
-import { publicFeeList, findFee, priceText, courseOffers, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import { publicFeeList, findFee, priceText, courseOffers, feeAnchor, type PublicFeeList, type PublicFee } from '@/db/public-fees';
+import { billingKind, courseDuration, levelYearsOf, BILLING_LABEL, BILLING_ORDER } from '@/lib/course-facts';
+import { programmeHref } from '@/lib/course-tiers';
 import CourseCards from '@/components/CourseCards.astro';
 import { viewerFor } from '@/lib/viewer';
 import {
@@ -46,6 +48,8 @@ if (isConfigured()) {
 let fees: PublicFeeList | null = null;
 try { fees = await publicFeeList(isConfigured() ? db() : null); } catch { fees = null; }
 const facts = await academyFacts();
+// The published minimum time in each grade: course durations where a record gives one.
+const levels = levelYearsOf(facts.levels);
 // Every course, programme and training batch in the fee register, as cards.
 const offers = courseOffers(fees);
 const viewer = await viewerFor(Astro).catch(() => null);
@@ -60,6 +64,17 @@ const feeLine = (c: CatalogueCourse) => c.ways.map((w) => {
 }).join(' · ');
 const whereWhen = (c: CatalogueCourse) => [c.delivery.venue, c.delivery.schedule].filter(Boolean).join(' · ');
 const short = (label: string) => label.replace(/ \((per student, )?per month\)$/, '').replace(/^Course 0\d[AB]? – /, '');
+// A stage's fees, grouped the way they are paid: once, every month, per programme, per examination.
+const stageFees = (codes: string[]) => {
+  const list = codes.map(fee).filter((f): f is PublicFee => !!f);
+  return BILLING_ORDER.map((kind) => ({ kind, fees: list.filter((f) => billingKind(f) === kind) })).filter((g) => g.fees.length > 0);
+};
+const feeHref = (f: PublicFee) => (f.kind === 'training' || f.kind === 'course' ? programmeHref(f.code) : `/fees#${feeAnchor(f.code)}`);
+// The Complete Black Belt programme's length, as the register states it.
+const blackBelt = fee('course.shotokan.02-the-black-belt');
+const blackBeltLength = blackBelt ? courseDuration(blackBelt, levels) : null;
+// "School of Kihon & Fundamental Karate Studies" → "Kihon & Fundamental Karate": the card's short title.
+const schoolShort = (name: string) => name.replace(/^School of /, '').replace(/ Studies$/, '');
 
 // The unfiltered list only: a category view is a slice of the same list.
 const listLd = category ? null : itemListGraph(courses.map((c) => ({ name: c.title, url: `/courses/${c.slug}` })));
@@ -79,7 +94,7 @@ const faqLd = faqGraph(faqs);
   breadcrumbs={[{ name: 'Training', url: '/training' }, { name: 'Academy', url: '/courses' }]}
 >
   <PageHero
-    image="https://images.unsplash.com/photo-1591117207239-788bf8de6c3b?auto=format&fit=crop&w=1800&q=70"
+    image="/media/archive/grading-certificate-ceremony.jpg"
     eyebrow="MMAKF Academy"
     title={`Karate for <em>life</em>.`}
     lead={`${ACADEMY_PRINCIPLE} From the first white belt to Judan, the academy is one journey: training, teaching, service and guidance.`}
@@ -93,20 +108,19 @@ const faqLd = faqGraph(faqs);
   {/* ═══════ COURSES FIRST — every course with its fee, from the register ═══════ */}
   <section id="enrol" class="ac-section bg2">
     <div class="container">
-      <div class="section-head">
-        <div class="eyebrow">Courses and fees</div>
-        <h2 class="display-2">Choose your <em class="r">course</em>.</h2>
-        <div class="rule"></div>
-        <p class="lead">Every course with its fee. Register, pay online and start — the one-time admission is added to your first payment.</p>
+      <div class="ac-head">
+        <p class="ac-kicker">Courses and fees</p>
+        <h2 class="ac-h2">Choose your course</h2>
+        <p class="ac-lead">Every course with its fee. Register, pay online and start — the one-time admission is added to your first payment.</p>
       </div>
-      {fees && <div class="ac-path"><BeltPath fees={fees.groups.flatMap((g) => g.fees)} as="h3" /></div>}
+      {fees && <div class="ac-path"><BeltPath fees={fees.groups.flatMap((g) => g.fees)} as="h3" levels={levels} /></div>}
       {offers.length > 1 && (
         <nav class="cc-filter" aria-label="Course groups">
           {offers.map((g) => <a class="pill" href={`#courses-${g.key}`}>{g.title}</a>)}
         </nav>
       )}
       {offers.length > 0
-        ? <CourseCards groups={offers} signedIn={signedIn} />
+        ? <CourseCards groups={offers} signedIn={signedIn} levels={levels} />
         : <div class="card"><div class="card-body">The course list could not be read just now. Please try again in a minute, or see <a class="text-gold" href="/fees">every fee</a>.</div></div>}
 
       {courses.length > 0 && (
@@ -154,81 +168,109 @@ const faqLd = faqGraph(faqs);
   {/* ═══════ THE JOURNEY ═══════ */}
   <section id="journey" class="ac-section">
     <div class="container">
-      <div class="section-head">
-        <div class="eyebrow">The lifelong journey</div>
-        <h2 class="display-2">Five stages, <em class="r">one path</em>.</h2>
-        <div class="rule"></div>
-        <p class="lead">
+      <div class="ac-head">
+        <p class="ac-kicker">The lifelong journey</p>
+        <h2 class="ac-h2">Five stages, one path</h2>
+        <p class="ac-lead">
           Students pay monthly through Sandan; from Sandan they teach and serve, from Godan they lead, and from Hachidan they guide.
           {facts.shodanToJudan != null && <> Under the federation's published minimum times, Judan comes at least <strong>{facts.shodanToJudan} years</strong> after Shodan.</>}
         </p>
       </div>
       <ol class="ac-stages">
-        {facts.stages.map((st) => (
-          <li class="ac-stage" id={`stage-${st.stage.key}`}>
-            <div class="ac-stage-n" aria-hidden="true">{st.stage.order}</div>
-            <div class="ac-stage-body">
-              <div class="ac-stage-head">
-                <h3>{st.stage.name}</h3>
-                <span class="ac-span">{st.stage.span}</span>
-              </div>
-              <p class="ac-role">{st.stage.role}{st.minYears != null && <span> · at least {st.minYears} years under the published minimums</span>}{st.stage.key === 'foundation' && <span> · 54 months on the Complete Black Belt programme</span>}</p>
-              <p class="ac-summary">{st.stage.summary}</p>
-              <div class="ac-grades">
-                {st.levels.map((f) => (
-                  <a class="ac-grade" href={`/courses/levels/${f.level.slug}`}>
-                    <span class="ac-swatch" style={`background:${f.level.belt}`}></span>{f.level.kind === 'kyu' ? `${f.level.name} (${f.level.grade})` : `${f.level.name} · ${f.level.grade}`}
-                  </a>
-                ))}
-              </div>
-              <div class="ac-pay">
-                <strong>How you pay.</strong> {st.stage.howYouPay}
-                {st.stage.feeCodes.length > 0 && (
-                  <ul class="ac-fees">
-                    {st.stage.feeCodes.map(fee).filter((f): f is PublicFee => !!f).map((f) => <li><span>{short(f.label)}</span><b>{priceText(f)}</b></li>)}
-                  </ul>
+        {facts.stages.map((st) => {
+          const groups = stageFees(st.stage.feeCodes);
+          return (
+            <li class="ac-stage" id={`stage-${st.stage.key}`}>
+              <div class="ac-stage-n" aria-hidden="true">{st.stage.order}</div>
+              <div class="ac-stage-card">
+                <div class="ac-stage-head">
+                  <h3>{st.stage.name}</h3>
+                  <span class="ac-span">{st.stage.span}</span>
+                </div>
+                <p class="ac-role">{st.stage.role}{st.minYears != null && <span> · at least {st.minYears} years under the published minimums</span>}{st.stage.key === 'foundation' && blackBeltLength && <span> · {blackBeltLength.text} on the Complete Black Belt programme</span>}</p>
+                <p class="ac-summary">{st.stage.summary}</p>
+                <div class="ac-grades">
+                  {st.levels.map((f) => (
+                    <a class="ac-grade" href={`/courses/levels/${f.level.slug}`}>
+                      <span class="ac-swatch" style={`background:${f.level.belt}`}></span>{f.level.kind === 'kyu' ? `${f.level.name} (${f.level.grade})` : `${f.level.name} · ${f.level.grade}`}
+                    </a>
+                  ))}
+                </div>
+                <div class="ac-pay">
+                  <p class="ac-pay-h">How you pay</p>
+                  <p class="ac-pay-lead">{st.stage.howYouPay}</p>
+                  {groups.length > 0 && (
+                    <div class="ac-pay-groups">
+                      {groups.map((g) => (
+                        <div class="ac-pay-group">
+                          <p class:list={['ac-kind', `ac-kind-${g.kind}`]}>{BILLING_LABEL[g.kind]}</p>
+                          <ul class="ac-fees">
+                            {g.fees.map((f) => {
+                              const d = courseDuration(f, levels);
+                              return (
+                                <li>
+                                  <a href={feeHref(f)}>
+                                    <span class="ac-fee-name">{short(f.label)}{d && <small>{d.text}</small>}</span>
+                                    <b>{priceText(f)}</b>
+                                  </a>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {st.stage.opens.length > 0 && (
+                  <p class="ac-opens"><span>Opens</span> {st.stage.opens.map(pathwayBySlug).filter(Boolean).map((p, i) => <>{i > 0 && ' · '}<a href={`/courses/careers/${p!.slug}`}>{p!.title}</a></>)}</p>
                 )}
               </div>
-              {st.stage.opens.length > 0 && (
-                <p class="ac-opens">Opens: {st.stage.opens.map(pathwayBySlug).filter(Boolean).map((p, i) => <>{i > 0 && ' · '}<a href={`/courses/careers/${p!.slug}`}>{p!.title}</a></>)}</p>
-              )}
-            </div>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ol>
     </div>
   </section>
 
   {/* ═══════ SCHOOLS ═══════ */}
-  <section id="schools" class="ac-section bg2">
+  <section id="schools" class="ac-section bg2" aria-labelledby="schools-h">
     <div class="container">
-      <div class="section-head">
-        <div class="eyebrow">Ten schools</div>
-        <h2 class="display-2">Study by <em class="r">discipline</em>.</h2>
-        <div class="rule"></div>
-        <p class="lead">Schools are organised around the disciplines of the art, not around belts. A learner may study in several at once, at any grade.</p>
+      <div class="ac-railhead">
+        <div>
+          <p class="ac-kicker">Ten schools</p>
+          <h2 class="ac-h2" id="schools-h">Study by discipline</h2>
+          <p class="ac-lead">Schools are organised around the disciplines of the art, not around belts. A learner may study in several at once, at any grade.</p>
+        </div>
+        <div class="ac-railctl" data-rail-ctl hidden>
+          <button type="button" class="ac-arrow" data-rail-prev aria-label="Previous schools">‹</button>
+          <button type="button" class="ac-arrow" data-rail-next aria-label="More schools">›</button>
+          <button type="button" class="ac-viewall" data-rail-all aria-controls="ac-school-list" aria-expanded="false">View all</button>
+        </div>
       </div>
-      <div class="ac-schools">
+      <ul class="ac-schools" id="ac-school-list" role="list">
         {SCHOOLS.map((sc) => (
-          <a class="ac-school" href={`/courses/schools/${sc.slug}`}>
-            <span class="ac-school-n">{String(sc.order).padStart(2, '0')}</span>
-            <span class="ac-school-name">{sc.name}</span>
-            <span class="ac-school-m">{sc.mission}</span>
-            <span class="ac-school-f">{sc.programmes.length ? `${sc.programmes.length} programme${sc.programmes.length === 1 ? '' : 's'}` : 'In preparation'} · {sc.departments.length} departments</span>
-          </a>
+          <li class="ac-school-li">
+            <a class="ac-school" href={`/courses/schools/${sc.slug}`}>
+              <span class="ac-school-tag">School {String(sc.order).padStart(2, '0')}</span>
+              <span class="ac-school-name">{schoolShort(sc.name)}</span>
+              <span class="ac-school-m">{sc.mission}</span>
+              <span class="ac-school-f">{sc.programmes.length ? `${sc.programmes.length} programme${sc.programmes.length === 1 ? '' : 's'}` : 'In preparation'} · {sc.departments.length} departments</span>
+              <span class="ac-school-go">View details <span aria-hidden="true">→</span></span>
+            </a>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   </section>
 
   {/* ═══════ CAREERS ═══════ */}
   <section id="careers" class="ac-section">
     <div class="container">
-      <div class="section-head">
-        <div class="eyebrow">Careers in Karate</div>
-        <h2 class="display-2">Where the path <em class="r">leads</em>.</h2>
-        <div class="rule"></div>
-        <p class="lead">Instructor, coach, referee, judge, examiner, academy owner, leader. Each career page shows MMAKF's eligibility, what other bodies require, and income only where a source publishes it.</p>
+      <div class="ac-head">
+        <p class="ac-kicker">Careers in Karate</p>
+        <h2 class="ac-h2">Where the path leads</h2>
+        <p class="ac-lead">Instructor, coach, referee, judge, examiner, academy owner, leader. Each career page shows MMAKF's eligibility, what other bodies require, and income only where a source publishes it.</p>
       </div>
       <ul class="ac-careers">
         {PATHWAYS.map((p) => (
@@ -244,28 +286,59 @@ const faqLd = faqGraph(faqs);
   <section id="way-of-life" class="ac-section">
     <div class="container ac-life">
       <div>
-        <div class="eyebrow">A way of life</div>
-        <h2 class="display-2">Karate-Do is <em class="r">lived</em>.</h2>
-        <div class="rule"></div>
-        <p class="lead">Every grade trains the whole person: body, mind and character.</p>
+        <p class="ac-kicker">A way of life</p>
+        <h2 class="ac-h2">Karate-Do is lived</h2>
+        <p class="ac-lead">Every grade trains the whole person: body, mind and character.</p>
         <p class="text-muted ac-note">{LIFESTYLE_NOTE}</p>
       </div>
       <ul class="ac-life-list">{LIFESTYLE.map((x) => <li>{x}</li>)}</ul>
     </div>
   </section>
 
-  <section class="ac-section bg2">
+  <section class="ac-section bg2" aria-labelledby="faq-h">
     <div class="container">
-      <div class="section-head"><div class="eyebrow">Questions</div><h2 class="display-2">About the <em class="r">academy</em>.</h2><div class="rule"></div></div>
-      {faqs.map((x) => (
-        <details class="ac-q"><summary>{x.q}</summary><p>{x.a}</p></details>
-      ))}
-      <p class="text-muted ac-note" style="margin-top:22px">{GOVERNANCE_NOTE}</p>
+      <div class="ac-faq">
+        <div class="ac-faq-head">
+          <p class="ac-kicker">Questions</p>
+          <h2 class="ac-h2" id="faq-h">Questions about the academy</h2>
+        </div>
+        <div class="ac-faq-list">
+          {faqs.map((x) => (
+            <details class="ac-q">
+              <summary><span class="ac-q-t">{x.q}</span><span class="ac-q-i" aria-hidden="true"></span></summary>
+              <p class="ac-q-a">{x.a}</p>
+            </details>
+          ))}
+        </div>
+        <p class="ac-note ac-faq-note">{GOVERNANCE_NOTE}</p>
+      </div>
     </div>
   </section>
   {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd)} />}
   {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />}
 </Base>
+
+<script>
+  // The schools carousel: the arrows move one card, View all opens the whole
+  // list. Without JavaScript the row still scrolls sideways and every school is a link.
+  const list = document.getElementById('ac-school-list');
+  const ctl = document.querySelector<HTMLElement>('[data-rail-ctl]');
+  if (list && ctl) {
+    ctl.hidden = false;
+    const step = () => (list.querySelector('li')?.getBoundingClientRect().width ?? 280) + 16;
+    ctl.querySelector('[data-rail-prev]')?.addEventListener('click', () => list.scrollBy({ left: -step(), behavior: 'smooth' }));
+    ctl.querySelector('[data-rail-next]')?.addEventListener('click', () => list.scrollBy({ left: step(), behavior: 'smooth' }));
+    const all = ctl.querySelector<HTMLButtonElement>('[data-rail-all]');
+    all?.addEventListener('click', () => {
+      const open = all.getAttribute('aria-expanded') !== 'true';
+      all.setAttribute('aria-expanded', String(open));
+      all.textContent = open ? 'Show fewer' : 'View all';
+      list.classList.toggle('is-open', open);
+      ctl.classList.toggle('is-open', open);
+      if (!open) list.scrollTo({ left: 0 });
+    });
+  }
+</script>
 
 <style>
   .bg2 { background: var(--bg-2); }
@@ -275,34 +348,70 @@ const faqLd = faqGraph(faqs);
   .ac-jump a { color: var(--off-white); text-decoration: none; border-bottom: 1px solid transparent; }
   .ac-jump a:hover { border-bottom-color: var(--gold); }
 
-  .ac-stages { list-style: none; margin: 8px 0 0; padding: 0; position: relative; }
+  .ac-kicker { margin: 0 0 6px; font-family: var(--font-display); font-size: .8rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--red); }
+  .ac-h2 { font-family: var(--font-display); font-size: clamp(1.8rem, 5vw, 2.6rem); font-weight: 600; line-height: 1.1; margin: 0 0 10px; color: var(--white); }
+  .ac-lead { margin: 0; color: var(--off-white); max-width: 62ch; font-size: 1rem; line-height: 1.65; }
+  .ac-head { margin: 0 0 28px; }
+
+  /* The journey: one card per stage, on a line that runs through the numbers. */
+  .ac-stages { list-style: none; margin: 8px 0 0; padding: 0; position: relative; display: grid; gap: 22px; }
   .ac-stages::before { content: ''; position: absolute; left: 23px; top: 8px; bottom: 8px; width: 2px; background: linear-gradient(var(--gold-dim), var(--red-3)); }
-  .ac-stage { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 22px; padding: 0 0 36px; position: relative; scroll-margin-top: 90px; }
+  .ac-stage { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 18px; position: relative; scroll-margin-top: 90px; }
   .ac-stage-n { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--white); color: #f5f0ea; font-family: var(--font-display); font-size: 1.1rem; position: relative; z-index: 1; }
+  .ac-stage-card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: clamp(18px, 3vw, 28px); box-shadow: 0 1px 2px rgba(26, 23, 19, .04); min-width: 0; }
   .ac-stage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
-  .ac-stage-head h3 { font-family: var(--font-display); font-size: 1.5rem; margin: 0; letter-spacing: .01em; }
+  .ac-stage-head h3 { font-family: var(--font-display); font-size: clamp(1.4rem, 4vw, 1.7rem); font-weight: 600; margin: 0; letter-spacing: .01em; }
   .ac-span { font-family: var(--font-accent); font-style: italic; font-size: 1.15rem; color: var(--gold-3); }
   .ac-role { margin: 6px 0 0; font-size: .86rem; color: var(--muted); }
   .ac-summary { margin: 10px 0 0; max-width: 78ch; line-height: 1.7; color: var(--off-white); }
   .ac-grades { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  .ac-grade { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--border-2); border-radius: var(--radius-pill); font-size: .82rem; color: var(--white); text-decoration: none; background: var(--card); }
+  .ac-grade { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; min-height: 36px; border: 1px solid var(--border-2); border-radius: var(--radius-pill); font-size: .82rem; color: var(--white); text-decoration: none; background: var(--card); }
   .ac-grade:hover { border-color: var(--gold); }
   .ac-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); }
-  .ac-pay { margin-top: 14px; font-size: .9rem; color: var(--off-white); max-width: 78ch; }
-  .ac-fees { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 4px 18px; }
-  .ac-fees li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed var(--border); padding: 4px 0; font-size: .84rem; }
-  .ac-fees b { white-space: nowrap; color: var(--white); }
-  .ac-fees li { min-width: 0; overflow-wrap: anywhere; }
-  .ac-opens { margin: 12px 0 0; font-size: .86rem; }
+  /* How you pay: a shaded panel, each kind of payment in its own box. */
+  .ac-pay { margin-top: 18px; padding: 16px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--border); }
+  .ac-pay-h { margin: 0; font-family: var(--font-display); font-size: .82rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--white); }
+  .ac-pay-lead { margin: 6px 0 0; font-size: .9rem; color: var(--off-white); line-height: 1.6; max-width: 72ch; }
+  .ac-pay-groups { display: grid; gap: 12px; margin-top: 14px; }
+  @media (min-width: 760px) { .ac-pay-groups { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); align-items: start; } }
+  .ac-pay-group { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px 2px; min-width: 0; }
+  .ac-kind { display: inline-block; margin: 0 0 4px; padding: 3px 10px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .ac-kind-one-time { background: #FBF3DC; color: #5A4510; }
+  .ac-kind-monthly { background: #E4EFE7; color: #1E4D33; }
+  .ac-kind-programme { background: #F6E5E2; color: #7A1414; }
+  .ac-kind-examination { background: #E8E9F3; color: #2E3566; }
+  .ac-kind-session, .ac-kind-annual { background: #EFEDE7; color: #4C463C; }
+  .ac-fees { list-style: none; margin: 0; padding: 0; }
+  .ac-fees li + li { border-top: 1px solid var(--border); }
+  .ac-fees a { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; min-height: 44px; text-decoration: none; color: inherit; }
+  .ac-fees a:hover .ac-fee-name { color: var(--red); }
+  .ac-fee-name { display: grid; gap: 2px; font-size: .9rem; color: var(--white); min-width: 0; overflow-wrap: anywhere; }
+  .ac-fee-name small { font-size: .78rem; color: var(--muted); }
+  .ac-fees b { white-space: nowrap; color: var(--white); font-size: .95rem; }
+  .ac-opens { margin: 14px 0 0; font-size: .86rem; line-height: 1.7; }
+  .ac-opens > span:first-child { font-weight: 700; color: var(--white); margin-right: 4px; }
   .ac-opens a { color: var(--gold-3); }
 
-  .ac-schools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px; }
-  .ac-school { display: flex; flex-direction: column; gap: 8px; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-decoration: none; color: inherit; transition: border-color .2s; }
-  .ac-school:hover { border-color: var(--gold); }
-  .ac-school-n { font-family: var(--font-accent); font-style: italic; font-size: 1.6rem; color: var(--gold); line-height: 1; }
-  .ac-school-name { font-family: var(--font-display); font-size: 1.08rem; color: var(--white); }
-  .ac-school-m { font-size: .86rem; color: var(--off-white); line-height: 1.6; }
+  /* The schools: a carousel, with arrows and View all once JavaScript runs. */
+  .ac-railhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 22px; }
+  .ac-railctl { display: flex; gap: 8px; align-items: center; }
+  .ac-railctl[hidden] { display: none; }
+  .ac-arrow { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border-2); background: var(--card); color: var(--white); font-size: 1.5rem; line-height: 1; display: grid; place-items: center; padding: 0 0 3px; }
+  .ac-arrow:hover { border-color: var(--gold); }
+  .ac-viewall { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--white); background: var(--white); color: var(--bg); font-family: var(--font-display); font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .ac-railctl.is-open .ac-arrow { display: none; }
+  .ac-schools { list-style: none; margin: 0 -20px; padding: 4px 20px 16px; display: grid; grid-auto-flow: column; grid-auto-columns: min(80%, 300px); gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 20px; overscroll-behavior-x: contain; }
+  @media (min-width: 641px) { .ac-schools { margin: 0 -28px; padding: 4px 28px 16px; scroll-padding-inline: 28px; } }
+  @media (min-width: 1237px) { .ac-schools { margin: 0; padding: 4px 0 16px; scroll-padding-inline: 0; } }
+  .ac-schools.is-open { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); overflow: visible; margin: 0; padding: 4px 0 0; }
+  .ac-school-li { scroll-snap-align: start; display: flex; min-width: 0; }
+  .ac-school { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); text-decoration: none; color: inherit; transition: border-color .2s, box-shadow .2s; }
+  .ac-school:hover { border-color: var(--gold); box-shadow: 0 10px 28px rgba(26, 23, 19, .08); }
+  .ac-school-tag { align-self: flex-start; padding: 3px 10px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--border); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--red); }
+  .ac-school-name { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; line-height: 1.2; color: var(--white); }
+  .ac-school-m { font-size: .86rem; color: var(--off-white); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .ac-school-f { margin-top: auto; font-size: .78rem; color: var(--muted); }
+  .ac-school-go { font-family: var(--font-display); font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--red); }
 
   .ac-careers { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px 22px; }
   .ac-careers a { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--border); text-decoration: none; color: inherit; }
@@ -325,8 +434,29 @@ const faqLd = faqGraph(faqs);
   @media (max-width: 560px) { .ac-life-list { columns: 1; } }
   .ac-life-list li { padding: 8px 0; border-bottom: 1px solid var(--border); break-inside: avoid; }
   .ac-note { font-size: .84rem; max-width: 72ch; line-height: 1.6; }
-  .ac-q { border-top: 1px solid var(--border); padding: 12px 0; }
-  .ac-q summary { cursor: pointer; font-weight: 600; }
-  .ac-q p { margin: 8px 0 0; color: var(--off-white); max-width: 78ch; line-height: 1.6; }
-  @media (max-width: 560px) { .ac-stage { grid-template-columns: 36px minmax(0, 1fr); gap: 14px; } .ac-stage-n { width: 36px; height: 36px; font-size: .95rem; } .ac-stages::before { left: 17px; } }
+  /* Questions: one centred card, an accordion whose plus turns to a minus. */
+  .ac-faq { max-width: 800px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: clamp(22px, 4vw, 40px); box-shadow: 0 12px 32px rgba(26, 23, 19, .06); }
+  .ac-faq-head { text-align: center; margin-bottom: 18px; }
+  .ac-faq-list { border-top: 1px solid var(--border); }
+  .ac-q { border-bottom: 1px solid var(--border); }
+  .ac-q summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 2px; min-height: 56px; font-weight: 600; font-size: 1rem; line-height: 1.45; color: var(--white); }
+  .ac-q summary::-webkit-details-marker { display: none; }
+  .ac-q-i { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border-2); }
+  .ac-q-i::before, .ac-q-i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 2px; background: var(--red); transform: translate(-50%, -50%); transition: transform .2s; }
+  .ac-q-i::after { transform: translate(-50%, -50%) rotate(90deg); }
+  .ac-q[open] .ac-q-i::after { transform: translate(-50%, -50%) rotate(0deg); }
+  .ac-q[open] summary { color: var(--red); }
+  .ac-q-a { margin: 0; padding: 0 46px 18px 2px; color: var(--off-white); line-height: 1.7; }
+  .ac-faq-note { text-align: center; margin: 18px auto 0; }
+  /* On a phone the card takes the whole width; its number sits in its corner. */
+  @media (max-width: 560px) {
+    .ac-stages::before { display: none; }
+    .ac-stage { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .ac-stage-n { position: absolute; top: 16px; right: 14px; width: 34px; height: 34px; font-size: .95rem; }
+    .ac-stage-card { padding: 18px 16px; }
+    .ac-stage-head { padding-right: 44px; }
+    .ac-pay { padding: 12px; margin-left: -4px; margin-right: -4px; }
+    .ac-pay-group { padding: 10px 12px 2px; }
+    .ac-q-a { padding-right: 2px; }
+  }
 </style>

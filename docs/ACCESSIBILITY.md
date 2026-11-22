@@ -197,7 +197,7 @@ These were found and are **not fixed**. They are recorded here rather than quiet
 
 | # | Criterion | Finding | Why it is open |
 |---|---|---|---|
-| O1 | 2.2.2 | The homepage **ticker** scrolls on a 60-second infinite loop and the **hero slideshow** crossfades on a 24-second cycle, with no pause control. | Both honour `prefers-reduced-motion: reduce` and stop completely for anyone who has set it — which WCAG's own understanding document does *not* accept as satisfying 2.2.2. Fixing it properly means putting a visible control on the federation's homepage hero, which is a design decision for MMAKF and not one an audit should take unilaterally. The reduced-motion mitigation is guarded by a test so it cannot be deleted by accident. |
+| O1 | 2.2.2 | ~~The homepage **ticker** scrolls on a 60-second infinite loop and the **hero slideshow** crossfades on a 24-second cycle, with no pause control.~~ | **Closed, 22 November 2026.** The home page redesign removed the ticker and the slideshow: nothing on the page moves by itself. `tests/accessibility.test.ts` fails if an animation comes back without a pause control. |
 | O2 | 2.2.2 | The `/live` question board polls every 30 seconds with no pause control. | The concrete harm — focus destroyed under the user — is fixed (K1). A pause control is the remaining half. |
 | O3 | 4.1.3 | Scoreboard **score changes are not announced.** | Deliberate. A live region updating every 12 seconds with two names and two numbers would make the page unusable with a screen reader. The states that *are* status messages — stale, paused, failed refresh — are announced through `role="alert"`. If the federation wants announced scores, the right design is an opt-in, not a default. |
 | O4 | 2.5.8 | Three standalone links render 17–19px tall with a fine pointer: `← Competitions` (`/scoreboard`), `← Back to the federation site` (`/unit`), `View Site →` (`/admin`). | They **pass** 2.5.8 under the *Spacing* exception — no other target lies within a 24px circle of any of them — and `@media (pointer: coarse)` gives them a 44px minimum on touch devices. Recorded because the reasoning is not obvious from the code. |
@@ -288,8 +288,7 @@ Read this before quoting any number above.
 1. **A screen-reader pass** — NVDA on Windows and VoiceOver on iOS, over `/registration`,
    `/verify`, `/checkout` and `/admin/grading`. Highest value of anything remaining.
 2. **Text-only zoom to 200%** and the 1.4.12 text-spacing override, on the same four.
-3. **Decide O1** — whether the homepage ticker and slideshow get pause controls. It is a design
-   decision, not an engineering one.
+3. ~~**Decide O1**~~ — closed: the ticker and the slideshow are gone (22 November 2026).
 4. **Re-audit once the database carries real records.** Half the admin console has never been seen
    with a full table.
 5. **Audit `/admin/membership`.** It arrived after this audit and has only ever been seen by the

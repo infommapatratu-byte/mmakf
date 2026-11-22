@@ -403,12 +403,15 @@ export function feeAnchor(code: string): string {
 /**
  * Where a person goes to pay for a fee, and what the button says. A published
  * course is paid on its own page. Otherwise a signed-in person lands on /fees
- * with that fee's payment already open (?pay=1), and a visitor registers first
- * with that course chosen, then lands on the same open payment.
+ * with that fee's review already open (?pay=1): the course, what it includes,
+ * how long it runs, how it is paid and the total, then "Confirm and pay" opens
+ * the payment window. A visitor registers first with that course chosen, then
+ * lands on the same review. (UI/UX audit, November 2026: "Enrol now" went
+ * straight to the payment gateway with no summary.)
  */
 export function payLink(f: Pick<PublicFee, 'code' | 'action'>, signedIn: boolean): { href: string; label: string } {
   if (f.action.kind === 'course') return { href: f.action.href, label: 'Enrol and pay' };
-  const row = `/fees?pay=1&go=1#${feeAnchor(f.code)}`;
+  const row = `/fees?pay=1#${feeAnchor(f.code)}`;
   return signedIn ? { href: row, label: 'Pay now' } : { href: `/register?next=${encodeURIComponent(row)}`, label: 'Register and pay' };
 }
 

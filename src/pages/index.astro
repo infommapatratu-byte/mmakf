@@ -1,27 +1,39 @@
 ---
+// The home page of a national federation, phone first (UI/UX audit and the
+// owner's brief of 22 November 2026: "the home page design is too poor, its
+// images are not related … it should convey the level of WKF, Olympic, WADA").
+//
+// WHAT CHANGED, AND THE RULES IT KEEPS
+//  · Every photograph is the federation's own (/media/archive). The boxing
+//    ring, the boxing glove and the beach at sunset that stood in the hero, and
+//    the selfie labelled "The dojo" in the gallery strip, are gone.
+//  · No marquee and no slideshow: nothing on the page moves by itself.
+//  · One heading style, one section header (kicker, title, "View all" on the
+//    right), cards that scroll sideways on a phone instead of stacking six
+//    screens deep.
+//  · A large search box in the hero (audit: "the search bar is too small").
+//  · Every claim on the page was already on the page or in the federation's
+//    records: nothing is newly asserted here.
 import Base from '@/layouts/Base.astro';
 import Icon from '@/components/Icon.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
+import CourseCards from '@/components/CourseCards.astro';
 import { getAll } from '@/lib/storage';
 import { upcomingEvents } from '@/lib/events';
 import { lineageSteps } from '@/lib/people';
-// The federation's four public acts — register, request training, affiliate,
-// verify. Imported rather than repeated so the hero cannot drift from the nav,
-// which is exactly how the hero came to sell training under one instructor
-// while the navigation said the federation's own calls to action.
+import { MIN_QUERY_LENGTH, MAX_QUERY_LENGTH } from '@/lib/search';
+// The federation's public acts — register, courses, shop, affiliate. Imported
+// rather than repeated so the hero cannot drift from the navigation.
 import { PUBLIC_ACTIONS } from '@/lib/surface';
+import { isConfigured as dbConfigured, db as fedDb } from '@/db';
+import { womensCourse } from '@/db/course-catalogue';
+import { publicFeeList, courseOffers } from '@/db/public-fees';
+import { viewerFor } from '@/lib/viewer';
 
 export const prerender = false;
 
-// "Join the program" used to be href="#enroll": it scrolled to the generic
-// form at the foot of the page and never reached a course. It now leads to the
-// published women's course when there is one, and otherwise to the
-// self-defence shelf of /courses, which says plainly what is open.
-import { isConfigured as dbConfigured, db as fedDb } from '@/db';
-import { womensCourse } from '@/db/course-catalogue';
-import CourseCards from '@/components/CourseCards.astro';
-import { publicFeeList, courseOffers } from '@/db/public-fees';
-import { viewerFor } from '@/lib/viewer';
+// "Join the programme" leads to the published women's course when there is
+// one, and otherwise to the self-defence shelf of /courses.
 let womenHref = '/courses?category=self-defence';
 if (dbConfigured()) {
   try {
@@ -32,22 +44,16 @@ if (dbConfigured()) {
 
 const data = await getAll();
 const fed = data.federation;
-const stats = data.stats;
-const programs = data.programs;   // passed to EnrollCTA, which ignores it: the
-                                  // programme select it fed is gone, and what
-                                  // somebody wants is now asked inside the
-                                  // engine at /learn/apply where it is stored.
+// Admin → Homepage Statistics: "Publish only figures the federation can evidence."
+const stats: Array<{ value: string; label: string }> = data.stats ?? [];
+const programs = data.programs; // EnrollCTA's prop, which it ignores
 const events = upcomingEvents(data.events);
-const news = data.news;
-const achievements = data.achievements;
-const gallery = (data.gallery || []).filter((g: any) => g.img);
-
-// Computed in src/lib/people.ts, and NOT written out again here — /about
-// carried its own copy of these three cards and the two drifted. See that
-// function for what this claims and what it deliberately does not.
+const news: any[] = data.news ?? [];
+const achievements: any[] = data.achievements ?? [];
+// Computed in src/lib/people.ts and not written out again here.
 const lineage = lineageSteps(data.leadership, fed.founded);
 
-// The courses most people start with, straight under the hero, from the fee register.
+// The courses most people start with, from the fee register.
 const FEATURED = [
   'course.shotokan.01-taste-the-discipline', 'training.online.standard.month', 'training.onsite.standard.student-month',
   'programme.childrens-karate.month', 'course.shotokan.02-the-black-belt', 'wkf.online.batch.month',
@@ -56,486 +62,380 @@ let offers: ReturnType<typeof courseOffers> = [];
 try { offers = courseOffers(await publicFeeList(dbConfigured() ? fedDb() : null)); } catch { offers = []; }
 const homeViewer = await viewerFor(Astro).catch(() => null);
 const homeSignedIn = homeViewer?.identity?.userId != null;
+
+const SERVICES = [
+  { href: '/register', icon: 'users', k: 'Students and parents', t: 'Register and pay', d: 'Your account and member record in one form; the one-time admission is added once.' },
+  { href: '/courses', icon: 'karate-gi', k: 'Courses', t: 'Enrol in a course', d: 'Online, at the dojo or both, each course with what it covers and its fee.' },
+  { href: '/learn/request', icon: 'school', k: 'Schools and companies', t: 'Training for your institution', d: 'Programmes for schools, colleges and companies, quoted for your numbers.' },
+  { href: '/registration#verify', icon: 'shield', k: 'Bonafide check', t: 'Verify a member ID', d: 'Check any MMAKF ID against the national register.' },
+];
+
+const EXPLORE = [
+  { href: '/programs', t: 'Training programmes', d: 'Dojo and online pathways for every age.' },
+  { href: '/belt-system', t: 'Belt system and syllabus', d: 'Every grade from white belt to Dan.' },
+  { href: '/academy', t: 'Online Academy', d: 'Structured courses, learn anywhere.' },
+  { href: '/gallery', t: 'Gallery', d: 'Gradings, championships and classes.' },
+  { href: '/shop', t: 'Federation shop', d: 'Gis, belts, equipment and kits.' },
+  { href: '/faq', t: 'Questions', d: 'Ages, fees, gradings, online training.' },
+];
 ---
 
-{/*
-  THE STRONGEST PAGE ON THE DOMAIN WAS DESCRIBING ITSELF WITH THE FALLBACK.
-
-  Base.astro's default description exists so a page that forgets one is not
-  blank. It is not a description OF THE HOMEPAGE, and search engines were being
-  handed the generic organisation blurb for the single URL most likely to answer
-  "karate class in Patratu" or "martial arts class near me". Written for this
-  page, and naming the districts MMAKF actually teaches in — which is a claim the
-  branches array on this very page already makes, not a new one.
-*/}
 <Base
   title="MMAKF — Shotokan Karate Classes, Gradings and Competitions"
   description="Learn Shotokan karate with the Modern Martial Arts Karate-Do Federation of India — karate, self-defence and martial arts classes for children and adults at affiliated dojos in Patratu, Ramgarh, Hazaribagh, Ranchi and Bokaro, Jharkhand, and online. Graded syllabus, verifiable certificates, WKF international pathway. Established 1983."
 >
-
   {/* ═══════ HERO ═══════ */}
-  <section id="hero" class="hero">
-    <div class="hero-photo" aria-hidden="true">
-      <img class="hero-slide s1" src="https://images.unsplash.com/photo-1555597673-b21d5c935865?auto=format&fit=crop&w=1800&q=70" alt="" loading="eager" fetchpriority="high" />
-      <img class="hero-slide s2" src="https://images.unsplash.com/photo-1591117207239-788bf8de6c3b?auto=format&fit=crop&w=1800&q=70" alt="" loading="lazy" />
-      <img class="hero-slide s3" src="https://images.unsplash.com/photo-1552072092-7f9b8d63efcb?auto=format&fit=crop&w=1800&q=70" alt="" loading="lazy" />
-      <div class="hero-shade"></div>
-    </div>
-    <div class="hero-bg" aria-hidden="true"></div>
-    <div class="container hero-inner">
-      <div class="hero-left">
-        <div class="pill featured fade">
-          <span class="pill-dot"></span> Established {fed.founded} · {fed.style}
-        </div>
-        <h1 class="display-1 hero-title fade">
-          Forging warriors<br />
-          through <em>discipline</em>,<br />
-          <em>lineage</em>, and <em>purpose</em>.
-        </h1>
-        {/*
-          THE FEDERATION'S VOICE, NOT A DOJO'S.
-
-          This read "Train under Grandmaster Shihan Pramod Kumar Pathak at our
-          dojo in Patratu" — an invitation to train with one named individual at
-          one location, on the front page of a national federation. The founder
-          is credited on /about and /people, which is where a person belongs.
-
-          The navigation on this same page already said something different:
-          src/lib/surface.ts sets out PUBLIC_ACTIONS with the note "Note what is
-          NOT here: 'Book a free trial', 'Explore programs', 'Train under
-          Shihan'. Those are a dojo's calls to action. A national federation's
-          are register, affiliate, request training, verify." The hero and the
-          nav of one page were saying two different things about what MMAKF is.
-        */}
-        <p class="lead fade" style="margin-top:24px">
-          {fed.name} — {fed.shortName}. Shotokan karate training and the national
-          federation in one: courses from white belt to black belt and beyond,
-          affiliated clubs, examined grades, and a pathway to the World Karate Federation.
-        </p>
-        <div class="hero-actions fade" style="margin-top:36px">
-          {/*
-            Rendered from PUBLIC_ACTIONS rather than hard-coded, so the hero and
-            the navigation cannot drift apart again. The list is the federation's
-            four acts: register, request training, affiliate, verify.
-          */}
-          {PUBLIC_ACTIONS.map((a, i) => (
-            <a
-              href={a.href}
-              class:list={['btn', i === 0 ? 'btn-primary' : i === 1 ? 'btn-gold' : 'btn-ghost']}
-            >{a.label}</a>
-          ))}
+  <section class="hp-hero" aria-labelledby="hp-title">
+    <div class="hp-hero-grid">
+      <figure class="hp-hero-photo">
+        <img
+          src="/media/archive/grading-certificate-ceremony.jpg"
+          alt="Students in karate uniforms holding up their grading certificates and new belts after an examination"
+          width="1600" height="902" fetchpriority="high" decoding="async"
+        />
+        <figcaption>A grading examination: candidates with their certificates and new belts.</figcaption>
+      </figure>
+      <div class="hp-hero-text">
+        <div class="hp-hero-in">
+          <p class="hp-hero-kicker"><span>{fed.name}</span><span class="hp-dot" aria-hidden="true"></span><span>Est. {fed.founded}</span></p>
+          <h1 id="hp-title" class="hp-h1">Shotokan Karate-Do, to one national standard.</h1>
+          <p class="hp-hero-lead">
+            Classes for children and adults, online and at affiliated dojos. Every grade examined by the
+            federation, and every member verifiable on the national register.
+          </p>
+          <form class="hp-search" method="get" action="/search" role="search" aria-label="Search the federation">
+            <label class="sr-only" for="hp-q">Search MMAKF</label>
+            <svg class="hp-search-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.6-3.6" /></svg>
+            <input id="hp-q" name="q" type="search" required minlength={MIN_QUERY_LENGTH} maxlength={MAX_QUERY_LENGTH}
+              placeholder="Search kata, dojos, events…" autocomplete="off" enterkeyhint="search" />
+            <button type="submit" class="hp-search-go">Search</button>
+          </form>
+          <div class="hp-actions">
+            {PUBLIC_ACTIONS.map((a, i) => (
+              <a href={a.href} class:list={['btn', i === 0 ? 'btn-primary' : i === 1 ? 'hp-btn-light' : 'hp-btn-line']}>{a.label}</a>
+            ))}
+          </div>
         </div>
       </div>
-
-      <aside class="hero-right fade">
-        <div class="hero-card">
-          <div class="hero-card-h">Next on the Calendar</div>
-          {events.length === 0 && (
-            <div class="hero-card-row" style="color:var(--muted);font-size:.92rem">
-              The next season's calendar is being finalised — announcements follow shortly.
-            </div>
-          )}
-          {events.slice(0, 3).map((e: any) => (
-            <div class="hero-card-row">
-              <div class="hero-ev-date">
-                <span class="hero-ev-day">{e.day}</span>
-                <span class="hero-ev-mo">{e.mo}</span>
-              </div>
-              <div>
-                <div class="hero-card-name">{e.t}</div>
-                <div class="hero-card-role">{e.type} · {e.loc}</div>
-              </div>
-            </div>
-          ))}
-          <a href="/events" class="hero-card-link">Full calendar & announcements →</a>
-        </div>
-      </aside>
-    </div>
-
-    <div class="hero-stats container">
-      {stats.map((s: any) => (
-        <div class="hero-stat">
-          <div class="hero-stat-v">{s.value}</div>
-          <div class="hero-stat-l">{s.label}</div>
-        </div>
-      ))}
     </div>
   </section>
 
-  {/* ═══════ TICKER ═══════ */}
-  <div class="ticker" aria-hidden="true">
-    <div class="ticker-track">
-      {Array(2).fill(0).map(() => (
-        <>
-          <span>Shotokan Karate</span><span class="dot">·</span>
-          <span>Kihon · Kata · Kumite</span><span class="dot">·</span>
-          <span>WKF International Pathway</span><span class="dot">·</span>
-          <span>Limca Book of Records</span><span class="dot">·</span>
-          <span>Guinness Recognized</span><span class="dot">·</span>
-          <span>Est. 1983</span><span class="dot">·</span>
-          {/*
-            "5,000+ Students" was here. src/data/seed.ts says of that exact
-            figure, alongside two others: "precise, unverifiable, and the
-            register cannot produce any of them." It was removed from the record
-            and survived hard-coded in the marquee. Replaced with a claim the
-            federation's own pages substantiate.
-          */}
-          <span>Verifiable credentials</span><span class="dot">·</span>
-        </>
-      ))}
-    </div>
-  </div>
-
-  {/* ═══════ NEWS (federation homepages lead with news — MASTER-SPEC/WKF·AIFF pattern) ═══════ */}
-  {offers.length > 0 && (
-    <section id="courses" class="home-courses">
+  {/* ═══════ THE FEDERATION AT A GLANCE ═══════ */}
+  {stats.length > 0 && (
+    <section class="hp-glance" aria-label="The federation at a glance">
       <div class="container">
-        <div class="section-head">
-          <div class="eyebrow">Courses</div>
-          <h2 class="display-2">Start <em class="r">training</em>.</h2>
-          <div class="rule"></div>
-          <p class="lead">Online or at the dojo, for children and adults. Register, pay online and begin.</p>
-        </div>
-        <CourseCards groups={offers} signedIn={homeSignedIn} only={FEATURED} headings={false} />
-        <p style="margin-top:6px"><a class="btn btn-ghost" href="/courses#enrol">See every course and fee →</a></p>
+        <dl class="hp-glance-grid">
+          {stats.map((s) => (
+            <div><dt>{s.label}</dt><dd>{s.value}</dd></div>
+          ))}
+        </dl>
       </div>
     </section>
   )}
 
-  <section id="member-services" style="padding:64px 0">
+  {/* ═══════ START HERE ═══════ */}
+  <section id="member-services" class="hp-sec" aria-labelledby="start-h">
     <div class="container">
-      <div class="ms-grid fade">
-        <a href="/register" class="ms-card">
-          <div class="ms-eyebrow">Students and parents</div>
-          <div class="ms-title">Register and pay</div>
-          <div class="ms-desc">Create your account and member record, choose your course, and pay online — the one-time admission is added once.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/courses" class="ms-card">
-          <div class="ms-eyebrow">Courses</div>
-          <div class="ms-title">Enrol in a course</div>
-          <div class="ms-desc">Online, at the dojo, or both — every course with its fee. Choose one, pay securely, and start.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/learn/request" class="ms-card">
-          <div class="ms-eyebrow">Schools and companies</div>
-          <div class="ms-title">Training for your institution</div>
-          <div class="ms-desc">Programmes for schools, colleges and companies, quoted for your numbers, line by line.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-        <a href="/registration#verify" class="ms-card">
-          <div class="ms-eyebrow">Bonafide Check</div>
-          <div class="ms-title">Verify a member ID</div>
-          <div class="ms-desc">Check any MMAKF ID against the national register — open to schools, organisers and parents.</div>
-          <div class="ms-arrow">→</div>
-        </a>
-      </div>
-    </div>
-  </section>
-
-  <section id="news">
-    <div class="container">
-      <div class="section-head fade" style="display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px">
+      <div class="hp-head">
         <div>
-          <div class="eyebrow">Latest</div>
-          <h2 class="display-2">News &amp; <em class="r">announcements</em>.</h2>
-          <div class="rule"></div>
+          <p class="hp-kicker">Services</p>
+          <h2 class="hp-h2" id="start-h">Start here</h2>
         </div>
-        <a href="/events" class="btn-link" style="margin-bottom:8px">All news & results →</a>
       </div>
-      <div class="grid grid-3">
-        {news && news.length > 0 ? news.slice(0, 3).map((n: any) => (
-          <article class="card hoverable fade news-card">
-            {n.img && (
-              <div class="news-thumb">
-                <img src={n.img} alt={n.title} loading="lazy" />
-              </div>
-            )}
-            <div class="news-body">
-              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-                <span class="pill featured">{n.type || 'News'}</span>
-                <span class="pill">{n.date}</span>
-              </div>
-              <div class="card-title" style="font-size:1.05rem">{n.title}</div>
-              <div class="card-body">{n.body}</div>
-            </div>
-          </article>
-        )) : (
-          <div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:24px">
-            Announcements will appear here.
-          </div>
-        )}
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ EVENTS / CALENDAR ═══════ */}
-  <section id="events" class="bg-2">
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">Calendar</div>
-        <h2 class="display-2">Events &amp; <em class="r">tournaments</em>.</h2>
-        <div class="rule"></div>
-      </div>
-      <div class="events-list fade">
-        {events.length === 0 && (
-          <div class="card" style="text-align:center;color:var(--muted);padding:32px">
-            No events are currently open. The next season's calendar will be announced here.
-          </div>
-        )}
-        {events.slice(0, 4).map((e: any) => (
-          <div class="event-row">
-            <div class="event-date">
-              <div class="event-day">{e.day}</div>
-              <div class="event-mo">{e.mo}</div>
-              {e.year && <div class="event-yr">{e.year}</div>}
-            </div>
-            <div class="event-body">
-              <div class="event-type">{e.type}</div>
-              <div class="event-title">{e.t}</div>
-              <div class="event-loc"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 32 32" fill="none" stroke="var(--gold)" stroke-width="2" style="display:inline-block;vertical-align:-2px;margin-right:4px"><path d="M16 28s10-10 10-17a10 10 0 00-20 0c0 7 10 17 10 17z"/><circle cx="16" cy="11" r="3.5"/></svg>{e.loc}</div>
-            </div>
-            <div class="event-right">
-              <div class="event-fee">{e.fee}</div>
-              <a href="/events#register" class="btn btn-ghost">Register</a>
-            </div>
-          </div>
+      <ul class="hp-tiles" role="list">
+        {SERVICES.map((x) => (
+          <li>
+            <a href={x.href} class="hp-tile">
+              <span class="hp-tile-i" aria-hidden="true"><Icon name={x.icon} size={26} color="currentColor" /></span>
+              <span class="hp-tile-k">{x.k}</span>
+              <span class="hp-tile-t">{x.t}</span>
+              <span class="hp-tile-d">{x.d}</span>
+              <span class="hp-tile-go" aria-hidden="true">→</span>
+            </a>
+          </li>
         ))}
-      </div>
-      <div class="mt-6">
-        <a href="/events" class="btn btn-ghost">Full calendar →</a>
-      </div>
+      </ul>
     </div>
   </section>
 
-  {/* ═══════ MEMBER SERVICES ═══════ */}
-  {/* ═══════ ABOUT / EYE OF THE WARRIOR ═══════ */}
-  <section id="about">
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">The Federation</div>
-        <h2 class="display-2">The eye of the <em class="r">warrior</em>.</h2>
-        <div class="rule"></div>
+  {/* ═══════ COURSES ═══════ */}
+  {offers.length > 0 && (
+    <section id="courses" class="hp-sec hp-white" aria-labelledby="courses-h">
+      <div class="container">
+        <div class="hp-head">
+          <div>
+            <p class="hp-kicker">Courses</p>
+            <h2 class="hp-h2" id="courses-h">Start training</h2>
+            <p class="hp-sub">Online or at the dojo, for children and adults. Choose a course, review it, and pay online.</p>
+          </div>
+          <a class="hp-more" href="/courses#enrol">All courses and fees <span aria-hidden="true">→</span></a>
+        </div>
+        <CourseCards groups={offers} signedIn={homeSignedIn} only={FEATURED} headings={false} rail />
       </div>
-      <div class="two-col">
-        <p class="lead fade">
-          MMAKF has taught Shotokan Karate-Do since 1983
-          through three generations of instructors — from the hombu dojo at Patratu to affiliated
-          units across several states.
+    </section>
+  )}
+
+  {/* ═══════ NEWS ═══════ */}
+  <section id="news" class="hp-sec" aria-labelledby="news-h">
+    <div class="container">
+      <div class="hp-head">
+        <div>
+          <p class="hp-kicker">News</p>
+          <h2 class="hp-h2" id="news-h">Latest from the federation</h2>
+        </div>
+        <a class="hp-more" href="/events">All news and results <span aria-hidden="true">→</span></a>
+      </div>
+      {news.length > 0 ? (
+        <ul class="hp-rail" role="list">
+          {news.slice(0, 3).map((n) => (
+            <li>
+              <article class="hp-news">
+                {n.img ? (
+                  <div class="hp-news-img"><img src={n.img} alt={`Press coverage: ${n.title}`} loading="lazy" decoding="async" /></div>
+                ) : (
+                  <div class="hp-news-img hp-news-plain" aria-hidden="true"><span>{n.type || 'News'}</span></div>
+                )}
+                <div class="hp-news-body">
+                  <p class="hp-meta"><span class="hp-tag">{n.type || 'News'}</span><span>{n.date}</span></p>
+                  <h3 class="hp-news-t">{n.title}</h3>
+                  <p class="hp-news-p">{n.body}</p>
+                </div>
+              </article>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="hp-empty">Announcements will appear here.</p>
+      )}
+    </div>
+  </section>
+
+  {/* ═══════ CALENDAR ═══════ */}
+  <section id="events" class="hp-sec hp-white" aria-labelledby="events-h">
+    <div class="container">
+      <div class="hp-head">
+        <div>
+          <p class="hp-kicker">Calendar</p>
+          <h2 class="hp-h2" id="events-h">Events and tournaments</h2>
+        </div>
+        <a class="hp-more" href="/events">Full calendar <span aria-hidden="true">→</span></a>
+      </div>
+      {events.length > 0 ? (
+        <ol class="hp-events">
+          {events.slice(0, 4).map((e: any) => (
+            <li class="hp-ev">
+              <div class="hp-ev-date" aria-hidden="true">
+                <span class="hp-ev-d">{e.day}</span>
+                <span class="hp-ev-m">{e.mo}</span>
+                {e.year && <span class="hp-ev-y">{e.year}</span>}
+              </div>
+              <div class="hp-ev-body">
+                <p class="hp-ev-type">{e.type}</p>
+                <h3 class="hp-ev-t">{e.t}</h3>
+                <p class="hp-ev-loc"><span class="sr-only">{e.day} {e.mo}{e.year ? ` ${e.year}` : ''}, </span>{e.loc}</p>
+              </div>
+              <div class="hp-ev-act">
+                {e.fee && <span class="hp-ev-fee">{e.fee}</span>}
+                <a href="/events#register" class="btn btn-ghost btn-sm">Register</a>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div class="hp-cal-empty">
+          <p>No events are open for entry just now. The next season's calendar is announced on the events page.</p>
+          <a class="btn btn-ghost" href="/events">See the calendar</a>
+        </div>
+      )}
+    </div>
+  </section>
+
+  {/* ═══════ THE FEDERATION ═══════ */}
+  <section id="about" class="hp-sec" aria-labelledby="about-h">
+    <div class="container hp-about">
+      <div>
+        <p class="hp-kicker">The federation</p>
+        <h2 class="hp-h2" id="about-h">Shotokan Karate-Do since {fed.founded}</h2>
+        <p class="hp-sub">
+          MMAKF has taught Shotokan Karate-Do since {fed.founded} through three generations of instructors,
+          from the hombu dojo at Patratu to affiliated units across several states.
         </p>
-        <div class="body-txt fade" style="display:flex;flex-direction:column;gap:18px">
-          <p>
-            {/*
-              "across 130+ schools at our peak, with 34 active black belts" was
-              here. Both figures were deleted from src/data/seed.ts as
-              unverifiable and survived in prose on this page. The Black Belt
-              count is now something the site can actually answer —
-              /black-belts derives it from active Dan records — so the sentence
-              points there instead of asserting a number nobody can check.
-            */}
-            We are not one dojo. We are an institutional federation — structured programmes in
-            schools and workplaces, a women's empowerment division, an online academy, examined
-            grades on a <a href="/black-belts">public register</a>, and a formal pathway to the
-            World Karate Federation.
-          </p>
-          <p>
-            The MMAKF system develops the whole martial artist: technique, character, body, breath
-            and bearing — examined at every grading, from the first kyu examination to Dan.
-          </p>
-        </div>
+        <p class="hp-body">
+          The MMAKF system develops the whole martial artist: technique, character, body, breath and
+          bearing, examined at every grading from the first kyu examination to Dan.
+        </p>
+        <a class="hp-more hp-more-inline" href="/about">About MMAKF <span aria-hidden="true">→</span></a>
       </div>
-    </div>
-  </section>
-
-  {/* ═══════ EXPLORE THE FEDERATION ═══════ */}
-  <section id="explore" class="bg-2" style="padding:64px 0">
-    <div class="container">
-      <div class="explore-grid fade">
-        {[
-          { href: '/programs',    n: '01', t: 'Training Programs',      d: 'Nine pathways — dojo and online, ages 5 to 50+.' },
-          { href: '/academy',     n: '02', t: 'Online Academy',         d: 'Structured courses from white belt to Dan — learn anywhere.' },
-          { href: '/facilities',  n: '03', t: 'Dojo Facilities',        d: 'Inside the hombu — training hall to first-aid.' },
-          { href: '/gallery',     n: '04', t: 'Gallery',                d: 'Life on the mat — dojo, podiums and gradings.' },
-          { href: '/shop',        n: '05', t: 'Federation Shop',        d: 'Certified gis, belts, equipment and merchandise.' },
-          { href: '/faq',         n: '06', t: 'FAQ',                    d: 'Ages, fees, gradings and online training — answered.' },
-        ].map((x) => (
-          <a href={x.href} class="explore-item">
-            <div class="explore-n">{x.n}</div>
-            <div>
-              <div class="explore-t">{x.t}</div>
-              <div class="explore-d">{x.d}</div>
-            </div>
-            <div class="explore-arrow">→</div>
-          </a>
-        ))}
-      </div>
+      <ol class="hp-pillars">
+        <li>
+          <span class="hp-pillar-n" aria-hidden="true">01</span>
+          <h3>Training</h3>
+          <p>Structured programmes from white belt to Dan: online, at affiliated dojos, in schools, on campuses and in workplaces.</p>
+        </li>
+        <li>
+          <span class="hp-pillar-n" aria-hidden="true">02</span>
+          <h3>Grading</h3>
+          <p>Every grade examined to the federation's syllabus, with Dan grades on a <a href="/black-belts">public register</a>.</p>
+        </li>
+        <li>
+          <span class="hp-pillar-n" aria-hidden="true">03</span>
+          <h3>Competition</h3>
+          <p>Kata and kumite to the WKF competition rules. MMAKF students have represented the federation at district, state and national level.</p>
+        </li>
+        <li>
+          <span class="hp-pillar-n" aria-hidden="true">04</span>
+          <h3>Verification</h3>
+          <p>Any MMAKF member ID can be checked against the <a href="/registration#verify">national register</a> by a school, an organiser or a parent.</p>
+        </li>
+      </ol>
     </div>
   </section>
 
   {/* ═══════ LINEAGE ═══════ */}
-  <section id="lineage" class="bg-2">
-    <div class="container">
-      <div class="section-head center fade">
-        <div class="eyebrow center">Heritage</div>
-        <h2 class="display-2">Our <em>lineage</em> &amp; legacy.</h2>
-        <div class="rule gold center"></div>
-        <p class="lead" style="margin:0 auto">
-          From the master who named this federation&rsquo;s founder to the faculty teaching
-          today. Shotokan Karate-Do is the style MMAKF practises and examines.
-        </p>
-      </div>
-      <div class="lineage-grid">
-        {lineage.map((l) => (
-          <div class="lineage-step fade">
-            <div class="lineage-num">{l.num}</div>
-            <div class="lineage-h">{l.name}</div>
-            <div class="lineage-sub">{l.sub}</div>
-            <div class="body-txt mt-4">{l.body}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  </section>
-
-
-  {/* ═══════ WOMEN'S DIVISION ═══════ */}
-  <section id="women">
-    <div class="container">
-      <div class="women-grid">
-        <div class="fade">
-          <div class="eyebrow">Empowerment</div>
-          <h2 class="display-2" style="margin-top:14px">Women's <em class="r">empowerment</em> division.</h2>
-          <div class="rule"></div>
-          <p class="lead">
-            Led by Sensei Sumitra Devi (III Dan), the federation's Women's Wing runs dedicated
-            women-only batches and a school self-defense curriculum. Safety. Confidence. Physical authority.
-          </p>
-          <ul class="virtual-list mt-6">
-            <li>Practical self-defense for real-world situations</li>
-            <li>Confidence building and assertiveness training</li>
-            <li>12-week self-defence curriculum delivered through partner schools</li>
-            <li>Currently running in 14 schools across Jharkhand</li>
-          </ul>
-          <a href={womenHref} class="btn btn-primary mt-8">Join the program</a>
-        </div>
-        <div class="fade women-stats">
-          <div class="women-stat"><div class="women-stat-v">14</div><div class="women-stat-l">Partner schools</div></div>
-          <div class="women-stat"><div class="women-stat-v">Women</div><div class="women-stat-l">Only batches</div></div>
-          <div class="women-stat"><div class="women-stat-v">12 wk</div><div class="women-stat-l">Curriculum length</div></div>
-          <div class="women-stat"><div class="women-stat-v">On campus</div><div class="women-stat-l">In partner schools</div></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ ACHIEVEMENTS ═══════ */}
-  <section id="achievements" class="bg-2">
-    <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">Recognition</div>
-        <h2 class="display-2">Institutional <em>achievements</em>.</h2>
-        <div class="rule gold"></div>
-      </div>
-      <div class="grid grid-3">
-        {achievements.map((a: any) => (
-          <div class="card fade">
-            <div class="card-icon"><Icon name={a.icon || 'medal'} size={36} color="var(--gold)" /></div>
-            <div class="card-title">{a.title}</div>
-            <div class="card-body">{a.body}</div>
-            <div style="margin-top:18px"><span class="pill featured">{a.badge}</span></div>
-          </div>
-        ))}
-      </div>
-    </div>
-  </section>
-
-  {/* ═══════ GALLERY CAROUSEL ═══════ */}
-  {gallery.length > 0 && (
-    <section id="gallery-strip" class="bg-2">
+  {lineage.length > 0 && (
+    <section id="lineage" class="hp-sec hp-white" aria-labelledby="lineage-h">
       <div class="container">
-        <div class="section-head fade" style="display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px">
+        <div class="hp-head">
           <div>
-            <div class="eyebrow">Gallery</div>
-            <h2 class="display-2">The federation in <em class="r">action</em>.</h2>
-            <div class="rule"></div>
+            <p class="hp-kicker">Heritage</p>
+            <h2 class="hp-h2" id="lineage-h">Lineage and legacy</h2>
+            <p class="hp-sub">From the master who named this federation's founder to the faculty teaching today.</p>
           </div>
-          <a href="/gallery" class="btn-link" style="margin-bottom:8px">Full gallery →</a>
         </div>
-      </div>
-      <div class="gstrip fade" tabindex="0" aria-label="Federation photo gallery — scroll horizontally">
-        {gallery.map((g: any) => (
-          <a href="/gallery" class="gstrip-item">
-            <img src={g.img} alt={g.title} loading="lazy" />
-            <div class="gstrip-cap">
-              <div class="gstrip-cat">{g.cat}</div>
-              <div class="gstrip-title">{g.title}</div>
-            </div>
-          </a>
-        ))}
+        <ol class="hp-rail hp-lineage" role="list">
+          {lineage.map((l) => (
+            <li class="hp-line">
+              <span class="hp-line-n" aria-hidden="true">{l.num}</span>
+              <h3 class="hp-line-h">{l.name}</h3>
+              <p class="hp-line-sub">{l.sub}</p>
+              <p class="hp-line-p">{l.body}</p>
+            </li>
+          ))}
+        </ol>
       </div>
     </section>
   )}
 
-  {/* ═══════ CTA / ENROLL ═══════ */}
+  {/* ═══════ WOMEN'S DIVISION ═══════ */}
+  <section id="women" class="hp-sec" aria-labelledby="women-h">
+    <div class="container hp-split">
+      <figure class="hp-photo">
+        <img src="/media/archive/selfdefence-school-class.jpg"
+          alt="An instructor in a karate uniform demonstrating a punch to a large group of schoolgirls on a school ground"
+          width="1053" height="666" loading="lazy" decoding="async" />
+        <figcaption>The self-defence curriculum in a partner school.</figcaption>
+      </figure>
+      <div>
+        <p class="hp-kicker">Women's Wing</p>
+        <h2 class="hp-h2" id="women-h">Women's empowerment division</h2>
+        <p class="hp-sub">
+          Led by Sensei Sumitra Devi (III Dan), the federation's Women's Wing runs dedicated women-only
+          batches and a school self-defence curriculum.
+        </p>
+        <ul class="hp-checks">
+          <li>Practical self-defence for real-world situations</li>
+          <li>Confidence building and assertiveness training</li>
+          <li>A 12-week self-defence curriculum delivered through partner schools</li>
+          <li>Currently running in 14 schools across Jharkhand</li>
+        </ul>
+        <dl class="hp-mini">
+          <div><dt>Partner schools</dt><dd>14</dd></div>
+          <div><dt>Curriculum</dt><dd>12 weeks</dd></div>
+          <div><dt>Batches</dt><dd>Women only</dd></div>
+        </dl>
+        <a href={womenHref} class="btn btn-primary hp-cta">Join the programme</a>
+      </div>
+    </div>
+  </section>
+
+  {/* ═══════ RECOGNITION ═══════ */}
+  {achievements.length > 0 && (
+    <section id="achievements" class="hp-sec hp-white" aria-labelledby="recog-h">
+      <div class="container">
+        <div class="hp-head">
+          <div>
+            <p class="hp-kicker">Recognition</p>
+            <h2 class="hp-h2" id="recog-h">Institutional achievements</h2>
+          </div>
+        </div>
+        <div class="hp-recog">
+          <figure class="hp-photo hp-recog-photo">
+            <img src="/media/archive/championship-medal-ceremony.jpg"
+              alt="Young karateka in white uniforms wearing medals and holding trophies on a championship stage"
+              width="1072" height="1000" loading="lazy" decoding="async" />
+            <figcaption>A federation medal presentation.</figcaption>
+          </figure>
+          <ul class="hp-recog-list" role="list">
+            {achievements.map((a) => (
+              <li>
+                <span class="hp-recog-i" aria-hidden="true"><Icon name={a.icon || 'medal'} size={24} color="currentColor" /></span>
+                <div>
+                  <h3>{a.title}</h3>
+                  <p>{a.body}</p>
+                  {a.badge && <span class="hp-tag">{a.badge}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  )}
+
+  {/* ═══════ EXPLORE ═══════ */}
+  <section id="explore" class="hp-sec" aria-labelledby="explore-h">
+    <div class="container">
+      <div class="hp-head">
+        <div>
+          <p class="hp-kicker">Explore</p>
+          <h2 class="hp-h2" id="explore-h">More from MMAKF</h2>
+        </div>
+      </div>
+      <ul class="hp-explore" role="list">
+        {EXPLORE.map((x) => (
+          <li>
+            <a href={x.href}>
+              <span class="hp-ex-t">{x.t}</span>
+              <span class="hp-ex-d">{x.d}</span>
+              <span class="hp-ex-go" aria-hidden="true">→</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
   <EnrollCTA programs={programs} />
 
-  {/* ═══════ CONTACT ═══════ */}
-  <section id="contact">
+  {/* ═══════ CONTACT ═══════
+      Three cards, as on /contact. The "Email — Grandmaster" card (a personal
+      address as a literal), a "Phone" card with an email under it and a
+      "UPI / Payments" card (a personal handle) were removed from both pages;
+      federation payments go through the merchant account. */}
+  <section id="contact" class="hp-sec hp-white" aria-labelledby="contact-h">
     <div class="container">
-      <div class="section-head fade">
-        <div class="eyebrow">Visit</div>
-        <h2 class="display-2">Visit or <em class="r">connect</em>.</h2>
-        <div class="rule"></div>
+      <div class="hp-head">
+        <div>
+          <p class="hp-kicker">Contact</p>
+          <h2 class="hp-h2" id="contact-h">Visit or contact the federation</h2>
+        </div>
+        <a class="hp-more" href="/contact">All contacts <span aria-hidden="true">→</span></a>
       </div>
-      <div class="contact-grid">
-        <div class="card fade">
-          <div class="card-eyebrow">Address</div>
-          <div class="card-title" style="font-size:1.05rem">MMAKF Headquarters</div>
-          <div class="card-body">{fed.contact.address}</div>
+      <div class="hp-contact">
+        <div class="hp-card">
+          <p class="hp-card-k">Address</p>
+          <p class="hp-card-t">MMAKF Headquarters</p>
+          <p class="hp-card-p">{fed.contact.address}</p>
         </div>
-        <div class="card fade">
-          <div class="card-eyebrow">Email — Federation</div>
-          <div class="card-title" style="font-size:1.05rem">
-            <a href={`mailto:${fed.contact.email}`} class="text-gold">{fed.contact.email}</a>
-          </div>
-          <div class="card-body">For enrolment, federation queries, school programs.</div>
+        <div class="hp-card">
+          <p class="hp-card-k">Email</p>
+          <p class="hp-card-t"><a href={`mailto:${fed.contact.email}`}>{fed.contact.email}</a></p>
+          <p class="hp-card-p">Enrolment, federation queries and school programmes.</p>
         </div>
-        {/*
-          THREE CARDS WERE REMOVED HERE, AND /contact HAD ALREADY REMOVED ALL
-          THREE. The fix landed on one page and not the other, which is how a
-          federation ends up correcting something and still publishing it.
-
-          · "Email — Grandmaster" carried karate.pramod@gmail.com as a LITERAL.
-            The record holds it as `contact.emailSecondary` precisely so it can
-            be emptied; a literal is the one place a value cannot be removed
-            from the data. A personal Gmail address is not a national
-            federation's correspondence route.
-
-          · "Phone" contained an email address. `fed.contact.phone` is empty —
-            the record says so and says why: the number published in fourteen
-            places was Sensei's personal mobile. So the card was a heading for a
-            channel that does not exist, with another channel's value under it.
-            What was real on it was the office hours, and they now sit under a
-            heading that describes them.
-
-          · "UPI / Payments" rendered `fed.upi`, which is empty and documented
-            as empty: "The federation asked twice for this to be removed: it was
-            a personal handle published as the federation's payment route."
-            `federation` is an admin-editable KV key, so leaving the card meant
-            anybody typing a handle into /admin republishes a personal UPI id on
-            the federation's front page. The card is GONE rather than emptied.
-
-          Federation payment goes through the merchant account; /shop reads
-          `paymentStatusReport()` and says so when it is not configured.
-        */}
-        <div class="card fade">
-          <div class="card-eyebrow">Office hours</div>
-          <div class="card-title" style="font-size:1.05rem">
-            <span class="text-gold">{fed.contact.hours}</span>
-          </div>
-          {fed.contact.hoursSunday && (
-            <div class="card-body">{fed.contact.hoursSunday}</div>
-          )}
+        <div class="hp-card">
+          <p class="hp-card-k">Office hours</p>
+          <p class="hp-card-t">{fed.contact.hours}</p>
+          {fed.contact.hoursSunday && <p class="hp-card-p">{fed.contact.hoursSunday}</p>}
         </div>
       </div>
     </div>
@@ -543,590 +443,186 @@ const homeSignedIn = homeViewer?.identity?.userId != null;
 </Base>
 
 <style>
-  /* ═══════ HERO — dark photo band over the white page ═══════ */
-  .hero {
-    position: relative;
-    padding: 120px 0 0;
-    overflow: hidden;
-    border-top: 0;
-    background: #14120F;
-  }
-  .hero-photo {
-    position: absolute; inset: 0;
-    z-index: 0;
-  }
-  .hero-photo img {
-    width: 100%; height: 100%;
-    object-fit: cover;
-    object-position: 70% 40%;
-    filter: grayscale(0.35) contrast(1.05) brightness(0.62);
-  }
-  /* Crossfading slideshow — 24s cycle, three slides */
-  .hero-slide {
-    position: absolute; inset: 0;
-    opacity: 0;
-    animation: heroFade 24s infinite;
-  }
-  .hero-slide.s1 { animation-delay: 0s; }
-  .hero-slide.s2 { animation-delay: 8s; }
-  .hero-slide.s3 { animation-delay: 16s; }
-  @keyframes heroFade {
-    0% { opacity: 0; }
-    4% { opacity: 1; }
-    33.3% { opacity: 1; }
-    41% { opacity: 0; }
-    100% { opacity: 0; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .hero-slide { animation: none; }
-    .hero-slide.s1 { opacity: 1; }
-  }
-  .hero-shade {
-    position: absolute; inset: 0;
-    background:
-      linear-gradient(90deg, rgba(16, 14, 11, 0.95) 0%, rgba(16, 14, 11, 0.84) 42%, rgba(16, 14, 11, 0.45) 75%, rgba(16, 14, 11, 0.6) 100%),
-      linear-gradient(180deg, rgba(16, 14, 11, 0.55) 0%, transparent 30%, rgba(16, 14, 11, 0.95) 96%);
-  }
-  .hero-bg {
-    position: absolute; inset: 0;
-    z-index: 1;
-    background:
-      radial-gradient(ellipse 800px 400px at 80% 20%, rgba(142, 18, 18, 0.12), transparent);
-    pointer-events: none;
+  /* ═══════ ONE SYSTEM FOR THE WHOLE PAGE ═══════
+     A kicker in red capitals, a title in the display face at one weight, a
+     "View all" link on the right; white and paper sections alternating;
+     16px corners; 44px touch targets. */
+  .hp-sec { padding: 72px 0; }
+  @media (max-width: 640px) { .hp-sec { padding: 52px 0; } }
+  .hp-white { background: var(--bg-2); }
+  .hp-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; margin-bottom: 26px; }
+  .hp-kicker { margin: 0 0 8px; font-family: var(--font-display); font-size: .8rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--red); }
+  .hp-h2 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(1.75rem, 5.4vw, 2.7rem); line-height: 1.08; letter-spacing: -.005em; color: var(--white); }
+  .hp-sub { margin: 12px 0 0; max-width: 62ch; font-size: 1.02rem; line-height: 1.7; color: var(--off-white); }
+  .hp-body { margin: 14px 0 0; max-width: 62ch; line-height: 1.7; color: var(--off-white); }
+  .hp-more { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-family: var(--font-display); font-size: .82rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--red); white-space: nowrap; }
+  .hp-more:hover { color: var(--red-2); text-decoration: underline; }
+  .hp-more-inline { margin-top: 14px; }
+  .hp-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--border); font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--off-white); }
+  .hp-empty { color: var(--muted); }
+
+  /* A row of cards that scrolls sideways on a phone and is a grid from 900px. */
+  .hp-rail { list-style: none; margin: 0 -20px; padding: 4px 20px 16px; display: grid; grid-auto-flow: column; grid-auto-columns: min(84%, 340px); gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 20px; overscroll-behavior-x: contain; }
+  .hp-rail > li { scroll-snap-align: start; display: flex; min-width: 0; }
+  @media (min-width: 641px) { .hp-rail { margin: 0 -28px; padding: 4px 28px 16px; scroll-padding-inline: 28px; } }
+  @media (min-width: 900px) { .hp-rail { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; margin: 0; padding: 0; } }
+
+  /* ═══════ HERO ═══════
+     Phone: the photograph first, the words under it on ink. From 960px the
+     two sit side by side, the photograph running to the edge. */
+  .hp-hero { padding: 0; border-top: 0; background: #14120F; color: #F7F4EE; }
+  .hp-hero-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .hp-hero-photo { position: relative; margin: 0; aspect-ratio: 16 / 10; overflow: hidden; background: #1F1B16; }
+  .hp-hero-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: saturate(.9) contrast(1.04); }
+  .hp-hero-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(20, 18, 15, 0) 55%, rgba(20, 18, 15, .85) 100%); pointer-events: none; }
+  .hp-hero-photo figcaption { position: absolute; left: 20px; right: 20px; bottom: 10px; z-index: 1; font-size: .74rem; color: #D9D3C8; }
+  .hp-hero-text { display: flex; align-items: center; }
+  .hp-hero-in { width: 100%; max-width: 640px; padding: 26px 20px 40px; }
+  .hp-hero-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 14px; font-family: var(--font-display); font-size: .76rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #D9BC66; }
+  .hp-dot { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+  .hp-h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(2.2rem, 8.4vw, 3.9rem); line-height: 1.02; letter-spacing: -.012em; color: #FFFFFF; }
+  .hp-hero-lead { margin: 16px 0 0; font-size: 1.04rem; line-height: 1.7; color: #D9D3C8; max-width: 52ch; }
+  .hp-search { position: relative; display: flex; align-items: center; margin: 24px 0 0; background: #FFFFFF; border-radius: 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, .35); }
+  .hp-search:focus-within { box-shadow: 0 0 0 3px rgba(217, 188, 102, .7), 0 12px 32px rgba(0, 0, 0, .35); }
+  .hp-search-i { position: absolute; left: 16px; width: 22px; height: 22px; fill: none; stroke: #4C463C; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+  .hp-search input { flex: 1; min-width: 0; height: 58px; padding: 0 10px 0 50px; border: 0; background: transparent; font: inherit; font-size: 1.05rem; color: #1A1713; border-radius: 14px; }
+  .hp-search input:focus { outline: none; }
+  .hp-search input::placeholder { color: #6E675C; }
+  .hp-search-go { flex: none; margin: 6px; min-height: 46px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--red); color: #FFFFFF; font-family: var(--font-display); font-size: .86rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .hp-search-go:hover { background: var(--red-2); }
+  .hp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+  .hp-actions .btn { width: 100%; min-height: 50px; padding-left: 10px; padding-right: 10px; white-space: normal; text-align: center; }
+  .hp-btn-light { background: #F7F4EE; color: #1A1713; border-color: #F7F4EE; }
+  .hp-btn-light:hover { background: #FFFFFF; color: #1A1713; }
+  .hp-btn-line { background: transparent; color: #F7F4EE; border-color: rgba(247, 244, 238, .45); }
+  .hp-btn-line:hover { border-color: #D9BC66; color: #D9BC66; }
+  @media (min-width: 960px) {
+    .hp-hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 620px; }
+    .hp-hero-photo { order: 2; aspect-ratio: auto; height: 100%; }
+    /* Slightly closer, from the top: the faces, not the bags on the floor. */
+    .hp-hero-photo img { transform: scale(1.12); transform-origin: 50% 0; }
+    .hp-hero-photo::after { background: linear-gradient(90deg, rgba(20, 18, 15, .9) 0%, rgba(20, 18, 15, 0) 24%), linear-gradient(180deg, rgba(20, 18, 15, 0) 70%, rgba(20, 18, 15, .7) 100%); }
+    .hp-hero-photo figcaption { left: auto; right: 22px; bottom: 16px; text-align: right; max-width: 60%; }
+    /* The words start where the page's container starts. */
+    .hp-hero-in { max-width: none; padding: 72px 48px 72px max(28px, calc((100vw - var(--max-w)) / 2 + 28px)); }
+    .hp-h1 { font-size: clamp(2.6rem, 4.2vw, 3.6rem); }
+    .hp-actions { display: flex; flex-wrap: wrap; }
+    .hp-actions .btn { width: auto; padding-left: 22px; padding-right: 22px; }
   }
 
-  /* Light text inside the dark hero */
-  .hero .display-1 { color: #F7F4EE; }
-  .hero .display-1 em { color: #D9BC66; }
-  .hero .lead { color: #D9D3C8; }
-  .hero .pill.featured { color: #D9BC66; border-color: rgba(217, 188, 102, 0.45); }
-  .hero .btn-gold { color: #D9BC66; border-color: rgba(217, 188, 102, 0.5); }
-  .hero .btn-gold:hover { background: rgba(217, 188, 102, 0.1); color: #E8D28F; }
-  .hero .btn-ghost { color: #D9D3C8; border-color: rgba(255, 255, 255, 0.28); }
-  .hero .btn-ghost:hover { border-color: rgba(217, 188, 102, 0.5); color: #D9BC66; }
-  .hero-inner {
-    display: grid;
-    grid-template-columns: 1.5fr 1fr;
-    gap: 56px;
-    align-items: start;
-    position: relative;
-    z-index: 1;
-  }
-  @media (max-width: 900px) {
-    .hero-inner { grid-template-columns: 1fr; gap: 36px; }
-  }
-  .hero-title { margin-top: 24px; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  /* ═══════ AT A GLANCE ═══════ */
+  .hp-glance { padding: 0; border-top: 1px solid rgba(255, 255, 255, .08); background: #1B1814; }
+  .hp-glance-grid { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 760px) { .hp-glance-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+  .hp-glance-grid > div { display: flex; flex-direction: column-reverse; gap: 4px; padding: 20px 14px; border-left: 1px solid rgba(255, 255, 255, .08); border-top: 1px solid rgba(255, 255, 255, .08); text-align: center; }
+  @media (min-width: 760px) { .hp-glance-grid > div { border-top: 0; padding: 26px 16px; } .hp-glance-grid > div:first-child { border-left: 0; } }
+  @media (max-width: 759px) { .hp-glance-grid > div:nth-child(odd) { border-left: 0; } .hp-glance-grid > div:nth-child(-n+2) { border-top: 0; } }
+  .hp-glance-grid dd { margin: 0; font-family: var(--font-display); font-size: clamp(1.5rem, 4.6vw, 2.1rem); font-weight: 600; line-height: 1.05; color: #F2E3B3; overflow-wrap: anywhere; }
+  .hp-glance-grid dt { font-size: .72rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #C9C1B3; }
 
-  .hero-right { position: sticky; top: 96px; }
-  .hero-card {
-    background: var(--card);
-    border: 1px solid var(--border-2);
-    border-radius: var(--radius);
-    padding: 24px;
-  }
-  .hero-card-h {
-    font-family: var(--font-display);
-    font-size: 0.78rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--gold);
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--border-2);
-    margin-bottom: 14px;
-  }
-  .hero-card-row {
-    display: flex;
-    gap: 12px;
-    padding: 10px 0;
-  }
-  .hero-card-row + .hero-card-row { border-top: 1px solid var(--border); }
-  .hero-ev-date {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    flex-shrink: 0;
-    min-width: 34px;
-    margin-top: 2px;
-  }
-  .hero-ev-day {
-    font-family: var(--font-display);
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--red-2);
-    line-height: 1;
-  }
-  .hero-ev-mo {
-    font-family: var(--font-display);
-    font-size: 0.56rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin-top: 3px;
-  }
-  .hero-card-name {
-    font-family: var(--font-display);
-    font-weight: 600;
-    font-size: 0.92rem;
-    letter-spacing: 0.02em;
-    color: var(--white);
-  }
-  .hero-card-role {
-    font-family: var(--font-display);
-    font-size: 0.68rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--off-white);
-    margin-top: 3px;
-  }
-  .hero-card-link {
-    display: block;
-    margin-top: 14px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border-2);
-    font-family: var(--font-display);
-    font-size: 0.66rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--gold-2);
-  }
-  .hero-card-link:hover { color: var(--gold-3); }
+  /* ═══════ START HERE ═══════ */
+  .hp-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (min-width: 900px) { .hp-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; } }
+  .hp-tiles > li { display: flex; min-width: 0; }
+  .hp-tile { position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 18px 16px 44px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); color: inherit; transition: border-color .2s, box-shadow .2s, transform .2s; }
+  .hp-tile:hover { border-color: var(--red); box-shadow: 0 12px 28px rgba(26, 23, 19, .09); }
+  .hp-tile-i { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #F6E5E2; color: var(--red); margin-bottom: 4px; }
+  .hp-tile-k { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .hp-tile-t { font-family: var(--font-display); font-size: 1.12rem; font-weight: 600; line-height: 1.2; color: var(--white); }
+  .hp-tile-d { font-size: .84rem; line-height: 1.5; color: var(--off-white); }
+  .hp-tile-go { position: absolute; left: 16px; bottom: 14px; font-size: 1.1rem; color: var(--red); }
+  @media (max-width: 480px) { .hp-tile-d { display: none; } .hp-tile { padding-bottom: 40px; } }
 
-  .hero-stats {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    margin-top: 80px;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-    position: relative;
-    z-index: 2;
-    background: rgba(16, 14, 11, 0.6);
-    backdrop-filter: blur(4px);
-  }
-  @media (max-width: 700px) {
-    .hero-stats { grid-template-columns: repeat(2, 1fr); }
-    .hero-stats > div:last-child { grid-column: 1 / -1; }
-  }
-  .hero-stat {
-    padding: 28px 12px;
-    text-align: center;
-    border-left: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .hero-stat:first-child { border-left: 0; }
-  .hero-stat-v {
-    font-family: var(--font-display);
-    font-size: 2rem;
-    font-weight: 600;
-    color: #E8D28F;
-    line-height: 1;
-  }
-  .hero-stat-l {
-    font-family: var(--font-display);
-    font-size: 0.76rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #CFC9BE;
-    margin-top: 8px;
-  }
+  /* ═══════ NEWS ═══════ */
+  .hp-news { display: flex; flex-direction: column; width: 100%; border-radius: 16px; overflow: hidden; background: var(--card); border: 1px solid var(--border); }
+  .hp-news-img { aspect-ratio: 16 / 9; background: var(--card-2); overflow: hidden; }
+  .hp-news-img img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+  .hp-news-plain { display: grid; place-items: center; background: linear-gradient(135deg, #1F1B16, #3A1410); }
+  .hp-news-plain span { font-family: var(--font-display); font-size: 1.4rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #F2E3B3; }
+  .hp-news-body { padding: 16px 18px 20px; display: grid; gap: 8px; }
+  .hp-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: .8rem; color: var(--muted); }
+  .hp-news-t { margin: 0; font-family: var(--font-display); font-size: 1.12rem; font-weight: 600; line-height: 1.25; color: var(--white); }
+  .hp-news-p { margin: 0; font-size: .88rem; line-height: 1.6; color: var(--off-white); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 
-  /* ═══════ TICKER — thin dark strip closing the hero ═══════ */
-  .ticker {
-    background: #14120F;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-    overflow: hidden;
-    padding: 14px 0;
-  }
-  .ticker-track {
-    display: flex;
-    gap: 32px;
-    white-space: nowrap;
-    animation: ticker 60s linear infinite;
-    font-family: var(--font-display);
-    font-size: 0.64rem;
-    font-weight: 400;
-    letter-spacing: 0.28em;
-    text-transform: uppercase;
-    color: #8F887B;
-  }
-  .ticker-track .dot { color: rgba(217, 188, 102, 0.6); }
-  @keyframes ticker {
-    from { transform: translateX(0); }
-    to   { transform: translateX(-50%); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .ticker-track { animation: none; }
-  }
+  /* ═══════ CALENDAR ═══════ */
+  .hp-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .hp-ev { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 14px 18px; align-items: center; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+  @media (min-width: 760px) { .hp-ev { grid-template-columns: 84px minmax(0, 1fr) auto; padding: 18px 22px; } }
+  .hp-ev-date { display: grid; justify-items: center; padding: 10px 6px; border-radius: 12px; background: #1F1B16; color: #F7F4EE; }
+  .hp-ev-d { font-family: var(--font-display); font-size: 1.6rem; font-weight: 600; line-height: 1; }
+  .hp-ev-m { font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #D9BC66; }
+  .hp-ev-y { font-size: .7rem; color: #C9C1B3; }
+  .hp-ev-type { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--red); }
+  .hp-ev-t { margin: 2px 0 0; font-family: var(--font-display); font-size: 1.12rem; font-weight: 600; line-height: 1.25; color: var(--white); }
+  .hp-ev-loc { margin: 4px 0 0; font-size: .86rem; color: var(--off-white); }
+  .hp-ev-act { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  @media (min-width: 760px) { .hp-ev-act { grid-column: auto; flex-direction: column; align-items: flex-end; } }
+  .hp-ev-fee { font-weight: 700; color: var(--white); }
+  .hp-cal-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; padding: 22px; border-radius: 16px; border: 1px dashed var(--border-2); background: var(--card); }
+  .hp-cal-empty p { margin: 0; max-width: 60ch; color: var(--off-white); }
 
-  /* ═══════ EXPLORE ═══════ */
-  .explore-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1px;
-    background: var(--border);
-    border: 1px solid var(--border);
-  }
-  @media (max-width: 900px) { .explore-grid { grid-template-columns: repeat(2, 1fr); } }
-  @media (max-width: 560px) { .explore-grid { grid-template-columns: 1fr; } }
-  .explore-item {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-    background: var(--bg-2);
-    padding: 26px 24px;
-    transition: background 0.25s;
-    position: relative;
-  }
-  .explore-item:hover { background: var(--card-2); }
-  .explore-n {
-    font-family: var(--font-display);
-    font-size: 0.7rem;
-    color: var(--muted);
-    margin-top: 3px;
-  }
-  .explore-t {
-    font-family: var(--font-display);
-    font-size: 0.92rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--white);
-  }
-  .explore-d { font-size: 0.8rem; color: var(--muted); margin-top: 5px; line-height: 1.55; }
-  .explore-arrow {
-    margin-left: auto;
-    color: var(--muted); /* was --muted-2: 1.87:1 (WCAG 1.4.3, Q-28) */
-    transition: color 0.25s, transform 0.25s;
-  }
-  .explore-item:hover .explore-arrow { color: var(--gold-2); transform: translateX(3px); }
-
-  /* ═══════ MEMBER SERVICES ═══════ */
-  .ms-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
-  @media (max-width: 700px) { .ms-grid { grid-template-columns: 1fr; } }
-  .ms-card {
-    position: relative;
-    display: block;
-    background: linear-gradient(135deg, var(--card) 0%, var(--bg-2) 100%);
-    border: 1px solid var(--border-2);
-    border-left: 3px solid var(--red);
-    border-radius: var(--radius);
-    padding: 28px 56px 28px 28px;
-    transition: border-color 0.25s;
-  }
-  .ms-card:hover { border-color: var(--gold-dim); border-left-color: var(--gold); }
-  .ms-eyebrow {
-    font-family: var(--font-display);
-    font-size: 0.74rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--gold);
-  }
-  .ms-title {
-    font-family: var(--font-display);
-    font-size: 1.2rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--white);
-    margin-top: 10px;
-  }
-  .ms-desc { color: var(--off-white); font-size: 0.88rem; margin-top: 8px; line-height: 1.65; max-width: 52ch; }
-  .ms-arrow {
-    position: absolute;
-    right: 24px; top: 50%;
-    transform: translateY(-50%);
-    font-size: 1.3rem;
-    color: var(--muted); /* was --muted-2: 1.87:1 (WCAG 1.4.3, Q-28) */
-    transition: color 0.25s, transform 0.25s;
-  }
-  .ms-card:hover .ms-arrow { color: var(--gold-2); transform: translateY(-50%) translateX(4px); }
-
-  /* ═══════ SECTIONS ═══════ */
-  .bg-2 { background: var(--bg-2); }
-  section.bg-2 + section { border-top: 0; }
-  .two-col { display: grid; grid-template-columns: 1fr 1.2fr; gap: 48px; }
-  @media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
+  /* ═══════ THE FEDERATION ═══════ */
+  .hp-about { display: grid; gap: 32px; }
+  @media (min-width: 960px) { .hp-about { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 56px; align-items: start; } }
+  .hp-pillars { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  @media (min-width: 560px) { .hp-pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .hp-pillars li { padding: 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); }
+  .hp-pillar-n { font-family: var(--font-display); font-size: .9rem; font-weight: 700; letter-spacing: .1em; color: var(--red); }
+  .hp-pillars h3 { margin: 6px 0 6px; font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; color: var(--white); }
+  .hp-pillars p { margin: 0; font-size: .9rem; line-height: 1.6; color: var(--off-white); }
+  .hp-pillars a { color: var(--red); text-decoration: underline; text-underline-offset: 2px; }
 
   /* ═══════ LINEAGE ═══════ */
-  .lineage-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-    counter-reset: lin;
-  }
-  @media (max-width: 800px) { .lineage-grid { grid-template-columns: 1fr; } }
-  .lineage-step {
-    background: var(--card);
-    border: 1px solid var(--border);
-    padding: 32px 28px;
-    border-radius: var(--radius);
-    position: relative;
-  }
-  .lineage-num {
-    font-family: var(--font-display);
-    font-size: 2.4rem;
-    font-weight: 600;
-    color: var(--numeral);
-    line-height: 1;
-    margin-bottom: 16px;
-  }
-  .lineage-h {
-    font-family: var(--font-display);
-    font-size: 1.1rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-    color: var(--white);
-    margin-bottom: 6px;
-  }
-  .lineage-sub {
-    font-family: var(--font-display);
-    font-size: 0.68rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--gold);
-  }
+  .hp-line { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 22px 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); border-top: 3px solid var(--red); }
+  .hp-line-n { font-family: var(--font-display); font-size: 2rem; font-weight: 600; line-height: 1; color: var(--numeral); }
+  .hp-line-h { margin: 6px 0 0; font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; line-height: 1.25; color: var(--white); }
+  .hp-line-sub { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-3); }
+  .hp-line-p { margin: 4px 0 0; font-size: .9rem; line-height: 1.6; color: var(--off-white); }
 
-  /* ═══════ VIRTUAL ═══════ */
-  .virtual-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 56px;
-    align-items: center;
-  }
-  @media (max-width: 800px) { .virtual-grid { grid-template-columns: 1fr; } }
-  .virtual-list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .virtual-list li {
-    color: var(--off-white);
-    font-size: 0.92rem;
-    padding-left: 22px;
-    position: relative;
-  }
-  .virtual-list li::before {
-    content: '';
-    position: absolute; left: 0;
-    top: 0.62em;
-    width: 12px; height: 2px;
-    background: var(--gold-dim);
-  }
-  .virtual-card {
-    background: var(--card);
-    border: 1px solid var(--border-2);
-    border-radius: var(--radius);
-    padding: 32px;
-  }
-  .virtual-screen {
-    aspect-ratio: 16 / 10;
-    background: var(--bg-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    position: relative;
-    margin-bottom: 24px;
-  }
-  .virtual-tag {
-    position: absolute; top: 14px; right: 14px;
-    background: var(--red);
-    color: #fff;
-    font-family: var(--font-display);
-    font-size: 0.6rem;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    padding: 4px 10px;
-    border-radius: 2px;
-  }
-  .virtual-stats {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 14px;
-    text-align: center;
-  }
-  .virtual-stats-v {
-    font-family: var(--font-display);
-    font-size: 1.5rem;
-    font-weight: 600;
-    color: var(--gold);
-  }
-  .virtual-stats-l {
-    font-family: var(--font-display);
-    font-size: 0.6rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin-top: 4px;
-  }
+  /* ═══════ PHOTOGRAPHS: the federation's own, captioned ═══════ */
+  .hp-photo { margin: 0; border-radius: 18px; overflow: hidden; background: #1F1B16; position: relative; }
+  .hp-photo img { width: 100%; height: 100%; object-fit: cover; aspect-ratio: 4 / 3; }
+  .hp-photo figcaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 16px 12px; font-size: .78rem; color: #E4DED2; background: linear-gradient(180deg, rgba(20, 18, 15, 0), rgba(20, 18, 15, .85)); }
+  .hp-split { display: grid; gap: 28px; }
+  @media (min-width: 960px) { .hp-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; } }
+  .hp-checks { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+  .hp-checks li { position: relative; padding-left: 28px; line-height: 1.55; color: var(--off-white); }
+  .hp-checks li::before { content: ''; position: absolute; left: 6px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .hp-mini { margin: 22px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 14px; background: var(--card); overflow: hidden; }
+  .hp-mini > div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 14px 10px; text-align: center; border-left: 1px solid var(--border); }
+  .hp-mini > div:first-child { border-left: 0; }
+  .hp-mini dd { margin: 0; font-family: var(--font-display); font-size: 1.3rem; font-weight: 600; line-height: 1.1; color: var(--white); }
+  .hp-mini dt { font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .hp-cta { margin-top: 22px; min-height: 50px; }
+  @media (max-width: 640px) { .hp-cta { width: 100%; } }
 
-  /* ═══════ WOMEN ═══════ */
-  .women-grid {
-    display: grid;
-    grid-template-columns: 1.2fr 1fr;
-    gap: 48px;
-    align-items: center;
-  }
-  @media (max-width: 800px) { .women-grid { grid-template-columns: 1fr; } }
-  .women-stats {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 14px;
-  }
-  .women-stat {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 28px 22px;
-    text-align: center;
-  }
-  .women-stat-v {
-    font-family: var(--font-display);
-    font-size: 2rem;
-    font-weight: 600;
-    color: var(--gold);
-    line-height: 1;
-  }
-  .women-stat-l {
-    font-family: var(--font-display);
-    font-size: 0.76rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--off-white);
-    margin-top: 8px;
-  }
+  /* ═══════ RECOGNITION ═══════ */
+  .hp-recog { display: grid; gap: 24px; }
+  @media (min-width: 960px) { .hp-recog { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 40px; align-items: start; } }
+  .hp-recog-photo img { aspect-ratio: 4 / 3; object-position: 50% 30%; }
+  @media (min-width: 960px) { .hp-recog-photo { position: sticky; top: 96px; } .hp-recog-photo img { aspect-ratio: 1 / 1; } }
+  .hp-recog-list { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--border); }
+  .hp-recog-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--border); }
+  .hp-recog-i { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #FBF3DC; color: #6B5213; }
+  .hp-recog-list h3 { margin: 0; font-family: var(--font-display); font-size: 1.12rem; font-weight: 600; color: var(--white); }
+  .hp-recog-list p { margin: 4px 0 8px; font-size: .9rem; line-height: 1.6; color: var(--off-white); }
 
-  /* ═══════ EVENTS ═══════ */
-  .events-list { display: flex; flex-direction: column; gap: 12px; }
-  .event-row {
-    display: grid;
-    grid-template-columns: 90px 1fr auto;
-    gap: 24px;
-    align-items: center;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 20px 24px;
-    transition: border-color 0.2s;
-  }
-  .event-row:hover { border-color: var(--gold); }
-  @media (max-width: 640px) {
-    .event-row { grid-template-columns: 70px 1fr; }
-    .event-right { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding-top: 14px; border-top: 1px dashed var(--border); }
-  }
-  .event-date { text-align: center; }
-  .event-day {
-    font-family: var(--font-display);
-    font-size: 2rem;
-    font-weight: 600;
-    color: var(--red-2);
-    line-height: 1;
-  }
-  .event-mo {
-    font-family: var(--font-display);
-    font-size: 0.66rem;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--white);
-    margin-top: 4px;
-  }
-  .event-yr { font-size: 0.66rem; color: var(--muted); margin-top: 2px; }
-  .event-type {
-    font-family: var(--font-display);
-    font-size: 0.62rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--gold);
-  }
-  .event-title {
-    font-family: var(--font-display);
-    font-size: 1.02rem;
-    font-weight: 600;
-    color: var(--white);
-    margin: 4px 0;
-  }
-  .event-loc { font-size: 0.85rem; color: var(--off-white); }
-  .event-right { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-  .event-fee {
-    font-family: var(--font-display);
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: var(--gold);
-  }
-
-  /* ═══════ NEWS CARDS ═══════ */
-  .news-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-  .news-thumb {
-    aspect-ratio: 16 / 9;
-    overflow: hidden;
-    border-bottom: 1px solid var(--border);
-    background: var(--card-2);
-  }
-  .news-thumb img {
-    width: 100%; height: 100%;
-    object-fit: cover;
-    filter: grayscale(0.2) brightness(0.95);
-    transition: filter 0.3s, transform 0.5s;
-  }
-  .news-card:hover .news-thumb img { filter: none; transform: scale(1.03); }
-  .news-body { padding: 24px 26px 28px; }
-
-  /* ═══════ GALLERY STRIP ═══════ */
-  .gstrip {
-    display: flex;
-    gap: 16px;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    padding: 0 max(28px, calc((100vw - var(--max-w)) / 2 + 28px)) 8px;
-    scrollbar-width: thin;
-  }
-  .gstrip-item {
-    position: relative;
-    flex: 0 0 clamp(260px, 32vw, 420px);
-    aspect-ratio: 16 / 11;
-    scroll-snap-align: start;
-    border-radius: var(--radius);
-    overflow: hidden;
-    border: 1px solid var(--border);
-    background: var(--card-2);
-  }
-  .gstrip-item img {
-    width: 100%; height: 100%;
-    object-fit: cover;
-    filter: grayscale(0.25) brightness(0.92);
-    transition: filter 0.3s, transform 0.5s;
-  }
-  .gstrip-item:hover img { filter: none; transform: scale(1.03); }
-  .gstrip-cap {
-    position: absolute; left: 0; right: 0; bottom: 0;
-    padding: 36px 18px 14px;
-    background: linear-gradient(180deg, transparent, rgba(16, 14, 11, 0.85));
-  }
-  .gstrip-cat {
-    font-family: var(--font-display);
-    font-size: 0.72rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #D9BC66;
-  }
-  .gstrip-title {
-    font-family: var(--font-display);
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: #F7F4EE;
-    margin-top: 4px;
-  }
+  /* ═══════ EXPLORE ═══════ */
+  .hp-explore { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--border); }
+  @media (min-width: 700px) { .hp-explore { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; } }
+  @media (min-width: 1024px) { .hp-explore { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .hp-explore a { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 't go' 'd go'; gap: 2px 12px; align-items: center; padding: 16px 2px; min-height: 64px; border-bottom: 1px solid var(--border); color: inherit; }
+  .hp-explore a:hover .hp-ex-t { color: var(--red); }
+  .hp-ex-t { grid-area: t; font-family: var(--font-display); font-size: 1.08rem; font-weight: 600; color: var(--white); }
+  .hp-ex-d { grid-area: d; font-size: .84rem; color: var(--muted); }
+  .hp-ex-go { grid-area: go; color: var(--red); font-size: 1.1rem; }
 
   /* ═══════ CONTACT ═══════ */
-  .contact-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 14px;
-  }
-  @media (max-width: 500px) { .contact-grid { grid-template-columns: 1fr; } }
+  .hp-contact { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 760px) { .hp-contact { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; } }
+  .hp-card { padding: 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); min-width: 0; }
+  .hp-card-k { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--red); }
+  .hp-card-t { margin: 8px 0 0; font-family: var(--font-display); font-size: 1.08rem; font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+  .hp-card-t a { color: inherit; text-decoration: underline; text-decoration-color: var(--gold-dim); text-underline-offset: 3px; }
+  .hp-card-p { margin: 6px 0 0; font-size: .9rem; line-height: 1.6; color: var(--off-white); }
 </style>
-
