@@ -17,6 +17,7 @@ import {
   NKL_SERIES, FACT_FIELDS, setSeriesSettings, publicEdition, draftPolicy, approvePolicy, policyVersions, activePolicy, acceptPolicy,
   createDelegation, addDelegationMember, removeDelegationMember, submitDelegation, decideDelegation, enterForDelegation,
   delegationDashboard, eventDelegations, DELEGATION_ROLES, editionReadiness,
+  proposeAward, setAwardStatus, removeAward, editionAwards, AWARD_KINDS,
 } from '@/db/nkl';
 import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals, REFUND_BASES, OPEN_STATUSES } from '@/db/withdrawals';
 import { registerScale, recordWeighing, correctWeighing, requestException, decideException, closeWeighIn, weighInBoard } from '@/db/weigh-in';
@@ -34,7 +35,7 @@ const identity = await identify(Astro.request.headers.get('cookie'));
 const principal = identity?.principal ?? null;
 const url = Astro.url;
 const TABS = [
-  ['new', 'Set up an edition'], ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
+  ['new', 'Set up an edition'], ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['awards', 'Awards and prize money'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
   ['withdrawals', 'Withdrawals and substitutions'], ['weigh-in', 'Weigh-in'],
 ] as const;
 const tab = (TABS.find(([k]) => k === url.searchParams.get('tab'))?.[0] ?? 'settings') as string;
@@ -138,6 +139,27 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
       case 'policy-draft': {
         await draftPolicy(db(), ctx, { code: str('code'), version: str('version'), title: str('title'), body: str('body') });
         message = 'Draft saved.';
+        break;
+      }
+      case 'award-propose': {
+        const kind = str('kind') as any;
+        const rupeesIn = str('amountRupees').replace(/[,\s₹]/g, '');
+        if (kind === 'prize_money' && !/^\d+(\.\d{1,2})?$/.test(rupeesIn)) throw new Error('Give the prize money in rupees, for example 25000.');
+        // Rupees typed as digits become paise by place, never by multiplying a float.
+        const [whole, frac = ''] = rupeesIn.split('.');
+        const amountPaise = kind === 'prize_money' ? Number(whole) * 100 + Number((frac + '00').slice(0, 2)) : null;
+        await proposeAward(db(), ctx, { eventId: eventId!, kind, title: str('title'), detail: str('detail') || null, amountPaise });
+        message = 'Recorded as proposed. It is shown publicly once it is approved and published.';
+        break;
+      }
+      case 'award-status': {
+        await setAwardStatus(db(), ctx, { eventId: eventId!, awardId: str('awardId'), status: str('status') as any });
+        message = str('status') === 'published' ? 'Published: it now shows on the edition page.' : str('status') === 'approved' ? 'Approved. Publish it to show it on the edition page.' : 'Moved back to proposed; it no longer shows publicly.';
+        break;
+      }
+      case 'award-remove': {
+        await removeAward(db(), ctx, { eventId: eventId!, awardId: str('awardId') });
+        message = 'Removed.';
         break;
       }
       case 'policy-approve': {
@@ -541,6 +563,57 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
             <label>Starts on <input name="cloneStartsOn" type="date" /></label>
             <label>Ends on <input name="cloneEndsOn" type="date" /></label>
             <button class="btn btn-ghost">Create the draft</button>
+          </form>
+        </section>
+      )}
+
+      {tab === 'awards' && (
+        <section class="nk-card" aria-labelledby="nk-aw-h">
+          <h2 id="nk-aw-h">Awards and prize money</h2>
+          <p class="nk-dim">Medals, trophies, prize money and certificates for this edition. Each one is proposed, then approved and published by the authority that sanctions competitions. The edition page and its search answers show published awards only.</p>
+          {editionAwards(event).length === 0 ? <p class="nk-dim">None recorded yet.</p> : (
+            <div class="nk-scroll">
+              <table class="nk-t">
+                <thead><tr><th scope="col">Award</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
+                <tbody>
+                  {editionAwards(event).map((a) => (
+                    <tr>
+                      <td><strong>{a.title}</strong><br /><span class="nk-dim">{AWARD_KINDS[a.kind]}{a.detail ? ` · ${a.detail}` : ''}</span></td>
+                      <td>{a.amountPaise ? rupees(a.amountPaise) : '—'}</td>
+                      <td>{a.status}</td>
+                      <td>
+                        <div class="nk-row">
+                          {a.status === 'proposed' && mayDecide && (
+                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="approved" /><button class="btn btn-ghost btn-sm">Approve</button></form>
+                          )}
+                          {a.status === 'approved' && mayDecide && (
+                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="published" /><button class="btn btn-primary btn-sm">Publish</button></form>
+                          )}
+                          {a.status !== 'proposed' && (
+                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="proposed" /><button class="btn btn-ghost btn-sm">Back to proposed</button></form>
+                          )}
+                          {a.status !== 'published' && (
+                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-remove" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><button class="btn btn-ghost btn-sm">Remove</button></form>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <h3>Add an award</h3>
+          <form method="post" action={link({})} class="nk-form">
+            <input type="hidden" name="action" value="award-propose" />
+            <input type="hidden" name="eventId" value={event.id} />
+            <label>Kind
+              <select name="kind">{Object.entries(AWARD_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}</select>
+            </label>
+            <label>Award <input name="title" required maxlength="160" placeholder="e.g. Gold, silver and bronze medals in every category" /></label>
+            <label>Amount in rupees (prize money only) <input name="amountRupees" inputmode="decimal" maxlength="14" placeholder="25000" /></label>
+            <label class="nk-wide">Details <input name="detail" maxlength="600" placeholder="Who receives it and how it is decided" /></label>
+            <button class="btn btn-primary">Add as proposed</button>
           </form>
         </section>
       )}

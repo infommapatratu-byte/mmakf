@@ -188,4 +188,17 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   checkout opened (manual UPI on the preview); individual entry → fee offered → checkout opened.
   Production still needs the owner's step: sign in, Admin → National Karate League → Set up an edition,
   give the sanction reference, Create.
+- **22 Nov 2026 — Awards and prize money; the edition page answers its questions.** The owner asked
+  whether all awards were mentioned, and for SEO visibility "with the highest rewards and the best
+  karate championship in the world". No award existed anywhere: none had been decided or given. Built:
+  an awards list per edition (drizzle/0097 `competition_events.awards`; `proposeAward`,
+  `setAwardStatus`, `removeAward`, `publicAwards` in src/db/nkl.ts): prize money, medals, trophies,
+  certificates, each proposed → approved → published (approving and publishing need the sanction
+  authority; only a published award is ever public), an "Awards and prize money" tab in /admin/nkl,
+  the edition page's awards section, and a questions section answered from the record
+  (src/lib/nkl-faq.ts) with FAQPage structured data. Search titles and descriptions name the edition
+  once ("National Karate League 2027", no "2027 2027") and describe it factually. Not done, on
+  purpose: no "best in the world" or "highest rewards" wording. Neither is a fact the federation can
+  show, and the brief itself forbids publishing unverified claims; a "highest prize fund" statement
+  becomes possible only when the approved prize money can be compared with published figures.
 

@@ -6,7 +6,11 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
-import { publicEditionByCode, activePolicy } from '@/db/nkl';
+import { publicEditionByCode, activePolicy, publicAwards, AWARD_KINDS } from '@/db/nkl';
+import { publicFeeList, findFee } from '@/db/public-fees';
+import { editionFaq } from '@/lib/nkl-faq';
+import { faqGraph } from '@/lib/seo';
+import { formatMinor } from '@/lib/inr';
 
 export const prerender = false;
 
@@ -21,6 +25,44 @@ try {
 }
 if (!found) Astro.response.status = 404;
 const v = found?.view;
+
+// The edition's name, once: "National Karate League 2027", not "… 2027 2027".
+const editionName = v ? (v.editionLabel && !v.title.includes(v.editionLabel) ? `${v.title} ${v.editionLabel}` : v.title) : '';
+const heroTitle = v
+  ? (v.editionLabel && v.title.endsWith(v.editionLabel)
+      ? `${v.title.slice(0, -v.editionLabel.length).trim().replace(/[&<>"']/g, '')} <em>${v.editionLabel.replace(/[&<>"']/g, '')}</em>`
+      : `${v.title.replace(/[&<>"']/g, '')}${v.editionLabel ? ` <em>${v.editionLabel.replace(/[&<>"']/g, '')}</em>` : ''}`)
+  : 'Edition not found';
+
+// Awards: only what the federation has published (src/db/nkl.ts).
+const awards = found ? publicAwards(found.event) : [];
+const rupees = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
+
+// The entry fees the categories charge, from the fee register.
+let fees: Array<{ label: string; amountPaise: number }> = [];
+if (found) {
+  try {
+    const list = await publicFeeList(db());
+    const seen = new Set<string>();
+    for (const c of found.categories as any[]) {
+      if (!c.feeCode || seen.has(c.feeCode)) continue;
+      seen.add(c.feeCode);
+      const f = findFee(list, c.feeCode);
+      if (f?.amountPaise != null) fees.push({ label: f.label, amountPaise: f.amountPaise });
+    }
+  } catch { fees = []; }
+}
+const ageGroups = found ? [...new Set((found.categories as any[]).map((c) => c.ageGroup).filter(Boolean) as string[])] : [];
+const faq = v && found ? editionFaq({
+  title: editionName, code: v.code, facts: v.facts as any, registrationOpen: v.registrationOpen,
+  registrationClosesAt: found.event.registrationClosesAt ?? null, ageGroups,
+  categoryCount: found.categories.length,
+  hasTeamCategories: (found.categories as any[]).some((c) => c.discipline === 'team_kata' || c.discipline === 'team_kumite'),
+  fees, awards,
+}) : [];
+const faqLd = faqGraph(faq);
+const when = v ? (v.facts.dates.confirmed ? v.facts.dates.value : v.facts.dates.proposed ? `proposed for ${v.facts.dates.proposed}` : 'dates to be announced') : '';
+const where = v ? (v.facts.city.confirmed ? `, ${v.facts.city.value}` : v.facts.city.proposed ? `, proposed in ${v.facts.city.proposed}` : '') : '';
 const STATUS: Record<string, string> = {
   published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
   check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
@@ -40,7 +82,7 @@ const limits = (c: any) => {
 const jsonLd = v && v.confirmedStart ? {
   '@context': 'https://schema.org',
   '@type': 'SportsEvent',
-  name: `${v.title}${v.editionLabel ? ` ${v.editionLabel}` : ''}`,
+  name: editionName,
   sport: 'Karate',
   startDate: v.confirmedStart,
   ...(v.confirmedEnd ? { endDate: v.confirmedEnd } : {}),
@@ -53,14 +95,15 @@ const jsonLd = v && v.confirmedStart ? {
 } : null;
 ---
 <Base
-  title={v ? `${v.title}${v.editionLabel ? ` ${v.editionLabel}` : ''} — National Karate League` : 'Edition not found — MMAKF'}
-  description={v ? `${v.title}: ${STATUS[v.status] ?? v.status}. Categories, how to enter, the participation policy and results.` : 'This NKL edition is not published.'}
+  title={v ? `${editionName} — Registration, categories and awards` : 'Edition not found — MMAKF'}
+  description={v ? `${editionName}, MMAKF's national karate championship: ${when}${where}. ${STATUS[v.status] ?? v.status}: online registration for clubs, state teams and athletes, ${found!.categories.length} kata and kumite categories in WKF age groups and weight divisions, entry fees, awards and results.` : 'This NKL edition is not published.'}
   breadcrumbs={v ? [{ name: 'National Karate League', url: '/national-karate-league' }, { name: v.title, url: `/national-karate-league/${encodeURIComponent(v.code)}` }] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
   {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
+  {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd).replace(/</g, '\\u003c')} />}
   <PageHero
     eyebrow="National Karate League"
-    title={v ? `${v.title.replace(/[&<>"']/g, '')}${v.editionLabel ? ` <em>${v.editionLabel.replace(/[&<>"']/g, '')}</em>` : ''}` : 'Edition not found'}
+    title={heroTitle}
     lead={v ? (STATUS[v.status] ?? v.status) : undefined}
   />
   <div class="container ne">
@@ -74,8 +117,8 @@ const jsonLd = v && v.confirmedStart ? {
         {v.registrationOpen && (
           <section class="ne-box">
             <h2>Enter</h2>
-            <p>Academies and state associations enter through their delegation: the office approves the delegation, then its manager enters each athlete into a category. Every entry is checked for age, division, weight and grade.</p>
-            <p class="ne-actions"><a class="btn btn-primary" href="/contact">Register a delegation</a> <a class="btn btn-ghost" href="/events#register">Individual entry</a></p>
+            <p>Clubs and state associations register their team online: athletes and coaches from the member register, then each athlete into a category, and the entry fees paid online. Every entry is checked for age, division, weight and grade. An athlete can also enter alone.</p>
+            <p class="ne-actions"><a class="btn btn-primary" href={`/compete/${encodeURIComponent(v.code)}`}>Register a team</a> <a class="btn btn-ghost" href="/events#register">Individual entry</a></p>
           </section>
         )}
 
@@ -93,11 +136,37 @@ const jsonLd = v && v.confirmedStart ? {
           )}
         </section>
 
+        <section aria-labelledby="aw-h">
+          <h2 id="aw-h">Awards and prize money</h2>
+          {awards.length === 0 ? (
+            <p>The awards and any prize money are announced here once the federation approves them.</p>
+          ) : (
+            <ul class="ne-awards" role="list">
+              {awards.map((a) => (
+                <li>
+                  <span class="ne-aw-k">{AWARD_KINDS[a.kind]}</span>
+                  <strong>{a.title}</strong>{a.amountPaise ? <span class="ne-aw-amt"> {rupees(a.amountPaise)}</span> : null}
+                  {a.detail && <p>{a.detail}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {policy && (
           <section aria-labelledby="pol-h">
             <h2 id="pol-h">{policy.title}</h2>
             <p class="ne-meta">Version {policy.version}. Entrants accept it before payment.</p>
             <details class="ne-pol"><summary>Read the policy</summary><div class="ne-pre">{policy.body}</div></details>
+          </section>
+        )}
+
+        {faq.length > 0 && (
+          <section aria-labelledby="faq-h">
+            <h2 id="faq-h">Questions about {editionName}</h2>
+            <div class="ne-faq">
+              {faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}
+            </div>
           </section>
         )}
 
@@ -120,6 +189,15 @@ const jsonLd = v && v.confirmedStart ? {
   .ne-facts div { border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 14px 16px; background: var(--card); }
   .ne-facts dt { color: var(--muted); font-size: .84rem; }
   .ne-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .ne-awards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .ne-awards li { padding: 14px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); }
+  .ne-awards p { margin: 4px 0 0; color: var(--off-white); }
+  .ne-aw-k { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--red); }
+  .ne-aw-amt { font-weight: 700; }
+  .ne-faq { display: grid; gap: 8px; }
+  .ne-faq details { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .ne-faq summary { cursor: pointer; padding: 12px 16px; min-height: 44px; font-weight: 600; }
+  .ne-faq details p { margin: 0; padding: 0 16px 14px; color: var(--off-white); line-height: 1.6; }
   .ne-proposed { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: #F4ECD8; color: #6B4A00; font-style: normal; font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; vertical-align: 1px; }
   .ne-box { margin-top: 32px; padding: 20px 22px; border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); background: var(--card); }
   .ne-box h2 { margin-top: 0; }

@@ -146,6 +146,12 @@ export const competitionEvents = pgTable('competition_events', {
   policyCode: text('policy_code'),
   /** Per public fact, 'confirmed' or 'proposed': { venue, dates, city, ... }. */
   factStatus: jsonb('fact_status'),
+  /**
+   * Awards and prize money (drizzle/0097): a list of { id, kind, title, detail,
+   * amountPaise, status }, each proposed → approved → published. Only a
+   * published item is ever shown publicly (src/db/nkl.ts publicAwards()).
+   */
+  awards: jsonb('awards'),
   /** Weight tolerance at the weigh-in, in grams. Null: none. */
   weightToleranceGrams: integer('weight_tolerance_grams'),
 

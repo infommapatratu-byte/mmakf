@@ -16,7 +16,8 @@ import * as s from '../src/db/schema';
 import { createPerson } from '../src/db/federation';
 import { setupEdition, planCategories, EditionSetupError, DEFAULT_ENTRY_FEES } from '../src/db/edition-setup';
 import { WKF_AGE_GROUPS, WKF_RULES } from '../src/data/wkf-categories';
-import { publicEdition, createDelegation, addDelegationMember, submitDelegation, decideDelegation, acceptPolicy, enterForDelegation } from '../src/db/nkl';
+import { publicEdition, createDelegation, addDelegationMember, submitDelegation, decideDelegation, acceptPolicy, enterForDelegation, proposeAward, setAwardStatus, removeAward, publicAwards } from '../src/db/nkl';
+import { editionFaq } from '../src/lib/nkl-faq';
 import { entryOpenCatalogue } from '../src/db/competition';
 import { assertEntryLinesPayable, entryFeesDue, delegationFeesDue, EntryFeeError } from '../src/db/entry-fees';
 import { createOrder, beginPayment, confirmPayment } from '../src/db/orders';
@@ -229,3 +230,51 @@ describe('the doors are wired', () => {
     expect(src).toContain('setupEdition(db(), ctx,');
   });
 });
+
+describe('awards and prize money', () => {
+  it('are proposed by the office, approved and published by the sanctioning authority, and shown only once published', async () => {
+    const [ev] = await db.select().from(s.competitionEvents).where(eq(s.competitionEvents.editionLabel, '2027'));
+    await expect(proposeAward(db, ctx(national), { eventId: ev.id, kind: 'prize_money', title: 'Senior kumite winners' })).rejects.toThrow(/needs an amount/);
+    await expect(proposeAward(db, ctx(national), { eventId: ev.id, kind: 'medal', title: 'Medals', amountPaise: 100 })).rejects.toThrow(/Only prize money/);
+    const list = await proposeAward(db, ctx(compAdmin), { eventId: ev.id, kind: 'prize_money', title: 'Senior kumite winners', amountPaise: 2500000, detail: 'Each Senior kumite category winner' });
+    const prize = list[list.length - 1];
+    expect(prize).toMatchObject({ status: 'proposed', amountPaise: 2500000 });
+    await proposeAward(db, ctx(national), { eventId: ev.id, kind: 'medal', title: 'Gold, silver and bronze medals in every category' });
+
+    const read = async () => (await db.select().from(s.competitionEvents).where(eq(s.competitionEvents.id, ev.id)))[0];
+    expect(publicAwards(await read())).toHaveLength(0);                       // proposed is never public
+    await expect(setAwardStatus(db, ctx(compAdmin), { eventId: ev.id, awardId: prize.id, status: 'approved' })).rejects.toThrow();
+    await expect(setAwardStatus(db, ctx(national), { eventId: ev.id, awardId: prize.id, status: 'published' })).rejects.toThrow(/Approve the award/);
+    await setAwardStatus(db, ctx(national), { eventId: ev.id, awardId: prize.id, status: 'approved' });
+    expect(publicAwards(await read())).toHaveLength(0);                       // approved is not yet public
+    await setAwardStatus(db, ctx(national), { eventId: ev.id, awardId: prize.id, status: 'published' });
+    const shown = publicAwards(await read());
+    expect(shown.map((a) => a.title)).toEqual(['Senior kumite winners']);
+    await expect(removeAward(db, ctx(national), { eventId: ev.id, awardId: prize.id })).rejects.toThrow(/taken back to proposed/);
+  });
+
+  it('the questions page answers from the record: proposed stays proposed, unannounced stays unannounced, no superlatives', async () => {
+    const [ev] = await db.select().from(s.competitionEvents).where(eq(s.competitionEvents.editionLabel, '2027'));
+    const view = publicEdition(ev);
+    const base = { title: 'National Karate League 2027', code: ev.code, facts: view.facts, registrationOpen: true, registrationClosesAt: null, ageGroups: ['Under 14', 'Senior'], categoryCount: 14, hasTeamCategories: true, fees: [{ label: 'Kata event entry', amountPaise: 50000 }] };
+    const none = editionFaq({ ...base, awards: [] });
+    const text = (f: any[]) => f.map((x) => `${x.q} ${x.a}`).join(' ');
+    expect(text(none)).toContain('is proposed for 9 April 2027 – 11 April 2027');
+    expect(text(none)).toContain('Guwahati, Assam is the proposed host city');
+    expect(text(none)).toContain('announced on this page once the federation approves them');
+    expect(text(none)).toContain(`www.mmakf.in/compete/${ev.code}`);
+    expect(text(none)).toContain('Kata event entry: ₹500');
+    const withPrize = editionFaq({ ...base, awards: publicAwards(ev) });
+    expect(text(withPrize)).toContain('Yes: Senior kumite winners (₹25,000)');
+    expect(text(withPrize)).not.toMatch(/\bbest\b|highest|world'?s|biggest|largest|number one|no\. ?1/i);
+  });
+
+  it('the edition page names the edition once and answers its questions in structured data', () => {
+    const src = readFileSync('src/pages/national-karate-league/[code].astro', 'utf8');
+    expect(src).toContain('!v.title.includes(v.editionLabel)');
+    expect(src).toContain('faqGraph(faq)');
+    expect(src).toContain('publicAwards(found.event)');
+    expect(src).toContain('/compete/${encodeURIComponent(v.code)}');
+  });
+});
+

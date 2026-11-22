@@ -25,6 +25,7 @@ import { allocateFederationId, writeAudit, type AuditContext } from './federatio
 import { assertCan, can, type Principal } from '@/lib/rbac';
 import { enterEvent, checkEntryEligibility, CompetitionError, approvedPolicy, recordPolicyAcceptance, ENTRY_AWAITING_DECISION } from './competition';
 import { isUniqueViolation } from './pgerror';
+import { randomUUID } from 'node:crypto';
 
 type DB = any;
 
@@ -185,6 +186,118 @@ export async function publicEditionByCode(db: DB, code: string, seriesCode = NKL
     .where(eq(s.eventCategories.eventId, event.id))
     .orderBy(asc(s.eventCategories.displayOrder), asc(s.eventCategories.code));
   return { event, view: publicEdition(event), categories };
+}
+
+// ─── Awards and prize money ─────────────────────────────────────────────────
+//
+// The brief (22 Nov 2026): "Prize money: Proposed → Approved → Published"; "Do
+// not invent prize money"; "The website must never automatically treat a
+// proposed fact as confirmed." Every award the federation offers — a medal, a
+// trophy, prize money, a certificate — is an item with its own status. Anyone
+// who may configure the edition records one as PROPOSED; approving and
+// publishing it is the act of the authority that sanctions competitions; the
+// public sees a published item and nothing else.
+
+export const AWARD_KINDS = {
+  prize_money: 'Prize money',
+  medal: 'Medals',
+  trophy: 'Trophy',
+  certificate: 'Certificate',
+  other: 'Other award',
+} as const;
+export type AwardKind = keyof typeof AWARD_KINDS;
+export type AwardStatus = 'proposed' | 'approved' | 'published';
+export const AWARD_STATUSES: readonly AwardStatus[] = ['proposed', 'approved', 'published'];
+
+export interface EditionAward {
+  id: string;
+  kind: AwardKind;
+  title: string;
+  detail: string | null;
+  /** Prize money only: the amount, in paise. */
+  amountPaise: number | null;
+  status: AwardStatus;
+  updatedAt: string;
+}
+
+function awardsOf(event: any): EditionAward[] {
+  return Array.isArray(event?.awards) ? (event.awards as EditionAward[]) : [];
+}
+
+async function saveAwards(db: DB, ctx: AuditContext, event: any, next: EditionAward[], audit: { action: 'create' | 'update' | 'delete'; oldValue?: unknown; newValue?: unknown }, now: Date) {
+  await db.update(s.competitionEvents).set({ awards: next as any, updatedAt: now }).where(eq(s.competitionEvents.id, event.id));
+  await writeAudit(db, ctx, { entityType: 'competition_event', entityId: event.id, action: audit.action, oldValue: audit.oldValue as any, newValue: audit.newValue as any });
+  return next;
+}
+
+/** Record an award as PROPOSED. Configuring the edition is enough to propose one. */
+export async function proposeAward(
+  db: DB, ctx: AuditContext,
+  input: { eventId: number; kind: AwardKind; title: string; detail?: string | null; amountPaise?: number | null },
+  now = new Date()
+) {
+  const event = await loadEvent(db, input.eventId);
+  assertCan(ctx.principal, 'competition:write', eventScope(event));
+  if (!(input.kind in AWARD_KINDS)) throw new NklError('bad_award_kind', 'An award is prize money, medals, a trophy, a certificate or another award.');
+  const title = String(input.title ?? '').trim();
+  if (!title) throw new NklError('award_title_required', 'Say what the award is.');
+  let amountPaise: number | null = null;
+  if (input.kind === 'prize_money') {
+    if (input.amountPaise == null || !Number.isInteger(input.amountPaise) || input.amountPaise <= 0) {
+      throw new NklError('prize_amount_required', 'Prize money needs an amount.');
+    }
+    amountPaise = input.amountPaise;
+  } else if (input.amountPaise != null) {
+    throw new NklError('amount_not_applicable', 'Only prize money carries an amount.');
+  }
+  const award: EditionAward = {
+    id: randomUUID().slice(0, 8),
+    kind: input.kind, title: title.slice(0, 160), detail: String(input.detail ?? '').trim().slice(0, 600) || null,
+    amountPaise, status: 'proposed', updatedAt: now.toISOString(),
+  };
+  return saveAwards(db, ctx, event, [...awardsOf(event), award], { action: 'create', newValue: { award } }, now);
+}
+
+/**
+ * Move an award on: proposed → approved → published, or back to proposed. The
+ * federation's act — approving or publishing needs the authority to sanction.
+ */
+export async function setAwardStatus(db: DB, ctx: AuditContext, input: { eventId: number; awardId: string; status: AwardStatus }, now = new Date()) {
+  const event = await loadEvent(db, input.eventId);
+  if (!AWARD_STATUSES.includes(input.status)) throw new NklError('bad_award_status', 'An award is proposed, approved or published.');
+  assertCan(ctx.principal, input.status === 'proposed' ? 'competition:write' : 'competition:sanction', eventScope(event));
+  const list = awardsOf(event);
+  const award = list.find((a) => a.id === input.awardId);
+  if (!award) throw new NklError('unknown_award', 'That award is not on this edition.');
+  if (input.status === 'published' && award.status === 'proposed') {
+    throw new NklError('award_not_approved', 'Approve the award before publishing it.');
+  }
+  const next = list.map((a) => (a.id === award.id ? { ...a, status: input.status, updatedAt: now.toISOString() } : a));
+  return saveAwards(db, ctx, event, next, { action: 'update', oldValue: { awardId: award.id, status: award.status }, newValue: { awardId: award.id, status: input.status } }, now);
+}
+
+/** Remove an award that is not published. A published one is first moved back to proposed. */
+export async function removeAward(db: DB, ctx: AuditContext, input: { eventId: number; awardId: string }, now = new Date()) {
+  const event = await loadEvent(db, input.eventId);
+  assertCan(ctx.principal, 'competition:write', eventScope(event));
+  const list = awardsOf(event);
+  const award = list.find((a) => a.id === input.awardId);
+  if (!award) throw new NklError('unknown_award', 'That award is not on this edition.');
+  if (award.status === 'published') throw new NklError('award_published', 'A published award is taken back to proposed before it is removed, so the change is on record.');
+  return saveAwards(db, ctx, event, list.filter((a) => a.id !== award.id), { action: 'delete', oldValue: { award } }, now);
+}
+
+/** What the public may see: published awards only, prize money first. */
+export function publicAwards(event: any): EditionAward[] {
+  const order: AwardKind[] = ['prize_money', 'medal', 'trophy', 'certificate', 'other'];
+  return awardsOf(event)
+    .filter((a) => a.status === 'published')
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+/** Every award with its status, for the admin screen. */
+export function editionAwards(event: any): EditionAward[] {
+  return awardsOf(event);
 }
 
 // ─── Participation policies ─────────────────────────────────────────────────

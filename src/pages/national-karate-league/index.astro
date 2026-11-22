@@ -23,8 +23,8 @@ const STATUS: Record<string, string> = {
 };
 ---
 <Base
-  title="National Karate League (NKL) — MMAKF"
-  description="The National Karate League by the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team, for athletes, academies and state delegations. Editions, categories, entry and results."
+  title="National Karate League (NKL): national karate championship — MMAKF"
+  description="The National Karate League, the national karate championship of MMAKF, the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team, in WKF age groups and weight divisions. Online registration for clubs, state teams and athletes; categories, entry fees, awards and results."
   breadcrumbs={[{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
   <PageHero
@@ -43,7 +43,7 @@ const STATUS: Record<string, string> = {
           {editions.map((e) => (
             <li>
               <a href={`/national-karate-league/${encodeURIComponent(e.code)}`} class="nk-ed">
-                <span class="nk-ed-title">{e.title}{e.editionLabel ? ` · ${e.editionLabel}` : ''}</span>
+                <span class="nk-ed-title">{e.title}{e.editionLabel && !e.title.includes(e.editionLabel) ? ` · ${e.editionLabel}` : ''}</span>
                 <span class="nk-ed-status">{STATUS[e.status] ?? e.status.replace(/_/g, ' ')}</span>
                 <span class="nk-ed-facts">
                   {Object.values(e.facts).map((f) => <span><strong>{f.label}:</strong> {f.confirmed ? f.value : f.proposed ? <>{f.proposed} <em class="nk-proposed">Proposed</em></> : 'To be confirmed'}</span>)}
