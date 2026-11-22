@@ -30,15 +30,18 @@ describe('the home page', () => {
     expect(visible).not.toMatch(/Sensei|Shihan|Grandmaster/);
   });
 
-  it('uses the federation\'s photographs or credited, openly licensed ones, and never WKF or Olympic images', () => {
+  it('uses the federation\'s photographs or free-licence ones, never WKF or Olympic images, with no "Illustrative" label', () => {
     expect(visible).not.toMatch(/images\.unsplash\.com|wkf\.net|olympics\.com/);
+    expect(visible).not.toMatch(/Illustrative/);
     for (const m of home.matchAll(/<img[^>]*src="([^"{]+)"/g)) expect(m[1]).toMatch(/^\/media\/(archive|commons)\//);
     for (const c of Object.values(PHOTO_CREDITS)) {
       expect(existsSync(`public${c.src}`), c.src).toBe(true);
       expect(c.licence).toMatch(/^(CC0 1\.0|CC BY(-SA)? \d\.\d)$/);
-      expect(creditLine(c)).toMatch(/^Illustrative: /);
+      // CC0 needs no credit; CC BY / BY-SA must name the author and the licence.
+      if (c.licence.startsWith('CC0')) expect(creditLine(c)).toBeNull();
+      else expect(creditLine(c)).toBe(`Photo: ${c.author}, ${c.licence}`);
     }
-    // Every licensed photograph on the page carries its credit line.
-    expect(home.match(/creditLine\(/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(home).toContain('creditLine(ARENA)');
+    expect(home).toContain('credit: creditLine(KATA)');
   });
 });

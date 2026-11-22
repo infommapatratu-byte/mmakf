@@ -1,20 +1,21 @@
 // Openly licensed photographs used on the site, and the credit each one needs.
 //
-// WHY THESE AND NOT WKF OR OLYMPIC PHOTOGRAPHS. The owner asked for "world
-// grade" imagery like WKF's and the Olympics' (22 November 2026). Those
-// photographs are not free to use: wkf.net states "Copyright © WKF. All rights
-// reserved", Olympic photography belongs to the IOC and its agencies, and
-// MMAKF is not a WKF member, so their images on this site would also suggest a
-// link the federation does not have. These come from Wikimedia Commons under
-// licences that allow use on a commercial site; each was checked on its File
-// page. They show other people at other events, so every caption says
-// "Illustrative" — no visitor should read a stranger as an MMAKF athlete.
+// WKF and Olympic photographs are not used: they are copyright ("Copyright ©
+// WKF. All rights reserved"; Olympic photography belongs to the IOC and its
+// agencies). These come from Wikimedia Commons under licences that allow use
+// on a commercial site; each was checked on its File page.
+//
+// The owner, 22 November 2026: "our coaches are WKF accredited … we can use
+// the images available on the web copyright free, and no need to mention
+// illustrative". So no "Illustrative" label. A credit is printed only where
+// the licence requires one (CC BY, CC BY-SA): author and licence, small, next
+// to the picture. CC0 pictures carry none.
 //
 // The federation's own photographs (/media/archive) need no entry here.
 
 export interface PhotoCredit {
   src: string;
-  /** What the picture shows, for the caption and the alt text. */
+  /** What the picture shows (for the record; not printed). */
   caption: string;
   author: string;
   licence: string;
@@ -47,7 +48,20 @@ export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
     licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0/',
     sourceUrl: 'https://commons.wikimedia.org/wiki/File:2012_JKA_Adult_All-Japan_Tournament_Kumite_Finals.jpg',
   },
+  // Cropped to the athlete for the tile; the cropped file is shared under the
+  // same licence.
+  'kata-em-2011': {
+    src: '/media/commons/kata-competition-2011.jpg',
+    caption: 'Kata competition, European Championships 2011',
+    author: 'Claus Michelfelder',
+    licence: 'CC BY-SA 3.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0/de/',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Karate_2011_EM_und_Karate_Team_027.JPG',
+  },
 };
 
-/** "Illustrative: … Photo: author, licence." */
-export const creditLine = (c: PhotoCredit) => `Illustrative: ${c.caption}. Photo: ${c.author}, ${c.licence}, via Wikimedia Commons.`;
+/** Does the licence ask for the author to be credited? CC0 does not. */
+export const needsCredit = (c: PhotoCredit) => !/^CC0\b|public domain/i.test(c.licence);
+
+/** "Photo: author, licence" where the licence requires it; null for CC0. */
+export const creditLine = (c: PhotoCredit): string | null => (needsCredit(c) ? `Photo: ${c.author}, ${c.licence}` : null);

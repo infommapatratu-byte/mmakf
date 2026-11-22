@@ -8,8 +8,9 @@
 //
 // THE RULES IT KEEPS
 //  · Photographs are the federation's own (/media/archive), or openly licensed
-//    pictures of world-level karate from Wikimedia Commons, each captioned
-//    "Illustrative" with its author and licence (src/data/photo-credits.ts).
+//    pictures of world-level karate from Wikimedia Commons, credited only where
+//    the licence asks for it (src/data/photo-credits.ts; no "Illustrative"
+//    label, by the owner's decision of 22 November 2026).
 //    WKF and Olympic photographs are not used: they are copyright, and MMAKF is
 //    not a WKF member, so they would suggest a link it does not have.
 //  · No individual is named on the home page: the founder, the lineage and the
@@ -112,13 +113,14 @@ const KEY_INFO = [
 const HERO = PHOTO_CREDITS['jka-world-cup-2024'];
 const ARENA = PHOTO_CREDITS['jka-budokan-2012'];
 const KUMITE = PHOTO_CREDITS['international-kumite'];
+const KATA = PHOTO_CREDITS['kata-em-2011'];
 
 // The sport, in its three parts and its grades (the kanji are the words' own).
 const SPORT = [
-  { href: '/kata', kanji: '型', t: 'Kata', d: 'The forms of the Shotokan syllabus, from Heian to the senior kata.', img: null as string | null, credit: null as string | null },
+  { href: '/kata', kanji: '型', t: 'Kata', d: 'The forms of the Shotokan syllabus, from Heian to the senior kata.', img: KATA.src as string | null, credit: creditLine(KATA) },
   { href: '/shotokan/kumite', kanji: '組手', t: 'Kumite', d: 'Partner practice, tactics and competition to the WKF rules.', img: KUMITE.src, credit: creditLine(KUMITE) },
   { href: '/shotokan/kihon', kanji: '基本', t: 'Kihon', d: 'Stances, punches, blocks, strikes and kicks.', img: null, credit: null },
-  { href: '/belt-system', kanji: '帯', t: 'Grades and belts', d: 'Every grade from white belt to Dan, examined by the federation.', img: '/media/archive/grading-certificate-ceremony.jpg', credit: 'A federation grading: candidates with their certificates and new belts.' },
+  { href: '/belt-system', kanji: '帯', t: 'Grades and belts', d: 'Every grade from white belt to Dan, examined by the federation.', img: '/media/archive/grading-certificate-ceremony.jpg', credit: null },
 ];
 
 const EXPLORE = [
@@ -161,7 +163,7 @@ const EXPLORE = [
         ))}
       </div>
     </div>
-    <p class="hp-credit hp-hero-credit">{creditLine(HERO)}</p>
+    {creditLine(HERO) && <p class="hp-credit hp-hero-credit">{creditLine(HERO)}</p>}
   </section>
 
   {/* ═══════ THE SPORT, BY KIND (WKF's tabs) ═══════ */}
@@ -239,7 +241,7 @@ const EXPLORE = [
         </div>
       </div>
     </div>
-    <p class="hp-credit hp-comp-credit">{creditLine(ARENA)}</p>
+    {creditLine(ARENA) && <p class="hp-credit hp-comp-credit">{creditLine(ARENA)}</p>}
   </section>
 
   {/* ═══════ LATEST NEWS ═══════ */}
@@ -344,9 +346,11 @@ const EXPLORE = [
           </li>
         ))}
       </ul>
-      <ul class="hp-sp-credits" role="list">
-        {SPORT.filter((x) => x.credit).map((x) => <li><strong>{x.t}:</strong> {x.credit}</li>)}
-      </ul>
+      {SPORT.some((x) => x.credit) && (
+        <ul class="hp-sp-credits" role="list">
+          {SPORT.filter((x) => x.credit).map((x) => <li>{x.t}: {x.credit}</li>)}
+        </ul>
+      )}
     </div>
   </section>
 

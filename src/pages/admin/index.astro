@@ -481,7 +481,7 @@ const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon'
             {n:'q',l:'Question',full:true},{n:'a',l:'Answer',full:true,textarea:true}
           ]} />
 
-        <ListPanel id="gallery" title="Gallery" subtitle="Items shown on the /gallery page. 'Own picture' prints the provenance label under each image — Yes for a federation photograph, No for an illustrative one. Left unstated, no label is printed." apiKey="gallery"
+        <ListPanel id="gallery" title="Gallery" subtitle="Items shown on the /gallery page. 'Own picture' set to Yes prints 'Federation photograph' under the image; other pictures carry no label." apiKey="gallery"
           rows={data!.gallery} fields={[
             {n:'title',l:'Title'},{n:'cat',l:'Category'},{n:'icon',l:'Icon (fallback)'},{n:'own',l:"The federation's own picture? Yes / No",type:'bool'},{n:'img',l:'Image URL',full:true},{n:'desc',l:'Caption',full:true}
           ]} />

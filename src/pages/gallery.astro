@@ -39,18 +39,17 @@ const cats = [...new Set(gallery.map((g: any) => g.cat))];
             <div class="gitem-visual">
               {g.img
                 ? <img class="gitem-photo" src={g.img}
-                       alt={g.own ? `${g.title} — a federation photograph` : `${g.title} — illustrative`}
+                       alt={g.own ? `${g.title} — a federation photograph` : g.title}
                        loading="lazy" />
                 : <Icon name={g.icon || 'kata'} size={56} color="var(--gold)" />}
             </div>
             <figcaption>
               <div class="gitem-cat">
                 {g.cat}
-                {/* A visitor must be able to tell an MMAKF photograph from an
-                    illustrative one. A stock image of a stranger read as an MMAKF
-                    member has already happened on this site once. */}
+                {/* The federation's own photographs carry the mark. Other
+                    pictures carry no label (the owner, 22 November 2026: "no need
+                    to mention illustrative"). */}
                 {g.own === true && <span class="gitem-own">Federation photograph</span>}
-                {g.own === false && <span class="gitem-stock">Illustrative</span>}
               </div>
               <div class="gitem-title">{g.title}</div>
               <div class="gitem-desc">{g.desc}</div>
@@ -60,8 +59,7 @@ const cats = [...new Set(gallery.map((g: any) => g.cat))];
       </div>
 
       <div class="mt-8 text-muted" style="text-align:center;font-size:.85rem">
-        Photographs marked <em>Federation photograph</em> are MMAKF's own. The rest are
-        illustrative and show no MMAKF member or event —
+        Photographs marked <em>Federation photograph</em> are MMAKF's own. More in
         <a href="/press" class="text-gold">the press archive →</a>
       </div>
     </div>
