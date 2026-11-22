@@ -190,6 +190,11 @@ html.admin-ui .ph-tabs a.is-current .ph-count { background: rgba(0, 113, 227, 0.
 html.admin-ui .es-rule { display: none; }
 
 /* ── The shell around every operations page ───────────────────────────── */
+/* The public site's sections are spaced as editorial bands (96px apart, with
+   a rule between them). Inside an operations page a section is a block of
+   work and sits close to the next one. */
+html.admin-ui :where(.ad-main, .admin-main) section { padding-top: 0; padding-bottom: 0; }
+html.admin-ui :where(.ad-main, .admin-main) section + section { border-top: 0; }
 html.admin-ui .ad-main > :is(section, form, .card, .panel, div):not(:first-child) { scroll-margin-top: 80px; }
 
 /* ── The older operations pages ───────────────────────────────────────────

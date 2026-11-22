@@ -159,3 +159,22 @@ export const weighInExceptions = pgTable('weigh_in_exceptions', {
   decidedAt: timestamp('decided_at', { withTimezone: true }),
   decisionNote: text('decision_note'),
 });
+
+/**
+ * A tatami (competition area) of an event (drizzle/0095). `matches.mat` holds
+ * its code. active | paused | closed; a paused tatami calls no new bout.
+ */
+export const tatamis = pgTable('tatamis', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => competitionEvents.id),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  location: text('location'),
+  status: text('status').notNull().default('active'),
+  statusReason: text('status_reason'),
+  operatorUserId: integer('operator_user_id'),
+  equipment: text('equipment'),
+  medicalContact: text('medical_contact'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

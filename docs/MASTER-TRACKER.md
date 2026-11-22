@@ -60,9 +60,9 @@ Last updated: 22 November 2026.
 | EVT-01 | Clone an event's configuration (never people, payments, draws or results) | P1 | Missing | — | — |
 | DRW-01 | Draw formats: repechage, bronze bouts, kata rounds, team draws | P1 | Missing | `src/db/draws.ts` (refuses them by name today) | — |
 | DRW-02 | Academy/federation separation in seeding | P1 | Missing | — | — |
-| SCH-01 | Schedule engine across tatamis with conflict check | P1 | Missing | — | — |
-| TAT-01 | Tatami registry and per-tatami operator screen (Tatami OS) | P1 | Missing | matches API exists | — |
-| TAT-02 | Central control room (all tatamis) | P1 | Missing | — | — |
+| SCH-01 | Schedule engine across tatamis: preview, conflicts (same athlete twice, short rest), apply to bouts not yet started | P1 | Verified | `src/db/tatami.ts`, /admin/control-room, `tests/tatami.test.ts` | Officials' availability in the plan (OFF-01) |
+| TAT-01 | Tatami registry and Tatami OS operator screen: on the mat, next two, queue, delay, call/start/pause/resume, elapsed clock; paused tatami calls no bout | P1 | Partial | /admin/tatami, `drizzle/0095` | Score buttons live in the match console today; move them onto this screen |
+| TAT-02 | Control room: every tatami, progress, delays, open protests, pause/resume a tatami with a reason | P1 | Verified | /admin/control-room | Reassign bouts between tatamis from here |
 | TAT-03 | Bout statuses: video review, kiken, medical stop; result approval step | P1 | Partial | `match_status` enum | — |
 | TKM-01 | Team kumite: team match of individual bouts, line-ups per round | P1 | Missing | — | — |
 | OFF-01 | Officials' availability, conflict-of-interest, double-booking checks | P1 | Partial | `event_officials` | — |
@@ -117,3 +117,8 @@ Last updated: 22 November 2026.
   (11 tests, plus a browser walk-through of every form on a local build). Migrations 0093 (tables,
   columns) and 0094 (row-level security). A delegation entry that fails eligibility records no
   row, only its reasons. The competition suites still pass (21 files, 1,115 tests).
+- **22 Nov 2026 — Phase C, first slice (schedule, Tatami OS, control room).** SCH-01 and TAT-02
+  verified, TAT-01 partial (scoring stays in the match console). Migration 0095/0096 (tatamis).
+  Walked through in a browser: register tatamis, preview and apply a schedule, call and start a
+  bout. Operations pages no longer inherit the public site's 108px section gaps. The schedules
+  wizard's accent buttons now carry white text (dark text on the operations blue was 3.4:1).

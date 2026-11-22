@@ -1,0 +1,235 @@
+---
+// /admin/control-room — every tatami of an event at once, the schedule engine
+// and the tatami registry (docs/MASTER-TRACKER.md SCH-01, TAT-02). Reads and
+// writes go through src/db/tatami.ts; scoring stays in the match console.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { desc } from 'drizzle-orm';
+import { controlRoom, registerTatami, setTatamiStatus, previewSchedule, applySchedule, type PlanSettings } from '@/db/tatami';
+
+export const prerender = false;
+const SELF = '/admin/control-room';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+let eventId = Number(Astro.url.searchParams.get('event')) || null;
+let message = '';
+let ok = false;
+let preview: any = null;
+let form: Record<string, string> = {};
+
+const settingsFrom = (f: Record<string, string>): PlanSettings => ({
+  startAt: new Date(`${f.startAt}:00+05:30`),
+  minutes: {
+    kumite: f.kumite ? Number(f.kumite) : undefined, kata: f.kata ? Number(f.kata) : undefined,
+    team_kumite: f.team_kumite ? Number(f.team_kumite) : undefined, team_kata: f.team_kata ? Number(f.team_kata) : undefined,
+  },
+  changeoverMinutes: Number(f.changeover || 0), categoryBreakMinutes: Number(f.break || 0), restMinutes: Number(f.rest || 0),
+});
+
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'control-room', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once.');
+    const f = await readSubmission(Astro.request);
+    form = Object.fromEntries([...f.entries()].map(([k, v]) => [k, String(v)]));
+    eventId = Number(form.eventId) || eventId;
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: form.reason || null };
+    if (form.action === 'tatami-register') {
+      await registerTatami(db(), ctx, { eventId: eventId!, code: form.code, name: form.name, location: form.location || null, medicalContact: form.medicalContact || null });
+      message = 'Tatami registered.';
+    } else if (form.action === 'tatami-status') {
+      await setTatamiStatus(db(), ctx, { tatamiId: Number(form.tatamiId), status: form.status as any, reason: form.why });
+      message = form.status === 'active' ? 'Tatami resumed.' : 'Tatami stopped; its screen shows the reason.';
+    } else if (form.action === 'schedule-preview') {
+      if (!form.startAt) throw new Error('Choose when the first bout starts.');
+      preview = await previewSchedule(db(), principal, eventId!, settingsFrom(form));
+      message = `${preview.plan.length} bouts planned${preview.endsAt ? `, finishing about ${new Date(preview.endsAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}` : ''}. Nothing is saved until you apply it.`;
+    } else if (form.action === 'schedule-apply') {
+      const r = await applySchedule(db(), ctx, { eventId: eventId!, settings: settingsFrom(form), acknowledgeConflicts: form.acknowledge === 'yes' });
+      message = `Schedule applied to ${r.changed} bouts.${r.conflicts.length ? ` ${r.conflicts.length} conflict(s) were accepted.` : ''}`;
+    } else throw new Error('Unknown action.');
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot do that for this event.' : String(e?.message ?? e).slice(0, 500);
+    ok = false;
+  }
+}
+
+let events: any[] = [];
+let room: any = null;
+let loadError = '';
+if (principal && isConfigured() && canAnywhere(principal, 'competition:read')) {
+  try {
+    events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status })
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn)).limit(100);
+    if (!eventId) eventId = events.find((e) => ['check_in', 'live'].includes(e.status))?.id ?? events[0]?.id ?? null;
+    if (eventId) room = await controlRoom(db(), principal, eventId);
+  } catch (e: any) {
+    loadError = e instanceof ForbiddenError ? 'Your role cannot see this event.' : String(e?.message ?? e).slice(0, 300);
+  }
+}
+const mayWrite = Boolean(principal && canAnywhere(principal, 'competition:write'));
+const t = (d: any) => (d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }) : '—');
+const side = (x: any) => x?.name ?? 'To be decided';
+const byTatami = (plan: any[]) => {
+  const m = new Map<string, any[]>();
+  for (const p of plan) m.set(p.tatami, [...(m.get(p.tatami) ?? []), p]);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+};
+---
+<AdminShell title="Control room" requires="competition:read" intro="Every tatami at once: the bout on the mat, what is next, delays and open protests. Build the schedule across the tatamis here, and open any tatami’s operator screen.">
+  {message && <p class:list={['cr-msg', ok ? 'cr-ok' : 'cr-bad']} role="status">{message}</p>}
+  {loadError && <p class="cr-msg cr-bad" role="alert">{loadError}</p>}
+  <form method="get" action={SELF} class="cr-pick">
+    <label>Event
+      <select name="event">{events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.title} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}</select>
+    </label>
+    <button class="btn btn-ghost btn-sm">Open</button>
+  </form>
+
+  {room && (
+    <>
+      <section class="cr-stats" aria-label="Progress">
+        <div><span>{room.totals.completed}</span> completed</div>
+        <div><span>{room.totals.remaining}</span> remaining</div>
+        <div><span>{room.totals.activeTatamis}</span> tatamis active</div>
+        <div><span>{room.totals.delayedTatamis}</span> running 10+ min late</div>
+        <div><span>{room.totals.unscheduled}</span> bouts without a tatami</div>
+        <div><span>{room.totals.openProtests}</span> open protests</div>
+      </section>
+
+      <section class="cr-grid" aria-label="Tatamis">
+        {room.tatamis.map((tm: any) => (
+          <article class:list={['cr-mat', { 'cr-paused': tm.status !== 'active' && tm.status !== 'unregistered' }]}>
+            <header class="cr-mat-h">
+              <h2>{tm.name}</h2>
+              <span class="cr-badge">{tm.status === 'unregistered' ? 'not registered' : tm.status}{tm.lateMinutes ? ` · ${tm.lateMinutes} min late` : ''}</span>
+            </header>
+            {tm.statusReason && <p class="cr-note">{tm.statusReason}</p>}
+            {tm.current ? (
+              <div class="cr-now">
+                <p class="cr-meta">{tm.current.matchNo} · {tm.current.categoryLabel} · {tm.current.round} · {String(tm.current.status).replace(/_/g, ' ')}</p>
+                <p class="cr-fight"><span class="cr-red">{side(tm.current.red)}</span> <strong>{tm.current.redScore} – {tm.current.blueScore}</strong> <span class="cr-blue">{side(tm.current.blue)}</span></p>
+              </div>
+            ) : <p class="cr-meta">Nothing on the mat.</p>}
+            <p class="cr-meta">Next: {tm.next ? `${tm.next.matchNo} ${t(tm.next.scheduledAt)} — ${side(tm.next.red)} v ${side(tm.next.blue)}` : 'nothing scheduled'}</p>
+            <p class="cr-meta">{tm.done} done · {tm.remaining} to go</p>
+            <div class="cr-row">
+              <a class="btn btn-primary btn-sm" href={`/admin/tatami?event=${room.event.id}&mat=${encodeURIComponent(tm.code)}`}>Open the operator screen</a>
+              {mayWrite && tm.id && (
+                <form method="post" action={`${SELF}?event=${room.event.id}`} class="cr-inline">
+                  <input type="hidden" name="action" value="tatami-status" /><input type="hidden" name="tatamiId" value={tm.id} /><input type="hidden" name="eventId" value={room.event.id} />
+                  {tm.status === 'active' ? (
+                    <><input type="hidden" name="status" value="paused" /><input name="why" required placeholder="Reason to pause" aria-label={`Reason to pause ${tm.name}`} /><button class="btn btn-ghost btn-sm">Pause</button></>
+                  ) : (
+                    <><input type="hidden" name="status" value="active" /><button class="btn btn-ghost btn-sm">Resume</button></>
+                  )}
+                </form>
+              )}
+            </div>
+          </article>
+        ))}
+        {room.tatamis.length === 0 && <p>No tatami yet. Register the competition areas below.</p>}
+      </section>
+
+      {mayWrite && (
+        <>
+          <section class="cr-card">
+            <h2>Schedule the bouts</h2>
+            <p class="cr-meta">Each category stays on one tatami, in round order; the longest categories are placed first. Conflicts are shown before anything is saved. Bouts already called or started keep their place.</p>
+            <form method="post" action={`${SELF}?event=${room.event.id}`} class="cr-form">
+              <input type="hidden" name="eventId" value={room.event.id} />
+              <label>First bout (IST) <input type="datetime-local" name="startAt" required value={form.startAt ?? ''} /></label>
+              <label>Kumite bout, minutes <input type="number" name="kumite" min="1" max="120" value={form.kumite ?? ''} /></label>
+              <label>Kata performance, minutes <input type="number" name="kata" min="1" max="120" value={form.kata ?? ''} /></label>
+              <label>Team kumite match, minutes <input type="number" name="team_kumite" min="1" max="120" value={form.team_kumite ?? ''} /></label>
+              <label>Team kata, minutes <input type="number" name="team_kata" min="1" max="120" value={form.team_kata ?? ''} /></label>
+              <label>Changeover between bouts, minutes <input type="number" name="changeover" min="0" max="240" value={form.changeover ?? '1'} /></label>
+              <label>Break between categories, minutes <input type="number" name="break" min="0" max="240" value={form.break ?? '5'} /></label>
+              <label>Least rest for an athlete, minutes <input type="number" name="rest" min="0" max="240" value={form.rest ?? '15'} /></label>
+              <div class="cr-row cr-wide">
+                <button class="btn btn-ghost" name="action" value="schedule-preview">Preview</button>
+                {preview && (
+                  <>
+                    {preview.conflicts.some((c: any) => c.kind === 'athlete_overlap') && <label class="cr-check"><input type="checkbox" name="acknowledge" value="yes" /> I have reviewed the conflicts and accept them</label>}
+                    <button class="btn btn-primary" name="action" value="schedule-apply">Apply this schedule</button>
+                  </>
+                )}
+              </div>
+            </form>
+            {preview && (
+              <>
+                {preview.conflicts.length > 0 && (
+                  <div class="cr-conflicts" role="alert">
+                    <h3>{preview.conflicts.length} conflict(s)</h3>
+                    <ul>{preview.conflicts.map((c: any) => <li>{c.kind === 'athlete_overlap' ? 'Same athlete twice at once' : 'Short rest'}: bouts {c.matchNos.join(' and ')} — {c.detail}</li>)}</ul>
+                  </div>
+                )}
+                <div class="cr-plan">
+                  {byTatami(preview.plan).map(([code, list]) => (
+                    <div><h3>{code}</h3><ol>{list.map((p: any) => <li>{t(p.startAt)} · {p.matchNo} · {preview.labelOf.get(p.matchId)}</li>)}</ol></div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section class="cr-card">
+            <h2>Register a tatami</h2>
+            <form method="post" action={`${SELF}?event=${room.event.id}`} class="cr-form">
+              <input type="hidden" name="action" value="tatami-register" /><input type="hidden" name="eventId" value={room.event.id} />
+              <label>Code <input name="code" required placeholder="T1" maxlength="12" /></label>
+              <label>Name <input name="name" required placeholder="Tatami 1" /></label>
+              <label>Location <input name="location" placeholder="Hall A, north side" /></label>
+              <label>Medical contact <input name="medicalContact" placeholder="Name and phone" /></label>
+              <button class="btn btn-primary">Register</button>
+            </form>
+          </section>
+        </>
+      )}
+    </>
+  )}
+</AdminShell>
+
+<style>
+  .cr-msg { padding: 10px 14px; border-radius: 12px; margin: 0 0 16px; }
+  .cr-ok { background: #e8f5ec; color: #0b5b2b; } .cr-bad { background: #fdeceb; color: #8a1010; }
+  .cr-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 0 0 16px; }
+  .cr-pick label { display: grid; gap: 4px; font-weight: 600; font-size: .88rem; flex: 1 1 320px; min-width: 0; }
+  .cr-pick select { width: 100%; min-width: 0; min-height: 40px; }
+  .cr-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 0 0 16px; }
+  .cr-stats div { background: var(--card); border-radius: 14px; padding: 12px 14px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); color: var(--muted); font-size: .86rem; }
+  .cr-stats span { display: block; font-size: 1.6rem; font-weight: 700; color: var(--white); }
+  .cr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; margin: 0 0 16px; }
+  .cr-mat { background: var(--card); border-radius: 18px; padding: 16px 18px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); display: grid; gap: 8px; min-width: 0; }
+  .cr-paused { box-shadow: 0 0 0 2px #b26b00; }
+  .cr-mat-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .cr-mat-h h2 { margin: 0; font-size: 1.1rem; }
+  .cr-badge { font-size: .8rem; color: var(--muted); }
+  .cr-note { margin: 0; color: #6b4300; font-size: .88rem; }
+  .cr-meta { margin: 0; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+  .cr-fight { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+  .cr-red { color: #b8000f; font-weight: 600; } .cr-blue { color: #0058b9; font-weight: 600; }
+  .cr-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .cr-inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cr-inline input { min-height: 34px; padding: 5px 10px; min-width: 0; width: 160px; max-width: 100%; }
+  .cr-card { background: var(--card); border-radius: 18px; padding: 20px 22px; margin: 0 0 16px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); display: grid; gap: 12px; min-width: 0; }
+  .cr-card h2 { margin: 0; font-size: 1.2rem; }
+  .cr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; align-items: end; }
+  .cr-form label { display: grid; gap: 4px; font-size: .86rem; font-weight: 600; min-width: 0; }
+  .cr-form input { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; }
+  .cr-wide { grid-column: 1 / -1; }
+  .cr-check { display: flex !important; gap: 8px; align-items: center; font-weight: 400 !important; }
+  .cr-conflicts { background: #fff4e0; border-radius: 12px; padding: 12px 14px; color: #4a3100; }
+  .cr-conflicts h3 { margin: 0 0 6px; font-size: 1rem; }
+  .cr-plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+  .cr-plan h3 { margin: 0 0 6px; font-size: 1rem; }
+  .cr-plan ol { margin: 0; padding-left: 1.2em; font-size: .86rem; }
+</style>

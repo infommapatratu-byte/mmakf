@@ -609,6 +609,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
       // participation policy, delegations, withdrawals and substitutions, weigh-in.
       { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },
+      // Every tatami at once, the schedule engine and the Tatami OS operator screens.
+      { href: '/admin/control-room', label: 'Control room and tatamis', action: 'competition:read' },
       { href: '/admin/grading', label: 'Grading', action: 'grading:read' },
       // The technical knowledge library and its review queue. Gated on
       // 'technical:read' rather than 'content:read', because deciding that a

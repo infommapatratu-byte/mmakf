@@ -1,0 +1,165 @@
+---
+// /admin/tatami?event=<id>&mat=<code> — Tatami OS: one competition area's
+// operator screen (docs/MASTER-TRACKER.md TAT-01). The bout on the mat, the
+// next two, the queue and how late the tatami runs; call, start, pause and
+// resume a bout here, and score it in the match console, which holds the
+// rule set and the append-only scoring log. A paused tatami calls no bout.
+import AdminShell from '@/components/AdminShell.astro';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { tatamiBoard } from '@/db/tatami';
+import { transitionMatch } from '@/db/matches';
+
+export const prerender = false;
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const eventId = Number(Astro.url.searchParams.get('event')) || 0;
+const mat = String(Astro.url.searchParams.get('mat') ?? '').slice(0, 12);
+const SELF = `/admin/tatami?event=${eventId}&mat=${encodeURIComponent(mat)}`;
+let message = '';
+let ok = false;
+
+const ACTIONS: Record<string, { to: string; label: string }> = {
+  call: { to: 'called', label: 'Called to the tatami' },
+  start: { to: 'in_progress', label: 'Started' },
+  pause: { to: 'paused', label: 'Paused' },
+  resume: { to: 'in_progress', label: 'Resumed' },
+  uncall: { to: 'scheduled', label: 'Sent back to the queue' },
+};
+
+if (Astro.request.method === 'POST' && principal && isConfigured() && eventId && mat) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'tatami-os', 120, 60);
+    if (!limit.ok) throw new Error('Too many actions at once.');
+    const f = await readSubmission(Astro.request);
+    const act = ACTIONS[String(f.get('action') ?? '')];
+    if (!act) throw new Error('Unknown action.');
+    const board = await tatamiBoard(db(), principal, eventId, mat);
+    if ((act.to === 'called' || (act.to === 'in_progress' && String(f.get('action')) === 'start')) && board.tatami && board.tatami.status !== 'active') {
+      throw new Error(`This tatami is ${board.tatami.status}${board.tatami.statusReason ? `: ${board.tatami.statusReason}` : ''}. Resume it in the control room first.`);
+    }
+    const matchId = Number(f.get('matchId'));
+    await transitionMatch(db(), { principal, ip: clientIp(Astro.request), reason: `Tatami OS ${mat}` } as any, { matchId, to: act.to as any, reason: `Tatami ${mat}` });
+    message = act.label + '.';
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot run this tatami.' : String(e?.message ?? e).slice(0, 400);
+  }
+}
+
+let board: any = null;
+let loadError = '';
+if (principal && isConfigured() && eventId && mat) {
+  try { board = await tatamiBoard(db(), principal, eventId, mat); } catch (e: any) { loadError = e instanceof ForbiddenError ? 'Your role cannot see this event.' : String(e?.message ?? e).slice(0, 300); }
+}
+const mayRun = Boolean(principal && canAnywhere(principal, 'result:enter'));
+const t = (d: any) => (d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }) : '—');
+const who = (x: any) => x?.name ?? 'To be decided';
+const club = (x: any) => x?.club ?? '';
+const cur = board?.current;
+---
+<AdminShell title={board?.tatami?.name ?? (mat ? `Tatami ${mat}` : 'Tatami')} requires="competition:read" intro={board ? `${board.event.title} · ${board.done} done · ${board.remaining} to go${board.lateMinutes ? ` · running ${board.lateMinutes} min late` : ''}` : undefined}>
+  {message && <p class:list={['to-msg', ok ? 'to-ok' : 'to-bad']} role="status">{message}</p>}
+  {loadError && <p class="to-msg to-bad" role="alert">{loadError}</p>}
+  {!mat && <p>Open a tatami from the <a href="/admin/control-room">control room</a>.</p>}
+  {board && (
+    <>
+      {board.tatami && board.tatami.status !== 'active' && <p class="to-msg to-warn">This tatami is {board.tatami.status}{board.tatami.statusReason ? `: ${board.tatami.statusReason}` : ''}.</p>}
+      <section class="to-now" aria-label="On the tatami">
+        {cur ? (
+          <>
+            <p class="to-meta">{cur.matchNo} · {cur.categoryLabel} · {cur.round}{cur.poolLabel ? ` ${cur.poolLabel}` : ''} · <strong>{String(cur.status).replace(/_/g, ' ')}</strong></p>
+            <div class="to-score">
+              <div class="to-side to-aka"><span class="to-name">{who(cur.red)}</span><span class="to-club">{club(cur.red)}</span><span class="to-pts">{cur.redScore}</span></div>
+              <div class="to-clock" data-started={cur.status === 'in_progress' && cur.startedAt ? new Date(cur.startedAt).toISOString() : ''} aria-live="off">{cur.status === 'in_progress' ? '—' : String(cur.status).replace(/_/g, ' ')}</div>
+              <div class="to-side to-ao"><span class="to-name">{who(cur.blue)}</span><span class="to-club">{club(cur.blue)}</span><span class="to-pts">{cur.blueScore}</span></div>
+            </div>
+            {mayRun && (
+              <div class="to-actions">
+                {cur.status === 'called' && <form method="post" action={SELF}><input type="hidden" name="matchId" value={cur.id} /><button class="btn btn-primary" name="action" value="start">Start</button> <button class="btn btn-ghost" name="action" value="uncall">Back to queue</button></form>}
+                {cur.status === 'in_progress' && <form method="post" action={SELF}><input type="hidden" name="matchId" value={cur.id} /><button class="btn btn-ghost" name="action" value="pause">Pause</button></form>}
+                {cur.status === 'paused' && <form method="post" action={SELF}><input type="hidden" name="matchId" value={cur.id} /><button class="btn btn-primary" name="action" value="resume">Resume</button></form>}
+                <a class="btn btn-primary" href={`/admin/competition?event=${board.event.id}&match=${cur.id}`}>Score, penalties and result</a>
+              </div>
+            )}
+          </>
+        ) : (
+          <p class="to-meta">Nothing on the mat.</p>
+        )}
+      </section>
+
+      <section class="to-queue" aria-label="Next bouts">
+        {[['Next', board.next], ['After that', board.following]].map(([label, b]: any) => (
+          <div class="to-card">
+            <p class="to-meta">{label}{b ? ` · ${t(b.scheduledAt)} · ${b.matchNo}` : ''}</p>
+            {b ? (
+              <>
+                <p class="to-pair"><span class="to-r">{who(b.red)}</span> v <span class="to-b">{who(b.blue)}</span></p>
+                <p class="to-meta">{b.categoryLabel} · {b.round}</p>
+                {label === 'Next' && mayRun && !cur && (
+                  <form method="post" action={SELF}><input type="hidden" name="matchId" value={b.id} /><button class="btn btn-primary btn-sm" name="action" value="call">Call the athletes</button></form>
+                )}
+              </>
+            ) : <p class="to-meta">Nothing scheduled.</p>}
+          </div>
+        ))}
+      </section>
+
+      {board.queue.length > 0 && (
+        <section class="to-list" aria-label="Queue">
+          <h2>Queue</h2>
+          <ol>{board.queue.map((b: any) => <li>{t(b.scheduledAt)} · {b.matchNo} · {who(b.red)} v {who(b.blue)} · <span class="to-meta">{b.categoryLabel}</span></li>)}</ol>
+        </section>
+      )}
+      <p class="to-meta"><a href={`/admin/control-room?event=${board.event.id}`}>Control room</a> · This screen refreshes every 15 seconds.</p>
+    </>
+  )}
+</AdminShell>
+
+<script>
+  // Elapsed time of the bout under way, and a quiet refresh while nobody is typing.
+  const clock = document.querySelector<HTMLElement>('.to-clock[data-started]');
+  const started = clock?.dataset.started ? new Date(clock.dataset.started).getTime() : 0;
+  if (clock && started) {
+    const tick = () => {
+      const sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
+      clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+  setInterval(() => {
+    const active = document.activeElement;
+    if (active && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
+    if (document.visibilityState === 'visible') location.reload();
+  }, 15000);
+</script>
+
+<style>
+  .to-msg { padding: 10px 14px; border-radius: 12px; margin: 0 0 16px; }
+  .to-ok { background: #e8f5ec; color: #0b5b2b; } .to-bad { background: #fdeceb; color: #8a1010; } .to-warn { background: #fff4e0; color: #4a3100; }
+  .to-now { background: var(--card); border-radius: 20px; padding: 20px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); display: grid; gap: 14px; margin: 0 0 16px; }
+  .to-meta { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .to-score { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: center; }
+  .to-side { display: grid; gap: 2px; padding: 14px; border-radius: 16px; min-width: 0; }
+  .to-aka { background: #fdeceb; } .to-ao { background: #e8f0fb; text-align: right; }
+  .to-name { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+  .to-club { color: var(--off-white); font-size: .85rem; }
+  .to-pts { font-size: 3rem; font-weight: 700; line-height: 1; }
+  .to-clock { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
+  .to-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .to-actions form { display: flex; gap: 8px; flex-wrap: wrap; }
+  .to-queue { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 0 0 16px; }
+  .to-card { background: var(--card); border-radius: 16px; padding: 14px 16px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); display: grid; gap: 6px; }
+  .to-pair { margin: 0; font-weight: 600; }
+  .to-r { color: #b8000f; } .to-b { color: #0058b9; }
+  .to-list { background: var(--card); border-radius: 16px; padding: 14px 16px; box-shadow: 0 0 0 1px rgba(0,0,0,.05); margin: 0 0 16px; }
+  .to-list h2 { margin: 0 0 8px; font-size: 1rem; }
+  .to-list ol { margin: 0; padding-left: 1.2em; }
+  @media (max-width: 600px) { .to-score { grid-template-columns: minmax(0, 1fr); } .to-ao { text-align: left; } }
+</style>
