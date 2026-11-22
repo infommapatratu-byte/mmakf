@@ -22,7 +22,8 @@
 // the stored result says it was not set — never that the athlete cleared a
 // threshold nobody approved.
 
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import * as s from './schema';
 import { PUBLIC_EVENT_STATUSES } from './competition.schema';
 import { allocateFederationId, resolvePlacement, writeAudit, type AuditContext } from './federation';
@@ -1175,6 +1176,48 @@ export interface PublicEntryInput {
   federationId: string;
   /** Their date of birth, YYYY-MM-DD — proof they hold that number. */
   dob: string;
+  /**
+   * The event's participation policy, accepted on the form (NKL brief, Part
+   * 12): required when the event names a policy. `version` is the version the
+   * form showed, so a policy replaced while the form was open is read again.
+   */
+  policy?: { accept?: boolean; name?: string; actingAs?: 'self' | 'guardian'; version?: string } | null;
+}
+
+// ─── Participation policies (the event's withdrawal, refund and substitution terms) ──
+
+/** The approved policy in force under a code, or null when none is approved. */
+export async function approvedPolicy(db: DB, code: string) {
+  const [row] = await db.select().from(s.competitionPolicies)
+    .where(and(eq(s.competitionPolicies.code, String(code).toUpperCase()), eq(s.competitionPolicies.status, 'approved')))
+    .orderBy(desc(s.competitionPolicies.approvedAt)).limit(1);
+  return row ?? null;
+}
+
+const acceptanceIpHash = (ip?: string | null) => (ip ? createHash('sha256').update(ip).digest('base64url').slice(0, 22) : null);
+
+/**
+ * Record one acceptance of a policy version: who accepted (the account, if
+ * any), for whom (a person or a delegation), the typed name, the role and the
+ * time; audited. The single writer of `policy_acceptances`, for the public
+ * entry form here and for src/db/nkl.ts acceptPolicy().
+ */
+export async function recordPolicyAcceptance(
+  db: DB,
+  ctx: AuditContext,
+  input: { policy: { id: number; code: string; version: string }; eventId: number; acceptedName: string; personId?: number | null; delegationId?: number | null; actingAs: 'self' | 'guardian' | 'delegation' },
+  now: Date = new Date()
+) {
+  const [row] = await db.insert(s.policyAcceptances).values({
+    policyId: input.policy.id, eventId: input.eventId, userId: (ctx.principal as any)?.userId ?? null,
+    personId: input.personId ?? null, delegationId: input.delegationId ?? null,
+    acceptedName: input.acceptedName.slice(0, 120), actingAs: input.actingAs, ipHash: acceptanceIpHash((ctx as any).ip), acceptedAt: now,
+  }).returning();
+  await writeAudit(db, ctx, {
+    entityType: 'policy_acceptance', entityId: row.id, action: 'create',
+    newValue: { eventId: input.eventId, policy: `${input.policy.code} v${input.policy.version}`, personId: input.personId ?? null, delegationId: input.delegationId ?? null, actingAs: input.actingAs },
+  });
+  return row;
 }
 
 export interface PublicEntryResult {
@@ -1339,6 +1382,29 @@ export async function submitPublicEntry(
     return publicEntryResult(existing, event, category, true);
   }
 
+  // The event's participation policy (withdrawal, refund, substitution): an
+  // event that names one takes entries only once a version is approved, and
+  // only from someone who has accepted that version on the form. Checked
+  // before anything is written; the acceptance is recorded with the entry.
+  let policyToRecord: { policy: any; name: string; actingAs: 'self' | 'guardian' } | null = null;
+  if (event.policyCode) {
+    const policy = await approvedPolicy(db, event.policyCode);
+    if (!policy) {
+      throw new CompetitionError('policy_not_approved', 'Entries for this event open once the federation approves its participation policy.');
+    }
+    const p = input.policy ?? null;
+    if (!p || p.accept !== true) {
+      throw new CompetitionError('policy_not_accepted', `Read and accept the ${policy.title} (version ${policy.version}) to enter this event.`);
+    }
+    if (p.version != null && String(p.version) !== String(policy.version)) {
+      throw new CompetitionError('policy_changed', `The participation policy was updated to version ${policy.version} while the form was open. Read the new version and accept it again.`);
+    }
+    const name = intakeField(p.name, 120);
+    if (name.length < 2) throw new CompetitionError('policy_name_required', 'Type your full name to accept the participation policy.');
+    const actingAs = p.actingAs === 'guardian' ? 'guardian' : 'self';
+    policyToRecord = { policy, name, actingAs };
+  }
+
   let row: any;
   try {
     row = await enterEvent(
@@ -1355,6 +1421,13 @@ export async function submitPublicEntry(
       if (raced && raced.status !== 'withdrawn') return publicEntryResult(raced, event, category, true);
     }
     throw err;
+  }
+
+  if (policyToRecord) {
+    await recordPolicyAcceptance(db, ctx, {
+      policy: policyToRecord.policy, eventId: event.id, acceptedName: policyToRecord.name,
+      personId: person.id, actingAs: policyToRecord.actingAs,
+    }, now);
   }
 
   await writeAudit(db, ctx, {
@@ -1837,21 +1910,26 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     city: s.competitionEvents.city,
     id: s.competitionEvents.id,
     registrationClosesAt: s.competitionEvents.registrationClosesAt,
+    policyCode: s.competitionEvents.policyCode,
   })
     .from(s.competitionEvents)
     .where(and(
       eq(s.competitionEvents.status, 'registration_open'),
       sql`${s.competitionEvents.sanctionedAt} IS NOT NULL`,
-      or(
-        isNull(s.competitionEvents.registrationOpensAt),
-        sql`${s.competitionEvents.registrationOpensAt} <= ${now}`
-      ),
-      or(
-        isNull(s.competitionEvents.registrationClosesAt),
-        sql`${s.competitionEvents.registrationClosesAt} >= ${now}`
-      )
+      // lte()/gte() map the Date through the column: a Date inside a raw sql``
+      // template passes on PGlite and throws on the production driver.
+      or(isNull(s.competitionEvents.registrationOpensAt), lte(s.competitionEvents.registrationOpensAt, now)),
+      or(isNull(s.competitionEvents.registrationClosesAt), gte(s.competitionEvents.registrationClosesAt, now))
     ))
     .orderBy(asc(s.competitionEvents.startsOn), asc(s.competitionEvents.id));
+
+  // The policy each event asks entrants to accept. An event whose policy is
+  // not approved yet takes no entries (submitPublicEntry refuses them), so it
+  // is not offered.
+  const policies = new Map<string, any>();
+  for (const code of new Set((events as any[]).map((e) => e.policyCode).filter(Boolean) as string[])) {
+    policies.set(code, await approvedPolicy(db, code));
+  }
 
   const ids = (events as any[]).map((e) => e.id);
   const categories = ids.length
@@ -1876,12 +1954,16 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     venue: e.venue,
     city: e.city,
     registrationClosesAt: e.registrationClosesAt,
+    policy: e.policyCode && policies.get(e.policyCode)
+      ? { code: policies.get(e.policyCode).code, version: policies.get(e.policyCode).version, title: policies.get(e.policyCode).title, body: policies.get(e.policyCode).body }
+      : null,
+    policyPending: Boolean(e.policyCode && !policies.get(e.policyCode)),
     // Team categories are omitted: submitPublicEntry refuses them, so offering
     // one here would be an invitation the server declines.
     categories: (categories as any[])
       .filter((c) => c.eventId === e.id && !TEAM_DISCIPLINES.includes(c.discipline))
       .map((c) => ({ code: c.code, label: c.label, discipline: c.discipline })),
-  })).filter((e) => e.categories.length > 0);
+  })).filter((e) => e.categories.length > 0 && !e.policyPending);
 }
 
 /**

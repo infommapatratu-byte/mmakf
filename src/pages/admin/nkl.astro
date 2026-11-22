@@ -16,12 +16,13 @@ import { asc, desc, eq } from 'drizzle-orm';
 import {
   NKL_SERIES, FACT_FIELDS, setSeriesSettings, publicEdition, draftPolicy, approvePolicy, policyVersions, activePolicy, acceptPolicy,
   createDelegation, addDelegationMember, removeDelegationMember, submitDelegation, decideDelegation, enterForDelegation,
-  delegationDashboard, eventDelegations, DELEGATION_ROLES,
+  delegationDashboard, eventDelegations, DELEGATION_ROLES, editionReadiness,
 } from '@/db/nkl';
 import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals, REFUND_BASES, OPEN_STATUSES } from '@/db/withdrawals';
 import { registerScale, recordWeighing, correctWeighing, requestException, decideException, closeWeighIn, weighInBoard } from '@/db/weigh-in';
 import { NKL_POLICY_V1 } from '@/data/nkl-policy';
 import { checkIn } from '@/db/competition';
+import { cloneEventConfiguration } from '@/db/event-clone';
 
 export const prerender = false;
 const SELF = '/admin/nkl';
@@ -29,7 +30,7 @@ const identity = await identify(Astro.request.headers.get('cookie'));
 const principal = identity?.principal ?? null;
 const url = Astro.url;
 const TABS = [
-  ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
+  ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
   ['withdrawals', 'Withdrawals and substitutions'], ['weigh-in', 'Weigh-in'],
 ] as const;
 const tab = (TABS.find(([k]) => k === url.searchParams.get('tab'))?.[0] ?? 'settings') as string;
@@ -83,6 +84,15 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
           factStatus: facts as any,
         });
         message = 'Edition settings saved.';
+        break;
+      }
+      case 'clone': {
+        const r = await cloneEventConfiguration(db(), ctx, {
+          sourceEventId: eventId!, title: str('cloneTitle'), startsOn: str('cloneStartsOn') || null,
+          endsOn: str('cloneEndsOn') || null, editionLabel: str('cloneEdition') || null,
+        });
+        eventId = r.event.id;
+        message = `Draft ${r.event.code} created with ${r.categories} categories${r.yearsShifted ? `; birth-year limits moved by ${r.yearsShifted} year${Math.abs(r.yearsShifted) === 1 ? '' : 's'}` : ''}${r.birthBoundsKept ? `; ${r.birthBoundsKept} categories keep their birth-year limits until you check them` : ''}. Dates, venue and city are proposed; set the registration window and deadlines, then send it for sanction.`;
         break;
       }
       case 'policy-load-v1': {
@@ -237,6 +247,7 @@ let delegations: any[] = [];
 let dash: any = null;
 let withdrawals: any[] = [];
 let board: any = null;
+let readiness: Awaited<ReturnType<typeof editionReadiness>> | null = null;
 let loadError = '';
 if (principal && configured && canAnywhere(principal, 'competition:read')) {
   try {
@@ -258,6 +269,7 @@ if (principal && configured && canAnywhere(principal, 'competition:read')) {
           policyInForce = event.policyCode ? await activePolicy(db(), event.policyCode) : null;
         }
         if (tab === 'withdrawals') withdrawals = await eventWithdrawals(db(), principal, event.id);
+        if (tab === 'readiness') readiness = await editionReadiness(db(), principal, event.id);
         if (tab === 'weigh-in' && canAnywhere(principal, 'competition:write')) board = await weighInBoard(db(), principal, event.id);
       }
     }
@@ -306,6 +318,28 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
         {TABS.map(([k, label]) => <a href={`${SELF}?event=${event.id}&tab=${k}`} aria-current={k === tab ? 'page' : undefined}>{label}</a>)}
       </nav>
 
+      {tab === 'readiness' && readiness && (
+        <section class="nk-card" aria-labelledby="nk-ready-h">
+          <h2 id="nk-ready-h">Is the edition ready?</h2>
+          <p class="nk-ready-sum">
+            <span class="nk-r nk-r-done">{readiness.done} done</span>
+            <span class="nk-r nk-r-todo">{readiness.todo} for the office</span>
+            <span class="nk-r nk-r-decision">{readiness.decisions} waiting on a federation decision</span>
+          </p>
+          <ul class="nk-ready" role="list">
+            {readiness.checks.map((c) => (
+              <li class={`nk-ready-${c.state}`}>
+                <span class="nk-ready-mark" aria-hidden="true">{c.state === 'done' ? '✓' : c.state === 'decision' ? '?' : '!'}</span>
+                <span class="nk-ready-what"><strong>{c.label}</strong><span>{c.detail}</span></span>
+                <span class="nk-ready-state">{c.state === 'done' ? 'Done' : c.state === 'decision' ? 'Federation decision' : 'To do'}</span>
+                {c.state !== 'done' && <a class="nk-ready-go" href={c.href}>Open</a>}
+              </li>
+            ))}
+          </ul>
+          <p class="nk-dim">Every line is read from the edition's own records: nothing here is ticked by hand.</p>
+        </section>
+      )}
+
       {tab === 'settings' && (
         <section class="nk-card">
           <h2>{event.title}</h2>
@@ -343,6 +377,18 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
             <dt>Policy in force</dt><dd>{policyInForce ? `${policyInForce.title}, version ${policyInForce.version}` : 'None approved yet'}</dd>
           </dl>
           {event.seriesCode === NKL_SERIES && <p class="nk-meta">Public page: <a href={`/national-karate-league/${event.code}`}>/national-karate-league/{event.code}</a></p>}
+
+          <h3>Start the next edition from this one</h3>
+          <p class="nk-meta">Copies the settings and every category with its limits and entry-fee code. Never copies people, entries, delegations, officials, payments, draws or results, nor the sanction, the registration window or the deadlines. The new event is a draft; its dates, venue and city start as proposed.</p>
+          <form method="post" action={link({})} class="nk-form">
+            <input type="hidden" name="action" value="clone" />
+            <input type="hidden" name="eventId" value={event.id} />
+            <label>Title <input name="cloneTitle" required maxlength="160" value={`${event.title}`} /></label>
+            <label>Edition <input name="cloneEdition" maxlength="40" placeholder="2027–28" /></label>
+            <label>Starts on <input name="cloneStartsOn" type="date" /></label>
+            <label>Ends on <input name="cloneEndsOn" type="date" /></label>
+            <button class="btn btn-ghost">Create the draft</button>
+          </form>
         </section>
       )}
 
@@ -697,6 +743,27 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
   .nk-more > summary { cursor: pointer; color: var(--gold-2); font-size: .9rem; }
   .nk-pre { white-space: pre-wrap; font-family: inherit; font-size: .88rem; background: var(--bg); padding: 12px; border-radius: 10px; }
   .nk-list { margin: 0; padding-left: 1.2em; }
+  .nk-dim { margin: 0; color: var(--muted); font-size: .86rem; }
+  .nk-ready-sum { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+  .nk-r { padding: 4px 12px; border-radius: 980px; font-size: .86rem; font-weight: 600; }
+  .nk-r-done { background: #e8f5ec; color: #0b5b2b; }
+  .nk-r-todo { background: #fff4e0; color: #4a3100; }
+  .nk-r-decision { background: #eef0fb; color: #23306b; }
+  .nk-ready { list-style: none; margin: 0; padding: 0; display: grid; }
+  .nk-ready li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 4px 12px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(0,0,0,.07); }
+  .nk-ready li:first-child { border-top: 0; }
+  .nk-ready-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-weight: 700; font-size: .86rem; }
+  .nk-ready-done .nk-ready-mark { background: #e8f5ec; color: #0b5b2b; }
+  .nk-ready-todo .nk-ready-mark { background: #fff4e0; color: #4a3100; }
+  .nk-ready-decision .nk-ready-mark { background: #eef0fb; color: #23306b; }
+  .nk-ready-what { display: grid; gap: 2px; min-width: 0; }
+  .nk-ready-what span { color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+  .nk-ready-state { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+  .nk-ready-go { font-size: .86rem; font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }
+  @media (max-width: 640px) {
+    .nk-ready li { grid-template-columns: 28px minmax(0, 1fr); }
+    .nk-ready-state, .nk-ready-go { grid-column: 2; }
+  }
   .nk-good { color: #0b5b2b; } .nk-refused { color: #8a1010; }
   .nk-st { display: inline-block; padding: 2px 8px; border-radius: 980px; background: var(--bg); font-size: .8rem; }
   .nk-st-passed, .nk-st-approved_exception { background: #e8f5ec; color: #0b5b2b; }

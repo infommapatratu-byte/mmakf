@@ -23,9 +23,11 @@ function files(dir: string): string[] {
 }
 
 describe('no Date is bound inside a raw sql comparison on a timestamp column', () => {
-  it('src/ compares startsAt/endsAt with lt()/gt(), not sql`${col} > ${date}`', () => {
+  it('src/ compares timestamp columns with lt()/gt(), not sql`${col} > ${date}`', () => {
     const bad: string[] = [];
-    const pat = /sql`\$\{[\w.]+\.(startsAt|endsAt)\} [<>]=? \$\{\w+\}`/;
+    // Any *At column (startsAt, endsAt, registrationOpensAt…): the public
+    // entry catalogue bound `now` this way on registrationOpensAt/ClosesAt.
+    const pat = /sql`\$\{[\w.]+\.\w+At\} [<>]=? \$\{\w+\}`/;
     for (const f of files('src')) {
       readFileSync(f, 'utf8').split('\n').forEach((line, i) => { if (pat.test(line)) bad.push(`${f}:${i + 1}`); });
     }

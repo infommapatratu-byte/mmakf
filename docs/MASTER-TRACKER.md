@@ -55,9 +55,9 @@ Last updated: 22 November 2026.
 | NKL-06 | API for NKL-01..05 (public editions; signed-in actions) | P1 | Verified | `src/pages/api/nkl/[...action].ts` | — |
 | NKL-07 | Operations screen: settings, policy, delegations, withdrawals, weigh-in (with check-in) | P1 | Verified | `src/pages/admin/nkl.astro`; walked through in a browser on a local build | — |
 | NKL-08 | Public hub and edition pages from confirmed facts only; SportsEvent data only when dates are confirmed; sitemap | P1 | Verified | `src/pages/national-karate-league/` | — |
-| NKL-09 | Policy acceptance on the public entry form | P1 | Missing | `src/db/competition.ts` submitPublicEntry | — |
-| NKL-10 | NKL readiness checklist (brief Phase 32) | P1 | Missing | — | — |
-| EVT-01 | Clone an event's configuration (never people, payments, draws or results) | P1 | Missing | — | — |
+| NKL-09 | Policy acceptance on the public entry form | P1 | Verified | `submitPublicEntry` refuses without the approved version's acceptance and records it; /events form rebuilt on `entryOpenCatalogue` (it used to post fields the API never took); entered a member through it on a local build | — |
+| NKL-10 | NKL readiness checklist (brief Phase 32) | P1 | Verified | `editionReadiness()` in `src/db/nkl.ts`; /admin/nkl Readiness tab; office work and federation decisions kept apart | — |
+| EVT-01 | Clone an event's configuration (never people, payments, draws or results) | P1 | Verified | `src/db/event-clone.ts`; /admin/nkl settings tab; birth-year limits move with the start year | — |
 | DRW-01 | Draw formats: repechage, bronze bouts, kata rounds, team draws | P1 | Missing | `src/db/draws.ts` (refuses them by name today) | — |
 | DRW-02 | Academy/federation separation in seeding | P1 | Missing | — | — |
 | SCH-01 | Schedule engine across tatamis: preview, conflicts (same athlete twice, short rest), apply to bouts not yet started | P1 | Verified | `src/db/tatami.ts`, /admin/control-room, `tests/tatami.test.ts` | Officials' availability in the plan (OFF-01) |
@@ -147,3 +147,12 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   longer jump straight to the gateway (`go=1` retired); the tests that pinned the old rule now pin
   the review. A scrolling list keeps its list role (`src/scripts/scroll-regions.ts`). WCAG 2.2.2
   item O1 closed: nothing on the home page moves by itself.
+- **22 Nov 2026 — NKL-09, NKL-10, EVT-01.** The public entry form on /events had never worked: it
+  posted a name, a phone and a calendar title to an endpoint that takes an event code, a category
+  code, a membership number and a date of birth. It now lists what the engine says is open and
+  asks for the event's participation policy, which the engine also enforces (refused without an
+  approved version, refused without acceptance, refused when the version changed while the form
+  was open; the acceptance is recorded with the entry). `entryOpenCatalogue` bound a Date inside
+  raw SQL, which breaks on the production driver; fixed, and the driver-date guard now covers every
+  `*At` column. Readiness tab and edition cloning added. Walked through on a local build against
+  the postgres.js driver: a member entered, a wrong number refused with the engine's message.

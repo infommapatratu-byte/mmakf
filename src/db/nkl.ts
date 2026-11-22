@@ -20,11 +20,10 @@
 // src/db/weigh-in.ts.
 
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import * as s from './schema';
 import { allocateFederationId, writeAudit, type AuditContext } from './federation';
 import { assertCan, can, type Principal } from '@/lib/rbac';
-import { enterEvent, checkEntryEligibility, CompetitionError } from './competition';
+import { enterEvent, checkEntryEligibility, CompetitionError, approvedPolicy, recordPolicyAcceptance, ENTRY_AWAITING_DECISION } from './competition';
 import { isUniqueViolation } from './pgerror';
 
 type DB = any;
@@ -226,10 +225,7 @@ export async function approvePolicy(db: DB, ctx: AuditContext, input: { policyId
 
 /** The approved version of a policy, or null while none is approved. */
 export async function activePolicy(db: DB, code: string) {
-  const [row] = await db.select().from(s.competitionPolicies)
-    .where(and(eq(s.competitionPolicies.code, String(code).toUpperCase()), eq(s.competitionPolicies.status, 'approved')))
-    .orderBy(desc(s.competitionPolicies.approvedAt)).limit(1);
-  return row ?? null;
+  return approvedPolicy(db, code);
 }
 
 export async function policyVersions(db: DB, code: string) {
@@ -238,7 +234,6 @@ export async function policyVersions(db: DB, code: string) {
     .orderBy(desc(s.competitionPolicies.createdAt));
 }
 
-const ipHash = (ip?: string | null) => (ip ? createHash('sha256').update(ip).digest('base64url').slice(0, 22) : null);
 
 /**
  * Record that someone accepted the event's policy in force. Required before an
@@ -262,15 +257,10 @@ export async function acceptPolicy(
   }
   const actingAs = input.actingAs ?? (input.delegationId != null ? 'delegation' : 'self');
   if (!['self', 'guardian', 'delegation'].includes(actingAs)) throw new NklError('bad_role', 'Accepting as self, guardian or delegation.');
-  const [row] = await db.insert(s.policyAcceptances).values({
-    policyId: policy.id, eventId: event.id, userId: ctx.principal.userId ?? null,
-    personId: input.personId ?? null, delegationId: input.delegationId ?? null,
-    acceptedName: name.slice(0, 120), actingAs, ipHash: ipHash((ctx as any).ip), acceptedAt: now,
-  }).returning();
-  await writeAudit(db, ctx, {
-    entityType: 'policy_acceptance', entityId: row.id, action: 'create',
-    newValue: { eventId: event.id, policy: `${policy.code} v${policy.version}`, personId: input.personId ?? null, delegationId: input.delegationId ?? null, actingAs },
-  });
+  const row = await recordPolicyAcceptance(db, ctx, {
+    policy, eventId: event.id, acceptedName: name,
+    personId: input.personId ?? null, delegationId: input.delegationId ?? null, actingAs: actingAs as 'self' | 'guardian' | 'delegation',
+  }, now);
   return { acceptance: row, policy };
 }
 
@@ -286,6 +276,119 @@ export async function hasAcceptedPolicy(db: DB, input: { eventId: number; person
   const [hit] = await db.select({ id: s.policyAcceptances.id }).from(s.policyAcceptances)
     .where(and(eq(s.policyAcceptances.policyId, policy.id), eq(s.policyAcceptances.eventId, event.id), who)).limit(1);
   return { required: true, accepted: Boolean(hit), policy };
+}
+
+// ─── Readiness (brief, Phase 32) ────────────────────────────────────────────
+
+export type ReadinessState = 'done' | 'todo' | 'decision';
+export interface ReadinessCheck {
+  key: string;
+  label: string;
+  /** done; todo — work for the office; decision — waits on the federation. */
+  state: ReadinessState;
+  detail: string;
+  /** Where it is done. */
+  href: string;
+}
+
+/**
+ * Is the edition ready to run? Every check reads the event's own records —
+ * nothing here is entered by hand, so the list cannot say "done" about work
+ * that was not done. A fact, a policy or a fee the federation has not decided
+ * is a DECISION, kept apart from the office's own work.
+ */
+export async function editionReadiness(db: DB, principal: Principal, eventId: number, now: Date = new Date()) {
+  const event = await loadEvent(db, eventId);
+  assertCan(principal, 'competition:read', eventScope(event));
+  const today = now.toISOString().slice(0, 10);
+  const admin = (tab: string) => `/admin/nkl?event=${event.id}&tab=${tab}`;
+  const console_ = `/admin/competition?event=${event.id}`;
+  const checks: ReadinessCheck[] = [];
+  const add = (key: string, label: string, state: ReadinessState, detail: string, href: string) => checks.push({ key, label, state, detail, href });
+
+  add('sanction', 'Sanctioned', event.sanctionedAt ? 'done' : 'todo',
+    event.sanctionedAt ? `Sanction reference ${event.sanctionReference ?? 'recorded'}.` : 'The event has not been sanctioned.', console_);
+
+  const view = publicEdition(event);
+  for (const [field, label] of Object.entries(FACT_FIELDS)) {
+    const f = (view.facts as any)[field];
+    add(`fact-${field}`, `${label} confirmed`, f?.confirmed ? 'done' : 'decision',
+      f?.confirmed ? String(f.value) : `${label} is not confirmed, so it is shown as "To be confirmed".`, admin('settings'));
+  }
+
+  const policy = event.policyCode ? await approvedPolicy(db, event.policyCode) : null;
+  add('policy', 'Participation policy approved',
+    !event.policyCode ? 'todo' : policy ? 'done' : 'decision',
+    !event.policyCode ? 'No policy is set for the edition.' : policy ? `${policy.title}, version ${policy.version}.` : 'A version waits for approval; entries open once it is approved.',
+    admin('policy'));
+
+  const categories = await db.select().from(s.eventCategories).where(eq(s.eventCategories.eventId, event.id));
+  add('categories', 'Categories set', categories.length ? 'done' : 'decision',
+    categories.length ? `${categories.length} categories.` : 'No categories yet: they come from the federation\'s decision on age groups, divisions and weights.', console_);
+
+  const kumite = categories.filter((c: any) => c.discipline === 'kumite');
+  const unweighed = kumite.filter((c: any) => c.minWeightGrams == null && c.maxWeightGrams == null && !/open/i.test(String(c.label)));
+  if (kumite.length) {
+    add('weights', 'Kumite weight limits', unweighed.length ? 'todo' : 'done',
+      unweighed.length ? `${unweighed.length} kumite categories have no weight limit and are not marked open.` : 'Every kumite category has its limits.', console_);
+  }
+
+  const feeCodes = [...new Set(categories.map((c: any) => c.feeCode).filter(Boolean) as string[])];
+  const noFee = categories.filter((c: any) => !c.feeCode).length;
+  const approvedFees = feeCodes.length
+    ? (await db.select({ code: s.feeSchedule.code }).from(s.feeSchedule)
+        .where(and(inArray(s.feeSchedule.code, feeCodes), eq(s.feeSchedule.active, true), sql`${s.feeSchedule.effectiveFrom} <= ${today}`, sql`(${s.feeSchedule.effectiveTo} IS NULL OR ${s.feeSchedule.effectiveTo} >= ${today})`)))
+        .map((r: any) => r.code)
+    : [];
+  const unpriced = feeCodes.filter((c) => !approvedFees.includes(c));
+  if (categories.length) {
+    add('fees', 'Entry fees approved', noFee || unpriced.length ? 'decision' : 'done',
+      noFee ? `${noFee} categories have no entry fee set.` : unpriced.length ? `No approved fee in the register for ${unpriced.join(', ')}.` : 'Every category has an approved entry fee.', '/admin/fee-register');
+  }
+
+  add('window', 'Registration window set', event.registrationOpensAt && event.registrationClosesAt ? 'done' : 'todo',
+    event.registrationOpensAt && event.registrationClosesAt ? 'Opening and closing times are set.' : 'Set when entries open and close.', admin('settings'));
+  add('deadlines', 'Withdrawal and substitution deadlines', event.withdrawalDeadlineAt && event.substitutionDeadlineAt ? 'done' : 'decision',
+    event.withdrawalDeadlineAt && event.substitutionDeadlineAt ? 'Both deadlines are set.' : 'Deadlines wait for the federation\'s decision.', admin('settings'));
+  add('tolerance', 'Weigh-in tolerance', event.weightToleranceGrams != null ? 'done' : 'todo',
+    event.weightToleranceGrams != null ? `${event.weightToleranceGrams} g.` : 'Set the weigh-in tolerance.', admin('settings'));
+
+  const tatamis = await db.select({ status: s.tatamis.status }).from(s.tatamis).where(eq(s.tatamis.eventId, event.id));
+  add('tatamis', 'Tatamis registered', tatamis.length ? 'done' : 'todo',
+    tatamis.length ? `${tatamis.length} tatamis.` : 'Register the competition areas.', `/admin/control-room?event=${event.id}`);
+
+  const scales = await db.select({ calibratedOn: s.weighInScales.calibratedOn }).from(s.weighInScales).where(eq(s.weighInScales.eventId, event.id));
+  const calibrated = scales.filter((x: any) => x.calibratedOn).length;
+  add('scales', 'Weigh-in scales calibrated', calibrated ? 'done' : 'todo',
+    calibrated ? `${calibrated} calibrated of ${scales.length}.` : scales.length ? 'Scales are registered but none is calibrated.' : 'Register and calibrate the scales.', admin('weigh-in'));
+
+  const officials = await db.select({ id: s.eventOfficials.id }).from(s.eventOfficials).where(eq(s.eventOfficials.eventId, event.id));
+  add('officials', 'Officials appointed', officials.length ? 'done' : 'todo',
+    officials.length ? `${officials.length} appointments.` : 'No officials are appointed, so no point can be recorded.', `${console_}#officials`);
+
+  const entries = await db.select({ status: s.eventEntries.status, categoryId: s.eventEntries.categoryId }).from(s.eventEntries).where(eq(s.eventEntries.eventId, event.id));
+  const live = entries.filter((e: any) => e.status !== 'withdrawn');
+  const waiting = live.filter((e: any) => (ENTRY_AWAITING_DECISION as readonly string[]).includes(String(e.status))).length;
+  add('entries', 'Entries reviewed', waiting ? 'todo' : 'done',
+    `${live.length} entries${waiting ? `, ${waiting} waiting for review` : ''}.`, console_);
+
+  const withEntries = [...new Set(live.map((e: any) => e.categoryId))];
+  const drawn = withEntries.length
+    ? new Set((await db.select({ categoryId: s.draws.categoryId }).from(s.draws)
+        .where(and(inArray(s.draws.categoryId, withEntries as number[]), sql`${s.draws.publishedAt} IS NOT NULL`))).map((r: any) => r.categoryId))
+    : new Set<number>();
+  if (withEntries.length) {
+    const undrawn = withEntries.filter((c) => !drawn.has(c)).length;
+    add('draws', 'Draws published', undrawn ? 'todo' : 'done',
+      undrawn ? `${undrawn} categories with entries have no published draw.` : 'Every category with entries has a published draw.', console_);
+    const unscheduled = (await db.select({ id: s.matches.id }).from(s.matches)
+      .where(and(eq(s.matches.eventId, event.id), eq(s.matches.status, 'scheduled' as any), isNull(s.matches.scheduledAt)))).length;
+    add('schedule', 'Bouts scheduled', unscheduled ? 'todo' : 'done',
+      unscheduled ? `${unscheduled} bouts have no time or tatami.` : 'Every bout waiting to start has a time.', `/admin/control-room?event=${event.id}`);
+  }
+
+  const count = (st: ReadinessState) => checks.filter((c) => c.state === st).length;
+  return { event: { id: event.id, title: event.title, code: event.code }, checks, done: count('done'), todo: count('todo'), decisions: count('decision') };
 }
 
 // ─── Delegations ────────────────────────────────────────────────────────────

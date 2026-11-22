@@ -4,8 +4,21 @@ import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
 import { get } from '@/lib/storage';
 import { upcomingEvents, pastEvents } from '@/lib/events';
+import { isConfigured, db } from '@/db';
+import { entryOpenCatalogue } from '@/db/competition';
 
 export const prerender = false;
+
+// THE ENTRY FORM IS THE COMPETITION ENGINE'S. It used to post a name, a phone
+// number and a calendar title to /api/event-register, which takes an event
+// code, a category code, a membership number and a date of birth: every entry
+// failed with "Could not submit". It now lists what entryOpenCatalogue() says
+// is open (sanctioned, registration open, the window current, the event's
+// participation policy approved), and an event with a policy asks for it to be
+// read and accepted (NKL brief, Part 12).
+let openEntries: Awaited<ReturnType<typeof entryOpenCatalogue>> = [];
+try { if (isConfigured()) openEntries = await entryOpenCatalogue(db()); } catch (err) { console.error('[events] open entries', err); }
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 
 const fed = await get('federation');
 const allEvents = await get<any[]>('events');
@@ -25,7 +38,7 @@ const programs = await get<any[]>('programs');
     eyebrow="Calendar"
     title={`Tournaments, gradings & <em>seminars</em>.`}
     lead="The federation calendar — championships from district to state level, quarterly grading camps, open seminars and free community workshops."
-    pills={['Registration by email', fed.contact.email]}
+    pills={['Enter online', fed.contact.email]}
   />
 
   {/* ═══════ EVENTS ═══════ */}
@@ -70,49 +83,78 @@ const programs = await get<any[]>('programs');
         <h2 class="display-2" style="margin-top:14px">Event <em class="r">registration</em>.</h2>
         <div class="rule"></div>
         <p class="lead">
-          Register your entry online — you receive an entry reference number instantly.
-          The Tournament Commission confirms categories, eligibility and any entry fee
-          with you before the event.
+          Enter a competition with your federation membership number and date of birth. You receive
+          an entry reference at once; the Tournament Commission reviews every entry and confirms your
+          category.
         </p>
       </div>
       <div class="fade">
-        <form id="evRegForm" class="card" style="padding:28px">
-          <div class="ev-fields">
-            <div class="ev-full">
-              <label class="input-label" for="ev-event">Event</label>
-              <select class="input" id="ev-event" name="event" required>
-                <option value="">Select event</option>
-                {events.map((e: any) => <option>{e.t}</option>)}
-              </select>
-            </div>
-            <div>
-              <label class="input-label" for="ev-name">Full name</label>
-              <input class="input" id="ev-name" name="name" required maxlength="120" />
-            </div>
-            <div>
-              <label class="input-label" for="ev-phone">Phone (+91)</label>
-              <input class="input" id="ev-phone" name="phone" required maxlength="32" />
-            </div>
-            <div class="ev-full">
-              <label class="input-label" for="ev-unit">Dojo / Club / Unit (optional)</label>
-              <input class="input" id="ev-unit" name="unit" maxlength="120" />
-            </div>
+        {openEntries.length === 0 ? (
+          <div class="card ev-form">
+            <p class="ev-none-h">No competition is open for entries just now.</p>
+            <p class="ev-none">When a competition opens, its categories appear here and you can enter online. The calendar above shows what is coming.</p>
           </div>
-          <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:18px">Submit Entry</button>
-          <div style="margin-top:12px;color:var(--muted);font-size:.72rem;text-align:center">
-            Details are used only to process your entry for the selected event.
-          </div>
-          <noscript>
-            <div style="margin-top:12px;color:var(--off-white);font-size:.8rem;text-align:center">
-              JavaScript is required to register online — email <a href="mailto:admin@mmakf.in" class="text-gold">admin@mmakf.in</a>.
+        ) : (
+          <form id="evRegForm" class="card ev-form" novalidate>
+            <div class="ev-fields">
+              <div class="ev-full">
+                <label class="input-label" for="ev-cat">Competition and category</label>
+                <select class="input" id="ev-cat" name="entry" required>
+                  <option value="">Choose a category</option>
+                  {openEntries.map((e) => (
+                    <optgroup label={`${e.title}${e.startsOn ? ` · ${day(e.startsOn)}` : ''}`} data-title={e.title}>
+                      {e.categories.map((c) => <option value={`${e.code}::${c.code}`}>{c.label}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label class="input-label" for="ev-fid">Membership number</label>
+                <input class="input" id="ev-fid" name="federationId" required maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="MMAKF-MEM-…" />
+              </div>
+              <div>
+                <label class="input-label" for="ev-dob">Date of birth</label>
+                <input class="input" id="ev-dob" name="dob" type="date" required />
+              </div>
             </div>
-          </noscript>
-        </form>
-        <div id="evRegDone" class="card" style="display:none;text-align:center;padding:28px">
-          <div style="font-family:var(--font-display);font-size:.7rem;letter-spacing:.24em;text-transform:uppercase;color:var(--gold-2);padding-bottom:16px;border-bottom:1px solid var(--border);margin-bottom:18px">Entry Received</div>
-          <p class="body-txt" style="margin-bottom:14px">Your entry reference number is</p>
-          <div id="evRegRef" style="font-family:var(--font-display);font-size:1.5rem;font-weight:600;letter-spacing:.08em;color:var(--gold-2);border:1px dashed var(--gold-dim);padding:14px;border-radius:var(--radius)"></div>
-          <p class="body-txt" style="margin-top:16px;font-size:.86rem">Quote it in all correspondence. The Tournament Commission will contact you to confirm your category.</p>
+            {openEntries.filter((e) => e.policy).map((e) => (
+              <fieldset class="ev-policy" data-policy-for={e.code} hidden>
+                <legend>{e.policy!.title} <span>· version {e.policy!.version}</span></legend>
+                <p class="ev-policy-why">This competition's withdrawal, refund and substitution terms. Read them before you enter.</p>
+                <details class="ev-policy-text">
+                  <summary>Read the policy</summary>
+                  <div class="ev-policy-body">{e.policy!.body}</div>
+                </details>
+                <label class="ev-check"><input type="checkbox" name={`accept-${e.code}`} /> <span>I have read this policy and accept it for this entry.</span></label>
+                <div class="ev-fields">
+                  <div>
+                    <label class="input-label" for={`ev-pname-${e.code}`}>Your full name</label>
+                    <input class="input" id={`ev-pname-${e.code}`} name={`pname-${e.code}`} maxlength="120" autocomplete="name" />
+                  </div>
+                  <div>
+                    <label class="input-label" for={`ev-pas-${e.code}`}>Accepting as</label>
+                    <select class="input" id={`ev-pas-${e.code}`} name={`pas-${e.code}`}>
+                      <option value="self">The athlete</option>
+                      <option value="guardian">Parent or guardian</option>
+                    </select>
+                  </div>
+                </div>
+                <input type="hidden" name={`pver-${e.code}`} value={e.policy!.version} />
+              </fieldset>
+            ))}
+            <p id="ev-msg" class="ev-msg" role="alert" hidden></p>
+            <button type="submit" class="btn btn-primary ev-submit">Submit entry</button>
+            <p class="ev-small">Your entry is checked against your membership record. Details are used only for this entry.</p>
+            <noscript><p class="ev-small">Entering online needs JavaScript. Without it, write to <a href="mailto:admin@mmakf.in" class="text-gold">admin@mmakf.in</a>.</p></noscript>
+          </form>
+        )}
+        <div id="evRegDone" class="card ev-form" hidden>
+          <p class="ev-done-k">Entry received</p>
+          <p class="body-txt">Your entry reference is</p>
+          <p id="evRegRef" class="ev-ref"></p>
+          <p id="evRegWhat" class="body-txt ev-what"></p>
+          <ul id="evRegWhy" class="ev-why" hidden></ul>
+          <p class="body-txt ev-small">Quote the reference in all correspondence.</p>
         </div>
       </div>
     </div>
@@ -209,41 +251,69 @@ const programs = await get<any[]>('programs');
 </Base>
 
 <script>
-  // Row Register links pre-select their event in the entry form
-  document.querySelectorAll('[data-reg-event]').forEach((a) => {
+  // A calendar row's Register link selects that competition's first category,
+  // when the competition is open for entries.
+  const sel = document.getElementById('ev-cat') as HTMLSelectElement | null;
+  document.querySelectorAll<HTMLElement>('[data-reg-event]').forEach((a) => {
     a.addEventListener('click', () => {
-      const sel = document.querySelector('#ev-event') as HTMLSelectElement | null;
-      const t = (a as HTMLElement).dataset.regEvent || '';
-      if (sel) {
-        for (const opt of Array.from(sel.options)) {
-          if (opt.value === t || opt.text === t) { sel.value = opt.value || opt.text; break; }
-        }
-      }
+      const t = a.dataset.regEvent || '';
+      const group = sel ? Array.from(sel.querySelectorAll('optgroup')).find((g) => g.dataset.title === t) : null;
+      const first = group?.querySelector('option');
+      if (sel && first) { sel.value = first.value; sel.dispatchEvent(new Event('change')); }
     });
   });
 
-  // Entry submission
+  // The selected competition's policy, if it has one, is shown with the form.
+  const eventOf = () => (sel?.value || '').split('::')[0] || '';
+  const showPolicy = () => {
+    document.querySelectorAll<HTMLFieldSetElement>('[data-policy-for]').forEach((f) => { f.hidden = f.dataset.policyFor !== eventOf(); });
+  };
+  sel?.addEventListener('change', showPolicy);
+  showPolicy();
+
   const evForm = document.getElementById('evRegForm') as HTMLFormElement | null;
+  const msg = document.getElementById('ev-msg') as HTMLElement | null;
+  const say = (t: string) => { if (msg) { msg.textContent = t; msg.hidden = !t; } };
   evForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    say('');
+    const f = new FormData(evForm);
+    const [eventCode, categoryCode] = String(f.get('entry') || '').split('::');
+    if (!eventCode || !categoryCode) return say('Choose the competition and category you are entering.');
+    if (!String(f.get('federationId') || '').trim()) return say('Your membership number is required.');
+    if (!String(f.get('dob') || '')) return say('Your date of birth is required.');
+    const box = document.querySelector<HTMLFieldSetElement>(`[data-policy-for="${CSS.escape(eventCode)}"]`);
+    const policy = box ? {
+      accept: (box.querySelector(`[name="accept-${CSS.escape(eventCode)}"]`) as HTMLInputElement)?.checked === true,
+      name: String(f.get(`pname-${eventCode}`) || ''),
+      actingAs: String(f.get(`pas-${eventCode}`) || 'self'),
+      version: String(f.get(`pver-${eventCode}`) || ''),
+    } : null;
+    if (policy && !policy.accept) return say('Read the participation policy and tick to accept it.');
+    if (policy && policy.name.trim().length < 2) return say('Type your full name to accept the participation policy.');
     const btn = evForm.querySelector('button[type=submit]') as HTMLButtonElement;
     btn.disabled = true; btn.textContent = 'Submitting…';
-    const body = Object.fromEntries(new FormData(evForm).entries());
     try {
       const res = await fetch('/api/event-register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ eventCode, categoryCode, federationId: f.get('federationId'), dob: f.get('dob'), policy }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error('bad');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) { say(data?.error || 'The entry could not be recorded. Please try again, or write to admin@mmakf.in.'); return; }
       (document.getElementById('evRegRef') as HTMLElement).textContent = data.ref;
-      evForm.style.display = 'none';
-      (document.getElementById('evRegDone') as HTMLElement).style.display = 'block';
-      (window as any).showNotif('Entry received. Note your reference number.');
+      (document.getElementById('evRegWhat') as HTMLElement).textContent = data.duplicate
+        ? `You had already entered ${data.category} at ${data.event}; this is that entry.`
+        : `${data.category}, ${data.event}. ${data.eligible ? 'The Tournament Commission reviews it and confirms your category.' : 'It does not meet the category\'s rules:'}`;
+      const why = document.getElementById('evRegWhy') as HTMLElement;
+      why.replaceChildren(...(Array.isArray(data.reasons) ? data.reasons : []).map((r: string) => { const li = document.createElement('li'); li.textContent = r; return li; }));
+      why.hidden = !why.childElementCount;
+      evForm.hidden = true;
+      (document.getElementById('evRegDone') as HTMLElement).hidden = false;
     } catch {
-      (window as any).showNotif('Could not submit. Please email admin@mmakf.in.');
-      btn.disabled = false; btn.textContent = 'Submit Entry';
+      say('The entry could not be sent. Check your connection and try again.');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Submit entry';
     }
   });
 </script>
@@ -261,6 +331,28 @@ const programs = await get<any[]>('programs');
   .ev-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   @media (max-width: 520px) { .ev-fields { grid-template-columns: 1fr; } }
   .ev-full { grid-column: 1 / -1; }
+  .ev-form { padding: 24px; }
+  .ev-form[hidden], #evRegForm[hidden] { display: none; }
+  .ev-none-h { margin: 0; font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--white); }
+  .ev-none { margin: 8px 0 0; color: var(--off-white); line-height: 1.6; }
+  .ev-policy { margin: 18px 0 0; padding: 16px; border: 1px solid var(--border-2); border-radius: 14px; background: var(--card-2); min-width: 0; }
+  /* Floated, the legend sits inside the box as its heading. */
+  .ev-policy legend { float: left; width: 100%; padding: 0; margin: 0 0 6px; font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; line-height: 1.3; color: var(--white); }
+  .ev-policy legend + * { clear: both; }
+  .ev-policy legend span { color: var(--muted); font-weight: 400; }
+  .ev-policy-why { margin: 0 0 10px; font-size: .88rem; color: var(--off-white); }
+  .ev-policy-text { margin: 0 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  .ev-policy-text summary { cursor: pointer; padding: 10px 12px; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--red); }
+  .ev-policy-body { padding: 0 14px 14px; max-height: 320px; overflow: auto; white-space: pre-line; font-size: .86rem; line-height: 1.6; color: var(--off-white); }
+  .ev-check { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; font-size: .92rem; color: var(--white); cursor: pointer; }
+  .ev-check input { width: 20px; height: 20px; margin-top: 1px; flex: none; accent-color: var(--red); }
+  .ev-msg { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #fdecea; color: #8e1212; font-size: .9rem; }
+  .ev-submit { width: 100%; justify-content: center; margin-top: 18px; min-height: 50px; }
+  .ev-small { margin: 10px 0 0; color: var(--muted); font-size: .8rem; text-align: center; }
+  .ev-done-k { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); font-family: var(--font-display); font-size: .74rem; letter-spacing: .2em; text-transform: uppercase; color: var(--gold-2); text-align: center; }
+  .ev-ref { margin: 8px 0 0; padding: 14px; border: 1px dashed var(--gold-dim); border-radius: var(--radius); font-family: var(--font-display); font-size: 1.4rem; font-weight: 600; letter-spacing: .06em; color: var(--gold-3); text-align: center; overflow-wrap: anywhere; }
+  .ev-what { margin-top: 14px; }
+  .ev-why { margin: 6px 0 0; padding-left: 20px; color: var(--off-white); font-size: .9rem; }
 
   .news-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
   .news-thumb {

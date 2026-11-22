@@ -91,6 +91,11 @@ export const POST: APIRoute = async ({ request }) => {
         categoryCode: body.categoryCode,
         federationId: body.federationId,
         dob: body.dob,
+        // The participation policy, when the event has one: accepted, the
+        // typed name, self or guardian, and the version the form showed.
+        policy: body.policy && typeof body.policy === 'object' && !Array.isArray(body.policy)
+          ? { accept: body.policy.accept === true, name: typeof body.policy.name === 'string' ? body.policy.name : '', actingAs: body.policy.actingAs === 'guardian' ? 'guardian' : 'self', version: typeof body.policy.version === 'string' ? body.policy.version : undefined }
+          : null,
       },
       new Date(),
       { ip: clientIp(request) }

@@ -9,13 +9,15 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { eq, and } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import { createPerson } from '../src/db/federation';
-import { createEvent, transitionEvent, sanctionEvent, addCategory, enterEvent, checkIn } from '../src/db/competition';
+import { createEvent, transitionEvent, sanctionEvent, addCategory, enterEvent, checkIn, submitPublicEntry, entryOpenCatalogue } from '../src/db/competition';
 import { generateDraw, publishDraw } from '../src/db/draws';
 import {
   setSeriesSettings, publicEdition, seriesEditions, draftPolicy, approvePolicy, acceptPolicy, hasAcceptedPolicy,
   createDelegation, addDelegationMember, submitDelegation, decideDelegation, enterForDelegation, delegationDashboard,
+  editionReadiness,
 } from '../src/db/nkl';
 import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals } from '../src/db/withdrawals';
+import { cloneEventConfiguration } from '../src/db/event-clone';
 import {
   registerScale, recordWeighing, correctWeighing, requestException, decideException, weighInBoard, weightOutcome,
 } from '../src/db/weigh-in';
@@ -277,5 +279,142 @@ describe('the weigh-in log', () => {
     expect(weightOutcome(75201, { maxWeightGrams: 75000 }, 200)).toBe('failed');
     expect(weightOutcome(66800, { minWeightGrams: 67000, maxWeightGrams: 75000 }, 200)).toBe('passed');
     expect(weightOutcome(60000, {}, 0)).toBe('no_limit');
+  });
+});
+
+// NKL-09: the public entry form asks for the event's participation policy.
+describe('the public entry form and the participation policy', () => {
+  it('takes no entries until a version is approved, then only with acceptance, recorded with the entry', async () => {
+    const { event, categories } = await openEvent([{}]);
+    await setSeriesSettings(db, ctx(national), event.id, { policyCode: 'NKL-TEST-PUB' });
+    const a = await athlete('Public Entrant');
+    const [person] = await db.select().from(s.persons).where(eq(s.persons.id, a.id));
+    const base = { eventCode: event.code, categoryCode: categories[0].code, federationId: person.federationId, dob: '2005-05-05' };
+
+    // Not offered while the policy is unapproved, and refused if submitted anyway.
+    expect((await entryOpenCatalogue(db, NOW)).some((e: any) => e.code === event.code)).toBe(false);
+    await expect(submitPublicEntry(db, base, NOW)).rejects.toThrow(/approves its participation policy/);
+
+    const v1 = await draftPolicy(db, ctx(national), { code: 'NKL-TEST-PUB', version: '1', title: 'Withdrawal, refund and substitution policy', body: 'Entry fees are generally non-refundable.' });
+    await approvePolicy(db, ctx(president), { policyId: v1.id, note: 'Approved' });
+    const offered = (await entryOpenCatalogue(db, NOW)).find((e: any) => e.code === event.code);
+    expect(offered?.policy).toMatchObject({ code: 'NKL-TEST-PUB', version: '1', title: 'Withdrawal, refund and substitution policy' });
+
+    await expect(submitPublicEntry(db, base, NOW)).rejects.toThrow(/accept the Withdrawal, refund and substitution policy \(version 1\)/);
+    await expect(submitPublicEntry(db, { ...base, policy: { accept: true, name: 'P', version: '1' } }, NOW)).rejects.toThrow(/full name/);
+    await expect(submitPublicEntry(db, { ...base, policy: { accept: true, name: 'Public Entrant', version: '0' } }, NOW)).rejects.toThrow(/updated to version 1/);
+    // Nothing was written by the refusals.
+    expect(await db.select().from(s.eventEntries).where(eq(s.eventEntries.eventId, event.id))).toHaveLength(0);
+    expect(await db.select().from(s.policyAcceptances).where(eq(s.policyAcceptances.eventId, event.id))).toHaveLength(0);
+
+    const entered = await submitPublicEntry(db, { ...base, policy: { accept: true, name: 'Parent of the Entrant', actingAs: 'guardian', version: '1' } }, NOW);
+    expect(entered.entryNo).toBeTruthy();
+    expect(entered.duplicate).toBe(false);
+    const accepted = await db.select().from(s.policyAcceptances).where(and(eq(s.policyAcceptances.eventId, event.id), eq(s.policyAcceptances.personId, a.id)));
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]).toMatchObject({ policyId: v1.id, acceptedName: 'Parent of the Entrant', actingAs: 'guardian', userId: null });
+    expect((await hasAcceptedPolicy(db, { eventId: event.id, personId: a.id })).accepted).toBe(true);
+
+    // The same entry again is the same entry, and no second acceptance.
+    const again = await submitPublicEntry(db, { ...base, policy: { accept: true, name: 'Parent of the Entrant', actingAs: 'guardian', version: '1' } }, NOW);
+    expect(again).toMatchObject({ duplicate: true, entryNo: entered.entryNo });
+    expect(await db.select().from(s.policyAcceptances).where(eq(s.policyAcceptances.eventId, event.id))).toHaveLength(1);
+  });
+
+  it('an event without a policy takes entries as before, and the catalogue offers it', async () => {
+    const { event, categories } = await openEvent([{}]);
+    const a = await athlete('No Policy Entrant');
+    const [person] = await db.select().from(s.persons).where(eq(s.persons.id, a.id));
+    const offered = (await entryOpenCatalogue(db, NOW)).find((e: any) => e.code === event.code);
+    expect(offered).toMatchObject({ policy: null, policyPending: false });
+    const r = await submitPublicEntry(db, { eventCode: event.code, categoryCode: categories[0].code, federationId: person.federationId, dob: '2005-05-05' }, NOW);
+    expect(r.entryNo).toBeTruthy();
+  });
+
+  it('the events page form sends what the engine takes', () => {
+    const page = readFileSync('src/pages/events.astro', 'utf8');
+    expect(page).toContain('entryOpenCatalogue(');
+    expect(page).toContain('JSON.stringify({ eventCode, categoryCode, federationId: f.get(\'federationId\'), dob: f.get(\'dob\'), policy })');
+    expect(page).not.toMatch(/name="phone"/);
+    expect(readFileSync('src/pages/api/event-register.ts', 'utf8')).toContain('policy: body.policy');
+  });
+});
+
+// NKL-10: the readiness checklist reads the edition's own records.
+describe('edition readiness', () => {
+  it('separates the office\'s work from the federation\'s decisions, and moves as the records do', async () => {
+    const { event } = await openEvent([{ maxWeightGrams: 75000 }, { label: 'Senior Male Kumite Open' }]);
+    let r = await editionReadiness(db, national, event.id, NOW);
+    const state = (key: string) => r.checks.find((c) => c.key === key)?.state;
+    expect(state('sanction')).toBe('done');
+    expect(state('fact-dates')).toBe('decision');
+    expect(state('policy')).toBe('todo');
+    expect(state('categories')).toBe('done');
+    expect(state('weights')).toBe('done');          // the open category is marked open
+    expect(state('fees')).toBe('decision');         // no category has an entry fee
+    expect(state('tatamis')).toBe('todo');
+    expect(state('scales')).toBe('todo');
+    expect(state('officials')).toBe('todo');
+    expect(r.decisions).toBeGreaterThan(0);
+
+    await setSeriesSettings(db, ctx(national), event.id, { policyCode: 'NKL-TEST-R', factStatus: { dates: 'confirmed', venue: 'confirmed', city: 'confirmed' }, weightToleranceGrams: 200 });
+    r = await editionReadiness(db, national, event.id, NOW);
+    expect(state('fact-dates')).toBe('done');
+    expect(state('policy')).toBe('decision');       // set, not yet approved
+    expect(state('tolerance')).toBe('done');
+    const v = await draftPolicy(db, ctx(national), { code: 'NKL-TEST-R', version: '1', title: 'Policy', body: 'Text' });
+    await approvePolicy(db, ctx(president), { policyId: v.id, note: 'ok' });
+    await registerScale(db, ctx(national), { eventId: event.id, code: 'S1', label: 'Scale 1', calibratedOn: '2026-11-30', certificateRef: 'CAL-1' } as any);
+    r = await editionReadiness(db, national, event.id, NOW);
+    expect(state('policy')).toBe('done');
+    expect(state('scales')).toBe('done');
+
+    // An unweighed, un-open kumite category is the office's to fix.
+    await addCategory(db, ctx(national), { eventId: event.id, code: 'C-NOWEIGHT', label: 'Senior Male Kumite', discipline: 'kumite', gender: 'male' } as any);
+    r = await editionReadiness(db, national, event.id, NOW);
+    expect(state('weights')).toBe('todo');
+
+    // Readable only with competition:read in the event's scope.
+    const outsider: Principal = { userId: 99, label: 'member', bindings: [{ role: 'MEMBER', scopeType: 'national', scopeId: null }] };
+    await expect(editionReadiness(db, outsider, event.id, NOW)).rejects.toThrow();
+  });
+});
+
+// EVT-01: a new edition from an earlier one's configuration, and nothing else.
+describe('cloning an event configuration', () => {
+  it('copies settings and categories, moves birth-year limits, and never copies people, entries, sanction or deadlines', async () => {
+    const { event, categories } = await openEvent([
+      { label: 'Cadet Male Kumite -61kg', maxWeightGrams: 61000, bornOnOrAfter: '2010-01-01', bornOnOrBefore: '2011-12-31', feeCode: 'event.entry.individual' },
+      { label: 'Senior Female Kata', discipline: 'kata', gender: 'female', minAgeYears: 18 },
+    ]);
+    await setSeriesSettings(db, ctx(national), event.id, {
+      seriesCode: 'NKL', editionLabel: '2027', policyCode: 'NKL-TEST-C', weightToleranceGrams: 200, substitutionAfterDraw: 'never',
+      withdrawalDeadlineAt: new Date('2027-01-20T12:30:00Z'), factStatus: { dates: 'confirmed', venue: 'confirmed', city: 'confirmed' },
+    });
+    const a = await athlete('Cloned Not', { dob: '2010-06-01' });
+    await enterEvent(db, ctx(national), { categoryId: categories[0].id, personId: a.id }, NOW);
+
+    const r = await cloneEventConfiguration(db, ctx(national), { sourceEventId: event.id, title: 'National Karate League 2028', startsOn: '2028-02-05', endsOn: '2028-02-06', editionLabel: '2028' });
+    expect(r).toMatchObject({ categories: 2, yearsShifted: 1, birthBoundsKept: 0 });
+    const n = r.event;
+    expect(n).toMatchObject({ status: 'draft', sanctionedAt: null, sanctionReference: null, registrationOpensAt: null, registrationClosesAt: null,
+      withdrawalDeadlineAt: null, substitutionDeadlineAt: null, seriesCode: 'NKL', editionLabel: '2028', policyCode: 'NKL-TEST-C',
+      weightToleranceGrams: 200, substitutionAfterDraw: 'never', venue: 'Ranchi Indoor Stadium', startsOn: '2028-02-05' });
+    expect(n.code).not.toBe(event.code);
+    expect(n.factStatus).toEqual({ dates: 'proposed', venue: 'proposed', city: 'proposed' });
+
+    const cats = await db.select().from(s.eventCategories).where(eq(s.eventCategories.eventId, n.id));
+    const cadet = cats.find((c: any) => c.label === 'Cadet Male Kumite -61kg');
+    expect(cadet).toMatchObject({ maxWeightGrams: 61000, bornOnOrAfter: '2011-01-01', bornOnOrBefore: '2012-12-31', feeCode: 'event.entry.individual', code: categories[0].code });
+    expect(cats.find((c: any) => c.label === 'Senior Female Kata')).toMatchObject({ discipline: 'kata', gender: 'female', minAgeYears: 18 });
+    expect(await db.select().from(s.eventEntries).where(eq(s.eventEntries.eventId, n.id))).toHaveLength(0);
+    expect(await db.select().from(s.eventOfficials).where(eq(s.eventOfficials.eventId, n.id))).toHaveLength(0);
+
+    // Without a new start date, birth-year limits stay as they were, and that is reported.
+    const kept = await cloneEventConfiguration(db, ctx(national), { sourceEventId: event.id, title: 'Draft copy' });
+    expect(kept).toMatchObject({ yearsShifted: 0, birthBoundsKept: 1 });
+
+    const outsider: Principal = { userId: 98, label: 'member', bindings: [{ role: 'MEMBER', scopeType: 'national', scopeId: null }] };
+    await expect(cloneEventConfiguration(db, ctx(outsider), { sourceEventId: event.id, title: 'Nope' })).rejects.toThrow();
   });
 });
