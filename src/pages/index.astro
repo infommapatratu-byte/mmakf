@@ -29,6 +29,9 @@ import { isConfigured as dbConfigured, db as fedDb } from '@/db';
 import { womensCourse } from '@/db/course-catalogue';
 import { publicFeeList, courseOffers } from '@/db/public-fees';
 import { viewerFor } from '@/lib/viewer';
+import { entryOpenCatalogue } from '@/db/competition';
+import { seriesEditions, publicEdition } from '@/db/nkl';
+import { publicEvents } from '@/pages/api/competition/[...action]';
 
 export const prerender = false;
 
@@ -61,6 +64,41 @@ const FEATURED = [
 let offers: ReturnType<typeof courseOffers> = [];
 try { offers = courseOffers(await publicFeeList(dbConfigured() ? fedDb() : null)); } catch { offers = []; }
 const homeViewer = await viewerFor(Astro).catch(() => null);
+
+// COMPETITION, from the competition register itself (the owner, 22 November
+// 2026: "where is the competition"). The league's current edition shows only
+// the facts the federation has confirmed (publicEdition); other competitions
+// appear from publication onwards (publicEvents), as on /competitions.
+const STATUS_LABEL: Record<string, string> = {
+  published: 'Announced', registration_open: 'Entries open', registration_closed: 'Entries closed',
+  check_in: 'Check-in', live: 'Under way', results_pending: 'Results to follow', results_final: 'Results final', archived: 'Archived',
+};
+let league: ReturnType<typeof publicEdition> | null = null;
+let competitions: any[] = [];
+let openForEntry = 0;
+if (dbConfigured()) {
+  try {
+    const editions = await seriesEditions(fedDb());
+    const current = editions.find((e: any) => !['results_final', 'archived'].includes(e.status)) ?? editions[0] ?? null;
+    league = current ? publicEdition(current) : null;
+    const leagueCodes = new Set(editions.map((e: any) => e.code));
+    const today = new Date().toISOString().slice(0, 10);
+    competitions = ((await publicEvents(60)) as any[])
+      .filter((e) => !leagueCodes.has(e.code) && !['results_final', 'archived'].includes(e.status) && (!e.endsOn || e.endsOn >= today))
+      .slice(0, 3);
+    // Other than the league, which has its own card.
+    openForEntry = (await entryOpenCatalogue(fedDb())).filter((e) => !leagueCodes.has(e.code)).length;
+  } catch (err) { console.error('[home] competition', err); }
+}
+const fmtDay = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
+const COMPETITION_LINKS = [
+  { href: '/competitions', t: 'Competitions and results', d: 'Entries, draws and official results.' },
+  { href: '/events', t: 'Calendar', d: 'Tournaments, gradings and seminars.' },
+  { href: '/rankings', t: 'Rankings', d: 'Positions earned in competition.' },
+  { href: '/athletes', t: 'Athletes', d: 'The federation\'s competitors.' },
+  { href: '/officials', t: 'Officials', d: 'Referees, judges and examiners.' },
+  { href: '/shotokan/competition', t: 'Competition rules', d: 'Kata and kumite, as competed.' },
+];
 const homeSignedIn = homeViewer?.identity?.userId != null;
 
 const SERVICES = [
@@ -98,10 +136,12 @@ const EXPLORE = [
       <div class="hp-hero-text">
         <div class="hp-hero-in">
           <p class="hp-hero-kicker"><span>{fed.name}</span><span class="hp-dot" aria-hidden="true"></span><span>Est. {fed.founded}</span></p>
-          <h1 id="hp-title" class="hp-h1">Shotokan Karate-Do, to one national standard.</h1>
+          {/* The federation's own tagline, kept by the owner's decision (22 November 2026). */}
+          <h1 id="hp-title" class="hp-h1">Forging warriors through <em>discipline</em>, <em>lineage</em> and <em>purpose</em>.</h1>
           <p class="hp-hero-lead">
-            Classes for children and adults, online and at affiliated dojos. Every grade examined by the
-            federation, and every member verifiable on the national register.
+            Shotokan Karate-Do to one national standard: classes for children and adults, online and at
+            affiliated dojos, every grade examined by the federation, and every member verifiable on the
+            national register.
           </p>
           <form class="hp-search" method="get" action="/search" role="search" aria-label="Search the federation">
             <label class="sr-only" for="hp-q">Search MMAKF</label>
@@ -132,6 +172,66 @@ const EXPLORE = [
       </div>
     </section>
   )}
+
+  {/* ═══════ COMPETITION ═══════ */}
+  <section id="competition" class="hp-sec hp-comp" aria-labelledby="comp-h">
+    <div class="container">
+      <div class="hp-head">
+        <div>
+          <p class="hp-kicker hp-kicker-light">Competition</p>
+          <h2 class="hp-h2 hp-h2-light" id="comp-h">Compete with MMAKF</h2>
+          <p class="hp-sub hp-sub-light">Kata and kumite to the WKF competition rules, from district to national level, with entries, draws and official results kept on the federation's register.</p>
+        </div>
+        <a class="hp-more hp-more-light" href="/competitions">All competitions <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="hp-comp-grid">
+        <article class="hp-league">
+          <p class="hp-league-k">The league</p>
+          <h3 class="hp-league-t">National Karate League</h3>
+          <p class="hp-league-p">Kata and kumite, individual and team, for athletes from academies and state delegations across India.</p>
+          {league ? (
+            <dl class="hp-league-facts">
+              <div><dt>Edition</dt><dd>{league.editionLabel ?? league.title}</dd></div>
+              <div><dt>Status</dt><dd>{STATUS_LABEL[league.status] ?? league.status}</dd></div>
+              <div><dt>Dates</dt><dd>{league.facts.dates.confirmed ? league.facts.dates.value : 'To be confirmed'}</dd></div>
+              <div><dt>City</dt><dd>{league.facts.city.confirmed ? league.facts.city.value : 'To be confirmed'}</dd></div>
+            </dl>
+          ) : (
+            <p class="hp-league-p">The next edition is announced here, with its categories and how to enter.</p>
+          )}
+          <div class="hp-league-acts">
+            <a class="btn btn-primary" href={league ? `/national-karate-league/${league.code}` : '/national-karate-league'}>About the league</a>
+            {league?.registrationOpen
+              ? <a class="btn hp-btn-light" href="/events#register">Enter now</a>
+              : <a class="btn hp-btn-line" href="/register">Register as a member</a>}
+          </div>
+        </article>
+        <div class="hp-comp-side">
+          <p class="hp-comp-h">{openForEntry > 0 ? `${openForEntry} competition${openForEntry === 1 ? '' : 's'} open for entry` : 'Coming up'}</p>
+          {competitions.length > 0 ? (
+            <ul class="hp-comp-list" role="list">
+              {competitions.map((e) => (
+                <li>
+                  <a href={`/competitions?event=${e.id}`}>
+                    <span class="hp-comp-date">{fmtDay(e.startsOn) ?? 'Date to follow'}</span>
+                    <span class="hp-comp-name">{e.title}</span>
+                    <span class="hp-comp-meta">{[e.city, STATUS_LABEL[e.status] ?? e.status].filter(Boolean).join(' · ')}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="hp-comp-none">Competitions appear here from the day they are announced. Members enter online with their membership number.</p>
+          )}
+          <ul class="hp-comp-links" role="list">
+            {COMPETITION_LINKS.map((x) => (
+              <li><a href={x.href}><span class="hp-cl-t">{x.t}</span><span class="hp-cl-d">{x.d}</span></a></li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
 
   {/* ═══════ START HERE ═══════ */}
   <section id="member-services" class="hp-sec" aria-labelledby="start-h">
@@ -509,6 +609,45 @@ const EXPLORE = [
     .hp-actions { display: flex; flex-wrap: wrap; }
     .hp-actions .btn { width: auto; padding-left: 22px; padding-right: 22px; }
   }
+
+  .hp-h1 em { font-style: normal; color: #D9BC66; }
+
+  /* ═══════ COMPETITION: dark, straight after the hero ═══════ */
+  .hp-comp { background: #1B1814; border-top: 0; }
+  .hp-kicker-light { color: #E3A6A0; }
+  .hp-h2-light { color: #FFFFFF; }
+  .hp-sub-light { color: #D9D3C8; }
+  .hp-more-light { color: #F2E3B3; }
+  .hp-more-light:hover { color: #FFFFFF; }
+  .hp-comp-grid { display: grid; gap: 16px; }
+  @media (min-width: 960px) { .hp-comp-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 24px; align-items: start; } }
+  .hp-league { padding: 24px 22px; border-radius: 18px; color: #F7F4EE; background:
+      radial-gradient(600px 260px at 100% 0%, rgba(201, 165, 75, .22), transparent 60%),
+      linear-gradient(160deg, #3A1410 0%, #1F1B16 70%); border: 1px solid rgba(255, 255, 255, .1); }
+  .hp-league-k { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #D9BC66; }
+  .hp-league-t { margin: 6px 0 8px; font-family: var(--font-display); font-weight: 600; font-size: clamp(1.7rem, 5vw, 2.3rem); line-height: 1.08; color: #FFFFFF; }
+  .hp-league-p { margin: 0 0 14px; color: #D9D3C8; line-height: 1.6; }
+  .hp-league-facts { margin: 0 0 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, .12); }
+  .hp-league-facts div { padding: 10px 12px; background: rgba(20, 18, 15, .55); }
+  .hp-league-facts dt { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #C9C1B3; }
+  .hp-league-facts dd { margin: 2px 0 0; font-weight: 600; color: #FFFFFF; overflow-wrap: anywhere; }
+  .hp-league-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .hp-league-acts .btn { width: 100%; min-height: 48px; padding-left: 10px; padding-right: 10px; white-space: normal; text-align: center; }
+  .hp-comp-side { display: grid; gap: 14px; }
+  .hp-comp-h { margin: 0; font-family: var(--font-display); font-size: 1.1rem; font-weight: 600; color: #FFFFFF; }
+  .hp-comp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .hp-comp-list a { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); color: inherit; }
+  .hp-comp-list a:hover { border-color: #D9BC66; }
+  .hp-comp-date { font-size: .74rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #D9BC66; }
+  .hp-comp-name { font-family: var(--font-display); font-size: 1.08rem; font-weight: 600; color: #FFFFFF; }
+  .hp-comp-meta { font-size: .84rem; color: #C9C1B3; }
+  .hp-comp-none { margin: 0; color: #D9D3C8; line-height: 1.6; }
+  .hp-comp-links { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .hp-comp-links a { display: grid; gap: 2px; height: 100%; padding: 12px 14px; min-height: 64px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); color: inherit; }
+  .hp-comp-links a:hover { border-color: #D9BC66; }
+  .hp-cl-t { font-weight: 700; color: #FFFFFF; font-size: .92rem; }
+  .hp-cl-d { font-size: .78rem; color: #C9C1B3; line-height: 1.4; }
+  @media (max-width: 400px) { .hp-cl-d { display: none; } .hp-comp-links a { min-height: 52px; } }
 
   /* ═══════ AT A GLANCE ═══════ */
   .hp-glance { padding: 0; border-top: 1px solid rgba(255, 255, 255, .08); background: #1B1814; }
