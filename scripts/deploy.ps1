@@ -52,10 +52,19 @@ try {
   Write-Host ''
 
   Set-Location $out
+  # The federation's own Vercel sign-in, kept apart from this computer's default
+  # one (22 November 2026: another project signed the default CLI in to a
+  # different account, and the deploy failed with "The specified scope does not
+  # exist"). Made once with:  npx vercel login --global-config "$env:USERPROFILE\.vercel-mmakf"
+  $mmakfConfig = Join-Path $env:USERPROFILE '.vercel-mmakf'
+  $configArgs = @()
+  if (Test-Path (Join-Path $mmakfConfig 'auth.json')) { $configArgs = @('--global-config', $mmakfConfig) }
   # The commit travels with the deployment: /api/health reports it as `version`,
   # and the build names its service worker after it.
-  npx vercel deploy --prod --yes --scope edurankai --build-env MMAKF_COMMIT=$commit --env MMAKF_COMMIT=$commit
-  if ($LASTEXITCODE -ne 0) { throw 'vercel deploy failed.' }
+  npx vercel deploy --prod --yes --scope edurankai --build-env MMAKF_COMMIT=$commit --env MMAKF_COMMIT=$commit @configArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw 'vercel deploy failed. If it says "The specified scope does not exist", the CLI is signed in to another account: run  npx vercel login --global-config "$env:USERPROFILE\.vercel-mmakf"  with the account that owns team edurankai, then deploy again.'
+  }
 
   Write-Host ''
   Write-Host "Deployed commit $commit. Check https://www.mmakf.in/api/health"
