@@ -63,7 +63,7 @@ export function paymentTerms(f: PublicFee): string {
     case 'annual': return 'Every year';
     default:
       return f.action.kind === 'pay' && f.action.prepay
-        ? 'One payment reserves your place; you are enrolled when the course opens'
+        ? 'One payment at enrolment; the office confirms your batch and start date'
         : 'One payment at enrolment';
   }
 }

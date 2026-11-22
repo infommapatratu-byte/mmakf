@@ -141,7 +141,6 @@ const pillars = [
             {p.fee && isPayableNow(p.fee) && (
               <>
                 <a class="btn btn-primary pathway-go" href={payHref(p.fee)}>{payLabel(p.fee)}</a>
-                {p.fee.action.kind === 'pay' && p.fee.action.prepay && <span class="pathway-note"><span aria-hidden="true">●</span> Opening soon: you are enrolled automatically when the course opens.</span>}
               </>
             )}
             {!p.fee && <a class="btn btn-ghost pathway-go" href="/start/individual">Ask for your pathway</a>}
@@ -248,8 +247,6 @@ const pillars = [
   .pathway { display: flex; flex-direction: column; }
   .pathway-fee { margin-top: 16px; font-weight: 700; font-size: 1.15rem; color: var(--white); }
   .pathway-go { margin-top: 14px; align-self: flex-start; }
-  .pathway-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #FBF3DC; border: 1px solid #E7D29A; color: #4A3A0C; font-size: .8rem; font-weight: 600; line-height: 1.4; }
-  .pathway-note > span { color: #9A7414; font-size: .65rem; line-height: 1.9; }
   .prog { display: flex; flex-direction: column; }
   .prog-fees { list-style: none; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); }
   .prog-fees li { display: flex; justify-content: space-between; gap: 10px; font-size: .86rem; padding: 4px 0; color: var(--off-white); }

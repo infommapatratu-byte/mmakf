@@ -211,16 +211,13 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                         data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}
                         data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-admits={admissionApplies(f) ? '1' : ''} data-prepay={f.action.prepay ? '1' : ''}
                         data-review={describes(f) ? reviewData(f, levels) : ''}>
-                        {f.action.prepay ? 'Pay and reserve your place' : 'Pay online'}
+                        Pay online
                       </button>
                     )}
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && !payer && (
                       signedInNoRecord
                         ? <a class="btn btn-ghost btn-sm" href="/my">Finish your record</a>
                         : <a class="btn btn-primary btn-sm" href={registerHref(f.code)}>Register to pay</a>
-                    )}
-                    {f.action.kind === 'pay' && f.action.prepay && isPayableNow(f) && (
-                      <span class="fee-later"><span aria-hidden="true">●</span> Opening soon: you are enrolled automatically when the course opens</span>
                     )}
                     {f.action.kind === 'course' && (
                       <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
@@ -314,7 +311,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
         </div>
       </div>
       <p id="pay-admission" class="pay-line" hidden></p>
-      <p id="pay-prepay" class="pay-line" hidden>The course is not open yet. You are enrolled automatically, without paying again, when the office opens it, and the office confirms your start date.</p>
+      <p id="pay-prepay" class="pay-line" hidden>After payment the office confirms your batch and start date. When the course's online pages open, you are added to them without paying again.</p>
 
       <p class="pay-total">Total <strong id="pay-total"></strong></p>
       <p class="pay-note">A coupon or scholarship is taken off by the federation's system; the amount you pay is shown in the payment window before you confirm.</p>
@@ -547,8 +544,6 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   .fee-act { width: 230px; }
   .fee-act-in { display: grid; gap: 8px; justify-items: stretch; }
   .fee-act .btn { width: 100%; min-height: 44px; white-space: normal; text-align: center; }
-  .fee-later { display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; background: #FBF3DC; border: 1px solid #E7D29A; color: #4A3A0C; font-size: .8rem; font-weight: 600; line-height: 1.4; white-space: normal; }
-  .fee-later > span { color: #9A7414; font-size: .65rem; line-height: 1.9; }
   .fee-link { font-size: .88rem; }
   .fee-details { font-size: .84rem; font-weight: 600; color: var(--red); text-align: center; padding: 4px 0; }
   .fee-faq { margin: 8px 0 32px; padding: 0; }

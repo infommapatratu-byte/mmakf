@@ -102,7 +102,6 @@ const shown = only
         const why = status(f);
         const facts = courseFacts(f, levels);
         const pr = programmesForFee(f.code).programmes[0] ?? null;
-        const prepay = f.action.kind === 'pay' && f.action.prepay && isPayableNow(f);
         return (
           <article class="crs-card">
             <p class="crs-kicker">{modes(f).join(' · ') || 'Course'}</p>
@@ -118,11 +117,10 @@ const shown = only
             {facts.includes.length > 0 && (
               <ul class="crs-learn" aria-label="What you learn">{facts.includes.slice(0, 3).map((x) => <li>{x}</li>)}</ul>
             )}
-            {prepay && <p class="crs-badge"><span aria-hidden="true">●</span> Opening soon: pay now to reserve your place, and you are enrolled automatically when it opens.</p>}
             {why && <p class="crs-why">{why}</p>}
             <div class="crs-acts">
               <a class="btn btn-primary crs-view" href={page}>Full details &amp; fee</a>
-              <a class="btn btn-ghost crs-go" href={go.href}>{go.label === 'Pay now' ? (prepay ? 'Reserve a place' : 'Enrol now') : go.label}</a>
+              <a class="btn btn-ghost crs-go" href={go.href}>{go.label === 'Pay now' ? 'Enrol now' : go.label}</a>
             </div>
           </article>
         );
@@ -161,8 +159,6 @@ const shown = only
   .crs-facts dd { margin: 0; color: var(--white); min-width: 0; overflow-wrap: anywhere; }
   .crs-src { color: var(--muted); }
   .crs-learn { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: .86rem; color: var(--off-white); }
-  .crs-badge { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: #FBF3DC; border: 1px solid #E7D29A; color: #4A3A0C; font-size: .84rem; font-weight: 600; line-height: 1.45; }
-  .crs-badge span { color: #9A7414; font-size: .7rem; line-height: 1.9; }
   .crs-why { font-size: .82rem; color: var(--muted); margin: 0 0 6px; }
   .crs-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 4px; }
   .crs-acts .btn { width: 100%; min-height: 48px; justify-content: center; text-align: center; padding-left: 10px; padding-right: 10px; white-space: normal; }

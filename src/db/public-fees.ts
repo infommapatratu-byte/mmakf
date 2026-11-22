@@ -596,7 +596,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   const prepay = fee.action.prepay;
   if (prepay) {
     const paid = await paidLineFor(db, personId, code);
-    if (paid) throw new FeePaymentError('already_paid', `You have already paid for this programme (order ${paid}). You are enrolled when the course opens.`);
+    if (paid) throw new FeePaymentError('already_paid', `You have already paid for this programme (order ${paid}). The office confirms your batch and start date; you are enrolled when the course opens.`);
   }
 
   let quantity = 1;
