@@ -344,11 +344,13 @@ const previewIndividual = nkl2027Plan({ editionLabel: '2027', individualCategori
 const hasEdition = events.some((e) => e.seriesCode === NKL_SERIES);
 const showSetup = Boolean(principal && configured && !setupDone && (tab === 'new' || !hasEdition));
 let setupPeople: Array<{ personId: number; label: string }> = [];
+let selfPersonId: number | null = null;
 let setupFees: Array<{ code: string; label: string; amountPaise: number }> = [];
 let setupPolicy: { approved: boolean; title: string; version: string; body: string } | null = null;
 if (showSetup && mayDecide) {
   try {
-    setupPeople = await sanctionCandidates(db(), await myPersonId());
+    selfPersonId = await myPersonId();
+    setupPeople = await sanctionCandidates(db(), selfPersonId);
     setupFees = await entryFeeOptions(db());
     const approved = await activePolicy(db(), NKL_POLICY_V1.code);
     setupPolicy = approved
@@ -479,6 +481,9 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
               </select>
             </label>
             <label>Or by federation ID <input name="sanctionFederationId" maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+            {selfPersonId == null && (
+              <p class="nk-dim nk-wide">Your sign-in is not linked to your member record, so your name is not in the list. Type your member ID above (for example MMAKF-MEM-2026-000001), or link it once at <a href="/admin/accounts">Accounts and access</a> → your account → Manage → Link member record; from then on you appear here as “Me”.</p>
+            )}
             <label class="nk-wide">Federation reference <input name="sanctionReference" required maxlength="200" placeholder="The circular or decision number the edition is sanctioned under" /></label>
           </fieldset>
 

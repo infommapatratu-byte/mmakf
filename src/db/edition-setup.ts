@@ -303,7 +303,11 @@ export async function setupEdition(db: DB, ctx: AuditContext, input: EditionSetu
 
 /**
  * The people who may be named as sanctioning an edition: current national
- * appointments (President, General Secretary …) and the signed-in person.
+ * appointments (President, General Secretary …), everyone whose sign-in holds
+ * a national role with the authority to sanction competitions, and the
+ * signed-in person. A sign-in not yet linked to its holder's member record
+ * shows no "Me": link it at Admin → Accounts and access, or name the person
+ * by member ID on the form.
  */
 export async function sanctionCandidates(db: DB, selfPersonId: number | null) {
   let rows: any[] = [];
@@ -324,6 +328,21 @@ export async function sanctionCandidates(db: DB, selfPersonId: number | null) {
     rows = [];
   }
   const out = rows.map((r: any) => ({ personId: r.personId, label: `${r.title} — ${r.name}${r.federationId ? ` (${r.federationId})` : ''}` }));
+  // National role holders who can sanction (FEDERATION_ADMIN, PRESIDENT …).
+  try {
+    const { ROLES, actionsForRole } = await import('@/lib/rbac');
+    const sanctioning = (ROLES as readonly string[]).filter((r) => actionsForRole(r as any).includes('competition:sanction' as any));
+    if (sanctioning.length) {
+      const holders = await db.select({ personId: s.users.personId, role: s.roleBindings.role, name: s.persons.fullName, federationId: s.persons.federationId })
+        .from(s.roleBindings).innerJoin(s.users, eq(s.users.id, s.roleBindings.userId)).innerJoin(s.persons, eq(s.persons.id, s.users.personId))
+        .where(and(inArray(s.roleBindings.role, sanctioning), eq(s.roleBindings.scopeType, 'national' as any), eq(s.roleBindings.status, 'active' as any), eq(s.users.status, 'active')))
+        .limit(40);
+      for (const h of holders as any[]) {
+        if (h.personId == null || out.some((o: any) => o.personId === h.personId)) continue;
+        out.push({ personId: h.personId, label: `${String(h.role).replace(/_/g, ' ').toLowerCase().replace(/^./, (c: string) => c.toUpperCase())} — ${h.name}${h.federationId ? ` (${h.federationId})` : ''}` });
+      }
+    }
+  } catch { /* the list still offers the appointments and "Me" */ }
   if (selfPersonId != null && !out.some((o: any) => o.personId === selfPersonId)) {
     const [me] = await db.select({ name: s.persons.fullName, federationId: s.persons.federationId }).from(s.persons)
       .where(eq(s.persons.id, selfPersonId)).limit(1);

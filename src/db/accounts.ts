@@ -239,6 +239,44 @@ export async function removeRole(db: DB, ctx: AuditContext, bindingId: number, r
   await revokeRole(db, ctx, bindingId, String(reason).trim());
 }
 
+/**
+ * Link a sign-in to a member record by its member ID — the office's act, for
+ * a sign-in made before its holder's record existed (an administrator's own
+ * account, say). A record belongs to one sign-in at a time, so a record already
+ * linked elsewhere is MOVED only when asked, with a reason on the record; the
+ * other sign-in keeps working, without the record.
+ */
+export async function linkAccountToMember(
+  db: DB, ctx: AuditContext,
+  input: { userId: number; memberId: string; move?: boolean; reason?: string | null },
+) {
+  assertCanAnywhere(ctx.principal, 'user:write');
+  const memberId = String(input.memberId ?? '').trim().toUpperCase();
+  if (!memberId) throw new AccountError('member_required', 'Give the member ID, for example MMAKF-MEM-2026-000001.');
+  const [person] = await db.select({ id: s.persons.id, fullName: s.persons.fullName, federationId: s.persons.federationId })
+    .from(s.persons).where(eq(s.persons.federationId, memberId)).limit(1);
+  if (!person) throw new AccountError('member_not_found', `No member record has the ID ${memberId}.`);
+  const [target] = await db.select({ id: s.users.id, email: s.users.email, personId: s.users.personId }).from(s.users).where(eq(s.users.id, input.userId)).limit(1);
+  if (!target) throw new AccountError('not_found', 'That account does not exist.');
+  if (target.personId === person.id) return { linked: person, movedFrom: null };
+  if (target.personId != null) throw new AccountError('account_linked', 'This sign-in is already linked to another member record.');
+  const holders = await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(eq(s.users.personId, person.id));
+  const reason = String(input.reason ?? '').trim();
+  if (holders.length) {
+    if (!input.move) {
+      throw new AccountError('member_linked', `${person.fullName}'s record is linked to the sign-in ${holders.map((h: any) => h.email).join(', ')}. Tick "move it here" to link it to this sign-in instead; that one keeps working without the record.`);
+    }
+    if (!reason) throw new AccountError('reason_required', 'Say why the record is moved to this sign-in; it is on the record.');
+    await db.update(s.users).set({ personId: null }).where(inArray(s.users.id, holders.map((h: any) => h.id)));
+  }
+  await db.update(s.users).set({ personId: person.id }).where(eq(s.users.id, target.id));
+  await writeAudit(db, { ...ctx, reason: reason || ctx.reason || null } as any, {
+    entityType: 'user', entityId: target.id, action: 'update',
+    newValue: { linkedMember: person.federationId, movedFromUserIds: holders.map((h: any) => h.id) },
+  });
+  return { linked: person, movedFrom: holders.length ? holders.map((h: any) => h.email) : null };
+}
+
 /** A fresh one-time password; every session of that account ends. */
 export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
   assertCanAnywhere(ctx.principal, 'user:write');

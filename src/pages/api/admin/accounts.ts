@@ -18,7 +18,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccountError, credentialMessage } from '@/db/accounts';
+import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccountError, credentialMessage, linkAccountToMember } from '@/db/accounts';
 import { CANDIDATE_KINDS, createAccountsFor, type CandidateKind } from '@/db/account-candidates';
 import { sendEmailNow } from '@/lib/notifications';
 import { toWaId } from '@/lib/whatsapp';
@@ -106,6 +106,10 @@ export const POST: APIRoute = async ({ request }) => {
       case 'reset': {
         const r = await resetPassword(db(), ctx, Number(body.userId));
         return json({ ok: true, ...r, ...(await deliver(r, body.sendEmail === true)) }, 200);
+      }
+      case 'link-member': {
+        const r = await linkAccountToMember(db(), ctx, { userId: Number(body.userId), memberId: String(body.memberId ?? ''), move: body.move === true || body.move === 'yes', reason: String(body.reason ?? '') });
+        return json({ ok: true, linked: { fullName: r.linked.fullName, federationId: r.linked.federationId }, movedFrom: r.movedFrom }, 200);
       }
       case 'status': await setStatus(db(), ctx, Number(body.userId), body.status === 'disabled' ? 'disabled' : 'active', String(body.reason ?? '')); return json({ ok: true }, 200);
       default: return json({ error: 'Unknown action' }, 404);

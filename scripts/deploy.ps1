@@ -56,6 +56,10 @@ try {
   # one (22 November 2026: another project signed the default CLI in to a
   # different account, and the deploy failed with "The specified scope does not
   # exist"). Made once with:  npx vercel login --global-config "$env:USERPROFILE\.vercel-mmakf"
+  # Since 23 November 2026 the default CLI login is the federation's too, at the
+  # owner's request, and .vercel-mmakf is a junction to the default login folder
+  # (%APPDATA%\xdg.data\com.vercel.cli), so the two can never hold diverging
+  # copies of one rotating token.
   $mmakfConfig = Join-Path $env:USERPROFILE '.vercel-mmakf'
   $configArgs = @()
   if (Test-Path (Join-Path $mmakfConfig 'auth.json')) { $configArgs = @('--global-config', $mmakfConfig) }

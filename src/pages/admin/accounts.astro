@@ -197,6 +197,14 @@ const scopeOptions = JSON.stringify(names);
                   <div class="acc-inline">
                     <button type="button" class="btn btn-sm" data-reset={a.id}>New one-time password</button>
                   </div>
+                  {!a.federationId && (
+                    <form class="acc-inline" data-link-member={a.id}>
+                      <input name="memberId" required maxlength="40" placeholder="Member ID, e.g. MMAKF-MEM-2026-000001" aria-label="Member ID to link to this sign-in" />
+                      <label class="acc-tick"><input type="checkbox" name="move" value="yes" /> move it here if another sign-in has it</label>
+                      <input name="reason" maxlength="300" placeholder="Reason (needed to move it)" aria-label="Reason for moving the record" />
+                      <button class="btn btn-sm" type="submit">Link member record</button>
+                    </form>
+                  )}
                   <form class="acc-inline" data-status={a.status === 'active' ? 'disabled' : 'active'} data-id={a.id}>
                     <input name="reason" required maxlength="300" placeholder={a.status === 'active' ? 'Reason for disabling' : 'Reason for re-enabling'} />
                     <button class="btn btn-sm" type="submit">{a.status === 'active' ? 'Disable account' : 'Re-enable account'}</button>
@@ -378,6 +386,16 @@ const scopeOptions = JSON.stringify(names);
     if (!failed.length) setTimeout(() => location.reload(), 900);
   });
 
+  // A sign-in made before its holder's member record existed is linked to it
+  // here (src/db/accounts.ts linkAccountToMember); a record another sign-in
+  // holds moves only when ticked, with a reason.
+  document.querySelectorAll<HTMLFormElement>('form[data-link-member]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = new FormData(f);
+    const { ok, body } = await post({ action: 'link-member', userId: f.dataset.linkMember, memberId: d.get('memberId'), move: d.get('move') === 'yes', reason: d.get('reason') });
+    if (ok) { say(`Linked to ${body.linked.fullName} (${body.linked.federationId})${body.movedFrom ? `; moved from ${body.movedFrom.join(', ')}` : ''}.`, true); setTimeout(() => location.reload(), 1200); }
+    else say(body?.error ?? 'Not linked.', false);
+  }));
   document.querySelectorAll<HTMLFormElement>('form[data-status]').forEach((f) => f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { ok, body } = await post({ action: 'status', userId: f.dataset.id, status: f.dataset.status, reason: new FormData(f).get('reason') });
