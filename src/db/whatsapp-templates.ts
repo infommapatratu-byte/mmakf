@@ -54,6 +54,21 @@ export const STANDARD_TEMPLATES: StandardTemplate[] = [
     variables: [NAME, { label: 'राशि', example: '₹1,500.00' }, { label: 'किसके लिए', example: 'कोर्स 01' }, { label: 'ऑर्डर नंबर', example: 'MMAKF-ORD-2026-000123' }, { label: 'भुगतान लिंक', example: 'https://www.mmakf.in/my/orders' }],
   },
   {
+    // The monthly fee falling due (automation 'fee_due_soon', src/db/fees-due.ts).
+    // The automation named this template, but the standard set did not carry
+    // it, so the reminder could never have been sent.
+    name: 'mmakf_fee_due', language: 'en', category: 'UTILITY',
+    purpose: 'A monthly fee falls due in the next three days.',
+    body: 'Namaste {{1}}, your MMAKF monthly fee of {{2}} for {{3}} is due on {{4}}. You can pay securely at {{5}}. For help write to admin@mmakf.in.',
+    variables: [NAME, { label: 'Amount', example: '₹1,500' }, { label: 'For', example: 'Standard Online Batch' }, { label: 'Due date', example: '1 December 2026' }, { label: 'Payment link', example: 'https://www.mmakf.in/my' }],
+  },
+  {
+    name: 'mmakf_fee_due', language: 'hi', category: 'UTILITY',
+    purpose: 'मासिक शुल्क देय (हिन्दी)',
+    body: 'नमस्ते {{1}}, {{3}} के लिए आपका MMAKF मासिक शुल्क {{2}} {{4}} को देय है। सुरक्षित भुगतान यहाँ करें: {{5}}. सहायता के लिए admin@mmakf.in पर लिखें।',
+    variables: [NAME, { label: 'राशि', example: '₹1,500' }, { label: 'किसके लिए', example: 'ऑनलाइन बैच' }, { label: 'देय तिथि', example: '1 दिसंबर 2026' }, { label: 'भुगतान लिंक', example: 'https://www.mmakf.in/my' }],
+  },
+  {
     name: 'mmakf_payment_received', language: 'en', category: 'UTILITY',
     purpose: 'Payment confirmed by the verified Razorpay webhook.',
     body: 'Namaste {{1}}, MMAKF has received your payment of {{2}} for {{3}} (order {{4}}). Your receipt has been emailed to you. Thank you.',

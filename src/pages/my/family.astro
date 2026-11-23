@@ -563,7 +563,7 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
                           <ul class="fy-fees">
                             {c.fees.map((d) => (
                               <li class:list={[`fy-${d.status}`]}>
-                                <span>{d.label} — {d.status === 'overdue' ? `due since ${dueDateText(d.dueOn)}` : d.status === 'due_soon' ? `due ${dueDateText(d.dueOn)}` : `paid until ${dueDateText(d.dueOn)}`}</span>
+                                <span>{d.label} — {d.status === 'overdue' ? `due since ${dueDateText(d.dueOn)}` : d.status === 'due_soon' ? `due ${dueDateText(d.dueOn)}` : `paid for ${d.paidThrough}, next due ${dueDateText(d.dueOn)}`}</span>
                                 {d.fee && childPayHref(c, d) && <a class="btn btn-sm btn-primary" href={childPayHref(c, d)!}>Pay {priceText(d.fee)}</a>}
                               </li>
                             ))}

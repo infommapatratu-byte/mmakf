@@ -260,3 +260,35 @@ export async function applyCommsPolicy(db: DB, ctx: AuditContext): Promise<{ swi
   }
   return { switchedOn };
 }
+
+/**
+ * Send a paid order's receipt on WhatsApp — the office's button on a member's
+ * record (/admin/records), for learners who have a mobile and no email. The
+ * official 'mmakf_receipt' template: the same receipt number and secure link
+ * as the email. To the member's own numbers and a child's paying parents', as
+ * every automation. Queued in the outbox; the five-minute cron sends it once
+ * WhatsApp is connected and the template approved (a dry run until sending is
+ * switched on).
+ */
+export async function queueReceiptOnWhatsApp(db: DB, orderId: number, now: Date = new Date()): Promise<{ queued: number; numbers: number }> {
+  const order = (await db.select().from(s.orders).where(eq(s.orders.id, orderId)).limit(1))[0];
+  if (!order?.paidAt) throw new Error('That order is not paid, so it has no receipt.');
+  if (order.personId == null) throw new Error('That payment is not on a member’s record.');
+  const numbers = (await numbersFor(db, [Number(order.personId)])).get(Number(order.personId)) ?? [];
+  if (!numbers.length) throw new Error('There is no mobile number on the record. Add one first.');
+  const [rule] = await db.select().from(whatsappAutomations).where(eq(whatsappAutomations.eventKey, 'payment_receipt')).limit(1);
+  const line = (await db.select({ d: s.orderLines.description }).from(s.orderLines).where(eq(s.orderLines.orderId, orderId)).limit(1))[0];
+  const person = (await db.select({ n: s.persons.fullName }).from(s.persons).where(eq(s.persons.id, Number(order.personId))).limit(1))[0];
+  const invoice = (await db.select().from(s.invoices).where(eq(s.invoices.orderId, orderId)).limit(1))[0];
+  const { receiptAmount, receiptLink } = await import('@/lib/receipts');
+  let queued = 0;
+  for (const wa of numbers) {
+    const ok = await enqueue(db, {
+      kind: 'automation', waId: wa, templateName: 'mmakf_receipt', language: rule?.language ?? 'en',
+      variables: [firstName(person?.n), receiptAmount(order), clip(String(line?.d ?? 'your payment'), 200), String(invoice?.invoiceNo ?? order.orderNo), receiptLink(invoice)],
+      dedupeKey: `receipt-office:${orderId}:${wa}:${now.getTime()}`, personIds: [Number(order.personId)],
+    });
+    if (ok) queued++;
+  }
+  return { queued, numbers: numbers.length };
+}

@@ -221,7 +221,10 @@ describe('payments recorded by the office', () => {
     await expect(recordEarlierPayment(db, finance, { member: h.federationId, feeCode: TRAINING, months: '0', amountRupees: '4500', paidOn, method: 'cash' })).rejects.toMatchObject({ code: 'invalid' });
     const r = await recordEarlierPayment(db, finance, { member: h.federationId, feeCode: TRAINING, months: '3', amountRupees: '4500', paidOn, method: 'cash' });
     const [due] = await feesDueFor(db, h.id);
-    expect(due).toMatchObject({ feeCode: TRAINING, dueOn: addMonths(paidOn, 3), status: 'paid' });
+    // Calendar months: from the month received (the next one after the 23rd), due on the 1st after the third.
+    const [py, pm, pd] = paidOn.split('-').map(Number);
+    const dueOn = new Date(Date.UTC(py, pm - 1 + (pd > 23 ? 1 : 0) + 3, 1)).toISOString().slice(0, 10);
+    expect(due).toMatchObject({ feeCode: TRAINING, dueOn, status: 'paid' });
     const [inv] = await db.select().from(s.invoices).where(eq(s.invoices.orderId, r.order.id));
     expect(inv.snapshot).toMatchObject({ recorded: { months: 3 }, lines: [{ quantity: 3, totalPaise: 450000 }] });
     // An amount the months do not divide is kept exactly; the per-month figure is whole paise.

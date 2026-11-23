@@ -502,7 +502,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
                       <span>
                         {d.status === 'overdue' ? `Due since ${dueDateText(d.dueOn)}`
                           : d.status === 'due_soon' ? (d.daysLeft === 0 ? 'Due today' : `Due on ${dueDateText(d.dueOn)} — in ${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'}`)
-                          : `Paid until ${dueDateText(d.dueOn)}`}
+                          : `Paid for ${d.paidThrough} — next month due ${dueDateText(d.dueOn)}`}
                       </span>
                     </div>
                     {d.fee ? (

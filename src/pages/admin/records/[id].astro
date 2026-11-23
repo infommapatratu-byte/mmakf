@@ -16,6 +16,7 @@ import { createAccount } from '@/db/accounts';
 import { resendPaymentReceipt, receiptLink } from '@/lib/receipts';
 import { formatMinor } from '@/lib/inr';
 import { dueDateText } from '@/db/fees-due';
+import { whatsappConfig } from '@/lib/whatsapp';
 
 export const prerender = false;
 const id = Number(Astro.params.id);
@@ -71,6 +72,19 @@ if (Astro.request.method === 'POST' && principal && configured && Number.isInteg
         message = `The receipt is on its way to ${r.sentTo}.`;
         break;
       }
+      case 'whatsapp-receipt': {
+        if (!canAnywhere(principal, 'finance:read')) throw new ForbiddenError('finance:read' as any);
+        const cfg = whatsappConfig();
+        if (!cfg) throw new Error('WhatsApp is not connected yet. Finish the setup at Admin → WhatsApp; until then, email the receipt or print it from its link.');
+        const orderId = Number(str('orderId'));
+        if (!view.orders.some((o: any) => o.id === orderId)) throw new Error('That payment is not on this record.');
+        const { queueReceiptOnWhatsApp } = await import('@/db/whatsapp-automations');
+        const r = await queueReceiptOnWhatsApp(db(), orderId);
+        message = cfg.sendEnabled
+          ? `The receipt goes out on WhatsApp within five minutes, to ${r.queued} number${r.queued === 1 ? '' : 's'}.`
+          : `Queued for WhatsApp, but sending is switched off (a dry run): nothing leaves until WHATSAPP_SEND_ENABLED is true.`;
+        break;
+      }
       case 'signin': {
         const r: any = await createAccount(db(), ctx, { typeKey: 'member', memberId: view.person.federationId, email: str('email') || view.person.email || null });
         oneTime = { signInId: r.signInId, password: r.oneTimePassword };
@@ -94,6 +108,7 @@ const mayWrite = Boolean(principal && canAnywhere(principal, 'person:write'));
 const mayPay = Boolean(principal && canAnywhere(principal, 'finance:write'));
 const maySeeMoney = Boolean(principal && canAnywhere(principal, 'finance:read'));
 const mayAccount = Boolean(principal && canAnywhere(principal, 'user:write'));
+const waConnected = Boolean(whatsappConfig());
 const rupees = (p: number) => formatMinor(p).replace(/\.00$/, '');
 const plainRupees = (p: number) => formatMinor(p).replace(/[^\d.]/g, '').replace(/\.00$/, '');
 const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
@@ -135,7 +150,7 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
             <div class="nk-kpis">
               {view.dues.length === 0 && <div class="nk-kpi"><span>Monthly fees</span><strong>None running</strong><em>record months paid below</em></div>}
               {view.dues.map((d: any) => (
-                <div class="nk-kpi"><span>{d.label}</span><strong>{d.status === 'overdue' ? 'Overdue' : 'Paid until'} {dueDateText(d.dueOn)}</strong><em>{d.status === 'overdue' ? `${-d.daysLeft} days overdue` : `${d.daysLeft} days left`}{d.fee?.amountPaise ? ` · next month ${rupees(d.fee.amountPaise)}` : ''}</em></div>
+                <div class="nk-kpi"><span>{d.label}</span><strong>{d.status === 'overdue' ? `Overdue since ${dueDateText(d.dueOn)}` : `Paid for ${d.paidThrough}`}</strong><em>{d.status === 'overdue' ? `${-d.daysLeft} days overdue` : `next month due ${dueDateText(d.dueOn)}`}{d.fee?.amountPaise ? ` · next month ${rupees(d.fee.amountPaise)}` : ''}</em></div>
               ))}
               {view.courses.map((c) => <div class="nk-kpi"><span>Course paid</span><strong>{c.label}</strong><em>{rupees(c.paidPaise)} paid</em></div>)}
             </div>
@@ -160,7 +175,7 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
                   {groups.map((g) => <optgroup label={g}>{RECORDABLE_FEES.filter((f) => f.group === g).map((f) => <option value={f.code} data-monthly={f.monthly ? '1' : undefined} selected={f.code === prePay}>{f.label}</option>)}</optgroup>)}
                 </select>
               </label>
-              <label>Months paid for (monthly fees) <input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
+              <label>Months paid for (monthly fees: calendar months from the month received — the next month if received after the 23rd) <input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
               <label>Amount received (₹) <input name="amountRupees" required inputmode="decimal" maxlength="12" value={preUpgrade ? plainRupees(preUpgrade.payPaise) : ''} /></label>
               <label>Date received <input name="paidOn" type="date" required max={todayIst} value={todayIst} /></label>
               <label>How it was paid <select name="method" required>{Object.entries(PAYMENT_METHODS).map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
@@ -193,6 +208,12 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
                             <label>To <input name="to" type="email" maxlength="254" placeholder={view!.person.email ?? 'email address'} /></label>
                             <button class="btn btn-ghost btn-sm">Email the receipt</button>
                           </form>
+                          {waConnected && view!.person.phone && (
+                            <form method="post" action={SELF}>
+                              <input type="hidden" name="action" value="whatsapp-receipt" /><input type="hidden" name="orderId" value={o.id} />
+                              <button class="btn btn-ghost btn-sm">Send on WhatsApp</button>
+                            </form>
+                          )}
                         </td>
                       </tr>
                     ))}

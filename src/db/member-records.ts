@@ -138,7 +138,8 @@ export async function findRecords(db: DB, principal: Principal, opts: { q?: stri
 
 export interface NewLearner {
   fullName: string;
-  dob: string;
+  /** From the form. Optional: a learner known only by name and mobile can be added, and the date filled in later. */
+  dob?: string | null;
   gender?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -156,19 +157,22 @@ export async function addLearner(db: DB, ctx: AuditContext, input: NewLearner, n
   assertCanAnywhere(ctx.principal, 'person:write');
   const fullName = clean(input.fullName, 120);
   if (fullName.length < 2) throw new RecordsError('name_required', 'Enter the learner’s full name as on the form.');
-  const dob = String(input.dob ?? '').trim();
-  if (!ISO.test(dob) || Number.isNaN(Date.parse(dob)) || dob > now.toISOString().slice(0, 10) || dob < '1920-01-01') {
-    throw new RecordsError('dob_required', 'Enter the date of birth from the form: it decides age groups and whether a parent is needed.');
+  const dob = String(input.dob ?? '').trim() || null;
+  if (dob && (!ISO.test(dob) || Number.isNaN(Date.parse(dob)) || dob > now.toISOString().slice(0, 10) || dob < '1920-01-01')) {
+    throw new RecordsError('bad_dob', 'That date of birth is not a real date.');
   }
   const gender = input.gender ? String(input.gender).toLowerCase() : null;
   if (gender && !GENDERS.includes(gender)) throw new RecordsError('bad_gender', 'Gender is male, female or other.');
   const email = emailOf(input.email);
   const phone = phoneOf(input.phone);
 
-  // The same human being twice is the mistake an office typing from forms makes.
+  // The same human being twice is the mistake an office typing from forms
+  // makes: the same name with the same date of birth, or — when no date is
+  // known — with the same mobile number.
+  if (!dob && !phone) throw new RecordsError('dob_or_phone', 'Give the date of birth or the mobile number, so the learner cannot be added twice.');
   const twin = (await db.select({ federationId: s.persons.federationId }).from(s.persons)
-    .where(and(sql`lower(${s.persons.fullName}) = ${fullName.toLowerCase()}`, eq(s.persons.dob, dob))).limit(1))[0];
-  if (twin) throw new RecordsError('already_on_register', `${fullName}, born ${dob}, is already on the register as ${twin.federationId}. Open that record instead.`);
+    .where(and(sql`lower(${s.persons.fullName}) = ${fullName.toLowerCase()}`, dob ? eq(s.persons.dob, dob) : sql`regexp_replace(coalesce(${s.persons.phone}, ''), '[^0-9]', '', 'g') = ${phone!.replace(/\D/g, '')}`)).limit(1))[0];
+  if (twin) throw new RecordsError('already_on_register', `${fullName}${dob ? `, born ${dob},` : ' with that mobile number'} is already on the register as ${twin.federationId}. Open that record instead.`);
 
   let parent: { id: number; fullName: string } | null = null;
   if (input.parentMemberId) {
@@ -297,8 +301,11 @@ export async function saveRecord(db: DB, ctx: AuditContext, personId: number, in
   }
   if (input.details && typeof input.details === 'object') await saveOfficeDetails(db, ctx, personId, officeDetailsFrom(input.details as Record<string, unknown>));
 
-  // Governed fields: requests, never edits.
+  // Governed fields: requests, never edits — except a field the record does
+  // not have yet (a learner added without a date of birth), which the office
+  // fills in from the form as it would have at creation.
   const requested: string[] = [];
+  const filled: string[] = [];
   const governed: Array<[string, unknown]> = [['fullName', input.fullName], ['dob', input.dob], ['gender', input.gender]];
   for (const [field, raw] of governed) {
     if (raw === undefined) continue;
@@ -308,10 +315,16 @@ export async function saveRecord(db: DB, ctx: AuditContext, personId: number, in
     if (value === current) continue;
     if (field === 'dob' && !ISO.test(value)) throw new RecordsError('bad_dob', 'Enter the date of birth as a date.');
     if (field === 'gender' && !GENDERS.includes(value)) throw new RecordsError('bad_gender', 'Gender is male, female or other.');
+    if (!current) {
+      await db.update(s.persons).set({ [field]: value, updatedAt: new Date() }).where(eq(s.persons.id, personId));
+      await writeAudit(db, ctx, { entityType: 'person', entityId: personId, action: 'update', newValue: { filledFromForm: field } });
+      filled.push(field);
+      continue;
+    }
     const r = await requestProfileChange(db, ctx, { personId, field, newValue: value, evidence: { source: 'office', note: 'Corrected from the membership form at /admin/records.' } });
     requested.push(`${field} (${r.ref})`);
   }
-  return { changed: changedDirect, requested };
+  return { changed: [...changedDirect, ...filled], requested };
 }
 
 /** Link a parent already on the register to a learner (asserted, for the guardianship desk to verify). */

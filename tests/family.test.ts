@@ -95,7 +95,10 @@ describe('a parent adds children from their own account', () => {
     const forDiya = await startFeePayment(db, { feeCode: 'programme.childrens-karate.month', months: 1, name: 'Sunita Sharma', email: 'sunita@example.com', phone: '9876012345', personId: diya.personId });
     expect(forDiya.admissionPaise).toBeGreaterThan(0);
 
-    expect((await feesDueFor(db, aarav.personId))[0]).toMatchObject({ feeCode: 'training.onsite.standard.student-month', status: 'paid' });
+    // One calendar month paid: due on the 1st, which late in a short month is already "soon".
+    const [aaravDue] = await feesDueFor(db, aarav.personId);
+    expect(aaravDue).toMatchObject({ feeCode: 'training.onsite.standard.student-month' });
+    expect(['paid', 'due_soon']).toContain(aaravDue.status);
   });
 
   it('a parent is reminded of a child\'s fee, once, on the family page', async () => {

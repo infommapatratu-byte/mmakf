@@ -173,10 +173,16 @@ describe('the student sees what is due, and is reminded before', () => {
     expect(addMonths('2026-11-09', 1)).toBe('2026-12-09');
     expect(addMonths('2026-01-31', 1)).toBe('2026-02-28');
     expect(addMonths('2026-11-30', 3)).toBe('2027-02-28');
-    // Paying early extends from the end of the paid months, not from the payment.
-    expect(coverEnds([{ paidOn: '2026-11-09', months: 1 }, { paidOn: '2026-11-20', months: 2 }])).toBe('2027-02-09');
-    // A lapse restarts from the day of the next payment.
-    expect(coverEnds([{ paidOn: '2026-01-05', months: 1 }, { paidOn: '2026-04-10', months: 1 }])).toBe('2026-05-10');
+    // Calendar months (owner, 23 November 2026): a payment pays for the month it
+    // is made in, and the next fee falls due on the 1st. Paying early extends
+    // from the first month not yet paid for.
+    expect(coverEnds([{ paidOn: '2026-11-09', months: 1 }, { paidOn: '2026-11-20', months: 2 }])).toBe('2027-02-01');
+    // A lapse restarts from the month of the next payment.
+    expect(coverEnds([{ paidOn: '2026-01-05', months: 1 }, { paidOn: '2026-04-10', months: 1 }])).toBe('2026-05-01');
+    // Joining after the 23rd: the first fee is next month's, and the rest of this month comes with it.
+    expect(coverEnds([{ paidOn: '2026-11-24', months: 1 }])).toBe('2027-01-01');
+    expect(coverEnds([{ paidOn: '2026-11-23', months: 1 }])).toBe('2026-12-01');
+    expect(coverEnds([{ paidOn: '2026-12-31', months: 2 }])).toBe('2027-03-01');
   });
 
   it('a paid month shows "paid until", turns due, is reminded once, and links straight to paying', async () => {

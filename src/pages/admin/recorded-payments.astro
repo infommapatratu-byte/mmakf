@@ -69,7 +69,7 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
             ))}
           </select>
         </label>
-        <label data-rp-months hidden>Months paid for <span class="rp-opt">(counted from the date received)</span><input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
+        <label data-rp-months hidden>Months paid for <span class="rp-opt">(calendar months from the month received; received after the 23rd, they start next month)</span><input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
         <label class="rp-wide">Description on the receipt <span class="rp-opt">(optional when a fee is chosen; say the months, e.g. "Training, April to June 2026")</span><input name="description" maxlength="200" /></label>
         <label>Amount received (₹)<input name="amountRupees" required inputmode="decimal" maxlength="12" placeholder="1500" /></label>
         <label>Date received<input name="paidOn" type="date" required max={todayIst} /></label>

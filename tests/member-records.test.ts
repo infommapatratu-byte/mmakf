@@ -153,6 +153,62 @@ describe('the course upgrade: Taste the Discipline counted towards Course 02', (
   });
 });
 
+describe('monthly fees in calendar months, and the 23rd', () => {
+  it('a payment received after the 23rd pays from next month, and the receipt names the months', async () => {
+    const late = await addLearner(db, ctx(), { fullName: 'Test Late Joiner', phone: '90000 00077', status: 'active' });
+    const r = await recordEarlierPayment(db, ctx(), { member: late.federationId, feeCode: 'training.online.standard.month', months: '2', amountRupees: '3000', paidOn: '2026-10-24', method: 'cash' });
+    const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, r.order.id));
+    expect(line.description).toBe('Standard Online Batch, November 2026 and December 2026');
+    // Paying again on 20 November continues from January, the first month not paid for.
+    const r2 = await recordEarlierPayment(db, ctx(), { member: late.federationId, feeCode: 'training.online.standard.month', months: '1', amountRupees: '1500', paidOn: '2026-11-20', method: 'cash' });
+    const [line2] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, r2.order.id));
+    expect(line2.description).toBe('Standard Online Batch, January 2027');
+    const view = await recordView(db, office, late.id, new Date('2026-11-25T06:00:00Z'));
+    expect(view.dues[0]).toMatchObject({ dueOn: '2027-02-01', paidThrough: 'January 2027', status: 'paid' });
+  });
+});
+
+describe('a learner known only by name and mobile', () => {
+  it('can be added without a date of birth, is not added twice, and the date is filled in later without a second officer', async () => {
+    const n = await addLearner(db, ctx(), { fullName: 'Test Mobile Only', phone: '90316 00000', status: 'active' });
+    await expect(addLearner(db, ctx(), { fullName: 'test mobile only', phone: '9031600000', status: 'active' })).rejects.toThrow(/with that mobile number/);
+    await expect(addLearner(db, ctx(), { fullName: 'Nobody Known', status: 'active' })).rejects.toThrow(/date of birth or the mobile/);
+    const r = await saveRecord(db, ctx(), n.id, { dob: '2004-04-04', gender: 'female' });
+    expect(r.requested).toEqual([]);
+    expect(r.changed).toEqual(expect.arrayContaining(['dob', 'gender']));
+    const [p] = await db.select().from(s.persons).where(eq(s.persons.id, n.id));
+    expect(p).toMatchObject({ dob: '2004-04-04', gender: 'female' });
+    // Once set, a change is a request again.
+    expect((await saveRecord(db, ctx(), n.id, { dob: '2004-04-05' })).requested).toHaveLength(1);
+  });
+});
+
+describe('WhatsApp', () => {
+  it('every automation names a template the standard set carries, so none can fail for want of one', async () => {
+    const { AUTOMATION_EVENTS } = await import('../src/db/whatsapp-automations');
+    const { STANDARD_TEMPLATES } = await import('../src/db/whatsapp-templates');
+    const names = new Set(STANDARD_TEMPLATES.map((t) => t.name));
+    expect(AUTOMATION_EVENTS.filter((a) => !names.has(a.template)).map((a) => a.template)).toEqual([]);
+    const due = STANDARD_TEMPLATES.filter((t) => t.name === 'mmakf_fee_due');
+    expect(due.map((t) => t.language).sort()).toEqual(['en', 'hi']);
+  });
+
+  it('the office can send a receipt on WhatsApp to the member’s mobile', async () => {
+    const { queueReceiptOnWhatsApp } = await import('../src/db/whatsapp-automations');
+    const { whatsappOutbox } = await import('../src/db/whatsapp.schema');
+    const w = await addLearner(db, ctx(), { fullName: 'Test WhatsApp Receipt', phone: '90000 00088', status: 'active' });
+    const r = await recordEarlierPayment(db, ctx(), { member: w.federationId, feeCode: 'admission.academy', amountRupees: '500', paidOn: today, method: 'cash' });
+    const q = await queueReceiptOnWhatsApp(db, r.order.id);
+    expect(q).toMatchObject({ queued: 1, numbers: 1 });
+    const [row] = await db.select().from(whatsappOutbox).where(eq(whatsappOutbox.waId, '919000000088'));
+    expect(row).toMatchObject({ templateName: 'mmakf_receipt', status: 'queued' });
+    expect(row.variables[3]).toBe(r.invoiceNo);
+    const noPhone = await addLearner(db, ctx(), { fullName: 'Test No Phone', dob: '1999-09-09', status: 'active' });
+    const r2 = await recordEarlierPayment(db, ctx(), { member: noPhone.federationId, feeCode: 'admission.academy', amountRupees: '500', paidOn: today, method: 'cash' });
+    await expect(queueReceiptOnWhatsApp(db, r2.order.id)).rejects.toThrow(/no mobile number/);
+  });
+});
+
 describe('the desk is reachable', () => {
   const read = (p: string) => readFileSync(p, 'utf8');
   it('has its pages, menu entry and links', () => {
@@ -161,7 +217,7 @@ describe('the desk is reachable', () => {
     expect(read('src/lib/surface.ts')).toContain("href: '/admin/records'");
     expect(read('src/pages/admin/records/index.astro')).toContain('addLearner(db(), ctx,');
     const rec = read('src/pages/admin/records/[id].astro');
-    for (const call of ['recordEarlierPayment(db(), ctx,', 'resendPaymentReceipt(db(), orderId', 'saveRecord(db(), ctx, id,', 'createAccount(db(), ctx,', "applyUpgradeCredit"]) expect(rec).toContain(call);
+    for (const call of ['recordEarlierPayment(db(), ctx,', 'resendPaymentReceipt(db(), orderId', 'saveRecord(db(), ctx, id,', 'createAccount(db(), ctx,', "applyUpgradeCredit", 'queueReceiptOnWhatsApp(db(), orderId)']) expect(rec).toContain(call);
     expect(read('src/pages/admin/recorded-payments.astro')).toContain('href="/admin/records"');
     expect(read('src/pages/my/index.astro')).toContain('upgradeOffers(db(), person.id)');
   });

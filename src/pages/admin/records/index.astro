@@ -113,7 +113,7 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
         <p class="nk-dim">For a learner who applied on paper or the Google form and has no account. Their record is created at once; take their fees on the record and the receipt goes to their email. A child’s parent who is already on the register can be linked by member ID — add the parent first.</p>
         <form method="post" action={SELF} class="nk-form">
           <label>Full name (capital letters as on the form) <input name="fullName" required maxlength="120" autocomplete="off" /></label>
-          <label>Date of birth <input name="dob" type="date" required max={todayIst} /></label>
+          <label>Date of birth (if known) <input name="dob" type="date" max={todayIst} /></label>
           <label>Gender <select name="gender"><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
           <label>Mobile (WhatsApp if possible) <input name="phone" type="tel" inputmode="tel" maxlength="16" /></label>
           <label>Email (receipts go here) <input name="email" type="email" maxlength="254" /></label>

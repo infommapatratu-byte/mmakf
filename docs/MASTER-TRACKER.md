@@ -280,4 +280,22 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
     plain form POST, and the edge refuses those — recording a payment could not work in production.
     It now reads the attribute. Also: one transfer reference may now cover several recorded payments
     (admission + months; parent + child); the same payment twice is still refused.
+- **23 Nov 2026 — Monthly fees in calendar months (the 23rd rule), WhatsApp receipts from the desk.**
+  The owner: no concessions for now; monthly fees are the fee of the month of admission, and someone
+  admitted after the 23rd pays from the next month ("admission on 24 Nov … the fees of Dec month as
+  well"). Built: src/db/fees-due.ts now counts calendar months — a payment pays for the month it is
+  received in (the next month after the 23rd, the rest of the current month included), a later payment
+  continues from the first month not paid for, a lapse restarts in the month paid, and the next fee
+  falls due on the 1st. Receipts recorded by the office name the months ("Standard Online Batch,
+  December 2026 and January 2027"); /my, /my/family and /admin/records show "Paid for January 2027 —
+  next month due 1 February 2027". WhatsApp: the automation for a monthly fee falling due named a
+  template (mmakf_fee_due) the standard set did not carry, so it could never have sent — added in
+  English and Hindi, with a test that every automation's template exists; the records desk can send
+  a receipt on WhatsApp (mmakf_receipt, the same number and link as the email) once WhatsApp is
+  connected. Production has no WHATSAPP_* variables yet: connecting the federation's number in Meta
+  and entering the six values in Vercel is the owner's step (the checklist is on /admin/whatsapp).
+  Also: a learner can be added with name and mobile only (no date of birth), duplicates then checked
+  by name + mobile, and an empty date of birth, gender or name is filled in from the form directly;
+  changing one already set still needs a second officer. Not done: the "executive" extra fee — its
+  amount and to whom it applies were not stated.
 

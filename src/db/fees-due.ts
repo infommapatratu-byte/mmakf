@@ -1,5 +1,13 @@
 // What a student owes next: monthly fees, paid ahead month by month.
 //
+// CALENDAR MONTHS (owner, 23 November 2026). A monthly fee pays for calendar
+// months: a payment made in November pays for November. A learner who joins
+// after the 23rd pays from the NEXT month, and the rest of the month they
+// joined in comes with it — joining on 24 November, the first fee is
+// December's. A later payment continues from the first month not yet paid
+// for; after a lapse it starts again from the month it is made in. The next
+// fee falls due on the 1st of the first month not paid for.
+//
 // A monthly fee (training batches, children's karate, WKF performance…) is paid
 // on /fees for one to twelve months. Nothing recorded "paid until", so nobody
 // was told when the next month fell due. It is derived here from the payments
@@ -37,6 +45,50 @@ export interface FeeDue {
   status: 'paid' | 'due_soon' | 'overdue';
   /** The fee as it is charged today, or null when it can no longer be paid. */
   fee: PublicFee | null;
+  /** The last calendar month paid for, "January 2027". */
+  paidThrough: string;
+}
+
+/** After this day of a month a new start pays from the next month (owner, 23 November 2026). */
+export const NEXT_MONTH_AFTER_DAY = 23;
+
+const ymOf = (y: number, monthIndex: number) => new Date(Date.UTC(y, monthIndex, 1)).toISOString().slice(0, 7);
+/** "2026-11" plus whole months. */
+export function addCalendarMonths(ym: string, n: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  return ymOf(y, m - 1 + n);
+}
+/** The first month a payment made on this day pays for: its own month, or the next one after the 23rd. */
+export function firstMonthFor(paidOn: string): string {
+  const [y, m, d] = paidOn.split('-').map(Number);
+  return ymOf(y, m - 1 + (d > NEXT_MONTH_AFTER_DAY ? 1 : 0));
+}
+/** "November 2026". */
+export const monthLabel = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** "December 2026", "December 2026 and January 2027", "October to December 2026". */
+export function monthsLabel(months: string[]): string {
+  if (!months.length) return '';
+  const first = months[0];
+  const last = months[months.length - 1];
+  if (months.length === 1) return monthLabel(first);
+  if (months.length === 2) return `${monthLabel(first)} and ${monthLabel(last)}`;
+  const sameYear = first.slice(0, 4) === last.slice(0, 4);
+  return `${sameYear ? monthLabel(first).replace(/ \d{4}$/, '') : monthLabel(first)} to ${monthLabel(last)}`;
+}
+
+/** The calendar months each payment paid for, in the order they were paid. */
+export function monthsPaid<P extends { paidOn: string; months: number }>(payments: P[]): Array<P & { paidMonths: string[] }> {
+  let next: string | null = null;
+  const out: Array<P & { paidMonths: string[] }> = [];
+  // A stable sort: payments made the same day keep the order they were given in.
+  for (const p of [...payments].sort((a, b) => a.paidOn.localeCompare(b.paidOn))) {
+    const own = firstMonthFor(p.paidOn);
+    const start: string = next && next > own ? next : own;
+    const n = Math.max(1, Math.trunc(p.months || 1));
+    out.push({ ...p, paidMonths: Array.from({ length: n }, (_, i) => addCalendarMonths(start, i)) });
+    next = addCalendarMonths(start, n);
+  }
+  return out;
 }
 
 /** An ISO date plus whole months, keeping the day of the month where it exists (31 Jan + 1 → 28/29 Feb). */
@@ -52,14 +104,12 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86_400_000);
 }
 
-/** Paid months, one line at a time, in the order they were paid → the day the cover runs out. */
+/** Paid months, in the order they were paid → the day the next fee falls due: the 1st of the first month not paid for. */
 export function coverEnds(payments: Array<{ paidOn: string; months: number }>): string | null {
-  let end: string | null = null;
-  for (const p of [...payments].sort((a, b) => a.paidOn.localeCompare(b.paidOn))) {
-    const start = end && end > p.paidOn ? end : p.paidOn;
-    end = addMonths(start, Math.max(1, Math.trunc(p.months || 1)));
-  }
-  return end;
+  const paid = monthsPaid(payments);
+  if (!paid.length) return null;
+  const tail = paid[paid.length - 1].paidMonths;
+  return `${addCalendarMonths(tail[tail.length - 1], 1)}-01`;
 }
 
 /** Every paid monthly-fee line, for one person or for everyone. */
@@ -93,6 +143,7 @@ function dues(rows: any[], list: PublicFeeList, now: Date): FeeDue[] {
   for (const e of byKey.values()) {
     const dueOn = coverEnds(e.payments);
     if (!dueOn) continue;
+    const paidThrough = monthLabel(addCalendarMonths(dueOn.slice(0, 7), -1));
     const daysLeft = daysBetween(today, dueOn);
     if (daysLeft < -KEEP_OVERDUE_DAYS) continue;
     const fee = findFee(list, e.feeCode);
@@ -100,6 +151,7 @@ function dues(rows: any[], list: PublicFeeList, now: Date): FeeDue[] {
       personId: e.personId, feeCode: e.feeCode, label: fee?.label ?? e.feeCode, dueOn, daysLeft,
       status: daysLeft < 0 ? 'overdue' : daysLeft <= DUE_SOON_DAYS ? 'due_soon' : 'paid',
       fee: fee && fee.state === 'payable' && fee.amountPaise != null ? fee : null,
+      paidThrough,
     });
   }
   return out.sort((a, b) => a.dueOn.localeCompare(b.dueOn));
@@ -109,6 +161,19 @@ function dues(rows: any[], list: PublicFeeList, now: Date): FeeDue[] {
 export async function feesDueFor(db: DB, personId: number, now: Date = new Date()): Promise<FeeDue[]> {
   const list = await publicFeeList(db, now);
   return dues(await paidMonthly(db, monthlyCodesOf(list), personId), list, now);
+}
+
+/**
+ * The months a new payment would pay for, given what this person has already
+ * paid for the fee — for the receipt's wording ("December 2026 and January 2027").
+ */
+export async function monthsForNewPayment(db: DB, personId: number, feeCode: string, paidOn: string, months: number): Promise<string[]> {
+  const rows = await db.select({ months: s.orderLines.quantity, paidAt: s.orders.paidAt })
+    .from(s.orderLines).innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+    .where(and(eq(s.orders.personId, personId), eq(s.orderLines.feeCode, feeCode), isNotNull(s.orders.paidAt), inArray(s.orders.status, ['paid', 'fulfilled'])));
+  const prior = (rows as any[]).map((r) => ({ paidOn: federationToday(new Date(r.paidAt)), months: Number(r.months) || 1, isNew: false }));
+  // Given last, so a payment recorded for the same day as an earlier one comes after it.
+  return monthsPaid([...prior, { paidOn, months, isNew: true }]).find((x) => x.isNew)?.paidMonths ?? [];
 }
 
 /** Where the student pays the next month of this fee (the payment opens at once). */

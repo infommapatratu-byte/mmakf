@@ -76,7 +76,7 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const months = monthly && monthsText ? Number(monthsText) : 1;
   if (monthly && !(Number.isInteger(months) && months >= 1 && months <= 36)) throw new RecordedPaymentError('invalid', 'Months paid for must be a whole number from 1 to 36.');
   const plainLabel = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '') : '';
-  const description = (String(input.description ?? '').trim()
+  let description = (String(input.description ?? '').trim()
     || (monthly ? `${plainLabel}, ${months} month${months === 1 ? '' : 's'}` : fee?.label) || '').slice(0, 200);
   if (description.length < 3) throw new RecordedPaymentError('invalid', 'Say what the payment was for.');
 
@@ -90,6 +90,14 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const todayIst = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
   if (paidOn > todayIst) throw new RecordedPaymentError('invalid', 'The date cannot be in the future.');
   if (paidOn < '1983-01-01') throw new RecordedPaymentError('invalid', 'That date is before the federation was founded.');
+  // A monthly fee names the calendar months it pays for on the receipt —
+  // "Standard Online Batch, December 2026 and January 2027" — counted from what
+  // was paid before and the day received (after the 23rd: from next month).
+  if (monthly && !String(input.description ?? '').trim()) {
+    const { monthsForNewPayment, monthsLabel } = await import('./fees-due');
+    const covered = await monthsForNewPayment(db, person.id, fee!.code, paidOn, months);
+    if (covered.length) description = `${plainLabel}, ${monthsLabel(covered)}`.slice(0, 200);
+  }
 
   const method = String(input.method ?? '') as PaymentMethod;
   if (!(method in PAYMENT_METHODS)) throw new RecordedPaymentError('invalid', 'Choose how the money was paid.');
