@@ -1,0 +1,259 @@
+---
+// /admin/records/<id> — one person's record, for the office: details from the
+// membership form, family, fees (monthly cover, courses and upgrades), payments
+// with their receipts, and their sign-in. Everything a learner who never signs
+// in needs done for them (src/db/member-records.ts).
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { recordView, saveRecord, linkParent, OFFICE_FIELDS } from '@/db/member-records';
+import { recordEarlierPayment, PAYMENT_METHODS, RECORDABLE_FEES } from '@/db/recorded-payments';
+import { createAccount } from '@/db/accounts';
+import { resendPaymentReceipt, receiptLink } from '@/lib/receipts';
+import { formatMinor } from '@/lib/inr';
+import { dueDateText } from '@/db/fees-due';
+
+export const prerender = false;
+const id = Number(Astro.params.id);
+const SELF = `/admin/records/${id}`;
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const url = Astro.url;
+let message = '';
+let ok = false;
+let oneTime: { signInId: string; password: string } | null = null;
+
+if (Astro.request.method === 'POST' && principal && configured && Number.isInteger(id)) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-records', 40, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: str('reason') || 'Office record update' };
+    const view = await recordView(db(), principal, id);
+    switch (str('action')) {
+      case 'save': {
+        const details: Record<string, string> = {};
+        for (const k of Object.keys(OFFICE_FIELDS)) details[k] = str(`d_${k}`);
+        const r = await saveRecord(db(), ctx, id, {
+          phone: str('phone'), email: str('email'), city: str('city'), status: str('status'),
+          fullName: str('fullName'), dob: str('dob'), gender: str('gender'), details,
+        });
+        message = `Saved.${r.requested.length ? ` Sent for a second officer’s approval at Admin → Profile changes: ${r.requested.join(', ')}.` : ''}`;
+        break;
+      }
+      case 'link-parent': {
+        const r = await linkParent(db(), ctx, id, str('parentMemberId'));
+        message = r.created ? 'Parent linked. The guardianship desk verifies it.' : 'That parent is already linked.';
+        break;
+      }
+      case 'pay': {
+        const r = await recordEarlierPayment(db(), ctx, {
+          member: view.person.federationId, feeCode: str('feeCode'), months: str('months'), description: str('description'),
+          amountRupees: str('amountRupees'), paidOn: str('paidOn'), method: str('method'), reference: str('reference'), note: str('note'),
+          applyUpgradeCredit: f.get('applyUpgradeCredit') === 'yes' ? 'yes' : '',
+        });
+        message = `Payment recorded: order ${r.order.orderNo}, receipt ${r.invoiceNo}. ${view.person.email ? `The receipt is emailed to ${view.person.email}.` : 'There is no email on the record, so no receipt was emailed — add one and use “Email the receipt”.'}`;
+        break;
+      }
+      case 'resend': {
+        if (!canAnywhere(principal, 'finance:read')) throw new ForbiddenError('finance:read' as any);
+        const orderId = Number(str('orderId'));
+        if (!view.orders.some((o: any) => o.id === orderId)) throw new Error('That payment is not on this record.');
+        const r = await resendPaymentReceipt(db(), orderId, str('to') || null);
+        message = `The receipt is on its way to ${r.sentTo}.`;
+        break;
+      }
+      case 'signin': {
+        const r: any = await createAccount(db(), ctx, { typeKey: 'member', memberId: view.person.federationId, email: str('email') || view.person.email || null });
+        oneTime = { signInId: r.signInId, password: r.oneTimePassword };
+        message = 'A sign-in was made. Give the learner the sign-in ID and the one-time password below; they choose their own at first sign-in. It is shown once.';
+        break;
+      }
+      default: throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot make this change.' : String(e?.message ?? e).slice(0, 400);
+  }
+}
+
+let view: Awaited<ReturnType<typeof recordView>> | null = null;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'person:read') && Number.isInteger(id)) {
+  try { view = await recordView(db(), principal, id); } catch (e: any) { loadError = String(e?.message ?? e).slice(0, 300); }
+}
+const mayWrite = Boolean(principal && canAnywhere(principal, 'person:write'));
+const mayPay = Boolean(principal && canAnywhere(principal, 'finance:write'));
+const maySeeMoney = Boolean(principal && canAnywhere(principal, 'finance:read'));
+const mayAccount = Boolean(principal && canAnywhere(principal, 'user:write'));
+const rupees = (p: number) => formatMinor(p).replace(/\.00$/, '');
+const plainRupees = (p: number) => formatMinor(p).replace(/[^\d.]/g, '').replace(/\.00$/, '');
+const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+const groups = [...new Set(RECORDABLE_FEES.map((f) => f.group))];
+const prePay = url.searchParams.get('pay') ?? '';
+const preUpgrade = view?.upgrades.find((u) => u.toCode === prePay) ?? null;
+const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal guardian', authorized_guardian: 'Authorised guardian', emergency_contact: 'Emergency contact', sibling: 'Sibling', spouse: 'Spouse', institutional_guardian: 'Institution' };
+---
+<AdminShell title={view ? view.person.fullName : 'Member record'} requires="person:read" intro="One person’s record: details from the membership form, family, fees and receipts, and their sign-in.">
+  <div class="nkd">
+    <p><a href="/admin/records">← All records</a></p>
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {oneTime && (
+      <section class="nk-card" aria-label="New sign-in">
+        <p><strong>Sign-in ID:</strong> {oneTime.signInId}<br /><strong>One-time password:</strong> <code>{oneTime.password}</code></p>
+        <p class="nk-dim">Not stored anywhere readable and not shown again. If it is lost, reset the password at Admin → Accounts.</p>
+      </section>
+    )}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    {view && (
+      <>
+        <section class="nk-card" aria-labelledby="rc-sum-h">
+          <h2 id="rc-sum-h">{view.person.fullName} <span class="nk-dim">{view.person.federationId}</span></h2>
+          <div class="nk-kpis">
+            <div class="nk-kpi"><span>Status</span><strong>{view.person.status === 'active' ? 'Admitted' : view.person.status === 'pending' ? 'Applicant' : view.person.status}</strong><em>{view.person.offline ? 'Added by the office' : 'On the register'} {when(view.person.createdAt)}</em></div>
+            <div class="nk-kpi"><span>Club</span><strong>{view.person.dojo ?? 'Not placed'}</strong><em>{view.person.state ?? ''}</em></div>
+            <div class="nk-kpi"><span>Sign-in</span><strong>{view.accounts.length ? 'Has an account' : 'Offline'}</strong><em>{view.accounts[0]?.lastLoginAt ? `last signed in ${when(view.accounts[0].lastLoginAt)}` : view.accounts.length ? 'never signed in' : 'the office acts for them'}</em></div>
+            <div class="nk-kpi"><span>Admission</span><strong>{view.admissionPaid ? 'Paid' : 'Not recorded'}</strong><em>one-time academy admission</em></div>
+            {view.roles.length > 0 && <div class="nk-kpi"><span>Roles</span><strong>{view.roles.length}</strong><em>{view.roles.map((r: any) => r.role.replace(/_/g, ' ').toLowerCase()).join(', ')}</em></div>}
+          </div>
+          {view.changes.length > 0 && <p class="nk-flag">Waiting for a second officer: {view.changes.map((c: any) => `${c.field} (${c.ref})`).join(', ')} — at <a href="/admin/profile-changes">Profile changes</a>.</p>}
+        </section>
+
+        {maySeeMoney && (
+          <section class="nk-card" aria-labelledby="rc-fees-h">
+            <h2 id="rc-fees-h">Fees</h2>
+            <div class="nk-kpis">
+              {view.dues.length === 0 && <div class="nk-kpi"><span>Monthly fees</span><strong>None running</strong><em>record months paid below</em></div>}
+              {view.dues.map((d: any) => (
+                <div class="nk-kpi"><span>{d.label}</span><strong>{d.status === 'overdue' ? 'Overdue' : 'Paid until'} {dueDateText(d.dueOn)}</strong><em>{d.status === 'overdue' ? `${-d.daysLeft} days overdue` : `${d.daysLeft} days left`}{d.fee?.amountPaise ? ` · next month ${rupees(d.fee.amountPaise)}` : ''}</em></div>
+              ))}
+              {view.courses.map((c) => <div class="nk-kpi"><span>Course paid</span><strong>{c.label}</strong><em>{rupees(c.paidPaise)} paid</em></div>)}
+            </div>
+            {view.upgrades.map((u) => (
+              <div class="nk-row nk-flag">
+                <span><strong>Upgrade available:</strong> {u.toLabel} — {rupees(u.toPricePaise)} less {rupees(u.creditPaise)} already paid for {u.fromLabel} = <strong>{rupees(u.payPaise)}</strong>.</span>
+                {mayPay && <a class="btn btn-primary btn-sm" href={`${SELF}?pay=${encodeURIComponent(u.toCode)}#rc-pay-h`}>Record the upgrade</a>}
+              </div>
+            ))}
+          </section>
+        )}
+
+        {mayPay && (
+          <section class="nk-card" aria-labelledby="rc-pay-h">
+            <h2 id="rc-pay-h">Take a payment</h2>
+            <p class="nk-dim">For money received by cash, UPI, bank transfer or cheque. A numbered receipt is issued and emailed to the learner{view.person.email ? ` (${view.person.email})` : ' once an email is on the record'}; monthly fees count forward from the date received.</p>
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="pay" />
+              <label>Fee
+                <select name="feeCode" data-rc-fee>
+                  <option value="">Other (describe it)</option>
+                  {groups.map((g) => <optgroup label={g}>{RECORDABLE_FEES.filter((f) => f.group === g).map((f) => <option value={f.code} data-monthly={f.monthly ? '1' : undefined} selected={f.code === prePay}>{f.label}</option>)}</optgroup>)}
+                </select>
+              </label>
+              <label>Months paid for (monthly fees) <input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
+              <label>Amount received (₹) <input name="amountRupees" required inputmode="decimal" maxlength="12" value={preUpgrade ? plainRupees(preUpgrade.payPaise) : ''} /></label>
+              <label>Date received <input name="paidOn" type="date" required max={todayIst} value={todayIst} /></label>
+              <label>How it was paid <select name="method" required>{Object.entries(PAYMENT_METHODS).map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+              <label>Reference (UPI, bank, cheque or receipt-book number) <input name="reference" maxlength="80" autocomplete="off" /></label>
+              <label class="nk-wide">Description on the receipt (optional) <input name="description" maxlength="200" placeholder="e.g. Standard online batch, October and November 2026" /></label>
+              {view.upgrades.length > 0 && <label class="nk-check nk-wide"><input type="checkbox" name="applyUpgradeCredit" value="yes" checked={Boolean(preUpgrade)} /> This is the upgrade: count what was paid for {view.upgrades[0].fromLabel} towards {view.upgrades[0].toLabel} (the receipt shows the full price, the credit and the amount paid)</label>}
+              <label class="nk-wide">Note for the office (not on the receipt) <input name="note" maxlength="500" /></label>
+              <button class="btn btn-primary">Record and send the receipt</button>
+            </form>
+          </section>
+        )}
+
+        {maySeeMoney && (
+          <section class="nk-card" aria-labelledby="rc-paid-h">
+            <h2 id="rc-paid-h">Payments and receipts</h2>
+            {view.orders.length === 0 ? <p class="nk-dim">No payment recorded.</p> : (
+              <div class="nk-scroll">
+                <table class="nk-t nk-stack-sm">
+                  <thead><tr><th scope="col">Paid</th><th scope="col">For</th><th scope="col" class="num">Amount</th><th scope="col">Receipt</th><th scope="col">Email it</th></tr></thead>
+                  <tbody>
+                    {view.orders.map((o: any) => (
+                      <tr>
+                        <td>{when(o.paidAt)}<br /><span class="nk-dim">{o.provider === 'recorded' ? 'recorded by the office' : 'paid online'}</span></td>
+                        <td>{o.description}{Array.isArray(o.reductions) && o.reductions.map((r: any) => <><br /><span class="nk-dim">{r.label}: −{rupees(r.amountPaise)}</span></>)}</td>
+                        <td class="num">{rupees(o.totalPaise)}</td>
+                        <td>{o.invoiceNo ? <a href={receiptLink({ invoiceNo: o.invoiceNo, verifyToken: o.verifyToken })} target="_blank" rel="noopener">{o.invoiceNo}</a> : o.orderNo}</td>
+                        <td>
+                          <form method="post" action={SELF} class="nk-inline">
+                            <input type="hidden" name="action" value="resend" /><input type="hidden" name="orderId" value={o.id} />
+                            <label>To <input name="to" type="email" maxlength="254" placeholder={view!.person.email ?? 'email address'} /></label>
+                            <button class="btn btn-ghost btn-sm">Email the receipt</button>
+                          </form>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        <section class="nk-card" aria-labelledby="rc-det-h">
+          <h2 id="rc-det-h">Details</h2>
+          {!view.pii ? <p class="nk-dim">Your role sees the record without personal details.</p> : (
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="save" />
+              <label>Full name <input name="fullName" value={view.person.fullName} maxlength="120" /></label>
+              <label>Date of birth <input name="dob" type="date" value={view.person.dob ?? ''} /></label>
+              <label>Gender <select name="gender"><option value="">—</option>{['female', 'male', 'other'].map((g) => <option value={g} selected={view!.person.gender === g}>{g[0].toUpperCase() + g.slice(1)}</option>)}</select></label>
+              <label>Mobile <input name="phone" type="tel" value={view.person.phone ?? ''} maxlength="16" /></label>
+              <label>Email <input name="email" type="email" value={view.person.email ?? ''} maxlength="254" /></label>
+              <label>City <input name="city" value={view.person.city ?? ''} maxlength="80" /></label>
+              <label>Status <select name="status"><option value="active" selected={view.person.status === 'active'}>Admitted</option><option value="pending" selected={view.person.status === 'pending'}>Applicant</option></select></label>
+              {Object.entries(OFFICE_FIELDS).map(([k, label]) => (
+                k === 'address' || k === 'notes'
+                  ? <label class="nk-wide">{label} <textarea name={`d_${k}`} maxlength="600">{(view!.office as any)[k] ?? ''}</textarea></label>
+                  : <label>{label} <input name={`d_${k}`} type={k === 'formDate' ? 'date' : 'text'} value={(view!.office as any)[k] ?? ''} maxlength="200" /></label>
+              ))}
+              <p class="nk-dim nk-wide">Name, date of birth and gender decide certificates and age groups, so a change to them goes to a second officer at Profile changes; everything else is saved at once.</p>
+              {mayWrite && <button class="btn btn-primary">Save</button>}
+            </form>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="rc-fam-h">
+          <h2 id="rc-fam-h">Family</h2>
+          {view.family.length === 0 ? <p class="nk-dim">No parent or child linked.</p> : (
+            <ul>{view.family.map((r) => <li>{r.direction === 'held' ? `${REL[r.type] ?? r.type}: ` : `${REL[r.type] ?? r.type} of `}<a href={`/admin/records/${r.otherId}`}>{r.name}</a> <span class="nk-dim">{r.federationId} · {r.status === 'verified' ? 'verified' : 'to be verified'}</span></li>)}</ul>
+          )}
+          {mayWrite && (
+            <form method="post" action={SELF} class="nk-inline">
+              <input type="hidden" name="action" value="link-parent" />
+              <label>Link a parent by member ID <input name="parentMemberId" required maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+              <button class="btn btn-ghost btn-sm">Link</button>
+            </form>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="rc-acc-h">
+          <h2 id="rc-acc-h">Sign-in</h2>
+          {view.accounts.length > 0 ? (
+            <p>{view.accounts.map((a: any) => <>{a.email} — {a.status}{a.mustChangePassword === 'yes' ? ', must set a password at first sign-in' : ''}. </>)} Roles and password resets are at <a href={`/admin/accounts?q=${encodeURIComponent(view.person.federationId)}`}>Accounts and access</a>.</p>
+          ) : mayAccount ? (
+            <form method="post" action={SELF} class="nk-inline">
+              <input type="hidden" name="action" value="signin" />
+              <label>Email for the account (optional) <input name="email" type="email" value={view.person.email ?? ''} maxlength="254" /></label>
+              <button class="btn btn-primary btn-sm">Give them a sign-in</button>
+            </form>
+          ) : <p class="nk-dim">Offline. An administrator with access to accounts can give them a sign-in.</p>}
+          <p class="nk-dim">With a sign-in, the learner sees their fees, receipts, courses, belt record and certificates at their own page; without one, the office does it all here.</p>
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>

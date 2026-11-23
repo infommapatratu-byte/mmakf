@@ -143,7 +143,10 @@ describe('the client half is wired into every page', () => {
     const src = readFileSync('src/scripts/form-upgrade.ts', 'utf8');
     // GET forms are not blocked by the edge and are how every filter on this
     // site works; upgrading one would turn a shareable filtered URL into a POST.
-    expect(src).toContain("(form.method || 'get').toLowerCase() !== 'post'");
+    // Read from the attribute: a control named "method" would otherwise shadow
+    // `form.method`, throw, and let the browser send a plain POST the edge refuses.
+    expect(src).toContain("(form.getAttribute('method') || 'get').toLowerCase() !== 'post'");
+    expect(src).not.toContain("(form.method || 'get')");
     // JSON cannot carry a file.
     expect(src).toContain('isFileForm');
     // A cross-origin action is the browser's business, not ours.

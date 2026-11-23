@@ -28,6 +28,7 @@ import { issueInvoice, nextOrderNo } from './orders';
 import { personByRef } from './offers';
 import { FEE_MASTER } from '../data/fee-master-2026';
 import { isPerMonth } from './public-fees';
+import { formatMinor } from '../lib/inr';
 
 type DB = any;
 interface Ctx { principal: Principal }
@@ -95,6 +96,25 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const reference = String(input.reference ?? '').trim().slice(0, 80);
   if (method !== 'cash' && reference.length < 3) throw new RecordedPaymentError('invalid', 'Give the UPI, bank or cheque reference, or the receipt-book number.');
   const note = String(input.note ?? '').trim().slice(0, 500);
+  // An upgrade (src/db/course-upgrades.ts): the course the learner already paid
+  // for is counted towards this one, and the receipt shows the full price, the
+  // credit and what was paid. Paid as one payment of the difference.
+  let credit: { amountPaise: number; label: string; fromFeeCode: string } | null = null;
+  if (String(input.applyUpgradeCredit ?? '') === 'yes') {
+    const { upgradeCreditFor, priceInForce, upgradeInto } = await import('./course-upgrades');
+    if (!fee || !upgradeInto(fee.code).length) throw new RecordedPaymentError('invalid', 'That fee is not a course another course is credited towards.');
+    const held = await upgradeCreditFor(db, person.id, fee.code, now);
+    if (!held) throw new RecordedPaymentError('invalid', `${person.fullName} has no unused payment for the course credited towards ${fee.label}.`);
+    const todayDay = new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    const price = (await priceInForce(db, fee.code, todayDay))?.amountPaise ?? Number(fee.amountPaise);
+    const creditPaise = Math.min(held.availablePaise, price);
+    if (amountPaise !== price - creditPaise) {
+      const r = (p: number) => formatMinor(p).replace(/\.00$/, '');
+      throw new RecordedPaymentError('invalid', `The upgrade is one payment of ${r(price - creditPaise)}: ${r(price)} for ${fee.label}, less ${r(creditPaise)} already paid for ${held.fromLabel}.`);
+    }
+    credit = { amountPaise: creditPaise, label: `Already paid for ${held.fromLabel}`, fromFeeCode: held.upgrade.from };
+  }
+  const grossPaise = amountPaise + (credit?.amountPaise ?? 0);
 
   // The same money recorded twice is the mistake this screen invites: the same
   // student, amount, date and reference is refused.
@@ -103,7 +123,10 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
     .where(and(
       eq(s.payments.provider, 'recorded'), eq(s.orders.personId, person.id), eq(s.payments.amountPaise, amountPaise),
       sql`${s.orders.paidAt}::date = ${paidOn}::date`,
-      reference ? eq(s.payments.providerPaymentId, `${method}:${reference}`) : sql`true`,
+      // One transfer can pay for several things (an admission and two months; a
+      // parent and a child), so the payment row is keyed per order; the same
+      // reference on the same student, amount and day is still refused.
+      reference ? sql`(${s.payments.providerPaymentId} = ${`${method}:${reference}`} or ${s.payments.providerPaymentId} like ${`${method}:${reference}#%`})` : sql`true`,
     )).limit(1);
   if (dupe.length) throw new RecordedPaymentError('duplicate', `This payment is already recorded (order ${dupe[0].orderNo}).`);
 
@@ -117,20 +140,22 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
     const orderNo = await nextOrderNo(tx);
     const [order] = await tx.insert(s.orders).values({
       orderNo, personId: person.id, buyerName: person.fullName, email: person.email ?? null,
-      status: 'paid', subtotalPaise: amountPaise, taxPaise: 0, shippingPaise: 0, totalPaise: amountPaise,
+      status: 'paid', subtotalPaise: grossPaise, taxPaise: 0, shippingPaise: 0, totalPaise: amountPaise,
+      discountPaise: credit?.amountPaise ?? 0,
+      reductions: credit ? [{ kind: 'upgrade_credit', label: credit.label, amountPaise: credit.amountPaise, fromFeeCode: credit.fromFeeCode }] as any : null,
       fulfilment: 'not_required', paidAt, expiresAt: null,
       notes: `Recorded payment: received by ${methodPhrase(PAYMENT_METHODS[method])} on ${paidOn}${reference ? ` (ref. ${reference})` : ''}, recorded by ${ctx.principal.label}.${note ? ` ${note}` : ''}`,
     }).returning();
     // The total is exactly what was received. Per month it is whole paise,
     // rounded down by integer arithmetic where the months do not divide it.
-    const unit = (amountPaise - (amountPaise % months)) / months;
+    const unit = (grossPaise - (grossPaise % months)) / months;
     const [line] = await tx.insert(s.orderLines).values({
       orderId: order.id, kind, feeCode: fee?.code ?? null, refType: 'recorded_payment',
-      description, quantity: months, unitPricePaise: unit, taxRateBps: 0, taxPaise: 0, totalPaise: amountPaise,
+      description, quantity: months, unitPricePaise: unit, taxRateBps: 0, taxPaise: 0, totalPaise: grossPaise,
     }).returning();
     const [payment] = await tx.insert(s.payments).values({
       orderId: order.id, provider: 'recorded', providerOrderId: orderNo,
-      providerPaymentId: reference ? `${method}:${reference}` : `${method}:${orderNo}`,
+      providerPaymentId: reference ? `${method}:${reference}#${orderNo}` : `${method}:${orderNo}`,
       amountPaise, status: 'captured', method, capturedAt: paidAt,
       idempotencyKey: `recorded:${orderNo}`,
     }).returning();

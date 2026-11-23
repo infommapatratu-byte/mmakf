@@ -35,6 +35,7 @@ import { resolveStanding, todayIso, type Standing } from '@/db/membership';
 import { dependantsOf } from '@/db/identity';
 import { feesDueFor, payNextHref, dueDateText, type FeeDue } from '@/db/fees-due';
 import { priceText } from '@/db/public-fees';
+import { formatMinor } from '@/lib/inr';
 import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 import ProfilePhotoForm from '@/components/ProfilePhotoForm.astro';
 import { ageOn } from '@/db/profile-photos';
@@ -77,6 +78,8 @@ type Gate = 'no_database' | 'signed_out' | 'shared_credential' | 'no_person' | '
 
 let gate: Gate = 'ok';
 let feesDue: FeeDue[] = [];
+// Academy courses paid, and an upgrade with what was paid counted (src/db/course-upgrades.ts).
+let upgrades: Array<{ toLabel: string; fromLabel: string; toPricePaise: number; creditPaise: number; payPaise: number; href: string }> = [];
 let person: any = null;
 /** How many people this member holds a VERIFIED relationship to. Gates the link. */
 let dependants = 0;
@@ -188,6 +191,11 @@ if (!configured) {
 
         // What this student pays next: monthly fees, paid until when.
         try { feesDue = await feesDueFor(db(), person.id); } catch { feesDue = []; }
+        try {
+          const { upgradeOffers } = await import('@/db/course-upgrades');
+          const { feeAnchor } = await import('@/db/public-fees');
+          upgrades = (await upgradeOffers(db(), person.id)).map((u) => ({ ...u, href: `/fees?pay=1#${feeAnchor(u.toCode)}` }));
+        } catch { upgrades = []; }
 
         // Offered only to someone who can be asked to teach, or has been.
         try {
@@ -474,6 +482,15 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               <h2 id="fd-h" class="fd-title">Your fees</h2>
               <a class="fd-more" href="/my/orders">Receipts and orders →</a>
             </div>
+            {upgrades.map((u) => (
+              <div class="fd-item fd-upgrade">
+                <div class="fd-what">
+                  <strong>Upgrade to {u.toLabel}</strong>
+                  <span>{formatMinor(u.toPricePaise).replace(/\.00$/, '')}, less {formatMinor(u.creditPaise).replace(/\.00$/, '')} you already paid for {u.fromLabel}</span>
+                </div>
+                <a class="btn btn-primary fd-pay" href={u.href}>Pay {formatMinor(u.payPaise).replace(/\.00$/, '')}</a>
+              </div>
+            ))}
             {feesDue.length === 0 ? (
               <p class="fd-empty">No monthly fee is running yet. <a class="text-gold" href="/courses#enrol">Choose a course</a> and pay online to start.</p>
             ) : (
@@ -972,6 +989,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
   .fd-more { font-size: .9rem; color: var(--gold-2, var(--gold)); }
   .fd-empty { margin: 0; color: var(--off-white); }
   .fd-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .fd-upgrade { border-left: 3px solid var(--gold, #B8860B); margin-bottom: 10px; }
   .fd-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
   .fd-what { display: grid; gap: 2px; min-width: 0; }
   .fd-what span { font-size: .9rem; color: var(--muted); }

@@ -120,3 +120,34 @@ export async function queuePaymentReceiptSafely(db: DB, orderId: number): Promis
     log.warn('receipts.failed', { orderId, error: String(err?.message ?? err).slice(0, 300) });
   }
 }
+
+/**
+ * Email a paid order's receipt again — the office's button, for a learner who
+ * lost it or whose email was added after they paid. A new message each time
+ * (its own dedupe key), to the address given or the one on the record; the
+ * original automatic receipt is untouched.
+ */
+export async function resendPaymentReceipt(db: DB, orderId: number, toEmail?: string | null): Promise<{ sentTo: string }> {
+  const order = (await db.select().from(s.orders).where(eq(s.orders.id, orderId)).limit(1))[0];
+  if (!order?.paidAt) throw new Error('That order is not paid, so it has no receipt.');
+  const invoice = (await db.select().from(s.invoices).where(eq(s.invoices.orderId, orderId)).limit(1))[0] ?? null;
+  const person = order.personId ? (await db.select().from(s.persons).where(eq(s.persons.id, order.personId)).limit(1))[0] ?? null : null;
+  const email = String(toEmail ?? '').trim().toLowerCase() || person?.email || order.email || '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('There is no email address to send the receipt to. Add one to the record first.');
+  const fullName = person?.fullName || order.buyerName || 'Member';
+  const values = {
+    fullName, orderNo: order.orderNo, amount: receiptAmount(order), paidOn: paidOnIST(order.paidAt),
+    invoiceNo: invoice?.invoiceNo ?? 'issued with your order', receiptUrl: receiptLink(invoice),
+  };
+  const rendered = render('payment_receipt', values);
+  await db.insert(s.notifications).values({
+    personId: order.personId ?? null, userId: null, channel: 'email',
+    title: rendered.subject, body: rendered.text,
+    linkUrl: invoice?.invoiceNo ? `/my/invoice/${encodeURIComponent(invoice.invoiceNo)}` : '/my/orders',
+    recipientEmail: email, recipientName: fullName, template: 'payment_receipt', payload: values as any,
+    topic: rendered.topic, priority: 'high',
+    dedupeKey: `receipt:order:${orderId}:email:resent:${Date.now()}`,
+    status: 'queued',
+  });
+  return { sentTo: email };
+}

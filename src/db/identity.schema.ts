@@ -390,3 +390,19 @@ export const profileChangeRequests = pgTable('profile_change_requests', {
     .on(t.personId, t.field)
     .where(sql`status IN ('submitted', 'under_review')`),
 }));
+
+// ─── What the office keeps from a membership form ───────────────────────────
+
+/**
+ * The membership form's own answers that the register has no column for: the
+ * school or college, the parents' names, the emergency number, the address as
+ * written, the purpose of joining, the office's notes (drizzle/0099,
+ * src/db/member-records.ts). Read only by the office's member records desk —
+ * never selected with a person row, never in a public response.
+ */
+export const personOfficeDetails = pgTable('person_office_details', {
+  personId: integer('person_id').primaryKey().references(() => persons.id),
+  details: jsonb('details').notNull().default({}),
+  updatedByUserId: integer('updated_by_user_id'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

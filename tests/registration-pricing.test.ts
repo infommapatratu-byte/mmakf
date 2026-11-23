@@ -105,7 +105,12 @@ describe('the NKL 2027 price list', () => {
     // Everything the brief asked to be generated is there, and everything that is not the owner's own figure is proposed.
     const labels = p.fees.map((f) => f.label).join(' | ');
     for (const word of ['Coach', 'Team manager', 'medical', 'Referee', 'Judge', 'Technical official', 'Media', 'VIP', 'Volunteer', 'amendment', 'substitution', 'accreditation card', 'delegation']) expect(labels).toContain(word);
-    expect(p.fees.filter((f) => f.basis !== 'individual_entry' && f.basis !== 'team_entry').every((f) => f.status === 'proposed' || f.status === 'proposed_exempt')).toBe(true);
+    // Team (delegation) registration is in force on the owner's later instruction; the rest is proposed.
+    expect(p.fees.filter((f) => f.basis === 'delegation').map((f) => [f.usdCents[0], f.status, f.decidedBy])).toEqual([
+      [10000, 'approved', "Owner's instruction of 23 November 2026 (team registration fees in force)"],
+      [20000, 'approved', "Owner's instruction of 23 November 2026 (team registration fees in force)"],
+    ]);
+    expect(p.fees.filter((f) => !['individual_entry', 'team_entry', 'delegation'].includes(f.basis)).every((f) => f.status === 'proposed' || f.status === 'proposed_exempt')).toBe(true);
     for (const f of p.fees) for (const k of ['covers', 'eligibility', 'includes', 'deadline', 'refund', 'taxes', 'discounts'] as const) expect(String(f[k]).length).toBeGreaterThan(5);
     expect(p.rules.join(' ')).toMatch(/same fees/);
   });

@@ -1,0 +1,139 @@
+---
+// /admin/records — every person on the register in one desk: learners,
+// applicants, parents, staff. Find a record, open it, add an offline learner
+// from the paper or Google membership form (src/db/member-records.ts).
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { asc, eq } from 'drizzle-orm';
+import { findRecords, addLearner, RECORD_FILTERS, OFFICE_FIELDS, type RecordFilter } from '@/db/member-records';
+
+export const prerender = false;
+const SELF = '/admin/records';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const url = Astro.url;
+const q = (url.searchParams.get('q') ?? '').slice(0, 80);
+const filter = ((url.searchParams.get('filter') ?? 'all') in RECORD_FILTERS ? url.searchParams.get('filter') ?? 'all' : 'all') as RecordFilter;
+let message = '';
+let ok = false;
+let created: { id: number; federationId: string; parent: string | null } | null = null;
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-records', 40, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'Membership form entered by the office' };
+    const details: Record<string, string> = {};
+    for (const k of Object.keys(OFFICE_FIELDS)) details[k] = str(`d_${k}`);
+    created = await addLearner(db(), ctx, {
+      fullName: str('fullName'), dob: str('dob'), gender: str('gender') || null, phone: str('phone') || null, email: str('email') || null,
+      city: str('city') || null, dojoId: Number(str('dojoId')) || null, status: str('status') === 'pending' ? 'pending' : 'active',
+      parentMemberId: str('parentMemberId') || null, details,
+    });
+    ok = true;
+    message = `${str('fullName')} is on the register as ${created.federationId}${created.parent ? `, linked to ${created.parent} as parent` : ''}. Open the record to take their fees and send receipts.`;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot add people to the register.' : String(e?.message ?? e).slice(0, 300);
+  }
+}
+
+let rows: any[] = [];
+let dojos: Array<{ id: number; name: string }> = [];
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'person:read')) {
+  try {
+    rows = await findRecords(db(), principal, { q, filter });
+    dojos = await db().select({ id: s.dojos.id, name: s.dojos.name }).from(s.dojos).where(eq(s.dojos.status, 'active' as any)).orderBy(asc(s.dojos.name)).limit(500);
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const mayWrite = Boolean(principal && canAnywhere(principal, 'person:write'));
+const age = (dob: string | null) => {
+  if (!dob) return '';
+  const d = new Date(`${dob}T00:00:00Z`); const n = new Date();
+  let a = n.getUTCFullYear() - d.getUTCFullYear();
+  if (n.getUTCMonth() < d.getUTCMonth() || (n.getUTCMonth() === d.getUTCMonth() && n.getUTCDate() < d.getUTCDate())) a--;
+  return `${a}`;
+};
+const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+---
+<AdminShell title="Member records" requires="person:read" intro="Everyone on the register — learners, applicants, parents and staff. Find a record to correct it, take a fee and email the receipt, or add a learner from a paper or Google membership form.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}{created && <> <a href={`${SELF}/${created.id}`}>Open {created.federationId}</a></>}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    <form method="get" action={SELF} class="nk-pick">
+      <label>Find <input name="q" value={q} maxlength="80" placeholder="Name, member ID, email or mobile" /></label>
+      <label>Show
+        <select name="filter">{Object.entries(RECORD_FILTERS).map(([k, l]) => <option value={k} selected={k === filter}>{l}</option>)}</select>
+      </label>
+      <button class="btn btn-primary btn-sm">Search</button>
+    </form>
+
+    <section class="nk-card" aria-labelledby="rc-list-h">
+      <h2 id="rc-list-h">{q ? `Records matching “${q}”` : RECORD_FILTERS[filter]} <span class="nk-dim">({rows.length}{rows.length >= 100 ? '+' : ''})</span></h2>
+      {rows.length === 0 ? <p class="nk-dim">No record matches. Add the learner below if they are new.</p> : (
+        <div class="nk-scroll">
+          <table class="nk-t nk-stack-sm">
+            <thead><tr><th scope="col">Name</th><th scope="col">Member ID</th><th scope="col">Age</th><th scope="col">Contact</th><th scope="col">Club</th><th scope="col">Status</th><th scope="col">Last payment</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr>
+                  <td><a href={`${SELF}/${r.id}`}><strong>{r.fullName}</strong></a>{r.holdsRole && <> <span class="nk-st">staff</span></>}</td>
+                  <td>{r.federationId}</td>
+                  <td>{age(r.dob)}</td>
+                  <td>{r.phone ?? ''}{r.email ? <><br /><span class="nk-dim">{r.email}</span></> : null}</td>
+                  <td>{r.dojo ?? '—'}</td>
+                  <td><span class={`nk-st ${r.status === 'active' ? 'nk-st-approved' : 'nk-st-proposed'}`}>{r.status === 'active' ? 'admitted' : r.status === 'pending' ? 'applicant' : r.status}</span>{!r.hasAccount && <><br /><span class="nk-dim">offline</span></>}</td>
+                  <td>{when(r.lastPaidAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+
+    {mayWrite && (
+      <section class="nk-card" aria-labelledby="rc-add-h">
+        <h2 id="rc-add-h">Add a learner from a membership form</h2>
+        <p class="nk-dim">For a learner who applied on paper or the Google form and has no account. Their record is created at once; take their fees on the record and the receipt goes to their email. A child’s parent who is already on the register can be linked by member ID — add the parent first.</p>
+        <form method="post" action={SELF} class="nk-form">
+          <label>Full name (capital letters as on the form) <input name="fullName" required maxlength="120" autocomplete="off" /></label>
+          <label>Date of birth <input name="dob" type="date" required max={todayIst} /></label>
+          <label>Gender <select name="gender"><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
+          <label>Mobile (WhatsApp if possible) <input name="phone" type="tel" inputmode="tel" maxlength="16" /></label>
+          <label>Email (receipts go here) <input name="email" type="email" maxlength="254" /></label>
+          <label>City <input name="city" maxlength="80" /></label>
+          <label>Club
+            <select name="dojoId"><option value="">Not placed yet</option>{dojos.map((d) => <option value={d.id}>{d.name}</option>)}</select>
+          </label>
+          <label>Status
+            <select name="status"><option value="active">Admitted (fees taken or agreed)</option><option value="pending">Applicant (not admitted yet)</option></select>
+          </label>
+          <label>Parent’s member ID (for a child) <input name="parentMemberId" maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+          {Object.entries(OFFICE_FIELDS).map(([k, label]) => (
+            k === 'address' || k === 'notes'
+              ? <label class="nk-wide">{label} <textarea name={`d_${k}`} maxlength="600"></textarea></label>
+              : <label>{label} <input name={`d_${k}`} type={k === 'formDate' ? 'date' : k === 'emergencyPhone' ? 'tel' : 'text'} maxlength="200" /></label>
+          ))}
+          <p class="nk-dim nk-wide">Income and scholarship answers are not stored here: a concession is applied for and decided at Admin → Offers, where only the people who decide concessions can read why.</p>
+          <button class="btn btn-primary">Add to the register</button>
+        </form>
+      </section>
+    )}
+  </div>
+</AdminShell>

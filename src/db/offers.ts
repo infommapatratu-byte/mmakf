@@ -64,7 +64,8 @@ const typeOfPolicyCode = (code: string): ScholarshipType | null => {
 /** A line as createOrder prices it. */
 export interface PricedLine { kind: string; feeCode?: string | null; totalPaise: number; variantId?: number | null; quantity?: number }
 export interface AppliedReduction {
-  kind: 'coupon' | 'scholarship';
+  /** upgrade_credit: a course already paid for, counted towards the course that contains it (src/db/course-upgrades.ts). */
+  kind: 'coupon' | 'scholarship' | 'upgrade_credit';
   /** What the buyer and the receipt see: "Coupon WELCOME10", "Scholarship". */
   label: string;
   amountPaise: number;
@@ -72,6 +73,8 @@ export interface AppliedReduction {
   code?: string;
   applicationId?: number;
   ref?: string;
+  /** upgrade_credit: the course fee the credit comes from. */
+  fromFeeCode?: string;
 }
 
 const isAdmission = (l: PricedLine) => String(l.feeCode ?? '').startsWith('admission.');
@@ -125,10 +128,27 @@ export async function orderReductions(
   const notes: string[] = [];
   const lines = input.lines;
 
+  // ── Upgrade credit ──
+  // What the learner already paid for a course this one contains is counted
+  // first: it is their money, not a discount, so it always applies and always
+  // combines (src/db/course-upgrades.ts). Worked out from their paid orders.
+  const credits: AppliedReduction[] = [];
+  if (input.personId != null) {
+    const { upgradeCreditFor } = await import('./course-upgrades');
+    for (const l of lines) {
+      if (!l.feeCode || l.kind !== 'course') continue;
+      const c = await upgradeCreditFor(db, input.personId, l.feeCode, now);
+      if (c && c.availablePaise > 0) {
+        credits.push({ kind: 'upgrade_credit', label: `Already paid for ${c.fromLabel}`, amountPaise: Math.min(c.availablePaise, l.totalPaise), fromFeeCode: c.upgrade.from });
+      }
+    }
+  }
+  const credited = credits.reduce((a, r) => a + r.amountPaise, 0);
+
   // ── Scholarship ──
   let scholarship: AppliedReduction | null = null;
   if (input.personId != null) {
-    const base = lines.filter(isTuition).reduce((a, l) => a + l.totalPaise, 0);
+    const base = Math.max(0, lines.filter(isTuition).reduce((a, l) => a + l.totalPaise, 0) - credited);
     if (base > 0) {
       const awards = await db.select({ app: s.concessionApplications, policyCode: s.concessionPolicies.code })
         .from(s.concessionApplications)
@@ -191,7 +211,7 @@ export async function orderReductions(
   } else {
     applied = [scholarship, coupon].filter((x): x is AppliedReduction & any => !!x);
   }
-  applied = applied.map(({ stackable, ...a }: any) => a);
+  applied = [...credits, ...applied.map(({ stackable, ...a }: any) => a)];
   return { applied, totalPaise: applied.reduce((a, r) => a + r.amountPaise, 0), refused, notes };
 }
 

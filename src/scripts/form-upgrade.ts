@@ -99,7 +99,10 @@ function valuesOf(form: HTMLFormElement, submitter: HTMLElement | null): Record<
 }
 
 function shouldUpgrade(form: HTMLFormElement): boolean {
-  if ((form.method || 'get').toLowerCase() !== 'post') return false;
+  // The ATTRIBUTE, not `form.method`: a form with a control named "method" (the
+  // payment desks' "How it was paid") makes `form.method` that control, and the
+  // throw that followed sent the form as a plain POST, which the edge refuses.
+  if ((form.getAttribute('method') || 'get').toLowerCase() !== 'post') return false;
   if (form.hasAttribute('data-no-upgrade')) return false;
   if (isFileForm(form)) return false;
   return targetsThisOrigin(form.getAttribute('action') || window.location.href);

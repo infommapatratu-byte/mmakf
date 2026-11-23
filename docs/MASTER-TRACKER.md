@@ -253,4 +253,31 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
     applications, interviews, offers) and the employee portal exist. Gaps against the careers brief —
     candidate dashboard and status tracking, assessments, talent community, campaigns, requisition
     approvals, role taxonomy for jobs, analytics — remain a separate phase. No vacancy was invented.
+- **23 Nov 2026 — Member records desk, offline learners' fees and receipts, course upgrade credit.**
+  The owner: many learners are offline; the office must add and correct their records, take their
+  fees and get the receipt to their email; named learners have already paid (admission ₹500 and two
+  months; ₹8,000 for Course 01 "Taste the Discipline"); a learner on Course 01 can be upgraded to
+  Course 02 with that fee subtracted; team registration fees in force too. Built:
+  - /admin/records (src/db/member-records.ts): every person in one desk — search by name, member ID,
+    email or mobile; filters for applicants, admitted, offline, office-added, staff. "Add a learner
+    from a membership form" (duplicate by name + date of birth refused; a child linked to a parent
+    already on the register, asserted for the guardianship desk). One record: status, club, sign-in,
+    admission, monthly cover (paid until), courses paid, upgrade offer; take a payment (recorded
+    payments: receipt in the one series, ledger, email); every payment with its receipt link and an
+    "Email the receipt" button (src/lib/receipts.ts resendPaymentReceipt); details editable — contact
+    details at once, name/date of birth/gender as change requests for a second officer (the four-eyes
+    rule is kept); the form's other answers in person_office_details (drizzle/0099, locked down by
+    0100); give a sign-in with a one-time password. Income and scholarship answers are not stored
+    there — concessions stay at Admin → Offers.
+  - Course upgrade (src/data/course-upgrades.ts, src/db/course-upgrades.ts): Course 01 → Course 02,
+    credit = what was actually paid, used once (an 'upgrade_credit' reduction on the order, held while
+    an order waits). Online: the checkout's reductions (src/db/offers.ts) charge the difference;
+    office: "Record the upgrade" pre-fills ₹1,35,800 and the receipt shows ₹1,43,800, the credit and
+    the total. The learner's own page shows the upgrade with a Pay button.
+  - Team (delegation) registration fees in force: club US$100, state US$200.
+  - Bug found and fixed: src/scripts/form-upgrade.ts read `form.method`, which a control named
+    "method" replaces (both payment desks' "How it was paid"); the script threw, the browser sent a
+    plain form POST, and the edge refuses those — recording a payment could not work in production.
+    It now reads the attribute. Also: one transfer reference may now cover several recorded payments
+    (admission + months; parent + child); the same payment twice is still refused.
 

@@ -563,6 +563,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // Sign-ins of every kind — members, instructors, unit administrators,
       // staff, national administrators — and the roles they hold.
       { href: '/admin/accounts', label: 'Accounts and access', action: 'user:read' },
+      // One person's whole record for the office: details from the membership
+      // form, family, fees, payments and receipts, sign-in (src/db/member-records.ts).
+      { href: '/admin/records', label: 'Member records — learners, applicants, staff', action: 'person:read' },
       { href: '/admin/staff-access', label: 'Staff access ladder (intern to C-level)', action: 'user:read' },
       { href: '/admin/coaches', label: 'Coaches', action: 'coach:read' },
       { href: '/admin/membership', label: 'Members', action: 'membership:read' },

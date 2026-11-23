@@ -14,11 +14,13 @@
 //
 // So the athlete and team entry fees below are IN FORCE on the owner's
 // instruction: an individual category entry is US$50 → 65 → 80 → 100, and a
-// team pays the same per athlete. Everything else the brief asked to be
-// generated — delegation, accreditation, officials' and service fees — is
-// loaded PROPOSED: it is in the admin fee matrix with its projected revenue,
-// and nobody is charged it until the federation approves it at
-// /admin/nkl-fees. Every amount and date is editable there.
+// team pays the same per athlete. The team (delegation) registration fees are
+// in force too, on the owner's later message the same day ("put team reg fees
+// also"). Everything else the brief asked to be generated — accreditation,
+// officials' and service fees — is loaded PROPOSED: it is in the admin fee
+// matrix with its projected revenue, and nobody is charged it until the
+// federation approves it at /admin/nkl-fees. Every amount and date is editable
+// there.
 //
 // Amounts are set in US dollars (the brief's base currency) and charged in
 // rupees at the edition's conversion rate, which the office sets and can
@@ -27,6 +29,8 @@
 import type { PricingPlan, PlanFee, PricePeriod } from '@/db/registration-pricing';
 
 export const NKL_2027_AUTHORITY = "Owner's instruction of 23 November 2026 (NKL 2027 universal registration fees)";
+/** The owner's later message the same day: "put team reg fees also". */
+export const NKL_2027_TEAM_REG_AUTHORITY = "Owner's instruction of 23 November 2026 (team registration fees in force)";
 
 export const NKL_2027_PERIODS: PricePeriod[] = [
   { key: 'early', label: 'Early bird', endsOn: '2026-12-15' },
@@ -89,7 +93,7 @@ const DRAFTS: Draft[] = [
   // ── Delegations: proposed ──
   {
     suffix: 'delegation-club', label: 'Academy or club delegation registration', group: 'delegations', basis: 'delegation', organisationKinds: ['dojo', 'institution', 'other'], unit: 'per delegation',
-    tiered: false, usdCents: [10000], status: 'proposed', collection: 'online', qty: 40,
+    tiered: false, usdCents: [10000], status: 'approved', decidedBy: NKL_2027_TEAM_REG_AUTHORITY, collection: 'online', qty: 40,
     covers: 'Registering an academy, club or institution as a delegation: its team workspace, entries, documents and communications.',
     eligibility: 'An MMAKF-affiliated academy, club or institution.', includes: 'Delegation accreditation pack, team-area allocation and the delegation’s results report.',
     extras: 'Athlete, team and staff fees are separate.', deadline: 'With the delegation’s first entries.', refund: REFUND_FLAT,
@@ -97,7 +101,7 @@ const DRAFTS: Draft[] = [
   },
   {
     suffix: 'delegation-state', label: 'State or district association delegation registration', group: 'delegations', basis: 'delegation', organisationKinds: ['state', 'district'], unit: 'per delegation',
-    tiered: false, usdCents: [20000], status: 'proposed', collection: 'online', qty: 12,
+    tiered: false, usdCents: [20000], status: 'approved', decidedBy: NKL_2027_TEAM_REG_AUTHORITY, collection: 'online', qty: 12,
     covers: 'Registering a state or district association’s delegation.',
     eligibility: 'An MMAKF state or district association in good standing.', includes: 'Delegation accreditation pack, team-area allocation, the delegation’s results report and its place in the overall state standings.',
     extras: 'Athlete, team and staff fees are separate.', deadline: 'With the delegation’s first entries.', refund: REFUND_FLAT,
@@ -190,7 +194,7 @@ export function nkl2027Plan(input: { editionLabel?: string | null; individualCat
       ...d,
       code: `nkl.${label}.${suffix}`,
       projectedQty: projected({ suffix, qty, ...d }),
-      decidedBy: d.status === 'approved' ? NKL_2027_AUTHORITY : null,
+      decidedBy: d.status === 'approved' ? (d.decidedBy ?? NKL_2027_AUTHORITY) : null,
       decidedOn: d.status === 'approved' ? '2026-11-23' : null,
     })),
     rules: [...NKL_2027_RULES],

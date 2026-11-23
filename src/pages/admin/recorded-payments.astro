@@ -56,6 +56,7 @@ const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10
   {mayWrite ? (
     <section class="rp-card" aria-labelledby="rp-new-h">
       <h2 id="rp-new-h">Record a payment</h2>
+      <p class="rp-opt">A learner who is not on the register yet — an offline applicant from a paper or Google form — is added first at <a class="text-gold" href="/admin/records">Member records</a>, where their fees, receipts and course upgrade are also handled.</p>
       <form method="post" class="rp-form">
         <label>Student: member ID or email<input name="member" required maxlength="120" placeholder="MMAKF-MEM-2026-000123" autocomplete="off" /></label>
         <label>What it was for
