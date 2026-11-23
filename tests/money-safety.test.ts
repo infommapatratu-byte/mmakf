@@ -1003,6 +1003,10 @@ describe('money never becomes a float', () => {
       why: 'The only place money leaves integer space, to write rupees into a UPI intent string. Round-trip proved below.',
     },
     {
+      file: 'src/db/delegation-fees.ts', code: "out.push({ delegationId: d.id, code: f.code, label: row.label, unit: f.unit, qty, unitPaise: row.amountPaise, totalPaise: row.amountPaise * qty, usdCents: f.usdCents[0] ?? 0 });",
+      why: 'Integer paise × an integer count of accreditations due, shown before payment. createOrder() prices the line again from the fee register.',
+    },
+    {
       file: 'src/pages/checkout.astro', code: 'const lineTotal = e.pricePaise * l.q;',
       why: 'Browser-side basket display only. createOrder() re-prices from the server and ignores it — proved in TEST 2.',
     },

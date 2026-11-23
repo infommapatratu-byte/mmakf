@@ -1,0 +1,434 @@
+---
+// /admin/nkl-personnel — an edition's officials, staff and budget: the
+// generated role catalogue with qualification and appointment rules, the
+// compensation bands (all proposed until finance approves them), the budget
+// with prize money, medals and contingency, officials' licences and
+// appointments (src/db/officials.ts, which had no door until now), and each
+// appointed person's entitlement and payments (src/db/personnel-plan.ts).
+// Nothing on this page is public; compensation is shown to finance and HR.
+import AdminShell from '@/components/AdminShell.astro';
+import NklAdminTabs from '@/components/NklAdminTabs.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { desc, eq } from 'drizzle-orm';
+import { NKL_SERIES } from '@/db/nkl';
+import {
+  parsePersonnelPlan, loadPersonnelPlan, updateRole, addRole, removeRole, updateBand, approveCompensation,
+  appointmentEntitlements, recordPersonnelPayment, roleCost, editionBudget,
+} from '@/db/personnel-plan';
+import { editionAwardState } from '@/db/edition-awards';
+import { parsePlan, projectedRevenue } from '@/db/registration-pricing';
+import { grantLicence, appointOfficial, evaluateOfficial } from '@/db/officials';
+import { DEPARTMENTS } from '@/data/nkl-personnel';
+
+export const prerender = false;
+const SELF = '/admin/nkl-personnel';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const url = Astro.url;
+const configured = isConfigured();
+let eventId = Number(url.searchParams.get('event')) || null;
+let message = '';
+let ok = false;
+
+async function personByFederationId(raw: string) {
+  const id = raw.trim().toUpperCase();
+  if (!id) throw new Error('Give the person’s federation ID.');
+  const [p] = await db().select().from(s.persons).where(eq(s.persons.federationId, id)).limit(1);
+  if (!p) throw new Error(`No one on the register has the ID ${id}.`);
+  return p;
+}
+const wholeRupees = (v: string) => {
+  const t = v.replace(/[,\s₹]/g, '');
+  if (!/^\d{1,9}$/.test(t)) throw new Error('Give amounts in whole rupees.');
+  return Number(t);
+};
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'nkl-personnel', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: String(f.get('reason') ?? '') || null };
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    eventId = Number(f.get('eventId')) || eventId;
+    if (!eventId) throw new Error('Choose a competition.');
+    switch (str('action')) {
+      case 'generate': {
+        const p = await loadPersonnelPlan(db(), ctx, eventId, { tatamis: Number(str('tatamis')) || undefined });
+        message = `Generated: ${p.roles.length} roles in ${new Set(p.roles.map((r) => r.department)).size} departments, for ${p.params.tatamis} tatamis over ${p.params.days} days. Every amount is proposed until finance approves it.`;
+        break;
+      }
+      case 'role': {
+        const changes: any = {};
+        for (const k of ['title', 'qualification', 'documents', 'appointment', 'responsibilities', 'reportsTo', 'band', 'department']) if (f.get(k) != null) changes[k] = str(k);
+        for (const k of ['headcount', 'days', 'perAssignmentRupees']) if (str(k) !== '') changes[k] = Number(str(k));
+        if (str('outstation') !== '') changes.outstationShare = Number(str('outstation')) / 100;
+        const p = await updateRole(db(), ctx, { eventId, key: str('key'), changes });
+        const r = p.roles.find((x) => x.key === str('key'));
+        message = `${r?.title ?? 'Role'} saved${r?.status === 'proposed' ? '; its compensation is proposed until finance approves it' : ''}.`;
+        break;
+      }
+      case 'add-role': {
+        await addRole(db(), ctx, { eventId, title: str('title'), department: str('department'), band: str('band'), headcount: Number(str('headcount')), qualification: str('qualification'), responsibilities: str('responsibilities') });
+        message = 'Role added, proposed.';
+        break;
+      }
+      case 'remove-role': {
+        await removeRole(db(), ctx, { eventId, key: str('key') });
+        message = 'Role removed.';
+        break;
+      }
+      case 'band': {
+        await updateBand(db(), ctx, { eventId, key: str('key'), dailyRupees: wholeRupees(str('daily')), perDiemRupees: wholeRupees(str('perDiem')), localRupees: wholeRupees(str('local')), roomRupees: wholeRupees(str('room')) });
+        message = 'Band saved; approve it to make it payable.';
+        break;
+      }
+      case 'approve': {
+        await approveCompensation(db(), ctx, { eventId, band: str('band') || undefined, role: str('role') || undefined });
+        message = str('band') || str('role') ? 'Approved.' : 'All bands and roles approved; appointed people can now be paid against them.';
+        break;
+      }
+      case 'licence': {
+        const p = await personByFederationId(str('federationId'));
+        await grantLicence(db(), ctx, { personId: p.id, registry: 'official', kind: str('kind'), level: str('level'), grantedOn: str('grantedOn'), expiresOn: str('expiresOn') || null } as any);
+        message = `Licence recorded for ${p.fullName}. It is a record of a licence the office has verified; do not record one that has not been checked.`;
+        break;
+      }
+      case 'appoint': {
+        const p = await personByFederationId(str('federationId'));
+        await appointOfficial(db(), ctx, { eventId, personId: p.id, role: str('role'), mat: str('mat') || null });
+        message = `${p.fullName} appointed as ${str('role').replace(/_/g, ' ')}; the licence was checked as at the first day of competition.`;
+        break;
+      }
+      case 'evaluate': {
+        const [u] = principal.userId != null ? await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, principal.userId)).limit(1) : [];
+        if (!u?.personId) throw new Error('Your account is not linked to a person on the register, so an evaluation cannot be signed in your name.');
+        const ratings: Record<string, number> = {};
+        for (const k of ['technical', 'consistency', 'conduct']) { const n = Number(str(k)); if (n >= 1 && n <= 5) ratings[k] = n; }
+        if (Object.keys(ratings).length < 3) throw new Error('Rate technical application, consistency and conduct from 1 to 5.');
+        await evaluateOfficial(db(), ctx, { appointmentId: Number(str('appointmentId')), evaluatorPersonId: u.personId, ratings, comment: str('comment') || undefined });
+        message = 'Evaluation recorded on the appointment.';
+        break;
+      }
+      case 'pay': {
+        await recordPersonnelPayment(db(), ctx, { eventId, appointmentId: Number(str('appointmentId')), amountRupees: wholeRupees(str('amount')), reference: str('reference') });
+        message = 'Payment recorded with its reference.';
+        break;
+      }
+      default:
+        throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot make this change.' : String(e?.message ?? e).slice(0, 400);
+    ok = false;
+  }
+}
+
+let events: any[] = [];
+let event: any = null;
+let plan: ReturnType<typeof parsePersonnelPlan> = null;
+let appointments: Awaited<ReturnType<typeof appointmentEntitlements>> = [];
+let budget: ReturnType<typeof editionBudget> | null = null;
+let tatamiCount = 0;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status, seriesCode: s.competitionEvents.seriesCode })
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn), desc(s.competitionEvents.id)).limit(200);
+    if (!eventId) eventId = events.find((e) => e.seriesCode === NKL_SERIES)?.id ?? events[0]?.id ?? null;
+    if (eventId) {
+      const aw = await editionAwardState(db(), eventId);
+      event = aw.event;
+      plan = parsePersonnelPlan(event.personnelPlan);
+      tatamiCount = (await db().select({ id: s.tatamis.id }).from(s.tatamis).where(eq(s.tatamis.eventId, eventId))).length;
+      if (plan) {
+        appointments = await appointmentEntitlements(db(), eventId, plan);
+        const cats = await db().select({ discipline: s.eventCategories.discipline, teamSize: s.eventCategories.teamSize }).from(s.eventCategories).where(eq(s.eventCategories.eventId, eventId));
+        const pricing = parsePlan(event.registrationPricing);
+        const projectedAthletes = pricing ? pricing.fees.filter((x) => x.basis === 'individual_entry').reduce((n, x) => n + x.projectedQty, 0) : 0;
+        const trophies = aw.awards.filter((a) => (a.items ?? []).some((i) => /trophy/i.test(i))).reduce((n, a) => n + (a.scope === 'each_team_category' ? aw.counts.team * (a.place === 1 ? 1 : 0) : a.scope === 'edition' ? 1 : 0), 0);
+        budget = editionBudget(plan, { prizeApprovedPaise: aw.liability.approvedPaise, prizeProposedPaise: aw.liability.proposedPaise, categories: cats as any[], projectedAthletes, trophies });
+      }
+    }
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const seeMoney = Boolean(principal && (canAnywhere(principal, 'finance:read') || canAnywhere(principal, 'hr:read') || canAnywhere(principal, 'competition:sanction')));
+const mayApprove = Boolean(principal && canAnywhere(principal, 'finance:write'));
+const mayWrite = Boolean(principal && canAnywhere(principal, 'competition:write'));
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const unapproved = plan ? [...plan.roles, ...plan.bands].filter((r) => r.status !== 'approved').length : 0;
+const OFFICIAL_ROLES = [['referee', 'Referee'], ['judge', 'Judge'], ['tatami_manager', 'Tatami manager'], ['technical_delegate', 'Technical delegate'], ['medical', 'Medical']] as const;
+---
+<AdminShell title="Officials, staff and budget" requires="competition:read" intro="The roles an edition needs, what each requires and how people are appointed, what they are paid, and the budget it all adds up to with the prize money. Every amount is proposed until finance approves it, and none of it is public.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    <form method="get" action={SELF} class="nk-pick">
+      <label>Edition
+        <select name="event">
+          {events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.seriesCode === NKL_SERIES ? 'NKL · ' : ''}{e.title} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}
+        </select>
+      </label>
+      <button class="btn btn-ghost btn-sm">Open</button>
+    </form>
+
+    {event && <NklAdminTabs eventId={event.id} current="personnel" />}
+
+    {event && !plan && (
+      <section class="nk-card" aria-labelledby="np-gen-h">
+        <h2 id="np-gen-h">No personnel plan yet</h2>
+        <p>Generate the edition’s roles from the NKL framework: leadership, juries, competition management, refereeing and judging, technical operations, medical and safeguarding, athlete services, delegations, logistics, media, security, administration and volunteers — each with its qualifications, documents, appointment rule, reporting line and a proposed compensation band. Headcounts follow the number of tatamis; days follow the competition dates plus a briefing day.</p>
+        {mayWrite ? (
+          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-inline">
+            <input type="hidden" name="action" value="generate" /><input type="hidden" name="eventId" value={event.id} />
+            <label>Tatamis <input name="tatamis" inputmode="numeric" value={tatamiCount || 4} /></label>
+            <button class="btn btn-primary">Generate the personnel plan</button>
+          </form>
+        ) : <p class="nk-flag">Generating the plan needs the authority to configure competitions.</p>}
+      </section>
+    )}
+
+    {event && plan && (
+      <>
+        {seeMoney && budget && (
+          <section class="nk-card" aria-labelledby="np-bud-h">
+            <h2 id="np-bud-h">Budget and total commitment</h2>
+            <div class="nk-kpis">
+              <div class="nk-kpi"><span>Total commitment</span><strong>{inr(budget.totalRupees)}</strong><em>including {plan.contingencyPercent}% contingency</em></div>
+              <div class="nk-kpi"><span>Prize money</span><strong>{inr(budget.prizeRupees)}</strong><em>{inr(budget.prizeApprovedRupees)} approved</em></div>
+              <div class="nk-kpi"><span>Officials and staff</span><strong>{inr(budget.personnelRupees)}</strong><em>{budget.staff} people · {inr(budget.approvedPersonnelRupees)} approved</em></div>
+              <div class="nk-kpi"><span>Medals, trophies, certificates, cards</span><strong>{inr(budget.materialsRupees)}</strong><em>{budget.materials.medals} medals · {budget.materials.trophies} trophies</em></div>
+              <div class="nk-kpi"><span>Contingency</span><strong>{inr(budget.contingencyRupees)}</strong><em>{plan.contingencyPercent}% of the rest</em></div>
+            </div>
+            {unapproved > 0 && (
+              <div class="nk-row">
+                <p class="nk-flag">{unapproved} roles and bands are proposed. A proposed amount is a plan, not a commitment to anyone; nobody is paid against it.</p>
+                {mayApprove && (
+                  <form method="post" action={`${SELF}?event=${event.id}`}>
+                    <input type="hidden" name="action" value="approve" /><input type="hidden" name="eventId" value={event.id} />
+                    <button class="btn btn-primary btn-sm">Approve all compensation</button>
+                  </form>
+                )}
+              </div>
+            )}
+            <div class="nk-scroll">
+              <table class="nk-t">
+                <thead><tr><th scope="col">Department</th><th scope="col" class="num">People</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Approved</th></tr></thead>
+                <tbody>{budget.departments.map((d) => <tr><td>{d.label}</td><td class="num">{d.headcount}</td><td class="num">{inr(d.rupees)}</td><td class="num">{inr(d.approvedRupees)}</td></tr>)}</tbody>
+                <tfoot>
+                  <tr><th scope="row">Officials and staff</th><td class="num">{budget.staff}</td><td class="num">{inr(budget.personnelRupees)}</td><td class="num">{inr(budget.approvedPersonnelRupees)}</td></tr>
+                  <tr><th scope="row">Prize money (awards desk)</th><td></td><td class="num">{inr(budget.prizeRupees)}</td><td class="num">{inr(budget.prizeApprovedRupees)}</td></tr>
+                  <tr><th scope="row">Medals {budget.materials.medals}, trophies {budget.materials.trophies}, certificates {budget.materials.certificates}, cards {budget.materials.accreditation}</th><td></td><td class="num">{inr(budget.materialsRupees)}</td><td></td></tr>
+                  <tr><th scope="row">Contingency</th><td></td><td class="num">{inr(budget.contingencyRupees)}</td><td></td></tr>
+                  <tr><th scope="row">Total</th><td></td><td class="num">{inr(budget.totalRupees)}</td><td></td></tr>
+                </tfoot>
+              </table>
+            </div>
+            <p class="nk-dim">Travel and rooms are planning figures (a round trip and nights for the share travelling from outside); the actual costs are settled as expense claims. Registration revenue is on the <a href={`/admin/nkl-fees?event=${event.id}`}>fees desk</a>.</p>
+          </section>
+        )}
+
+        {seeMoney && (
+          <section class="nk-card" aria-labelledby="np-band-h">
+            <h2 id="np-band-h">Compensation bands</h2>
+            <div class="nk-scroll">
+              <table class="nk-t nk-stack-sm">
+                <thead><tr><th scope="col">Band</th><th scope="col" class="num">Per day</th><th scope="col" class="num">Meals / per diem</th><th scope="col" class="num">Local transport</th><th scope="col" class="num">Room / night</th><th scope="col">Travel</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  {plan.bands.map((b) => (
+                    <tr>
+                      <th scope="row">{b.label}<br /><span class="nk-dim">{b.key}</span></th>
+                      <td class="num">{inr(b.dailyRupees)}</td><td class="num">{inr(b.perDiemRupees)}</td><td class="num">{inr(b.localRupees)}</td><td class="num">{inr(b.roomRupees)}<br /><span class="nk-dim">{b.room}</span></td>
+                      <td>{b.travelText}</td>
+                      <td>
+                        <span class={`nk-st nk-st-${b.status}`}>{b.status}</span>
+                        {mayApprove && (
+                          <details class="nk-more"><summary>Change</summary>
+                            <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                              <input type="hidden" name="action" value="band" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="key" value={b.key} />
+                              <label>Per day (₹) <input name="daily" inputmode="numeric" value={b.dailyRupees} /></label>
+                              <label>Per diem (₹) <input name="perDiem" inputmode="numeric" value={b.perDiemRupees} /></label>
+                              <label>Local transport (₹) <input name="local" inputmode="numeric" value={b.localRupees} /></label>
+                              <label>Room per night (₹) <input name="room" inputmode="numeric" value={b.roomRupees} /></label>
+                              <button class="btn btn-primary btn-sm">Save band</button>
+                            </form>
+                          </details>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        <section class="nk-card" aria-labelledby="np-roles-h">
+          <h2 id="np-roles-h">Roles, qualifications and appointment</h2>
+          <p class="nk-dim">{plan.roles.length} roles for {plan.params.tatamis} tatamis over {plan.params.days} days. A qualification listed is a requirement the office verifies before appointment — never a claim that anyone holds it.</p>
+          {Object.entries(DEPARTMENTS).map(([dk, dl]) => {
+            const roles = plan!.roles.filter((r) => r.department === dk);
+            if (!roles.length) return null;
+            return (
+              <details class="nk-more">
+                <summary>{dl} — {roles.reduce((n, r) => n + r.headcount, 0)} people</summary>
+                <div class="nk-scroll">
+                  <table class="nk-t nk-stack-sm">
+                    <thead><tr><th scope="col">Role</th><th scope="col" class="num">People</th><th scope="col" class="num">Days</th>{seeMoney && <th scope="col" class="num">Per person</th>}{seeMoney && <th scope="col" class="num">Total</th>}<th scope="col">Status</th></tr></thead>
+                    <tbody>
+                      {roles.map((r) => {
+                        const c = roleCost(plan!, r);
+                        return (
+                          <tr>
+                            <td>
+                              <strong>{r.title}</strong>{r.custom ? ' (added)' : ''}<br />
+                              <span class="nk-dim">Band {r.band}{seeMoney ? ` · ${pct(r.outstationShare)} travelling from outside` : ''} · reports to {r.reportsTo}</span>
+                              <details class="nk-more"><summary>Requirements and duties</summary>
+                                <p><strong>Qualification:</strong> {r.qualification}</p>
+                                <p><strong>Documents:</strong> {r.documents}</p>
+                                <p><strong>Verification:</strong> {r.verification}</p>
+                                <p><strong>Appointment:</strong> {r.appointment}</p>
+                                <p><strong>Responsibilities:</strong> {r.responsibilities}</p>
+                                <p><strong>Validity:</strong> {r.validity}</p>
+                                <p><strong>Suspension:</strong> {r.suspension}</p>
+                                {mayWrite && (
+                                  <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                                    <input type="hidden" name="action" value="role" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="key" value={r.key} />
+                                    <label>Title <input name="title" value={r.title} maxlength="120" /></label>
+                                    <label>Band <select name="band">{plan!.bands.map((b) => <option value={b.key} selected={b.key === r.band}>{b.key} — {b.label}</option>)}</select></label>
+                                    <label>People <input name="headcount" inputmode="numeric" value={r.headcount} /></label>
+                                    <label>Days <input name="days" inputmode="numeric" value={r.days} /></label>
+                                    <label>% from outside <input name="outstation" inputmode="numeric" value={Math.round(r.outstationShare * 100)} /></label>
+                                    <label>Per bout or session (₹) <input name="perAssignmentRupees" inputmode="numeric" value={r.perAssignmentRupees} /></label>
+                                    <label class="nk-wide">Qualification <textarea name="qualification" maxlength="600">{r.qualification}</textarea></label>
+                                    <label class="nk-wide">Documents <textarea name="documents" maxlength="600">{r.documents}</textarea></label>
+                                    <label class="nk-wide">Appointment <textarea name="appointment" maxlength="600">{r.appointment}</textarea></label>
+                                    <label class="nk-wide">Responsibilities <textarea name="responsibilities" maxlength="600">{r.responsibilities}</textarea></label>
+                                    <label>Reports to <input name="reportsTo" value={r.reportsTo} maxlength="120" /></label>
+                                    <button class="btn btn-primary btn-sm">Save role</button>
+                                  </form>
+                                )}
+                                {mayWrite && (
+                                  <form method="post" action={`${SELF}?event=${event.id}`}>
+                                    <input type="hidden" name="action" value="remove-role" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="key" value={r.key} />
+                                    <button class="btn btn-ghost btn-sm">Remove this role</button>
+                                  </form>
+                                )}
+                              </details>
+                            </td>
+                            <td class="num">{r.headcount}</td>
+                            <td class="num">{r.days}</td>
+                            {seeMoney && <td class="num">{inr(c.perPerson)}</td>}
+                            {seeMoney && <td class="num">{inr(c.total)}</td>}
+                            <td><span class={`nk-st nk-st-${r.status}`}>{r.status}</span></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            );
+          })}
+          {mayWrite && (
+            <details class="nk-more">
+              <summary>Add a role</summary>
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                <input type="hidden" name="action" value="add-role" /><input type="hidden" name="eventId" value={event.id} />
+                <label>Title <input name="title" required maxlength="120" /></label>
+                <label>Department <select name="department">{Object.entries(DEPARTMENTS).map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+                <label>Band <select name="band">{plan.bands.map((b) => <option value={b.key}>{b.key} — {b.label}</option>)}</select></label>
+                <label>People <input name="headcount" inputmode="numeric" value="1" /></label>
+                <label class="nk-wide">Qualification <textarea name="qualification" maxlength="600"></textarea></label>
+                <label class="nk-wide">Responsibilities <textarea name="responsibilities" maxlength="600"></textarea></label>
+                <button class="btn btn-primary btn-sm">Add the role</button>
+              </form>
+            </details>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="np-app-h">
+          <h2 id="np-app-h">Licences and appointments</h2>
+          <p class="nk-dim">An officiating appointment checks the person’s licence as at the first day of competition and freezes what it relied on; an expired or missing licence refuses the appointment. Record a licence only after the office has verified it with the issuing body.</p>
+          <div class="nk-row">
+            <details class="nk-more">
+              <summary>Record a verified licence</summary>
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                <input type="hidden" name="action" value="licence" /><input type="hidden" name="eventId" value={event.id} />
+                <label>Federation ID <input name="federationId" required maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+                <label>Kind <select name="kind">{OFFICIAL_ROLES.filter(([k]) => k !== 'medical').map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+                <label>Level <input name="level" required maxlength="60" placeholder="As printed on the licence" /></label>
+                <label>Granted on <input type="date" name="grantedOn" required /></label>
+                <label>Expires on <input type="date" name="expiresOn" /></label>
+                <button class="btn btn-primary btn-sm">Record the licence</button>
+              </form>
+            </details>
+            <details class="nk-more">
+              <summary>Appoint to this edition</summary>
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                <input type="hidden" name="action" value="appoint" /><input type="hidden" name="eventId" value={event.id} />
+                <label>Federation ID <input name="federationId" required maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+                <label>Role <select name="role">{OFFICIAL_ROLES.map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+                <label>Tatami <input name="mat" maxlength="20" placeholder="Optional" /></label>
+                <button class="btn btn-primary btn-sm">Appoint</button>
+              </form>
+            </details>
+          </div>
+          {appointments.length === 0 ? <p class="nk-dim">Nobody appointed yet.</p> : (
+            <div class="nk-scroll">
+              <table class="nk-t nk-stack-sm">
+                <thead><tr><th scope="col">Person</th><th scope="col">Role</th>{seeMoney && <th scope="col" class="num">Entitlement</th>}{seeMoney && <th scope="col" class="num">Paid</th>}<th scope="col">Record</th></tr></thead>
+                <tbody>
+                  {appointments.map((a) => (
+                    <tr>
+                      <td>{a.name}<br /><span class="nk-dim">{a.federationId ?? ''}{a.licenceVerified ? ' · licence checked at appointment' : ''}</span></td>
+                      <td>{a.role.replace(/_/g, ' ')}{a.mat ? ` · tatami ${a.mat}` : ''}<br /><span class="nk-dim">{a.planRole ?? 'No plan role'}{a.band ? ` · ${a.band}` : ''}</span></td>
+                      {seeMoney && <td class="num">{a.entitlementRupees ? inr(a.entitlementRupees) : '—'}{!a.approved && <><br /><span class="nk-dim">not approved</span></>}</td>}
+                      {seeMoney && <td class="num">{inr(a.paidRupees)}{a.payments.map((p) => <><br /><span class="nk-dim">ref {p.reference}</span></>)}</td>}
+                      <td>
+                        <details class="nk-more"><summary>Evaluate</summary>
+                          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                            <input type="hidden" name="action" value="evaluate" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="appointmentId" value={a.appointmentId} />
+                            <label>Technical (1–5) <input name="technical" inputmode="numeric" maxlength="1" /></label>
+                            <label>Consistency (1–5) <input name="consistency" inputmode="numeric" maxlength="1" /></label>
+                            <label>Conduct (1–5) <input name="conduct" inputmode="numeric" maxlength="1" /></label>
+                            <label class="nk-wide">Comment <textarea name="comment" maxlength="600"></textarea></label>
+                            <button class="btn btn-primary btn-sm">Record evaluation</button>
+                          </form>
+                        </details>
+                        {mayApprove && a.approved && (
+                          <details class="nk-more"><summary>Record a payment</summary>
+                            <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                              <input type="hidden" name="action" value="pay" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="appointmentId" value={a.appointmentId} />
+                              <label>Amount (₹) <input name="amount" inputmode="numeric" required /></label>
+                              <label>Bank reference <input name="reference" required maxlength="120" /></label>
+                              <button class="btn btn-primary btn-sm">Record payment</button>
+                            </form>
+                          </details>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p class="nk-dim">Travel, rooms and other reimbursements are claimed through <a href="/employee/expenses">expense claims</a>; hiring for staff roles runs through <a href="/admin/hiring">Hiring</a>, and coaches’ credentials through <a href="/admin/coaches">Coaches</a>.</p>
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>

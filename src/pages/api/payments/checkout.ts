@@ -18,6 +18,7 @@ import { clientIp } from '@/lib/session';
 import { orderToken } from '@/lib/order-token';
 import { formatMoney } from '@/db/currency';
 import { assertEntryLinesPayable, EntryFeeError } from '@/db/entry-fees';
+import { assertDelegationFeeLinesPayable } from '@/db/delegation-fees';
 
 export const prerender = false;
 
@@ -74,6 +75,10 @@ export const POST: APIRoute = async ({ request, url }) => {
     feeCode: typeof l?.feeCode === 'string' ? l.feeCode.slice(0, 80) : undefined,
     refType: typeof l?.refType === 'string' ? l.refType.slice(0, 40) : undefined,
     refId: Number.isInteger(l?.refId) ? l.refId : undefined,
+    // What the page showed for an entry fee. Never a price: only compared with
+    // the fee in force, so a page left open across a price change cannot pay
+    // the old figure (src/db/entry-fees.ts).
+    shownPaise: Number.isInteger(l?.shownPaise) ? l.shownPaise : undefined,
     // A donation is the one case where the payer chooses the amount; the
     // pricing code accepts this field only for that kind.
     unitPricePaise: l?.kind === 'donation' && Number.isInteger(l?.amountPaise) ? l.amountPaise : undefined,
@@ -101,6 +106,8 @@ export const POST: APIRoute = async ({ request, url }) => {
     // unpaid entry charged its own category's fee is checked before an order
     // number is taken (src/db/entry-fees.ts).
     await assertEntryLinesPayable(db(), lines);
+    // A delegation's registration and staff accreditation, when the price list has them approved.
+    await assertDelegationFeeLinesPayable(db(), lines);
 
     const order = await createOrder(db(), null, {
       buyerName: typeof body.name === 'string' ? body.name : undefined,

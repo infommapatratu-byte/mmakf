@@ -31,6 +31,8 @@ import { clientIp } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { CompetitionError, submitPublicEntry } from '@/db/competition';
 import { entryFeesDue } from '@/db/entry-fees';
+import { eventEntries } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import { ForbiddenError } from '@/lib/rbac';
 
 export const prerender = false;
@@ -105,6 +107,8 @@ export const POST: APIRoute = async ({ request }) => {
     // An entry whose category charges a fee waits for it. What it owes comes
     // from the fee register, so the page can offer to pay it at once.
     const [due] = await entryFeesDue(db(), [result.entryId]).catch(() => []);
+    // A late application (src/db/registration-pricing.ts) is paid for only once accepted.
+    const [lateRow] = await db().select({ late: eventEntries.lateReview }).from(eventEntries).where(eq(eventEntries.id, result.entryId)).limit(1).catch(() => []);
 
     // `duplicate` is reported rather than hidden: a competitor who submits
     // twice is told they already have this entry and given the same number,
@@ -115,6 +119,7 @@ export const POST: APIRoute = async ({ request }) => {
         ref: result.entryNo,
         status: result.status,
         fee: due ? { entryId: due.entryId, code: due.feeCode, label: due.feeLabel, amountPaise: due.amountPaise } : null,
+        late: (lateRow as any)?.late?.status ?? null,
         duplicate: result.duplicate,
         event: result.eventTitle,
         category: result.categoryLabel,

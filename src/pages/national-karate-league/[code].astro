@@ -11,6 +11,9 @@ import { publicFeeList, findFee } from '@/db/public-fees';
 import { editionFaq } from '@/lib/nkl-faq';
 import { faqGraph } from '@/lib/seo';
 import { formatMinor } from '@/lib/inr';
+import RegistrationFees from '@/components/RegistrationFees.astro';
+import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
+import { awardCatalogue, categoryCounts, awardReach, publicWinners, payoutsOf } from '@/db/edition-awards';
 
 export const prerender = false;
 
@@ -34,9 +37,19 @@ const heroTitle = v
       : `${v.title.replace(/[&<>"']/g, '')}${v.editionLabel ? ` <em>${v.editionLabel.replace(/[&<>"']/g, '')}</em>` : ''}`)
   : 'Edition not found';
 
-// Awards: only what the federation has published (src/db/nkl.ts).
+// Awards: only what the federation has published (src/db/nkl.ts), grouped,
+// with how often a category prize is given and the prize fund it adds up to.
 const awards = found ? publicAwards(found.event) : [];
 const rupees = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
+const counts = categoryCounts((found?.categories ?? []) as any[]);
+const catalogue = awardCatalogue(awards, counts);
+const prizeFund = catalogue.reduce((n, g) => n + g.lines.reduce((m, l) => m + (l.kind === 'prize_money' ? l.totalPaise : 0), 0), 0);
+const winners = found ? publicWinners(payoutsOf(found.event)) : [];
+
+// The price list (src/db/registration-pricing.ts): the fee in force now, the
+// next increase and the deadlines, approved fees only.
+const plan = found ? parsePlan(found.event.registrationPricing) : null;
+const board = plan ? priceBoard(plan) : null;
 
 // The entry fees the categories charge, from the fee register.
 let fees: Array<{ label: string; amountPaise: number }> = [];
@@ -52,13 +65,17 @@ if (found) {
     }
   } catch { fees = []; }
 }
+if (board) {
+  fees = board.fees.filter((f) => (f.group === 'athletes' || f.group === 'teams') && f.nowPaise != null)
+    .map((f) => ({ label: `${f.label}, ${usdText(f.nowCents!)}`, amountPaise: f.nowPaise! }));
+}
 const ageGroups = found ? [...new Set((found.categories as any[]).map((c) => c.ageGroup).filter(Boolean) as string[])] : [];
 const faq = v && found ? editionFaq({
   title: editionName, code: v.code, facts: v.facts as any, registrationOpen: v.registrationOpen,
   registrationClosesAt: found.event.registrationClosesAt ?? null, ageGroups,
   categoryCount: found.categories.length,
   hasTeamCategories: (found.categories as any[]).some((c) => c.discipline === 'team_kata' || c.discipline === 'team_kumite'),
-  fees, awards,
+  fees, awards, pricing: board, counts,
 }) : [];
 const faqLd = faqGraph(faq);
 const when = v ? (v.facts.dates.confirmed ? v.facts.dates.value : v.facts.dates.proposed ? `proposed for ${v.facts.dates.proposed}` : 'dates to be announced') : '';
@@ -122,6 +139,8 @@ const jsonLd = v && v.confirmedStart ? {
           </section>
         )}
 
+        {board && <RegistrationFees board={board} />}
+
         <section aria-labelledby="cat-h">
           <h2 id="cat-h">Categories</h2>
           {found!.categories.length === 0 ? <p>The categories are published here once they are set.</p> : (
@@ -138,18 +157,59 @@ const jsonLd = v && v.confirmedStart ? {
 
         <section aria-labelledby="aw-h">
           <h2 id="aw-h">Awards and prize money</h2>
-          {awards.length === 0 ? (
+          {catalogue.length === 0 ? (
             <p>The awards and any prize money are announced here once the federation approves them.</p>
           ) : (
-            <ul class="ne-awards" role="list">
-              {awards.map((a) => (
-                <li>
-                  <span class="ne-aw-k">{AWARD_KINDS[a.kind]}</span>
-                  <strong>{a.title}</strong>{a.amountPaise ? <span class="ne-aw-amt"> {rupees(a.amountPaise)}</span> : null}
-                  {a.detail && <p>{a.detail}</p>}
-                </li>
+            <>
+              {prizeFund > 0 && <p class="ne-fund">Prize money across the published awards: <strong>{rupees(prizeFund)}</strong>, with medals, trophies and certificates. Every prize follows the official results or the awards jury’s recorded decision.</p>}
+              {catalogue.map((g) => (
+                <div class="ne-awg">
+                  <h3>{g.label}</h3>
+                  {['category', 'team', 'overall'].includes(g.group) ? (
+                    <ul class="ne-awards" role="list">
+                      {g.lines.map((l) => (
+                        <li>
+                          {l.kind !== 'prize_money' && <span class="ne-aw-k">{AWARD_KINDS[l.kind as keyof typeof AWARD_KINDS] ?? 'Award'}</span>}
+                          <strong class="ne-aw-t">{l.title}</strong>
+                          {l.amountPaise ? <span class="ne-aw-amt">{rupees(l.amountPaise)}</span> : null}
+                          {awardReach(l, counts) && <p class="ne-aw-reach">{awardReach(l, counts)}.</p>}
+                          {l.items.length > 0 && <p>{l.items.join(' · ')}</p>}
+                          {(l.eligibility || l.determination) && (
+                            <details class="ne-aw-more"><summary>Eligibility and how it is decided</summary>
+                              {l.eligibility && <p><strong>Who:</strong> {l.eligibility}</p>}
+                              {l.determination && <p><strong>How:</strong> {l.determination}</p>}
+                              {l.presentation && <p><strong>When:</strong> {l.presentation}</p>}
+                            </details>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <ul class="ne-awlist" role="list">
+                      {g.lines.map((l) => (
+                        <li>
+                          <details>
+                            <summary><span class="ne-awl-t">{l.title}</span><span class="ne-awl-a">{l.amountPaise ? rupees(l.amountPaise) : l.items.join(' · ')}</span></summary>
+                            {l.amountPaise && l.items.length > 0 ? <p>{l.items.join(' · ')}</p> : null}
+                            {l.eligibility && <p><strong>Who:</strong> {l.eligibility}</p>}
+                            {l.determination && <p><strong>How:</strong> {l.determination}</p>}
+                            {l.presentation && <p><strong>When:</strong> {l.presentation}</p>}
+                          </details>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               ))}
-            </ul>
+            </>
+          )}
+          {winners.length > 0 && (
+            <div class="ne-awg">
+              <h3>Award winners</h3>
+              <ul class="ne-awards" role="list">
+                {winners.map((w) => <li><strong>{w.award}</strong>{w.category ? ` — ${w.category}` : ''}: {w.recipient}{w.citation && <p>{w.citation}</p>}</li>)}
+              </ul>
+            </div>
           )}
         </section>
 
@@ -194,6 +254,21 @@ const jsonLd = v && v.confirmedStart ? {
   .ne-awards p { margin: 4px 0 0; color: var(--off-white); }
   .ne-aw-k { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--red); }
   .ne-aw-amt { font-weight: 700; }
+  .ne-awg h3 { font-size: 1.05rem; margin: 22px 0 10px; }
+  .ne-awg .ne-awards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; }
+  .ne-awg .ne-awards li { padding: 12px 14px; display: grid; gap: 2px; }
+  .ne-aw-t { font-size: 1rem; line-height: 1.35; }
+  .ne-awg .ne-aw-amt { font-family: var(--font-display); font-size: 1.25rem; color: var(--white); }
+  .ne-awg .ne-awards p { margin: 2px 0 0; font-size: .92rem; }
+  .ne-fund { max-width: 70ch; line-height: 1.7; }
+  .ne-aw-reach { color: var(--muted) !important; font-size: .92rem; }
+  .ne-awlist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+  .ne-awlist li + li { border-top: 1px solid var(--border); }
+  .ne-awlist summary { cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 16px; min-height: 44px; }
+  .ne-awl-t { font-weight: 600; }
+  .ne-awl-a { font-weight: 700; white-space: nowrap; text-align: right; }
+  .ne-awlist details p { margin: 0; padding: 0 16px 10px; color: var(--off-white); font-size: .92rem; line-height: 1.6; }
+  .ne-aw-more summary { cursor: pointer; color: var(--gold-2); font-size: .9rem; margin-top: 6px; min-height: 32px; display: flex; align-items: center; }
   .ne-faq { display: grid; gap: 8px; }
   .ne-faq details { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
   .ne-faq summary { cursor: pointer; padding: 12px 16px; min-height: 44px; font-weight: 600; }

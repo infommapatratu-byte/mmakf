@@ -344,7 +344,7 @@ const programs = await get<any[]>('programs');
     try {
       const res = await fetch('/api/payments/checkout', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, phone, lines: [{ kind: 'event_entry', refType: 'event_entry', refId: payFee.entryId, feeCode: payFee.code, description: `${payFee.label}: ${payRef}` }] }),
+        body: JSON.stringify({ email, phone, lines: [{ kind: 'event_entry', refType: 'event_entry', refId: payFee.entryId, feeCode: payFee.code, shownPaise: payFee.amountPaise, description: `${payFee.label}: ${payRef}` }] }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) { paySay(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
@@ -394,7 +394,7 @@ const programs = await get<any[]>('programs');
       (document.getElementById('evRegRef') as HTMLElement).textContent = data.ref;
       (document.getElementById('evRegWhat') as HTMLElement).textContent = data.duplicate
         ? `You had already entered ${data.category} at ${data.event}; this is that entry.`
-        : `${data.category}, ${data.event}. ${!data.eligible ? 'It does not meet the category\'s rules:' : data.fee ? 'Pay the entry fee below to confirm it.' : 'The Tournament Commission reviews it and confirms your category.'}`;
+        : `${data.category}, ${data.event}. ${!data.eligible ? 'It does not meet the category\'s rules:' : data.late === 'pending' ? 'This is a late application: it is accepted only if there is space in the category, your documents are verified and the federation approves it. You are told the decision, and pay the late fee once it is accepted.' : data.fee ? 'Pay the entry fee below to confirm it.' : 'The Tournament Commission reviews it and confirms your category.'}`;
       showPay(data.eligible ? data.fee : null, data.ref);
       const why = document.getElementById('evRegWhy') as HTMLElement;
       why.replaceChildren(...(Array.isArray(data.reasons) ? data.reasons : []).map((r: string) => { const li = document.createElement('li'); li.textContent = r; return li; }));

@@ -25,6 +25,7 @@ import { allocateFederationId, writeAudit, type AuditContext } from './federatio
 import { assertCan, can, type Principal } from '@/lib/rbac';
 import { enterEvent, checkEntryEligibility, CompetitionError, approvedPolicy, recordPolicyAcceptance, ENTRY_AWAITING_DECISION } from './competition';
 import { isUniqueViolation } from './pgerror';
+import { parsePlan } from './registration-pricing';
 import { randomUUID } from 'node:crypto';
 
 type DB = any;
@@ -218,6 +219,21 @@ export interface EditionAward {
   amountPaise: number | null;
   status: AwardStatus;
   updatedAt: string;
+  // ── A catalogue award (src/db/edition-awards.ts, src/data/nkl-2027-awards.ts) ──
+  /** The catalogue key, so the catalogue is never loaded twice. */
+  key?: string;
+  group?: string;
+  /** Paid once per individual category, once per team category, or once for the edition. */
+  scope?: 'each_individual_category' | 'each_team_category' | 'edition';
+  /** 1, 2 or 3: drawn from the official results. */
+  place?: number;
+  /** How many each category gives (two bronzes). */
+  perCategory?: number;
+  items?: string[];
+  eligibility?: string;
+  determination?: string;
+  presentation?: string;
+  approvedBy?: string | null;
 }
 
 function awardsOf(event: any): EditionAward[] {
@@ -510,6 +526,23 @@ export async function editionReadiness(db: DB, principal: Principal, eventId: nu
       unscheduled ? `${unscheduled} bouts have no time or tatami.` : 'Every bout waiting to start has a time.', `/admin/control-room?event=${event.id}`);
   }
 
+  // The price list, the awards and the personnel plan (drizzle/0098).
+  const priceList = parsePlan(event.registrationPricing);
+  const pendingFees = priceList ? priceList.fees.filter((f) => f.status === 'proposed' || f.status === 'proposed_exempt').length : 0;
+  add('pricing', 'Registration fees and deadlines', !priceList ? 'todo' : pendingFees ? 'decision' : 'done',
+    !priceList ? 'No price list yet: load the edition’s price periods and fees.' : pendingFees ? `${pendingFees} proposed fees wait for approval; entry fees are in force.` : 'Every fee is decided; periods and deadlines are set.',
+    `/admin/nkl-fees?event=${event.id}`);
+  const awardList: any[] = Array.isArray(event.awards) ? event.awards : [];
+  const unpublished = awardList.filter((a) => a.status !== 'published').length;
+  add('awards', 'Awards and prize money published', !awardList.length ? 'todo' : unpublished ? 'decision' : 'done',
+    !awardList.length ? 'No awards recorded: load the approved catalogue.' : unpublished ? `${unpublished} awards are not published yet.` : 'Every award is published.',
+    `/admin/nkl-awards?event=${event.id}`);
+  const people = event.personnelPlan as any;
+  const unapproved = people ? [...(people.roles ?? []), ...(people.bands ?? [])].filter((r: any) => r.status !== 'approved').length : 0;
+  add('personnel', 'Officials, staff and compensation', !people ? 'todo' : unapproved ? 'decision' : 'done',
+    !people ? 'No personnel plan: generate the roles, qualifications and compensation bands.' : unapproved ? `${unapproved} roles or bands await finance approval.` : 'Roles and compensation are approved.',
+    `/admin/nkl-personnel?event=${event.id}`);
+
   const count = (st: ReadinessState) => checks.filter((c) => c.state === st).length;
   return { event: { id: event.id, title: event.title, code: event.code }, checks, done: count('done'), todo: count('todo'), decisions: count('decision') };
 }
@@ -744,7 +777,9 @@ export async function enterForDelegation(
       }, now);
       const entry = row?.entry ?? row;
       const ok = entry?.status !== 'ineligible';
-      results.push({ categoryId: e.categoryId, personIds, ok, entryNo: entry?.entryNo, status: entry?.status, reason: ok ? undefined : entry?.ineligibleReason ?? 'Not eligible.' });
+      // A late application waits for the federation before it can be paid for.
+      const status = entry?.lateReview?.status === 'pending' ? 'late application — awaiting the federation’s decision' : entry?.status;
+      results.push({ categoryId: e.categoryId, personIds, ok, entryNo: entry?.entryNo, status, reason: ok ? undefined : entry?.ineligibleReason ?? 'Not eligible.' });
     } catch (err: any) {
       results.push({ categoryId: e.categoryId, personIds, ok: false, reason: err instanceof CompetitionError || err instanceof NklError ? err.message : String(err?.message ?? err).slice(0, 200) });
     }
@@ -765,7 +800,7 @@ export async function delegationDashboard(db: DB, principal: Principal, delegati
   const entries = await db.select({
     id: s.eventEntries.id, entryNo: s.eventEntries.entryNo, status: s.eventEntries.status,
     category: s.eventCategories.label, discipline: s.eventCategories.discipline, personId: s.eventEntries.personId,
-    ineligibleReason: s.eventEntries.ineligibleReason,
+    ineligibleReason: s.eventEntries.ineligibleReason, lateReview: s.eventEntries.lateReview,
   }).from(s.eventEntries).innerJoin(s.eventCategories, eq(s.eventCategories.id, s.eventEntries.categoryId))
     .where(eq(s.eventEntries.delegationId, d.id)).orderBy(asc(s.eventEntries.id));
   const withdrawals = await db.select().from(s.entryWithdrawals)

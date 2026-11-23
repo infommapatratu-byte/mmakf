@@ -201,4 +201,56 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   purpose: no "best in the world" or "highest rewards" wording. Neither is a fact the federation can
   show, and the brief itself forbids publishing unverified claims; a "highest prize fund" statement
   becomes possible only when the approved prize money can be compared with published figures.
+- **23 Nov 2026 — NKL 2027 fees by deadline, the approved awards catalogue, and the personnel plan.**
+  The owner's brief: a US$50 minimum for every participant, rising progressively to US$100; normal
+  registration closing 1 February 2027; late applications to 20 February 2027 with approval; the
+  approved prize structure; the compensation, qualification and appointment framework. Built:
+  - Deadline pricing (drizzle/0098 `competition_events.registration_pricing`,
+    src/db/registration-pricing.ts, src/data/nkl-2027-pricing.ts). Price periods in IST: early bird
+    US$50 to 15 Dec 2026, US$65 to 10 Jan 2027, US$80 to 1 Feb 2027, late US$100 to 20 Feb 2027;
+    teams the same per athlete (3 → US$150…300, 5 → US$250…500). In force on the owner's
+    instruction; written to fee_schedule as one dated row per period, so the existing checkout charges
+    the row in force that day and nothing has to run at midnight. Charged in rupees at the edition's
+    rate (default ₹93.765/US$, FBIL reference rate of 12 Nov 2026), rounded to ₹10. The last price
+    stays payable after the late period for accepted applications and exceptions. An order expires
+    when its price does; a page left open across a price change cannot pay the old figure (the browser
+    says what it showed; the checkout refuses a mismatch and states the new fee). Receipts carry the
+    period and the dollar amount. Late applications (drizzle/0098 `event_entries.late_review`) wait for
+    the federation and are payable only once accepted; after the late period only an exception granted
+    for a delegation or a person lets an entry in. Every other registration type the brief listed —
+    delegations, coaches, managers, medical staff, referees, judges, technical officials, media, VIPs,
+    volunteers, amendments, substitutions, extra accreditation, certificate copies — is in the fee
+    matrix with amount, coverage, eligibility, refund (from the NKL participation policy), taxes and
+    status; all PROPOSED (three as proposed exemptions) for one-click approval, none charged until
+    then. Projected revenue at today's prices and its range. /admin/nkl-fees edits periods, amounts,
+    rate, rounding, notices, capacity, late decisions and exceptions; discounts stay with Offers.
+    Public: src/components/RegistrationFees.astro (fee now, next increase, deadlines, live
+    countdowns, whole schedule, what each fee covers, refunds) on the edition page and the team
+    workspace; the fee now on /compete; the FAQ answers from it.
+  - Awards (src/data/nkl-2027-awards.ts, src/db/edition-awards.ts, /admin/nkl-awards): the owner's
+    prize schedule — per individual category ₹1,00,000 / ₹50,000 / ₹25,000 for each of two bronzes;
+    per team category ₹3,00,000 / ₹1,50,000 / ₹75,000 each; overall ₹5,00,000 / ₹3,00,000 /
+    ₹2,00,000; League MVP ₹2,00,000; eight ₹1,00,000 and eight ₹50,000 special awards; six
+    recognition awards (trophies, money configurable) — approved; five generated additions (judges,
+    technical officials, medical team, volunteers, innovation) proposed. Each with items, eligibility,
+    winner determination and presentation. Loaded once (by key or title), liability computed from the
+    categories the edition runs (60-category default ≈ ₹1.52 crore), publish-all, edits that send a
+    prize back to proposed unless made by the sanction authority. Payouts from OFFICIAL results only
+    (final/corrected), never twice; medal table by delegation for the overall titles; jury winners with
+    a recorded reason; approve → presented → paid with a bank reference (finance), or withheld with a
+    reason. Public edition page: awards grouped with how often each is given, the prize fund, winners.
+  - Personnel (src/data/nkl-personnel.ts, src/db/personnel-plan.ts, /admin/nkl-personnel): 41 role
+    templates in 13 departments, headcounts from tatamis and days; qualification, documents,
+    verification, appointment, validity, suspension and duties per role; eight compensation bands
+    (daily, per diem, local transport, room, travel class). Every amount PROPOSED until finance
+    approves it; changes by others return it to proposed. Budget = staff + prize money + medals,
+    trophies, certificates, cards + 10% contingency. The officials engine (licences, appointments,
+    evaluations in src/db/officials.ts) had no door: it now has one on this desk, and an appointed
+    person's entitlement and payments (with reference, never bank details) are tracked there.
+  - Edition setup offers the price list (rate confirmed on the form) and the awards catalogue
+    (published) in the same transaction. Readiness shows fees, awards and personnel.
+  - Careers audited, not rebuilt: /careers, vacancy pages with applications, /admin/hiring (vacancies,
+    applications, interviews, offers) and the employee portal exist. Gaps against the careers brief —
+    candidate dashboard and status tracking, assessments, talent community, campaigns, requisition
+    approvals, role taxonomy for jobs, analytics — remain a separate phase. No vacancy was invented.
 

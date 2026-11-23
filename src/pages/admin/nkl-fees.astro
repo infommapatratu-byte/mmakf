@@ -1,0 +1,469 @@
+---
+// /admin/nkl-fees — an edition's registration fees and deadlines
+// (src/db/registration-pricing.ts): the price periods, the fee catalogue in US
+// dollars with each fee's status, the conversion rate, the projected revenue,
+// late applications, exceptions after the deadline, and category capacity.
+// Approved fees are written to the fee register, which is all the checkout reads.
+import AdminShell from '@/components/AdminShell.astro';
+import NklAdminTabs from '@/components/NklAdminTabs.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { NKL_SERIES } from '@/db/nkl';
+import {
+  parsePlan, savePricingPlan, setFeeStatus, approveAllProposed, decideLateEntry, lateApplications,
+  grantPricingException, revokePricingException, setCapacity, priceBoard, projectedRevenue, periodWindows,
+  inrPaiseFor, usdText, rateText, rateFromText, centsFromText, feeCentsAt, FEE_GROUPS, FEE_STATUS_LABEL,
+  type PricingPlan, type PlanFee,
+} from '@/db/registration-pricing';
+import { nkl2027Plan, NKL_2027_RATE } from '@/data/nkl-2027-pricing';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+const SELF = '/admin/nkl-fees';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const url = Astro.url;
+const configured = isConfigured();
+let eventId = Number(url.searchParams.get('event')) || null;
+let message = '';
+let ok = false;
+
+const TEAM = ['team_kata', 'team_kumite'];
+async function loadPlanFor(id: number): Promise<{ event: any; plan: PricingPlan | null }> {
+  const [event] = await db().select().from(s.competitionEvents).where(eq(s.competitionEvents.id, id)).limit(1);
+  if (!event) throw new Error('Unknown competition.');
+  return { event, plan: parsePlan(event.registrationPricing) };
+}
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'nkl-fees', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: String(f.get('reason') ?? '') || null };
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    eventId = Number(f.get('eventId')) || eventId;
+    if (!eventId) throw new Error('Choose a competition.');
+    const action = str('action');
+    switch (action) {
+      case 'load': {
+        const { event } = await loadPlanFor(eventId);
+        const cats = await db().select({ discipline: s.eventCategories.discipline, teamSize: s.eventCategories.teamSize }).from(s.eventCategories).where(eq(s.eventCategories.eventId, eventId));
+        const bySize: Record<number, number> = {};
+        for (const c of cats as any[]) if (TEAM.includes(c.discipline)) bySize[Number(c.teamSize)] = (bySize[Number(c.teamSize)] ?? 0) + 1;
+        const plan = nkl2027Plan({ editionLabel: event.editionLabel, individualCategories: (cats as any[]).filter((c) => !TEAM.includes(c.discipline)).length, teamCategoriesBySize: bySize });
+        const rate = rateFromText(str('rate'));
+        if (rate == null) throw new Error('Give the conversion rate in rupees per US dollar, for example 93.765.');
+        plan.rate = { ...plan.rate, rupeesPerUsd4: rate, source: str('rateSource') || plan.rate.source, asOf: str('rateAsOf') || plan.rate.asOf };
+        const r = await savePricingPlan(db(), ctx, eventId, plan);
+        message = `The price list is in force: ${r.entered} dated fees entered in the fee register, ${r.recoded} categories now charged from it. Proposed fees wait for approval below.`;
+        break;
+      }
+      case 'periods': {
+        const { plan } = await loadPlanFor(eventId);
+        if (!plan) throw new Error('Load the price list first.');
+        type Row = { key: string; label: string; endsOn: string; late: boolean; from: number };
+        const rows: Row[] = [];
+        plan.periods.forEach((p, i) => {
+          if (f.get(`pr_${i}`) === 'on') return;
+          rows.push({ key: p.key, label: str(`pl_${i}`) || p.label, endsOn: str(`pe_${i}`) || p.endsOn, late: f.get(`pt_${i}`) === 'on', from: i });
+        });
+        if (str('pl_new') && str('pe_new')) rows.push({ key: `p-${Date.now().toString(36)}`, label: str('pl_new'), endsOn: str('pe_new'), late: f.get('pt_new') === 'on', from: -1 });
+        rows.sort((a, b) => a.endsOn.localeCompare(b.endsOn));
+        const source = rows.map((r, i) => (r.from >= 0 ? r.from : rows[i - 1]?.from ?? rows[i + 1]?.from ?? 0));
+        const rate = rateFromText(str('rate'));
+        if (rate == null) throw new Error('Give the conversion rate in rupees per US dollar, for example 93.765.');
+        const next: PricingPlan = {
+          ...plan,
+          rate: { rupeesPerUsd4: rate, source: str('rateSource') || plan.rate.source, asOf: str('rateAsOf') || plan.rate.asOf, roundToRupees: Number(str('round')) || plan.rate.roundToRupees },
+          periods: rows.map((r) => ({ key: r.key, label: r.label, endsOn: r.endsOn, ...(r.late ? { late: true } : {}) })),
+          fees: plan.fees.map((fee) => (fee.tiered ? { ...fee, usdCents: source.map((j) => fee.usdCents[j] ?? fee.usdCents[fee.usdCents.length - 1]) } : fee)),
+          refundPolicy: str('refundPolicy') || plan.refundPolicy,
+          lateNotice: str('lateNotice') || plan.lateNotice,
+        };
+        const r = await savePricingPlan(db(), ctx, eventId, next);
+        message = `Saved. The fee register now has ${r.entered} new dated fees and ${r.retired} retired; the checkout charges the new figures from today.`;
+        break;
+      }
+      case 'fee': {
+        const { plan } = await loadPlanFor(eventId);
+        if (!plan) throw new Error('Load the price list first.');
+        const code = str('code');
+        const fee = plan.fees.find((x) => x.code === code);
+        if (!fee) throw new Error('That fee is not in the price list.');
+        const exempt = fee.status === 'exempt' || fee.status === 'proposed_exempt';
+        const amounts = exempt ? fee.usdCents : fee.tiered
+          ? plan.periods.map((_, i) => centsFromText(str(`usd_${i}`)))
+          : [centsFromText(str('usd_0'))];
+        if (amounts.some((c) => c == null)) throw new Error('Give every amount in US dollars, for example 65 or 62.50.');
+        const qty = Number(str('projectedQty'));
+        const text = (k: keyof PlanFee) => (f.get(k as string) == null ? (fee as any)[k] : str(k as string).slice(0, 600));
+        const changed: PlanFee = {
+          ...fee, usdCents: amounts as number[], projectedQty: Number.isInteger(qty) && qty >= 0 ? qty : fee.projectedQty,
+          label: str('label') || fee.label,
+          covers: text('covers'), eligibility: text('eligibility'), includes: text('includes'), extras: text('extras'),
+          deadline: text('deadline'), refund: text('refund'), lateFee: text('lateFee'), discounts: text('discounts'), taxes: text('taxes'),
+        };
+        const r = await savePricingPlan(db(), ctx, eventId, { ...plan, fees: plan.fees.map((x) => (x.code === code ? changed : x)) });
+        message = `${changed.label}: saved${changed.status === 'approved' ? `; ${r.entered} dated fees entered and ${r.retired} retired in the fee register` : ''}.`;
+        break;
+      }
+      case 'fee-status': {
+        const status = str('status') as any;
+        await setFeeStatus(db(), ctx, eventId, str('code'), status);
+        message = status === 'approved' ? 'Approved: the fee is on sale.' : status === 'exempt' ? 'Approved as an exemption: no fee is charged.' : 'Sent back to proposed: it is no longer charged.';
+        break;
+      }
+      case 'approve-all': {
+        const r = await approveAllProposed(db(), ctx, eventId);
+        message = `${r.approved} proposed fees approved; ${r.entered} dated fees entered in the fee register.`;
+        break;
+      }
+      case 'late': {
+        const decision = str('decision') === 'approve' ? 'approve' : 'refuse';
+        await decideLateEntry(db(), ctx, { entryId: Number(str('entryId')), decision, note: str('note') || null });
+        message = decision === 'approve' ? 'Accepted: the entry can now be paid for at the late fee.' : 'Not accepted: the entry is closed with your reason.';
+        break;
+      }
+      case 'exception': {
+        const scope = str('scope') === 'person' ? 'person' : 'delegation';
+        const ref = str('ref').toUpperCase();
+        let refId: number | null = null;
+        if (scope === 'delegation') {
+          const [d] = await db().select({ id: s.delegations.id }).from(s.delegations).where(and(eq(s.delegations.eventId, eventId), eq(s.delegations.code, ref))).limit(1);
+          refId = d?.id ?? (Number(str('delegationId')) || null);
+        } else {
+          const [p] = await db().select({ id: s.persons.id }).from(s.persons).where(eq(s.persons.federationId, ref)).limit(1);
+          refId = p?.id ?? null;
+        }
+        if (!refId) throw new Error(scope === 'person' ? `No one on the register has the ID ${ref}.` : 'Choose the delegation.');
+        await grantPricingException(db(), ctx, { eventId, scope, refId, untilDay: str('untilDay'), reason: str('why') });
+        message = 'Exception granted and recorded. Entries it covers are accepted without a separate approval.';
+        break;
+      }
+      case 'revoke-exception': {
+        await revokePricingException(db(), ctx, { eventId, id: str('id') });
+        message = 'Exception revoked.';
+        break;
+      }
+      case 'capacity': {
+        const which = str('which');
+        const max = str('maxEntries') === '' ? null : Number(str('maxEntries'));
+        const n = await setCapacity(db(), ctx, { eventId, which: /^\d+$/.test(which) ? Number(which) : (which as any), maxEntries: max });
+        message = `${n} ${n === 1 ? 'category' : 'categories'} ${max == null ? 'now have no entry limit' : `now take at most ${max} entries`}.`;
+        break;
+      }
+      default:
+        throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot make this change.' : String(e?.message ?? e).slice(0, 400);
+    ok = false;
+  }
+}
+
+let events: any[] = [];
+let event: any = null;
+let plan: PricingPlan | null = null;
+let categories: any[] = [];
+let late: any[] = [];
+let delegations: any[] = [];
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status, seriesCode: s.competitionEvents.seriesCode })
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn), desc(s.competitionEvents.id)).limit(200);
+    if (!eventId) eventId = events.find((e) => e.seriesCode === NKL_SERIES)?.id ?? events[0]?.id ?? null;
+    if (eventId) {
+      const r = await loadPlanFor(eventId);
+      event = r.event;
+      plan = r.plan;
+      categories = await db().select().from(s.eventCategories).where(eq(s.eventCategories.eventId, eventId)).orderBy(asc(s.eventCategories.displayOrder), asc(s.eventCategories.code));
+      late = await lateApplications(db(), eventId);
+      delegations = await db().select({ id: s.delegations.id, code: s.delegations.code, name: s.delegations.name }).from(s.delegations).where(eq(s.delegations.eventId, eventId)).orderBy(asc(s.delegations.name));
+    }
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const mayPublish = Boolean(principal && canAnywhere(principal, 'feeframework:publish'));
+const board = plan ? priceBoard(plan) : null;
+const revenue = plan ? projectedRevenue(plan) : null;
+const windows = plan ? periodWindows(plan) : [];
+const rupees = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
+const usdPlain = (cents: number) => (cents / 100).toFixed(cents % 100 ? 2 : 0);
+const day = (d: string | null) => (d ? new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+const groups = plan ? (Object.keys(FEE_GROUPS) as Array<keyof typeof FEE_GROUPS>).map((g) => ({ g, label: FEE_GROUPS[g], fees: plan!.fees.filter((x) => x.group === g) })).filter((x) => x.fees.length) : [];
+const pending = plan ? plan.fees.filter((x) => x.status === 'proposed' || x.status === 'proposed_exempt').length : 0;
+const capacitySummary = (() => {
+  const set = categories.filter((c) => c.maxEntries != null);
+  return set.length ? `${set.length} of ${categories.length} categories have a limit (${[...new Set(set.map((c) => c.maxEntries))].join(', ')} entries).` : `No category has an entry limit (${categories.length} categories).`;
+})();
+const pendingLate = late.filter((l) => l.lateReview?.status === 'pending');
+const decidedLate = late.filter((l) => l.lateReview?.status !== 'pending');
+const exceptions = plan?.exceptions ?? [];
+---
+<AdminShell title="Registration fees and deadlines" requires="competition:read" intro="The edition’s price periods and fees, in US dollars and charged in rupees; the deadlines; late applications and exceptions. The checkout charges only what is approved here, from the fee register, on the day it applies.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+    {!configured && <p class="nk-msg nk-bad">The federation database is not configured on this deployment.</p>}
+
+    <form method="get" action={SELF} class="nk-pick">
+      <label>Edition
+        <select name="event">
+          {events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.seriesCode === NKL_SERIES ? 'NKL · ' : ''}{e.title} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}
+        </select>
+      </label>
+      <button class="btn btn-ghost btn-sm">Open</button>
+    </form>
+
+    {event && <NklAdminTabs eventId={event.id} current="fees" />}
+
+    {event && !plan && (
+      <section class="nk-card" aria-labelledby="nf-load-h">
+        <h2 id="nf-load-h">No price list yet</h2>
+        <p>Load the NKL 2027 price list: early bird US$50 per individual category to 15 December 2026, US$65 to 10 January 2027, US$80 to 1 February 2027 when normal registration closes, and US$100 for late applications to 20 February 2027, subject to approval. Teams pay the same per athlete. Delegation, accreditation, officials’ and service fees arrive as proposals for your approval.</p>
+        <p class="nk-dim">Every category of this edition will be charged from it. Every figure and date can be changed afterwards.</p>
+        {mayPublish ? (
+          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+            <input type="hidden" name="action" value="load" /><input type="hidden" name="eventId" value={event.id} />
+            <label>Rupees per US dollar <input name="rate" inputmode="decimal" value={(NKL_2027_RATE.rupeesPerUsd4 / 10000).toString()} required /></label>
+            <label>Rate source <input name="rateSource" maxlength="160" value={NKL_2027_RATE.source} required /></label>
+            <label>Rate date <input name="rateAsOf" type="date" value={NKL_2027_RATE.asOf} /></label>
+            <button class="btn btn-primary">Load the NKL price list</button>
+          </form>
+        ) : <p class="nk-flag">Putting fees on sale needs the authority to publish fees (federation administration or finance).</p>}
+      </section>
+    )}
+
+    {event && plan && board && revenue && (
+      <>
+        <section class="nk-card" aria-labelledby="nf-now-h">
+          <h2 id="nf-now-h">Now</h2>
+          <div class="nk-kpis">
+            <div class="nk-kpi"><span>Registration</span><strong>{board.phase === 'open' ? 'Open' : board.phase === 'late' ? 'Late period' : 'Closed'}</strong><em>{board.current ? `${board.current.label}, to ${day(board.current.endsOn)}` : 'No period in force'}</em></div>
+            {board.fees.filter((x) => x.group === 'athletes').map((x) => <div class="nk-kpi"><span>Individual category fee now</span><strong>{x.nowCents != null ? usdText(x.nowCents) : '—'}</strong><em>{x.nowPaise != null ? rupees(x.nowPaise) : ''}{x.nextCents != null && board.next?.startsOn ? ` · ${usdText(x.nextCents)} from ${day(board.next.startsOn)}` : ''}</em></div>)}
+            <div class="nk-kpi"><span>Normal registration closes</span><strong>{day(board.normalCloseOn)}</strong><em>end of the day, IST</em></div>
+            <div class="nk-kpi"><span>Late applications close</span><strong>{day(board.lateCloseOn)}</strong><em>{board.lateCloseOn ? 'with the federation’s approval' : 'no late period'}</em></div>
+            <div class="nk-kpi"><span>Projected registration revenue</span><strong>{usdText(revenue.nowCents)}</strong><em>{rupees(revenue.nowPaise)} at today’s prices · range {usdText(revenue.minCents)}–{usdText(revenue.maxCents)}</em></div>
+            <div class="nk-kpi"><span>Of which in force / proposed</span><strong>{usdText(revenue.approvedNowCents)}</strong><em>{usdText(revenue.proposedNowCents)} from proposed fees</em></div>
+          </div>
+          <p class="nk-dim">Rate: {rateText(plan)} ({plan.rate.source}), rupee amounts rounded to ₹{plan.rate.roundToRupees}. Projections multiply each fee by its planning number below; they are assumptions to edit, not registrations.</p>
+          {pending > 0 && (
+            <div class="nk-row">
+              <p class="nk-flag">{pending} fees are proposed and not charged until approved.</p>
+              {mayPublish && (
+                <form method="post" action={`${SELF}?event=${event.id}`}>
+                  <input type="hidden" name="action" value="approve-all" /><input type="hidden" name="eventId" value={event.id} />
+                  <button class="btn btn-primary btn-sm">Approve all {pending} proposed fees</button>
+                </form>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-matrix-h">
+          <h2 id="nf-matrix-h">Fee matrix</h2>
+          <div class="nk-scroll">
+            <table class="nk-t">
+              <thead>
+                <tr><th scope="col">Fee</th>{windows.map((w) => <th scope="col" class="num">{w.label}{w.late ? ' *' : ''}<br /><span class="nk-dim">to {day(w.endsOn)}</span></th>)}<th scope="col">Status</th><th scope="col" class="num">Planned</th><th scope="col" class="num">At today’s price</th></tr>
+              </thead>
+              {groups.map((g) => (
+                <tbody>
+                  <tr class="nk-grp"><th colspan={windows.length + 4} scope="colgroup">{g.label}</th></tr>
+                  {g.fees.map((x) => (
+                    <tr>
+                      <th scope="row">{x.label}<br /><span class="nk-dim">{x.unit} · {x.collection === 'online' ? 'paid online' : 'raised by the office'} · <code>{x.code}</code></span></th>
+                      {windows.map((w) => {
+                        const c = feeCentsAt(x, w.index);
+                        return <td class="num">{x.status === 'exempt' || x.status === 'proposed_exempt' ? 'No fee' : <>{usdText(c)}<br /><span class="nk-dim">{rupees(inrPaiseFor(plan!, c))}</span></>}</td>;
+                      })}
+                      <td><span class={`nk-st nk-st-${x.status}`}>{FEE_STATUS_LABEL[x.status]}</span>{x.decidedBy && <><br /><span class="nk-dim">{x.decidedBy}</span></>}</td>
+                      <td class="num">{x.projectedQty}</td>
+                      <td class="num">{usdText(revenue.rows.find((r) => r.code === x.code)?.nowCents ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+              <tfoot><tr><th scope="row" colspan={windows.length + 3}>Projected at today’s prices (in force and proposed)</th><td class="num">{usdText(revenue.nowCents)}</td></tr></tfoot>
+            </table>
+          </div>
+          <p class="nk-dim">* {plan.lateNotice}</p>
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-edit-h">
+          <h2 id="nf-edit-h">Change a fee</h2>
+          <p class="nk-dim">Amounts are in US dollars. Saving an approved fee replaces its dated rows in the fee register from today; earlier payments keep the figure they paid.</p>
+          {plan.fees.map((x) => (
+            <details class="nk-more">
+              <summary>{x.label} — <span class={`nk-st nk-st-${x.status}`}>{FEE_STATUS_LABEL[x.status]}</span></summary>
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                <input type="hidden" name="action" value="fee" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="code" value={x.code} />
+                <label class="nk-wide">Name <input name="label" value={x.label} maxlength="160" /></label>
+                {x.status !== 'exempt' && x.status !== 'proposed_exempt' && (x.tiered
+                  ? windows.map((w) => <label>{w.label} (US$) <input name={`usd_${w.index}`} inputmode="decimal" value={usdPlain(feeCentsAt(x, w.index))} /></label>)
+                  : <label>Amount (US$) <input name="usd_0" inputmode="decimal" value={usdPlain(x.usdCents[0] ?? 0)} /></label>)}
+                <label>Planned number <input name="projectedQty" inputmode="numeric" value={x.projectedQty} /></label>
+                <label class="nk-wide">What it covers <textarea name="covers" maxlength="600">{x.covers}</textarea></label>
+                <label class="nk-wide">Who may pay it <textarea name="eligibility" maxlength="600">{x.eligibility}</textarea></label>
+                <label class="nk-wide">Included <textarea name="includes" maxlength="600">{x.includes}</textarea></label>
+                <label class="nk-wide">Additional charges <textarea name="extras" maxlength="600">{x.extras}</textarea></label>
+                <label>Payment deadline <textarea name="deadline" maxlength="600">{x.deadline}</textarea></label>
+                <label>Late fee <textarea name="lateFee" maxlength="600">{x.lateFee}</textarea></label>
+                <label>Refund and cancellation <textarea name="refund" maxlength="600">{x.refund}</textarea></label>
+                <label>Discounts and scholarships <textarea name="discounts" maxlength="600">{x.discounts}</textarea></label>
+                <label>Taxes and charges <textarea name="taxes" maxlength="600">{x.taxes}</textarea></label>
+                {mayPublish ? <button class="btn btn-primary btn-sm">Save {x.label}</button> : <p class="nk-dim nk-wide">Saving needs the authority to publish fees.</p>}
+              </form>
+              {mayPublish && (
+                <div class="nk-row">
+                  {x.status === 'proposed' && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="fee-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="code" value={x.code} /><input type="hidden" name="status" value="approved" /><button class="btn btn-primary btn-sm">Approve and put on sale</button></form>}
+                  {x.status === 'proposed_exempt' && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="fee-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="code" value={x.code} /><input type="hidden" name="status" value="exempt" /><button class="btn btn-primary btn-sm">Approve: no fee</button></form>}
+                  {(x.status === 'approved' || x.status === 'exempt') && x.group !== 'athletes' && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="fee-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="code" value={x.code} /><input type="hidden" name="status" value={x.status === 'exempt' ? 'proposed_exempt' : 'proposed'} /><button class="btn btn-ghost btn-sm">Take off sale (back to proposed)</button></form>}
+                </div>
+              )}
+            </details>
+          ))}
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-per-h">
+          <h2 id="nf-per-h">Price periods, deadlines and the rate</h2>
+          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+            <input type="hidden" name="action" value="periods" /><input type="hidden" name="eventId" value={event.id} />
+            <div class="nk-scroll nk-wide">
+              <table class="nk-t nk-stack-sm">
+                <thead><tr><th scope="col">Period</th><th scope="col">Last day (IST)</th><th scope="col">Late, needs approval</th><th scope="col">Remove</th></tr></thead>
+                <tbody>
+                  {plan.periods.map((p, i) => (
+                    <tr>
+                      <td><label class="nk-inline"><span class="nk-dim">Name</span><input name={`pl_${i}`} value={p.label} maxlength="60" aria-label={`Name of period ${i + 1}`} /></label></td>
+                      <td><input type="date" name={`pe_${i}`} value={p.endsOn} aria-label={`Last day of ${p.label}`} /></td>
+                      <td><label class="nk-check"><input type="checkbox" name={`pt_${i}`} checked={Boolean(p.late)} /> Late</label></td>
+                      <td><label class="nk-check"><input type="checkbox" name={`pr_${i}`} /> Remove</label></td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td><label class="nk-inline"><span class="nk-dim">Add a period</span><input name="pl_new" maxlength="60" placeholder="e.g. Late registration II" aria-label="Name of a new period" /></label></td>
+                    <td><input type="date" name="pe_new" aria-label="Last day of the new period" /></td>
+                    <td><label class="nk-check"><input type="checkbox" name="pt_new" /> Late</label></td>
+                    <td class="nk-dim">Takes the prices of the period before it</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="nk-dim nk-wide">Normal registration closes at the end of the last ordinary period; late applications close at the end of the last late period. A period starts the day after the one before it ends.</p>
+            <label>Rupees per US dollar <input name="rate" inputmode="decimal" value={(plan.rate.rupeesPerUsd4 / 10000).toString()} required /></label>
+            <label>Rate source <input name="rateSource" value={plan.rate.source} maxlength="160" required /></label>
+            <label>Rate date <input name="rateAsOf" type="date" value={plan.rate.asOf} /></label>
+            <label>Round rupee amounts to
+              <select name="round">{[1, 10, 50, 100].map((n) => <option value={n} selected={plan!.rate.roundToRupees === n}>₹{n}</option>)}</select>
+            </label>
+            <label class="nk-wide">Late-registration notice (shown to applicants) <textarea name="lateNotice" maxlength="600">{plan.lateNotice}</textarea></label>
+            <label class="nk-wide">Refund policy (shown before payment) <textarea name="refundPolicy" maxlength="900">{plan.refundPolicy}</textarea></label>
+            {mayPublish ? <button class="btn btn-primary">Save periods and rate</button> : <p class="nk-dim nk-wide">Saving needs the authority to publish fees.</p>}
+          </form>
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-late-h">
+          <h2 id="nf-late-h">Late applications</h2>
+          {pendingLate.length === 0 ? <p class="nk-dim">None waiting.</p> : (
+            <div class="nk-scroll">
+              <table class="nk-t nk-stack-sm">
+                <thead><tr><th scope="col">Entry</th><th scope="col">Athlete</th><th scope="col">Category</th><th scope="col">Applied</th><th scope="col">Decision</th></tr></thead>
+                <tbody>
+                  {pendingLate.map((l) => (
+                    <tr>
+                      <td>{l.entryNo}</td>
+                      <td>{l.personName ?? 'Team entry'}{l.federationId ? ` (${l.federationId})` : ''}</td>
+                      <td>{l.categoryLabel}{l.maxEntries ? <><br /><span class="nk-dim">limit {l.maxEntries}</span></> : null}</td>
+                      <td>{when(l.lateReview?.requestedAt)}</td>
+                      <td>
+                        <form method="post" action={`${SELF}?event=${event.id}`} class="nk-inline">
+                          <input type="hidden" name="action" value="late" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="entryId" value={l.id} />
+                          <label>Note to the applicant <input name="note" maxlength="300" placeholder="Required when not accepting" /></label>
+                          <button class="btn btn-primary btn-sm" name="decision" value="approve">Accept</button>
+                          <button class="btn btn-ghost btn-sm" name="decision" value="refuse">Do not accept</button>
+                        </form>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p class="nk-dim">Accept only when the category has space, the documents are verified and the federation agrees. An accepted application is then paid for at the late fee; one not accepted is closed with your note. {decidedLate.length ? `${decidedLate.length} decided so far.` : ''}</p>
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-exc-h">
+          <h2 id="nf-exc-h">Exceptions after the deadline</h2>
+          <p class="nk-dim">An exception lets one delegation or one athlete enter until the day you give, accepted in advance. Every exception is recorded with its reason.</p>
+          {exceptions.length > 0 && (
+            <ul>
+              {exceptions.map((x) => (
+                <li>
+                  <strong>{x.refLabel}</strong> ({x.scope}) until {when(x.until)} — {x.reason} <span class="nk-dim">· {x.grantedBy}, {when(x.grantedAt)}{x.revokedAt ? ` · revoked ${when(x.revokedAt)}` : ''}</span>
+                  {!x.revokedAt && (
+                    <form method="post" action={`${SELF}?event=${event.id}`} style="display:inline">
+                      <input type="hidden" name="action" value="revoke-exception" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="id" value={x.id} />
+                      <button class="btn btn-ghost btn-sm">Revoke</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+            <input type="hidden" name="action" value="exception" /><input type="hidden" name="eventId" value={event.id} />
+            <label>For
+              <select name="scope"><option value="delegation">A delegation</option><option value="person">One athlete</option></select>
+            </label>
+            <label>Delegation
+              <select name="delegationId"><option value="">—</option>{delegations.map((d) => <option value={d.id}>{d.name} ({d.code})</option>)}</select>
+            </label>
+            <label>Or delegation code / athlete’s federation ID <input name="ref" maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+            <label>Until (last day, IST) <input type="date" name="untilDay" required /></label>
+            <label class="nk-wide">Reason <input name="why" required maxlength="300" placeholder="Why the federation allows it" /></label>
+            <button class="btn btn-primary">Grant the exception</button>
+          </form>
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-cap-h">
+          <h2 id="nf-cap-h">Capacity</h2>
+          <p class="nk-dim">{capacitySummary} A full category refuses further entries, late applications included.</p>
+          <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+            <input type="hidden" name="action" value="capacity" /><input type="hidden" name="eventId" value={event.id} />
+            <label>Apply to
+              <select name="which">
+                <option value="individual">Every individual category</option>
+                <option value="team">Every team category</option>
+                <option value="all">Every category</option>
+                {categories.map((c) => <option value={c.id}>{c.label}{c.maxEntries ? ` (now ${c.maxEntries})` : ''}</option>)}
+              </select>
+            </label>
+            <label>Most entries <input name="maxEntries" inputmode="numeric" placeholder="Empty: no limit" /></label>
+            <button class="btn btn-primary">Set the limit</button>
+          </form>
+        </section>
+
+        <section class="nk-card" aria-labelledby="nf-disc-h">
+          <h2 id="nf-disc-h">Discounts, scholarships and refunds</h2>
+          <p>Discount codes and scholarships are issued at <a href="/admin/offers">Admin → Offers</a> and apply at checkout: the payer types a code, the server works out the reduction, and the receipt shows it. None applies unless the federation issues it.</p>
+          <p>Refunds follow the refund policy above and the participation policy; they are recorded from <a href={`/admin/nkl?event=${event.id}&tab=withdrawals`}>Withdrawals and substitutions</a>, against the payment’s own record.</p>
+          <p class="nk-dim">Every fee in force is also listed on the public <a href="/fees">fee schedule</a>; every payment is on its order, receipt and the ledger.</p>
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>

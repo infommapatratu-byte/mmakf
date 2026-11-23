@@ -228,6 +228,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   }
 
   const priced: any[] = [];
+  // The earliest last day of any dated fee on the order (see expiresAt below).
+  let priceEndsOn: string | null = null;
   // Variants made to order hold no shelf stock (drizzle/0080).
   const madeToOrderVariants = new Set<number>();
   // Karate-Gi lines, for the embroidery charges and the approved design.
@@ -556,6 +558,8 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
 
       unit = fee.amountPaise;
       description = fee.label;
+      // A dated price (a registration period) stops at the end of its last day.
+      if (fee.effectiveTo && (!priceEndsOn || String(fee.effectiveTo) < priceEndsOn)) priceEndsOn = String(fee.effectiveTo);
     } else if (Number.isInteger(line.unitPricePaise) && line.kind === 'donation') {
       // Donations are the one case where the payer sets the amount.
       unit = line.unitPricePaise!;
@@ -715,9 +719,13 @@ export async function createOrder(db: DB, ctx: AuditContext | null, draft: Draft
   // quotation is not an abandoned basket, and must not be swept away as one.
   // End of the last valid day, in UTC — a quotation valid "until the 31st" is
   // valid ON the 31st, and taking midnight would take a day off it.
+  // An order priced from a dated fee — a registration price period — also
+  // expires when that price does, at the end of its last day in IST, so an
+  // unpaid order cannot carry the old price past the change.
+  const priceEndsAt = priceEndsOn ? new Date(`${priceEndsOn}T23:59:59.999+05:30`).getTime() : Infinity;
   const expiresAt = quotePriced
     ? (quoteValidUntil ? new Date(`${quoteValidUntil}T23:59:59.999Z`) : null)
-    : new Date(Date.now() + 45 * 60_000);
+    : new Date(Math.min(Date.now() + 45 * 60_000, priceEndsAt));
 
   const [order] = await db.insert(s.orders).values({
     orderNo,

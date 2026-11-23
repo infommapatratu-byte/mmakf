@@ -1,0 +1,28 @@
+---
+// The sections of an NKL edition's administration. Most live on /admin/nkl as
+// tabs; registration fees, awards and personnel have desks of their own.
+interface Props { eventId: number; current: string }
+const { eventId, current } = Astro.props;
+const NKL_ADMIN_TABS: Array<[string, string, string | null]> = [
+  ['new', 'Set up an edition', null],
+  ['readiness', 'Readiness', null],
+  ['settings', 'Edition settings', null],
+  ['fees', 'Registration fees and deadlines', '/admin/nkl-fees'],
+  ['awards', 'Awards and prize money', '/admin/nkl-awards'],
+  ['personnel', 'Officials, staff and budget', '/admin/nkl-personnel'],
+  ['policy', 'Participation policy', null],
+  ['delegations', 'Delegations', null],
+  ['withdrawals', 'Withdrawals and substitutions', null],
+  ['weigh-in', 'Weigh-in', null],
+];
+const href = (k: string, page: string | null) => (page ? `${page}?event=${eventId}` : `/admin/nkl?event=${eventId}&tab=${k}`);
+---
+<nav class="nk-tabs-x" aria-label="Edition sections">
+  {NKL_ADMIN_TABS.map(([k, label, page]) => <a href={href(k, page)} aria-current={k === current ? 'page' : undefined}>{label}</a>)}
+</nav>
+
+<style>
+  .nk-tabs-x { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  .nk-tabs-x a { padding: 8px 14px; border-radius: 980px; background: var(--card); box-shadow: 0 0 0 1px rgba(0,0,0,.06); color: var(--white); font-size: .9rem; min-height: 40px; display: inline-flex; align-items: center; }
+  .nk-tabs-x a[aria-current] { background: rgba(0,113,227,.1); color: var(--gold-3); font-weight: 600; }
+</style>

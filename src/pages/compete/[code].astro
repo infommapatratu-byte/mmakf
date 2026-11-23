@@ -25,10 +25,13 @@ import {
 import { publicFeeList, findFee, priceText } from '@/db/public-fees';
 import { isPublicEventStatus } from '@/db/competition.schema';
 import { delegationFeesDue } from '@/db/entry-fees';
+import { delegationServiceFeesDue, DELEGATION_FEE_REF } from '@/db/delegation-fees';
 import { requestProfileChange, IdentityError } from '@/db/identity';
 import * as idn from '@/db/identity.schema';
 import { proposedSuffix } from '@/lib/event-facts';
 import { formatMinor } from '@/lib/inr';
+import RegistrationFees from '@/components/RegistrationFees.astro';
+import { parsePlan, priceBoard, usdText, exceptionFor } from '@/db/registration-pricing';
 
 export const prerender = false;
 
@@ -43,6 +46,10 @@ const now = new Date();
 const isOpen = Boolean(event && event.status === 'registration_open'
   && (!event.registrationOpensAt || new Date(event.registrationOpensAt) <= now)
   && (!event.registrationClosesAt || new Date(event.registrationClosesAt) >= now));
+// The price list: the fee now, the next increase and the deadlines (src/db/registration-pricing.ts).
+const pricePlan = event ? parsePlan(event.registrationPricing) : null;
+const board = pricePlan ? priceBoard(pricePlan, now) : null;
+const lateStatus = (e: any) => (e.lateReview?.status === 'pending' ? 'late application — awaiting the federation’s decision' : e.lateReview?.status === 'refused' ? 'late application not accepted' : e.lateReview?.status === 'approved' ? 'late application accepted' : null);
 
 let message = '';
 let ok = false;
@@ -159,6 +166,7 @@ let policy: any = null;
 let accepted = false;
 let fees = new Map<number, string>();
 let feesDue: Awaited<ReturnType<typeof delegationFeesDue>> = [];
+let serviceDue: Awaited<ReturnType<typeof delegationServiceFeesDue>> = [];
 const details = new Map<number, { gender: string | null; dob: string | null }>();
 const pending = new Set<string>();
 if (principal && event) {
@@ -202,6 +210,7 @@ if (principal && event) {
       }
     }
     feesDue = await delegationFeesDue(db(), current.id);
+    serviceDue = await delegationServiceFeesDue(db(), current.id).catch(() => []);
   }
 }
 const TEAM_STATUS: Record<string, string> = {
@@ -217,6 +226,8 @@ const age = (dob: string | null) => {
   return `${a}`;
 };
 const athletes = (dash?.members ?? []).filter((m: any) => m.role === 'athlete');
+// After the deadline, an exception the federation granted this team still lets it enter (src/db/registration-pricing.ts).
+const excepted = !isOpen && dash && event?.status === 'registration_open' ? exceptionFor(pricePlan, { delegationId: dash.delegation.id }) : null;
 const inr = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
 const nameOf = new Map((dash?.members ?? []).map((m: any) => [m.personId, m.name]));
 const teamDisciplines = ['team_kata', 'team_kumite'];
@@ -242,6 +253,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
           </p>
 
           {message && <p class:list={['tw-msg', ok ? 'tw-ok' : 'tw-bad']} role="status">{message}</p>}
+          {board && <RegistrationFees board={board} compact headingLevel={2} />}
           {results.length > 0 && <ul class="tw-results">{results.map((r) => <li class={r.ok ? 'tw-good' : 'tw-refused'}>{r.text}</li>)}</ul>}
 
           {!principal ? (
@@ -392,8 +404,9 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                   {dash.delegation.status === 'approved' && (
                     <div class="tw-card">
                       <h2>Enter athletes into categories</h2>
-                      {!isOpen && <p class="tw-dim">Registration is closed; no new entries can be made.</p>}
-                      {isOpen && athletes.length > 0 && categories.length > 0 && (
+                      {!isOpen && !excepted && <p class="tw-dim">Registration is closed; no new entries can be made.</p>}
+                      {excepted && <p class="tw-dim">Registration is closed, but the federation has granted this team an exception until {new Date(excepted.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })}: {excepted.reason}</p>}
+                      {(isOpen || excepted) && athletes.length > 0 && categories.length > 0 && (
                         <form method="post" action={SELF} class="tw-form">
                           <input type="hidden" name="action" value="enter" />
                           <input type="hidden" name="team" value={dash.delegation.id} />
@@ -419,7 +432,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                                   <td>{e.entryNo}</td>
                                   <td>{e.personId != null ? nameOf.get(e.personId) ?? '—' : 'Team'}</td>
                                   <td>{e.category}</td>
-                                  <td>{e.status === 'fee_pending' ? 'fee to pay' : String(e.status).replace(/_/g, ' ')}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td>
+                                  <td>{e.lateReview?.status === 'pending' ? lateStatus(e) : e.status === 'fee_pending' ? 'fee to pay' : String(e.status).replace(/_/g, ' ')}{e.lateReview?.status === 'approved' && e.status === 'fee_pending' ? ' (late application accepted)' : ''}{e.ineligibleReason ? ` — ${e.ineligibleReason}` : ''}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -429,25 +442,31 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                     </div>
                   )}
 
-                  {feesDue.length > 0 && (
+                  {(feesDue.length > 0 || serviceDue.length > 0) && (
                     <section class="tw-card tw-pay" aria-labelledby="tw-pay-h" data-pay-root>
-                      <h2 id="tw-pay-h">Entry fees</h2>
+                      <h2 id="tw-pay-h">Fees to pay</h2>
                       <p class="tw-dim">An entry is confirmed when its fee is paid. Pay for all of them at once by UPI, card or net banking.</p>
                       <ul class="tw-fees" role="list">
                         {feesDue.map((f) => (
-                          <li data-fee-line data-entry-id={f.entryId} data-fee-code={f.feeCode} data-desc={`${f.feeLabel}: ${f.entryNo}`}>
-                            <span><b>{f.entryNo}</b> · {f.personId != null ? nameOf.get(f.personId) ?? '—' : 'Team'} · {f.categoryLabel}</span>
+                          <li data-fee-line data-entry-id={f.entryId} data-fee-code={f.feeCode} data-shown={f.amountPaise} data-desc={`${f.feeLabel}: ${f.entryNo}`}>
+                            <span><b>{f.entryNo}</b> · {f.personId != null ? nameOf.get(f.personId) ?? '—' : 'Team'} · {f.categoryLabel}{f.usdCents != null && <span class="tw-dim"> · {usdText(f.usdCents)}, {f.periodLabel}</span>}</span>
                             <span class="tw-fee-amt">{inr(f.amountPaise)}</span>
                           </li>
                         ))}
+                        {serviceDue.map((f) => (
+                          <li data-fee-line data-kind="other" data-ref-type={DELEGATION_FEE_REF} data-ref-id={f.delegationId} data-qty={f.qty} data-fee-code={f.code} data-shown={f.unitPaise} data-desc={`${f.label} × ${f.qty}`}>
+                            <span><b>{f.label}</b> · {f.qty} × {inr(f.unitPaise)} <span class="tw-dim">({f.unit})</span></span>
+                            <span class="tw-fee-amt">{inr(f.totalPaise)}</span>
+                          </li>
+                        ))}
                       </ul>
-                      <p class="tw-fee-total">Total <b>{inr(feesDue.reduce((a, f) => a + f.amountPaise, 0))}</b> for {feesDue.length} entr{feesDue.length === 1 ? 'y' : 'ies'}</p>
+                      <p class="tw-fee-total">Total <b>{inr(feesDue.reduce((a, f) => a + f.amountPaise, 0) + serviceDue.reduce((a, f) => a + f.totalPaise, 0))}</b>{feesDue.length ? ` for ${feesDue.length} entr${feesDue.length === 1 ? 'y' : 'ies'}` : ''}{serviceDue.length ? `${feesDue.length ? ' and' : ' for'} the delegation’s registration and accreditation` : ''}</p>
                       <div class="tw-form tw-pay-who">
                         <label>Name on the receipt <input name="payName" value={dash.delegation.name} maxlength="120" autocomplete="organization" /></label>
                         <label>Email for the receipt <input name="payEmail" type="email" value={dash.delegation.contactEmail ?? ''} maxlength="254" autocomplete="email" /></label>
                         <label>Mobile <input name="payPhone" type="tel" inputmode="tel" value={dash.delegation.contactPhone ?? ''} maxlength="20" autocomplete="tel" /></label>
                       </div>
-                      <button type="button" class="btn btn-primary" data-pay-button>Pay {inr(feesDue.reduce((a, f) => a + f.amountPaise, 0))}</button>
+                      <button type="button" class="btn btn-primary" data-pay-button>Pay {inr(feesDue.reduce((a, f) => a + f.amountPaise, 0) + serviceDue.reduce((a, f) => a + f.totalPaise, 0))}</button>
                       <p class="tw-msg" data-pay-msg role="status" hidden></p>
                       <div data-pay-box></div>
                     </section>
@@ -497,7 +516,10 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
     const phone = val('payPhone');
     if (!email && !phone) { say('Give an email or a mobile number for the receipt.'); return; }
     const lines = Array.from(root.querySelectorAll<HTMLElement>('[data-fee-line]')).map((li) => ({
-      kind: 'event_entry', refType: 'event_entry', refId: Number(li.dataset.entryId), feeCode: li.dataset.feeCode, description: li.dataset.desc,
+      kind: li.dataset.kind || 'event_entry', refType: li.dataset.refType || 'event_entry', refId: Number(li.dataset.refId || li.dataset.entryId),
+      quantity: Number(li.dataset.qty || 1), feeCode: li.dataset.feeCode, description: li.dataset.desc,
+      // What this page showed: if the price has changed since, nothing is charged and the new fee is shown.
+      shownPaise: Number(li.dataset.shown),
     }));
     btn.disabled = true;
     say('Opening the payment…');
@@ -509,7 +531,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) { say(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
       const r = await openCheckout(data, box, {
-        description: `Entry fees · ${lines.length} entr${lines.length === 1 ? 'y' : 'ies'}`,
+        description: `NKL fees · ${lines.length} item${lines.length === 1 ? '' : 's'}`,
         onPaid: () => {
           say('Payment received. Each entry is confirmed as soon as the bank confirms the payment; this page refreshes in a moment.');
           setTimeout(() => location.reload(), 6000);

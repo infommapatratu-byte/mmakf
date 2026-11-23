@@ -825,6 +825,20 @@ async function decideEventEntry(tx: DB, c: LineContext): Promise<Decision> {
     };
   }
 
+  // A late application is accepted by the federation before it is paid for
+  // (src/db/registration-pricing.ts). A payment that reached one some other
+  // way does not accept it.
+  const late = (entry as any).lateReview;
+  if (late?.status === 'pending' || late?.status === 'refused') {
+    return {
+      activate: false,
+      reason: late.status === 'pending'
+        ? `Entry ${entry.entryNo} is a late application still awaiting the federation's decision; this payment does not accept it. Accept the application first, then clear the payment at the desk, or refund it.`
+        : `Entry ${entry.entryNo} is a late application the federation did not accept; refund this payment.`,
+      detail: { entryId, lateReview: late.status },
+    };
+  }
+
   const event = (await tx.select().from(s.competitionEvents)
     .where(eq(s.competitionEvents.id, entry.eventId)).limit(1))[0];
   if (event && entriesAreLocked(event)) {

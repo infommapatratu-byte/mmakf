@@ -11,6 +11,8 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { entryOpenCatalogue } from '@/db/competition';
+import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
+import { formatMinor } from '@/lib/inr';
 import { publicEvents } from '@/pages/api/competition/[...action]';
 import { proposedSuffix } from '@/lib/event-facts';
 
@@ -73,7 +75,18 @@ const dates = (e: any) => {
             <li class="cp-ev cp-ev-open">
               <div class="cp-date"><span>{dates(e)}</span>{e.city && <span>{e.city}{proposedSuffix(e, 'city')}</span>}</div>
               <div class="cp-body">
-                <p class="cp-status cp-status-open">Registration open{e.registrationClosesAt ? ` · closes ${when(e.registrationClosesAt)}` : ''}</p>
+                {(() => {
+                  const plan = parsePlan(e.registrationPricing);
+                  const b = plan ? priceBoard(plan) : null;
+                  const main = b?.fees.find((f) => f.group === 'athletes' && f.nowCents != null);
+                  const fmtDay = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+                  return b && b.current ? (
+                    <>
+                      <p class="cp-status cp-status-open">{b.phase === 'late' ? 'Late applications, subject to approval' : 'Registration open'} · normal registration closes {fmtDay(b.normalCloseOn)}</p>
+                      {main && <p class="cp-fee">{b.current.label}: <strong>{usdText(main.nowCents!)}</strong> ({formatMinor(main.nowPaise!).replace(/\.00$/, '')}) {main.unit}, until {fmtDay(b.current.endsOn)}</p>}
+                    </>
+                  ) : <p class="cp-status cp-status-open">Registration open{e.registrationClosesAt ? ` · closes ${when(e.registrationClosesAt)}` : ''}</p>;
+                })()}
                 <h3 class="cp-t">{e.title}</h3>
                 <p class="cp-meta">{e.categories.length + e.teamCategories} categor{e.categories.length + e.teamCategories === 1 ? 'y' : 'ies'}{e.policy ? ` · ${e.policy.title}, version ${e.policy.version}` : ''}</p>
               </div>
@@ -146,6 +159,7 @@ const dates = (e: any) => {
   .cp-status-open { color: #1E6B3A; }
   .cp-t { margin: 4px 0 0; font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; line-height: 1.2; }
   .cp-meta { margin: 4px 0 0; font-size: .88rem; color: var(--off-white); }
+  .cp-fee { margin: 4px 0 0; font-size: .92rem; color: var(--off-white); }
   .cp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
   .cp-acts .btn { min-height: 46px; }
   .cp-empty { padding: 24px; border-radius: 16px; border: 1px dashed var(--border-2); background: var(--card); }

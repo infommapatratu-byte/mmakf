@@ -18,6 +18,8 @@
 import { eq, inArray, and } from 'drizzle-orm';
 import * as s from './schema';
 import { feeRegister } from './fee-register';
+import { parsePlan, phaseAt, feeCentsAt, periodWindows } from './registration-pricing';
+import { formatMinor } from '@/lib/inr';
 
 type DB = any;
 
@@ -44,7 +46,14 @@ export interface EntryFeeDue {
   feeCode: string;
   feeLabel: string;
   amountPaise: number;
+  /** From the edition's price list, when it has one: the period and the dollar amount. */
+  periodLabel: string | null;
+  usdCents: number | null;
+  priceEndsOn: string | null;
 }
+
+/** A late application not yet accepted (or refused) is not payable. */
+const lateBlocks = (review: any) => review?.status === 'pending' || review?.status === 'refused';
 
 /** The approved fees in force today, by code. */
 async function feesInForce(db: DB, now: Date) {
@@ -62,18 +71,27 @@ export async function entryFeesDue(db: DB, entryIds: number[], now: Date = new D
     entryId: s.eventEntries.id, entryNo: s.eventEntries.entryNo, status: s.eventEntries.status,
     orderId: s.eventEntries.orderId, personId: s.eventEntries.personId,
     categoryLabel: s.eventCategories.label, feeCode: s.eventCategories.feeCode,
+    lateReview: s.eventEntries.lateReview, pricing: s.competitionEvents.registrationPricing,
   }).from(s.eventEntries)
     .innerJoin(s.eventCategories, eq(s.eventCategories.id, s.eventEntries.categoryId))
+    .innerJoin(s.competitionEvents, eq(s.competitionEvents.id, s.eventEntries.eventId))
     .where(inArray(s.eventEntries.id, entryIds));
   const fees = await feesInForce(db, now);
   const out: EntryFeeDue[] = [];
   for (const r of rows as any[]) {
-    if (!r.feeCode || r.orderId != null || !FEE_PAYABLE_STATUSES.includes(r.status)) continue;
+    if (!r.feeCode || r.orderId != null || !FEE_PAYABLE_STATUSES.includes(r.status) || lateBlocks(r.lateReview)) continue;
     const fee = fees.get(r.feeCode);
     if (!fee) continue;
+    const plan = parsePlan(r.pricing);
+    const planFee = plan?.fees.find((f) => f.code === r.feeCode) ?? null;
+    // After the last period (an accepted late application, an exception) the last price applies.
+    const window = plan ? (phaseAt(plan, now).window ?? periodWindows(plan).at(-1) ?? null) : null;
     out.push({
       entryId: r.entryId, entryNo: r.entryNo, status: r.status, categoryLabel: r.categoryLabel,
       personId: r.personId ?? null, feeCode: fee.code, feeLabel: fee.label, amountPaise: fee.amountPaise,
+      periodLabel: planFee && window ? window.label : null,
+      usdCents: planFee && window ? feeCentsAt(planFee, window.index) : null,
+      priceEndsOn: planFee?.tiered && window ? window.endsOn : null,
     });
   }
   return out.sort((a, b) => a.entryId - b.entryId);
@@ -84,7 +102,7 @@ export async function entryFeesDue(db: DB, entryIds: number[], now: Date = new D
  * fees pass through untouched; every entry line must be one live, unpaid
  * entry, charged the fee its own category names.
  */
-export async function assertEntryLinesPayable(db: DB, lines: Array<{ kind?: string; feeCode?: string; refType?: string; refId?: number; quantity?: number }>) {
+export async function assertEntryLinesPayable(db: DB, lines: Array<{ kind?: string; feeCode?: string; refType?: string; refId?: number; quantity?: number; shownPaise?: number }>, now: Date = new Date()) {
   const entryLines = lines.filter((l) => l.kind === 'event_entry' || (l.refType != null && ENTRY_REF_TYPES.has(l.refType)));
   if (!entryLines.length) return;
   const seen = new Set<number>();
@@ -99,7 +117,7 @@ export async function assertEntryLinesPayable(db: DB, lines: Array<{ kind?: stri
   }
   const rows = await db.select({
     id: s.eventEntries.id, entryNo: s.eventEntries.entryNo, status: s.eventEntries.status, orderId: s.eventEntries.orderId,
-    feeCode: s.eventCategories.feeCode,
+    feeCode: s.eventCategories.feeCode, lateReview: s.eventEntries.lateReview,
   }).from(s.eventEntries)
     .innerJoin(s.eventCategories, eq(s.eventCategories.id, s.eventEntries.categoryId))
     .where(inArray(s.eventEntries.id, [...seen]));
@@ -114,6 +132,28 @@ export async function assertEntryLinesPayable(db: DB, lines: Array<{ kind?: stri
     if (!e.feeCode) throw new EntryFeeError('no_fee', `Entry ${e.entryNo} is in a category that charges no fee.`);
     if (l.feeCode !== e.feeCode) {
       throw new EntryFeeError('wrong_fee', `Entry ${e.entryNo} is paid with its own category's fee (${e.feeCode}).`);
+    }
+    if (lateBlocks(e.lateReview)) {
+      throw new EntryFeeError(
+        'late_not_accepted',
+        e.lateReview.status === 'pending'
+          ? `Entry ${e.entryNo} is a late application awaiting the federation's decision. It is paid for once it is accepted.`
+          : `Entry ${e.entryNo} is a late application the federation did not accept; there is nothing to pay.`
+      );
+    }
+  }
+  // A page left open across a price change shows the old fee. The browser says
+  // what it showed; if that is no longer the fee in force, nothing is charged
+  // and the payer is told the new fee — they never pay a figure they were not shown.
+  const shown = entryLines.filter((l) => Number.isInteger(l.shownPaise));
+  if (shown.length) {
+    const fees = await feesInForce(db, now);
+    for (const l of shown) {
+      const e = byId.get(l.refId!);
+      const fee = fees.get(e.feeCode);
+      if (fee && fee.amountPaise !== l.shownPaise) {
+        throw new EntryFeeError('price_changed', `The fee for entry ${e.entryNo} is now ${formatMinor(fee.amountPaise).replace(/\.00$/, '')} (${fee.label}). The page showed an earlier price; reload it to see the current fee, then pay.`);
+      }
     }
   }
 }

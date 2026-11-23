@@ -152,6 +152,17 @@ export const competitionEvents = pgTable('competition_events', {
    * published item is ever shown publicly (src/db/nkl.ts publicAwards()).
    */
   awards: jsonb('awards'),
+  /**
+   * The edition's price list (drizzle/0098, src/db/registration-pricing.ts):
+   * price periods, the fee catalogue in US dollars with each fee's status, the
+   * conversion rate, and exceptions granted after the deadline. Approved fees
+   * are written to fee_schedule as dated rows; the checkout reads only those.
+   */
+  registrationPricing: jsonb('registration_pricing'),
+  /** Prize payouts and award winners (drizzle/0098, src/db/edition-awards.ts). */
+  awardPayouts: jsonb('award_payouts'),
+  /** Roles, qualifications, compensation bands and budget (drizzle/0098, src/db/personnel-plan.ts). */
+  personnelPlan: jsonb('personnel_plan'),
   /** Weight tolerance at the weigh-in, in grams. Null: none. */
   weightToleranceGrams: integer('weight_tolerance_grams'),
 
@@ -236,6 +247,8 @@ export const eventEntries = pgTable('event_entries', {
   // 0093: the delegation that entered it, and the entry it replaced (substitution).
   delegationId: integer('delegation_id'),
   replacesEntryId: integer('replaces_entry_id'),
+  /** A late application (drizzle/0098): pending until the federation accepts or refuses it. */
+  lateReview: jsonb('late_review'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

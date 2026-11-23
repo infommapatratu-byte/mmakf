@@ -32,6 +32,7 @@ import {
   ForbiddenError, type Action, type Principal, type Resource,
 } from '@/lib/rbac';
 import { isUniqueViolation } from './pgerror';
+import { entryWindow, parsePlan } from './registration-pricing';
 
 type DB = any; // drizzle client (postgres.js in prod, PGlite in tests)
 
@@ -955,7 +956,15 @@ export async function enterEvent(
       `Registration opens ${new Date(event.registrationOpensAt).toISOString()}.`
     );
   }
-  if (!input.substitution && event.registrationClosesAt && now.getTime() > new Date(event.registrationClosesAt).getTime()) {
+  // An edition with a price list (src/db/registration-pricing.ts) closes normal
+  // registration at the end of its last ordinary period. In a late period the
+  // entry is a late application, held until the federation accepts it; after
+  // it, only an exception granted for this delegation or person lets it in.
+  const priceWindow = input.substitution
+    ? { refuse: null, late: null, exception: null }
+    : entryWindow(parsePlan(event.registrationPricing), { delegationId: input.delegationId ?? null, personIds: memberIds }, now);
+  if (priceWindow.refuse) throw new CompetitionError('registration_closed', priceWindow.refuse);
+  if (!input.substitution && !priceWindow.exception && event.registrationClosesAt && now.getTime() > new Date(event.registrationClosesAt).getTime()) {
     throw new CompetitionError(
       'registration_closed',
       `Registration closed ${new Date(event.registrationClosesAt).toISOString()}.`
@@ -1043,7 +1052,7 @@ export async function enterEvent(
     ? 'ineligible'
     : feeOutstanding
       ? 'fee_pending'
-      : input.reviewRequired
+      : input.reviewRequired || priceWindow.late?.status === 'pending'
         ? 'submitted'
         : 'confirmed';
 
@@ -1085,6 +1094,7 @@ export async function enterEvent(
       orderId: input.orderId ?? null,
       delegationId: input.delegationId ?? null,
       replacesEntryId: input.substitution?.replacesEntryId ?? null,
+      lateReview: priceWindow.late as any,
     }).returning();
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -1912,6 +1922,7 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     registrationClosesAt: s.competitionEvents.registrationClosesAt,
     policyCode: s.competitionEvents.policyCode,
     factStatus: s.competitionEvents.factStatus,
+    registrationPricing: s.competitionEvents.registrationPricing,
   })
     .from(s.competitionEvents)
     .where(and(
@@ -1956,6 +1967,9 @@ export async function entryOpenCatalogue(db: DB, now: Date = new Date()) {
     city: e.city,
     registrationClosesAt: e.registrationClosesAt,
     factStatus: e.factStatus ?? null,
+    /** The price list (src/db/registration-pricing.ts), for the fee now and the deadlines. */
+    // Exceptions name people and delegations: never carried to a public page.
+    registrationPricing: e.registrationPricing ? { ...e.registrationPricing, exceptions: [] } : null,
     // Team categories are entered by a club or state team (/compete), not here.
     teamCategories: (categories as any[]).filter((c) => c.eventId === e.id && TEAM_DISCIPLINES.includes(c.discipline)).length,
     policy: e.policyCode && policies.get(e.policyCode)

@@ -1,0 +1,327 @@
+---
+// /admin/nkl-awards — an edition's awards and prize money: the approved
+// catalogue, the liability worked out from the categories the edition runs,
+// publication, and the winners and payouts that follow from official results
+// and jury decisions (src/db/edition-awards.ts, src/db/nkl.ts).
+import AdminShell from '@/components/AdminShell.astro';
+import NklAdminTabs from '@/components/NklAdminTabs.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { desc, eq } from 'drizzle-orm';
+import { NKL_SERIES, AWARD_KINDS, proposeAward, setAwardStatus, removeAward } from '@/db/nkl';
+import {
+  editionAwardState, loadAwardsCatalogue, updateAward, publishApprovedAwards, payoutsFromResults, overallStandings,
+  recordAwardWinner, setPayoutStatus, payoutSummary, awardReach, PAYOUT_STATUS_LABEL, type PayoutStatus,
+} from '@/db/edition-awards';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+const SELF = '/admin/nkl-awards';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const url = Astro.url;
+const configured = isConfigured();
+let eventId = Number(url.searchParams.get('event')) || null;
+let message = '';
+let ok = false;
+
+/** Rupees typed as digits become paise by place, never by multiplying a float. */
+const paiseFrom = (v: string): number | null => {
+  const t = v.replace(/[,\s₹]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const [whole, frac = ''] = t.split('.');
+  return Number(whole) * 100 + Number((frac + '00').slice(0, 2));
+};
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'nkl-awards', 60, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: String(f.get('reason') ?? '') || null };
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    eventId = Number(f.get('eventId')) || eventId;
+    if (!eventId) throw new Error('Choose a competition.');
+    switch (str('action')) {
+      case 'load': {
+        const r = await loadAwardsCatalogue(db(), ctx, eventId, { publish: f.get('publish') === 'yes' });
+        message = `${r.created} awards created${r.published ? `, ${r.published} published` : ''}${r.proposed ? `; ${r.proposed} proposed for your decision` : ''}${r.skipped ? `; ${r.skipped} already on the edition were left as they are` : ''}.`;
+        break;
+      }
+      case 'publish-all': {
+        const n = await publishApprovedAwards(db(), ctx, eventId);
+        message = `${n} approved awards published on the edition page.`;
+        break;
+      }
+      case 'status': {
+        await setAwardStatus(db(), ctx, { eventId, awardId: str('awardId'), status: str('status') as any });
+        message = str('status') === 'published' ? 'Published: it now shows on the edition page.' : str('status') === 'approved' ? 'Approved. Publish it to show it.' : 'Moved back to proposed; it no longer shows publicly.';
+        break;
+      }
+      case 'remove': {
+        await removeAward(db(), ctx, { eventId, awardId: str('awardId') });
+        message = 'Removed.';
+        break;
+      }
+      case 'edit': {
+        const amount = str('amountRupees');
+        const paise = amount === '' ? undefined : paiseFrom(amount);
+        if (paise === null) throw new Error('Give the amount in rupees, for example 100000.');
+        const per = str('perCategory');
+        const r = await updateAward(db(), ctx, {
+          eventId, awardId: str('awardId'), amountPaise: paise, perCategory: per ? Number(per) : undefined,
+          title: str('title') || undefined, eligibility: f.get('eligibility') == null ? undefined : str('eligibility'),
+          determination: f.get('determination') == null ? undefined : str('determination'),
+          items: f.get('items') == null ? undefined : str('items').split(',').map((x) => x.trim()).filter(Boolean),
+        });
+        message = r.status === 'proposed' ? 'Saved, and returned to proposed: it is approved again before it shows.' : 'Saved.';
+        break;
+      }
+      case 'propose': {
+        const kind = str('kind') as any;
+        const paise = kind === 'prize_money' ? paiseFrom(str('amountRupees')) : null;
+        if (kind === 'prize_money' && paise == null) throw new Error('Give the prize money in rupees, for example 25000.');
+        await proposeAward(db(), ctx, { eventId, kind, title: str('title'), detail: str('detail') || null, amountPaise: paise });
+        message = 'Recorded as proposed. It shows publicly once approved and published.';
+        break;
+      }
+      case 'payouts-from-results': {
+        const r = await payoutsFromResults(db(), ctx, eventId);
+        message = `${r.created} payouts created from official results.${r.categoriesProvisional ? ` ${r.categoriesProvisional} categories still have provisional results only.` : ''}`;
+        break;
+      }
+      case 'winner': {
+        const fid = str('federationId').toUpperCase();
+        let personId: number | null = null;
+        if (fid) {
+          const [p] = await db().select({ id: s.persons.id }).from(s.persons).where(eq(s.persons.federationId, fid)).limit(1);
+          if (!p) throw new Error(`No one on the register has the ID ${fid}.`);
+          personId = p.id;
+        }
+        const delegationId = Number(str('delegationId')) || null;
+        await recordAwardWinner(db(), ctx, { eventId, awardId: str('awardId'), recipientName: str('recipientName'), personId, delegationId, citation: str('citation') });
+        message = 'Winner recorded; the prize is due for approval.';
+        break;
+      }
+      case 'payout': {
+        await setPayoutStatus(db(), ctx, { eventId, payoutId: str('payoutId'), status: str('status') as PayoutStatus, reference: str('reference') || null, note: str('note') || null });
+        message = `Payout ${PAYOUT_STATUS_LABEL[str('status') as PayoutStatus]?.toLowerCase() ?? 'updated'}.`;
+        break;
+      }
+      default:
+        throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot make this change.' : String(e?.message ?? e).slice(0, 400);
+    ok = false;
+  }
+}
+
+let events: any[] = [];
+let state: Awaited<ReturnType<typeof editionAwardState>> | null = null;
+let standings: Awaited<ReturnType<typeof overallStandings>> = [];
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status, seriesCode: s.competitionEvents.seriesCode })
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn), desc(s.competitionEvents.id)).limit(200);
+    if (!eventId) eventId = events.find((e) => e.seriesCode === NKL_SERIES)?.id ?? events[0]?.id ?? null;
+    if (eventId) {
+      state = await editionAwardState(db(), eventId);
+      standings = await overallStandings(db(), eventId);
+    }
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const event = state?.event ?? null;
+const mayDecide = Boolean(principal && canAnywhere(principal, 'competition:sanction'));
+const mayPay = Boolean(principal && canAnywhere(principal, 'finance:write'));
+const rupees = (paise: number) => formatMinor(paise).replace(/\.00$/, '');
+/** For an input: "100000", never through a float. */
+const rupeesPlain = (paise: number) => formatMinor(paise).replace(/[^\d.]/g, '').replace(/\.00$/, '');
+const hasCatalogue = Boolean(state?.awards.some((a) => a.key));
+const approvedCount = state?.awards.filter((a) => a.status === 'approved').length ?? 0;
+const juryAwards = state ? state.awards.filter((a) => a.status !== 'proposed' && (!a.scope || a.scope === 'edition') && a.group !== 'participation') : [];
+const summary = state ? payoutSummary(state.payouts) : null;
+const statusOf = (id: string) => state?.awards.find((a) => a.id === id)?.status ?? 'proposed';
+---
+<AdminShell title="Awards and prize money" requires="competition:read" intro="The edition’s awards: prize money, medals, trophies and certificates, the liability they add up to, and the winners and payouts that follow from official results and the awards jury. Only published awards are public.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    <form method="get" action={SELF} class="nk-pick">
+      <label>Edition
+        <select name="event">
+          {events.map((e) => <option value={e.id} selected={e.id === eventId}>{e.seriesCode === NKL_SERIES ? 'NKL · ' : ''}{e.title} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}
+        </select>
+      </label>
+      <button class="btn btn-ghost btn-sm">Open</button>
+    </form>
+
+    {event && <NklAdminTabs eventId={event.id} current="awards" />}
+
+    {event && state && (
+      <>
+        <section class="nk-card" aria-labelledby="aw-sum-h">
+          <h2 id="aw-sum-h">Prize liability</h2>
+          <div class="nk-kpis">
+            <div class="nk-kpi"><span>Total prize money committed</span><strong>{rupees(state.liability.totalPaise)}</strong><em>{state.liability.rows.length} prize awards, {state.counts.individual} individual and {state.counts.team} team categories</em></div>
+            <div class="nk-kpi"><span>Approved</span><strong>{rupees(state.liability.approvedPaise)}</strong><em>published {rupees(state.liability.publishedPaise)}</em></div>
+            <div class="nk-kpi"><span>Proposed, awaiting approval</span><strong>{rupees(state.liability.proposedPaise)}</strong><em>not shown publicly</em></div>
+            {summary && <div class="nk-kpi"><span>Payouts</span><strong>{rupees(summary.paidPaise)} paid</strong><em>{rupees(summary.duePaise)} due · {rupees(summary.approvedPaise)} approved · {summary.count} winners</em></div>}
+          </div>
+          <p class="nk-dim">A category prize counts once per category it applies to — the bronze twice, for the two bronze medallists. The figure moves with the categories: adding or removing a category changes it.</p>
+          <div class="nk-row">
+            {!hasCatalogue && mayDecide && (
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-inline">
+                <input type="hidden" name="action" value="load" /><input type="hidden" name="eventId" value={event.id} />
+                <label class="nk-check"><input type="checkbox" name="publish" value="yes" checked /> Publish the approved awards on the edition page now</label>
+                <button class="btn btn-primary">Load the approved NKL 2027 awards catalogue</button>
+              </form>
+            )}
+            {approvedCount > 0 && mayDecide && (
+              <form method="post" action={`${SELF}?event=${event.id}`}>
+                <input type="hidden" name="action" value="publish-all" /><input type="hidden" name="eventId" value={event.id} />
+                <button class="btn btn-primary btn-sm">Publish all {approvedCount} approved awards</button>
+              </form>
+            )}
+          </div>
+          {!hasCatalogue && !mayDecide && <p class="nk-flag">Loading the approved catalogue needs the authority to sanction competitions.</p>}
+        </section>
+
+        <section class="nk-card" aria-labelledby="aw-cat-h">
+          <h2 id="aw-cat-h">Catalogue</h2>
+          {state.catalogue.length === 0 ? <p class="nk-dim">No awards yet.</p> : state.catalogue.map((g) => (
+            <>
+              <h3>{g.label}</h3>
+              <div class="nk-scroll">
+                <table class="nk-t nk-stack-sm">
+                  <thead><tr><th scope="col">Award</th><th scope="col" class="num">Each</th><th scope="col" class="num">Given</th><th scope="col" class="num">Total</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
+                  <tbody>
+                    {g.lines.map((l) => (
+                      <tr>
+                        <td><strong>{l.title}</strong><br /><span class="nk-dim">{AWARD_KINDS[l.kind as keyof typeof AWARD_KINDS] ?? l.kind}{l.items.length ? ` · ${l.items.join(', ')}` : ''}</span>{awardReach(l, state!.counts) && <><br /><span class="nk-dim">{awardReach(l, state!.counts)}</span></>}</td>
+                        <td class="num">{l.amountPaise ? rupees(l.amountPaise) : '—'}</td>
+                        <td class="num">{l.times}×</td>
+                        <td class="num">{l.totalPaise ? rupees(l.totalPaise) : '—'}</td>
+                        <td><span class={`nk-st nk-st-${statusOf(l.id)}`}>{statusOf(l.id)}</span></td>
+                        <td>
+                          <div class="nk-row">
+                            {statusOf(l.id) === 'proposed' && mayDecide && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={l.id} /><input type="hidden" name="status" value="approved" /><button class="btn btn-ghost btn-sm">Approve</button></form>}
+                            {statusOf(l.id) === 'approved' && mayDecide && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={l.id} /><input type="hidden" name="status" value="published" /><button class="btn btn-primary btn-sm">Publish</button></form>}
+                            {statusOf(l.id) !== 'proposed' && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={l.id} /><input type="hidden" name="status" value="proposed" /><button class="btn btn-ghost btn-sm">Back to proposed</button></form>}
+                            {statusOf(l.id) !== 'published' && <form method="post" action={`${SELF}?event=${event.id}`}><input type="hidden" name="action" value="remove" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={l.id} /><button class="btn btn-ghost btn-sm">Remove</button></form>}
+                          </div>
+                          <details class="nk-more">
+                            <summary>Edit</summary>
+                            <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                              <input type="hidden" name="action" value="edit" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={l.id} />
+                              <label>Title <input name="title" value={l.title} maxlength="160" /></label>
+                              <label>Amount in rupees <input name="amountRupees" inputmode="decimal" value={l.amountPaise ? rupeesPlain(l.amountPaise) : ''} placeholder="Empty: no money" /></label>
+                              {l.scope !== 'edition' && <label>Given per category <input name="perCategory" inputmode="numeric" value={l.perCategory} /></label>}
+                              <label class="nk-wide">Medals, trophies, certificates (comma-separated) <input name="items" value={l.items.join(', ')} maxlength="300" /></label>
+                              <label class="nk-wide">Eligibility <textarea name="eligibility" maxlength="600">{l.eligibility ?? ''}</textarea></label>
+                              <label class="nk-wide">How the winner is decided <textarea name="determination" maxlength="900">{l.determination ?? ''}</textarea></label>
+                              <button class="btn btn-primary btn-sm">Save</button>
+                            </form>
+                          </details>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ))}
+          <details class="nk-more">
+            <summary>Add another award</summary>
+            <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+              <input type="hidden" name="action" value="propose" /><input type="hidden" name="eventId" value={event.id} />
+              <label>Kind <select name="kind">{Object.entries(AWARD_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}</select></label>
+              <label>Award <input name="title" required maxlength="160" /></label>
+              <label>Amount in rupees (prize money only) <input name="amountRupees" inputmode="decimal" maxlength="14" /></label>
+              <label class="nk-wide">Details <input name="detail" maxlength="600" placeholder="Who receives it and how it is decided" /></label>
+              <button class="btn btn-primary btn-sm">Add as proposed</button>
+            </form>
+          </details>
+        </section>
+
+        <section class="nk-card" aria-labelledby="aw-win-h">
+          <h2 id="aw-win-h">Winners and payouts</h2>
+          <p class="nk-dim">Category prizes come from official results only — final or corrected, never provisional. The overall titles follow the medal table; the special and recognition awards follow the jury’s recorded decision. A payout is approved, presented at the ceremony and paid with its bank reference; account details are never stored here.</p>
+          <form method="post" action={`${SELF}?event=${event.id}`}>
+            <input type="hidden" name="action" value="payouts-from-results" /><input type="hidden" name="eventId" value={event.id} />
+            <button class="btn btn-primary btn-sm">Create payouts from official results</button>
+          </form>
+
+          <h3>Medal table by delegation (official results)</h3>
+          {standings.length === 0 ? <p class="nk-dim">No official medals yet.</p> : (
+            <div class="nk-scroll">
+              <table class="nk-t">
+                <thead><tr><th scope="col" class="num">Rank</th><th scope="col">Delegation</th><th scope="col" class="num">Gold</th><th scope="col" class="num">Silver</th><th scope="col" class="num">Bronze</th></tr></thead>
+                <tbody>{standings.slice(0, 15).map((r) => <tr><td class="num">{r.rank}</td><td>{r.name}</td><td class="num">{r.gold}</td><td class="num">{r.silver}</td><td class="num">{r.bronze}</td></tr>)}</tbody>
+              </table>
+            </div>
+          )}
+
+          {mayDecide && juryAwards.length > 0 && (
+            <details class="nk-more">
+              <summary>Record a winner (overall, special or recognition award)</summary>
+              <form method="post" action={`${SELF}?event=${event.id}`} class="nk-form">
+                <input type="hidden" name="action" value="winner" /><input type="hidden" name="eventId" value={event.id} />
+                <label>Award <select name="awardId">{juryAwards.map((a) => <option value={a.id}>{a.title}{a.amountPaise ? ` — ${rupees(a.amountPaise)}` : ''}</option>)}</select></label>
+                <label>Winner’s name <input name="recipientName" required maxlength="160" /></label>
+                <label>Federation ID (a person) <input name="federationId" maxlength="40" placeholder="MMAKF-MEM-…" /></label>
+                <label>Delegation (overall titles)
+                  <select name="delegationId"><option value="">—</option>{standings.map((r) => <option value={r.delegationId}>{r.rank}. {r.name}</option>)}</select>
+                </label>
+                <label class="nk-wide">The jury’s reason <textarea name="citation" required maxlength="600"></textarea></label>
+                <button class="btn btn-primary btn-sm">Record the winner</button>
+              </form>
+            </details>
+          )}
+
+          {state.payouts.length > 0 && (
+            <div class="nk-scroll">
+              <table class="nk-t nk-stack-sm">
+                <thead><tr><th scope="col">Award</th><th scope="col">Winner</th><th scope="col" class="num">Amount</th><th scope="col">Status</th><th scope="col">Next step</th></tr></thead>
+                <tbody>
+                  {state.payouts.map((p) => (
+                    <tr>
+                      <td>{p.awardTitle}{p.categoryLabel ? <><br /><span class="nk-dim">{p.categoryLabel}</span></> : null}</td>
+                      <td>{p.recipientName}{p.citation ? <><br /><span class="nk-dim">{p.citation}</span></> : null}</td>
+                      <td class="num">{p.amountPaise ? rupees(p.amountPaise) : '—'}</td>
+                      <td><span class={`nk-st nk-st-${p.status}`}>{PAYOUT_STATUS_LABEL[p.status]}</span>{p.history.at(-1)?.reference ? <><br /><span class="nk-dim">ref {p.history.at(-1)?.reference}</span></> : null}</td>
+                      <td>
+                        <form method="post" action={`${SELF}?event=${event.id}`} class="nk-inline">
+                          <input type="hidden" name="action" value="payout" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="payoutId" value={p.id} />
+                          {(p.status === 'approved' || p.status === 'presented') && mayPay && <label>Bank reference <input name="reference" maxlength="120" /></label>}
+                          {p.status !== 'paid' && <label>Note <input name="note" maxlength="300" placeholder="Required to withhold" /></label>}
+                          {p.status === 'due' && mayDecide && <button class="btn btn-primary btn-sm" name="status" value="approved">Approve</button>}
+                          {p.status === 'approved' && <button class="btn btn-ghost btn-sm" name="status" value="presented">Presented</button>}
+                          {(p.status === 'approved' || p.status === 'presented') && mayPay && <button class="btn btn-primary btn-sm" name="status" value="paid">Paid</button>}
+                          {p.status !== 'paid' && p.status !== 'withheld' && mayDecide && <button class="btn btn-ghost btn-sm" name="status" value="withheld">Withhold</button>}
+                          {p.status === 'withheld' && mayDecide && <button class="btn btn-ghost btn-sm" name="status" value="due">Reinstate</button>}
+                        </form>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>

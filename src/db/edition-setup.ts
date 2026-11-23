@@ -23,6 +23,8 @@ import type { AuditContext } from './federation';
 import { createEvent, addCategory, transitionEvent, sanctionEvent, CompetitionError } from './competition';
 import { NKL_SERIES, NKL_POLICY_CODE, setSeriesSettings, draftPolicy, approvePolicy, type FactStatus } from './nkl';
 import { feeRegister } from './fee-register';
+import { savePricingPlan, validatePlan, categoryFeeCode, registrationCloses, type PricingPlan } from './registration-pricing';
+import { loadAwardsCatalogue } from './edition-awards';
 import { NKL_POLICY_V1 } from '@/data/nkl-policy';
 import {
   WKF_AGE_GROUPS, WKF_TEAM_SIZE, WKF_RULES, DISCIPLINE_LABEL,
@@ -135,6 +137,14 @@ export interface EditionSetupInput {
   sanctionReference: string;
   /** Open registration now, or stop at published. */
   openRegistration: boolean;
+  /**
+   * The edition's price list (src/data/nkl-2027-pricing.ts): its approved fees
+   * go on sale, every category is charged from it, and registration closes at
+   * the end of its late period. Without one, the fees chosen above apply.
+   */
+  pricing?: PricingPlan | null;
+  /** Load the approved awards catalogue (src/data/nkl-2027-awards.ts), published when asked. */
+  awards?: { load: boolean; publish: boolean } | null;
 }
 
 export interface EditionSetupResult {
@@ -142,6 +152,8 @@ export interface EditionSetupResult {
   categories: number;
   policy: { code: string; version: string; approvedNow: boolean } | null;
   opened: boolean;
+  pricing: { entered: number; closesAt: string } | null;
+  awards: { created: number; published: number; proposed: number } | null;
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -156,7 +168,13 @@ export async function setupEdition(db: DB, ctx: AuditContext, input: EditionSetu
   if (!title) throw new EditionSetupError('title_required', 'The edition needs a title.');
   if (!ISO.test(String(input.startsOn ?? ''))) throw new EditionSetupError('dates_required', 'Give the first day of competition: every age category is worked out on that day.');
   if (input.endsOn && !ISO.test(input.endsOn)) throw new EditionSetupError('bad_date', 'The last day is not a date.');
-  if (input.registrationClosesAt && input.registrationClosesAt.getTime() <= now.getTime()) {
+  if (input.pricing) {
+    validatePlan(input.pricing);
+    const closes = registrationCloses(input.pricing);
+    if ((closes.lateAt ?? closes.normalAt).getTime() <= now.getTime()) {
+      throw new EditionSetupError('closes_in_past', 'Every price period of this price list has ended. Move its dates on before setting up the edition.');
+    }
+  } else if (input.registrationClosesAt && input.registrationClosesAt.getTime() <= now.getTime()) {
     throw new EditionSetupError('closes_in_past', 'Registration would close before it opens. Choose a later closing date, or leave it empty.');
   }
   const reference = String(input.sanctionReference ?? '').trim();
@@ -166,11 +184,19 @@ export async function setupEdition(db: DB, ctx: AuditContext, input: EditionSetu
   const fees: Record<CategoryDiscipline, string> = { ...DEFAULT_ENTRY_FEES, ...(input.fees ?? {}) } as any;
   const plan = planCategories(input.categories ?? [], fees);
   if (!plan.length) throw new EditionSetupError('no_categories', 'Tick at least one age group and discipline; an edition without categories cannot take entries.');
+  if (input.pricing) {
+    for (const c of plan) {
+      const code = categoryFeeCode(input.pricing, c);
+      if (!code) throw new EditionSetupError('category_without_fee', `${c.label} has no fee in the price list (a team of ${c.teamSize}).`);
+      c.feeCode = code;
+    }
+  }
 
   // NOTHING IS FREE. Every fee a category will charge must be an approved fee in
-  // force today, or the edition would take entries nobody can pay for.
-  const register = await feeRegister(db, now);
-  const usedCodes = [...new Set(plan.map((p) => p.feeCode))];
+  // force today, or the edition would take entries nobody can pay for. A price
+  // list puts its own fees on sale inside the transaction below.
+  const register = input.pricing ? [] : await feeRegister(db, now);
+  const usedCodes = input.pricing ? [] : [...new Set(plan.map((p) => p.feeCode))];
   for (const code of usedCodes) {
     const row = register.find((r) => r.code === code && r.state === 'approved');
     if (!row) throw new EditionSetupError('fee_not_in_force', `The entry fee ${code} is not an approved fee in force today. Approve it at Admin → Fees, or choose another fee.`);
@@ -204,6 +230,9 @@ export async function setupEdition(db: DB, ctx: AuditContext, input: EditionSetu
       description: input.description?.trim() || null,
       rulesetVersion: `${WKF_RULES.title} ${WKF_RULES.version}`,
     });
+
+    // ── Its price list: the fees on sale, the periods, the closing time ──
+    const priced = input.pricing ? await savePricingPlan(tx, ctx, event.id, input.pricing, now) : null;
 
     // ── Its categories ──
     let order = 0;
@@ -257,12 +286,17 @@ export async function setupEdition(db: DB, ctx: AuditContext, input: EditionSetu
       await transitionEvent(tx, ctx, { eventId: event.id, to: 'registration_open', reason: why }, now);
     }
 
+    // ── Its awards: the approved catalogue, once ──
+    const awards = input.awards?.load ? await loadAwardsCatalogue(tx, ctx, event.id, { publish: input.awards.publish }, now) : null;
+
     const [row] = await tx.select().from(s.competitionEvents).where(eq(s.competitionEvents.id, event.id)).limit(1);
     return {
       event: row,
       categories: plan.length,
       policy: approved ? { code: approved.code, version: approved.version, approvedNow } : null,
       opened: input.openRegistration,
+      pricing: priced ? { entered: priced.entered, closesAt: new Date(row.registrationClosesAt).toISOString() } : null,
+      awards: awards ? { created: awards.created, published: awards.published, proposed: awards.proposed } : null,
     };
   });
 }

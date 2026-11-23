@@ -18,7 +18,10 @@
 import WhatToBring from '@/components/WhatToBring.astro';
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
-import { isConfigured } from '@/db';
+import { isConfigured, db } from '@/db';
+import { competitionEvents } from '@/db/schema';
+import { inArray } from 'drizzle-orm';
+import { parsePlan, registrationCloses } from '@/db/registration-pricing';
 import { publicEvents, publicEventDetail } from '@/pages/api/competition/[...action]';
 import { proposedSuffix } from '@/lib/event-facts';
 
@@ -31,11 +34,27 @@ const eventId = Number.isInteger(idParam) && idParam > 0 ? idParam : null;
 let events: any[] = [];
 let detail: any = null;
 let failed = false;
+const closesById = new Map<number, ReturnType<typeof registrationCloses>>();
+const closesText = (id: number, fallback: string) => {
+  const c = closesById.get(id);
+  if (!c) return fallback;
+  const d = (x: string) => new Date(`${x}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  return `normal registration closes ${d(c.normalOn)}${c.lateOn ? `; late applications to ${d(c.lateOn)}, with approval` : ''}`;
+};
 
 if (configured) {
   try {
     if (eventId) detail = await publicEventDetail(eventId);
     events = (await publicEvents(120)) as any[];
+    // An edition with a price list closes normal registration before its late
+    // period ends; say both, not only the last date (src/db/registration-pricing.ts).
+    const ids = [...events.map((e) => e.id), ...(detail?.event?.id ? [detail.event.id] : [])].filter(Boolean);
+    if (ids.length) {
+      for (const r of await db().select({ id: competitionEvents.id, p: competitionEvents.registrationPricing }).from(competitionEvents).where(inArray(competitionEvents.id, ids))) {
+        const plan = parsePlan(r.p);
+        if (plan) closesById.set(r.id, registrationCloses(plan));
+      }
+    }
   } catch (err) {
     console.error('[competitions] read failed', err);
     failed = true;
@@ -140,7 +159,7 @@ const medalWord = (m: string | null) => (m ? m : '');
               <div class="cp-k">Entries</div>
               <div class="cp-v">
                 {detail.event.status === 'registration_open'
-                  ? (detail.event.registrationClosesAt ? `open until ${fmtWhen(detail.event.registrationClosesAt)}` : 'open now')
+                  ? closesText(detail.event.id, detail.event.registrationClosesAt ? `open until ${fmtWhen(detail.event.registrationClosesAt)}` : 'open now')
                   : detail.event.registrationOpensAt
                     ? `open from ${fmtWhen(detail.event.registrationOpensAt)}`
                     : 'to be announced'}
@@ -342,7 +361,7 @@ const medalWord = (m: string | null) => (m ? m : '');
                     </div>
                     <div class="cp-meta">
                       {e.status === 'registration_open'
-                        ? (e.registrationClosesAt ? `Entries close ${fmtWhen(e.registrationClosesAt)}` : 'Entries open')
+                        ? closesText(e.id, e.registrationClosesAt ? `Entries close ${fmtWhen(e.registrationClosesAt)}` : 'Entries open').replace(/^normal/, 'Normal')
                         : words(e.status)}
                     </div>
                   </a>

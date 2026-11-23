@@ -6,6 +6,7 @@
 // functions the API and the tests use (src/db/nkl.ts, withdrawals.ts,
 // weigh-in.ts), so the screen cannot do anything the rules do not allow.
 import AdminShell from '@/components/AdminShell.astro';
+import NklAdminTabs from '@/components/NklAdminTabs.astro';
 import { db, isConfigured } from '@/db';
 import { identify, clientIp } from '@/lib/session';
 import { canAnywhere, ForbiddenError } from '@/lib/rbac';
@@ -17,7 +18,6 @@ import {
   NKL_SERIES, FACT_FIELDS, setSeriesSettings, publicEdition, draftPolicy, approvePolicy, policyVersions, activePolicy, acceptPolicy,
   createDelegation, addDelegationMember, removeDelegationMember, submitDelegation, decideDelegation, enterForDelegation,
   delegationDashboard, eventDelegations, DELEGATION_ROLES, editionReadiness,
-  proposeAward, setAwardStatus, removeAward, editionAwards, AWARD_KINDS,
 } from '@/db/nkl';
 import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals, REFUND_BASES, OPEN_STATUSES } from '@/db/withdrawals';
 import { registerScale, recordWeighing, correctWeighing, requestException, decideException, closeWeighIn, weighInBoard } from '@/db/weigh-in';
@@ -28,6 +28,8 @@ import { setupEdition, planCategories, sanctionCandidates, entryFeeOptions, DEFA
 import { WKF_AGE_GROUPS, WKF_RULES, DISCIPLINE_LABEL, ageRange } from '@/data/wkf-categories';
 import { NKL_2027_BRIEF } from '@/data/nkl-2027-brief';
 import { formatMinor } from '@/lib/inr';
+import { nkl2027Plan, NKL_2027_RATE, NKL_2027_PERIODS } from '@/data/nkl-2027-pricing';
+import { rateFromText, usdText } from '@/db/registration-pricing';
 
 export const prerender = false;
 const SELF = '/admin/nkl';
@@ -35,7 +37,7 @@ const identity = await identify(Astro.request.headers.get('cookie'));
 const principal = identity?.principal ?? null;
 const url = Astro.url;
 const TABS = [
-  ['new', 'Set up an edition'], ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['awards', 'Awards and prize money'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
+  ['new', 'Set up an edition'], ['readiness', 'Readiness'], ['settings', 'Edition settings'], ['policy', 'Participation policy'], ['delegations', 'Delegations'],
   ['withdrawals', 'Withdrawals and substitutions'], ['weigh-in', 'Weigh-in'],
 ] as const;
 const tab = (TABS.find(([k]) => k === url.searchParams.get('tab'))?.[0] ?? 'settings') as string;
@@ -104,6 +106,17 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
         for (const d of DISCIPLINES) if (str(`fee_${d}`)) fees[d] = str(`fee_${d}`);
         if (f.get('confirm') !== 'yes') throw new Error('Tick the confirmation: setting up an edition records the sanction in your name.');
         const closes = str('closesOn');
+        // The NKL price list (src/data/nkl-2027-pricing.ts), at the rate the office confirms here.
+        let pricing = null;
+        if (f.get('usePriceList') === 'yes') {
+          const planned = planCategories(categories);
+          const bySize: Record<number, number> = {};
+          for (const c of planned) if (c.teamSize) bySize[c.teamSize] = (bySize[c.teamSize] ?? 0) + 1;
+          pricing = nkl2027Plan({ editionLabel: str('editionLabel'), individualCategories: planned.filter((c) => !c.teamSize).length, teamCategoriesBySize: bySize });
+          const rate = rateFromText(str('rate'));
+          if (rate == null) throw new Error('Give the conversion rate in rupees per US dollar, for example 93.765.');
+          pricing.rate = { ...pricing.rate, rupeesPerUsd4: rate, source: str('rateSource') || pricing.rate.source, asOf: str('rateAsOf') || pricing.rate.asOf };
+        }
         const r = await setupEdition(db(), ctx, {
           title: str('title'), editionLabel: str('editionLabel'),
           startsOn: str('startsOn'), endsOn: str('endsOn') || null, datesStatus: str('datesStatus') === 'confirmed' ? 'confirmed' : 'proposed',
@@ -116,10 +129,12 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
           sanctionedByPersonId: byId?.id ?? picked ?? null,
           sanctionReference: str('sanctionReference'),
           openRegistration: f.get('openRegistration') === 'yes',
+          pricing,
+          awards: f.get('loadAwards') === 'yes' ? { load: true, publish: f.get('publishAwards') === 'yes' } : null,
         });
         eventId = r.event.id;
         setupDone = true;
-        message = `${r.event.title} (${r.event.code}) is ${r.opened ? 'open for registration' : 'published'} with ${r.categories} categories${r.policy?.approvedNow ? `; policy version ${r.policy.version} approved` : ''}. Clubs register at /compete/${r.event.code}.`;
+        message = `${r.event.title} (${r.event.code}) is ${r.opened ? 'open for registration' : 'published'} with ${r.categories} categories${r.policy?.approvedNow ? `; policy version ${r.policy.version} approved` : ''}${r.pricing ? `; the price list is in force (${r.pricing.entered} dated fees)` : ''}${r.awards ? `; ${r.awards.created} awards loaded${r.awards.published ? `, ${r.awards.published} published` : ''}` : ''}. Clubs register at /compete/${r.event.code}.`;
         break;
       }
       case 'clone': {
@@ -139,27 +154,6 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
       case 'policy-draft': {
         await draftPolicy(db(), ctx, { code: str('code'), version: str('version'), title: str('title'), body: str('body') });
         message = 'Draft saved.';
-        break;
-      }
-      case 'award-propose': {
-        const kind = str('kind') as any;
-        const rupeesIn = str('amountRupees').replace(/[,\s₹]/g, '');
-        if (kind === 'prize_money' && !/^\d+(\.\d{1,2})?$/.test(rupeesIn)) throw new Error('Give the prize money in rupees, for example 25000.');
-        // Rupees typed as digits become paise by place, never by multiplying a float.
-        const [whole, frac = ''] = rupeesIn.split('.');
-        const amountPaise = kind === 'prize_money' ? Number(whole) * 100 + Number((frac + '00').slice(0, 2)) : null;
-        await proposeAward(db(), ctx, { eventId: eventId!, kind, title: str('title'), detail: str('detail') || null, amountPaise });
-        message = 'Recorded as proposed. It is shown publicly once it is approved and published.';
-        break;
-      }
-      case 'award-status': {
-        await setAwardStatus(db(), ctx, { eventId: eventId!, awardId: str('awardId'), status: str('status') as any });
-        message = str('status') === 'published' ? 'Published: it now shows on the edition page.' : str('status') === 'approved' ? 'Approved. Publish it to show it on the edition page.' : 'Moved back to proposed; it no longer shows publicly.';
-        break;
-      }
-      case 'award-remove': {
-        await removeAward(db(), ctx, { eventId: eventId!, awardId: str('awardId') });
-        message = 'Removed.';
         break;
       }
       case 'policy-approve': {
@@ -309,7 +303,7 @@ let loadError = '';
 if (principal && configured && canAnywhere(principal, 'competition:read')) {
   try {
     events = await db().select({ id: s.competitionEvents.id, title: s.competitionEvents.title, code: s.competitionEvents.code, status: s.competitionEvents.status, seriesCode: s.competitionEvents.seriesCode, startsOn: s.competitionEvents.startsOn })
-      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn)).limit(200);
+      .from(s.competitionEvents).orderBy(desc(s.competitionEvents.startsOn), desc(s.competitionEvents.id)).limit(200);
     if (!eventId) eventId = events.find((e) => e.seriesCode === NKL_SERIES)?.id ?? events[0]?.id ?? null;
     if (eventId) {
       [event] = await db().select().from(s.competitionEvents).where(eq(s.competitionEvents.id, eventId)).limit(1);
@@ -343,6 +337,8 @@ const link = (q: Record<string, string | number | null | undefined>) => {
   return `${SELF}?${p}`;
 };
 const mayDecide = Boolean(principal && canAnywhere(principal, 'competition:sanction'));
+const mayPublishFees = Boolean(principal && canAnywhere(principal, 'feeframework:publish'));
+const previewIndividual = nkl2027Plan({ editionLabel: '2027', individualCategories: 0, teamCategoriesBySize: {} }).fees.find((x) => x.basis === 'individual_entry');
 
 // ── The "set up an edition" form ────────────────────────────────────────────
 const hasEdition = events.some((e) => e.seriesCode === NKL_SERIES);
@@ -436,8 +432,25 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
             <p class="nk-dim nk-wide" data-cat-total>Kumite is one category per WKF weight division, men and women separately. Team kata is three competitors; team kumite five men or three women. Categories the WKF does not define (under-12s, for example) can be added in Admin → Competition at any time while registration is open.</p>
           </fieldset>
 
+          {mayPublishFees && (
+            <fieldset class="nk-facts">
+              <legend>Registration fees and deadlines</legend>
+              <label class="nk-check nk-wide"><input type="checkbox" name="usePriceList" value="yes" checked /> Use the NKL 2027 price list: individual categories {NKL_2027_PERIODS.map((p, i) => `${usdText(previewIndividual?.usdCents[i] ?? 0)} to ${new Date(`${p.endsOn}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}${p.late ? ' (late, with approval)' : ''}`).join(', ')}; teams the same per athlete. Normal registration closes 1 February 2027; late applications to 20 February 2027.</label>
+              <label>Rupees per US dollar <input name="rate" inputmode="decimal" value={(NKL_2027_RATE.rupeesPerUsd4 / 10000).toString()} /></label>
+              <label>Rate source <input name="rateSource" maxlength="160" value={NKL_2027_RATE.source} /></label>
+              <label>Rate date <input name="rateAsOf" type="date" value={NKL_2027_RATE.asOf} /></label>
+              <p class="nk-dim nk-wide">Confirm the rate before creating: rupee prices are worked out from it and rounded to ₹10. With the price list, the entry fees and closing date below are not used. Delegation, accreditation, officials’ and service fees arrive proposed, for approval at Registration fees.</p>
+            </fieldset>
+          )}
+
           <fieldset class="nk-facts">
-            <legend>Entry fee for each discipline (approved fees in force)</legend>
+            <legend>Awards and prize money</legend>
+            <label class="nk-check nk-wide"><input type="checkbox" name="loadAwards" value="yes" checked /> Load the approved NKL 2027 awards catalogue: in every individual category ₹1,00,000 gold, ₹50,000 silver, ₹25,000 each bronze; team categories ₹3,00,000, ₹1,50,000, ₹75,000; overall ₹5,00,000, ₹3,00,000, ₹2,00,000; League MVP and the special and recognition awards.</label>
+            <label class="nk-check nk-wide"><input type="checkbox" name="publishAwards" value="yes" checked /> Publish the approved awards on the edition page</label>
+          </fieldset>
+
+          <fieldset class="nk-facts">
+            <legend>Entry fee for each discipline (approved fees in force; used without the price list)</legend>
             {setupFees.length === 0 ? <p class="nk-dim nk-wide">No approved event-entry fee is in force. Approve one at Admin → Fees first: entries cannot be free.</p> : DISCIPLINES.map((d) => (
               <label>{DISCIPLINE_LABEL[d]}
                 <select name={`fee_${d}`}>
@@ -489,9 +502,7 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
 
   {event && (
     <>
-      <nav class="nk-tabs" aria-label="Sections">
-        {TABS.map(([k, label]) => <a href={`${SELF}?event=${event.id}&tab=${k}`} aria-current={k === tab ? 'page' : undefined}>{label}</a>)}
-      </nav>
+      <NklAdminTabs eventId={event.id} current={tab} />
 
       {tab === 'readiness' && readiness && (
         <section class="nk-card" aria-labelledby="nk-ready-h">
@@ -563,57 +574,6 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
             <label>Starts on <input name="cloneStartsOn" type="date" /></label>
             <label>Ends on <input name="cloneEndsOn" type="date" /></label>
             <button class="btn btn-ghost">Create the draft</button>
-          </form>
-        </section>
-      )}
-
-      {tab === 'awards' && (
-        <section class="nk-card" aria-labelledby="nk-aw-h">
-          <h2 id="nk-aw-h">Awards and prize money</h2>
-          <p class="nk-dim">Medals, trophies, prize money and certificates for this edition. Each one is proposed, then approved and published by the authority that sanctions competitions. The edition page and its search answers show published awards only.</p>
-          {editionAwards(event).length === 0 ? <p class="nk-dim">None recorded yet.</p> : (
-            <div class="nk-scroll">
-              <table class="nk-t">
-                <thead><tr><th scope="col">Award</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
-                <tbody>
-                  {editionAwards(event).map((a) => (
-                    <tr>
-                      <td><strong>{a.title}</strong><br /><span class="nk-dim">{AWARD_KINDS[a.kind]}{a.detail ? ` · ${a.detail}` : ''}</span></td>
-                      <td>{a.amountPaise ? rupees(a.amountPaise) : '—'}</td>
-                      <td>{a.status}</td>
-                      <td>
-                        <div class="nk-row">
-                          {a.status === 'proposed' && mayDecide && (
-                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="approved" /><button class="btn btn-ghost btn-sm">Approve</button></form>
-                          )}
-                          {a.status === 'approved' && mayDecide && (
-                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="published" /><button class="btn btn-primary btn-sm">Publish</button></form>
-                          )}
-                          {a.status !== 'proposed' && (
-                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-status" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><input type="hidden" name="status" value="proposed" /><button class="btn btn-ghost btn-sm">Back to proposed</button></form>
-                          )}
-                          {a.status !== 'published' && (
-                            <form method="post" action={link({})}><input type="hidden" name="action" value="award-remove" /><input type="hidden" name="eventId" value={event.id} /><input type="hidden" name="awardId" value={a.id} /><button class="btn btn-ghost btn-sm">Remove</button></form>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <h3>Add an award</h3>
-          <form method="post" action={link({})} class="nk-form">
-            <input type="hidden" name="action" value="award-propose" />
-            <input type="hidden" name="eventId" value={event.id} />
-            <label>Kind
-              <select name="kind">{Object.entries(AWARD_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}</select>
-            </label>
-            <label>Award <input name="title" required maxlength="160" placeholder="e.g. Gold, silver and bronze medals in every category" /></label>
-            <label>Amount in rupees (prize money only) <input name="amountRupees" inputmode="decimal" maxlength="14" placeholder="25000" /></label>
-            <label class="nk-wide">Details <input name="detail" maxlength="600" placeholder="Who receives it and how it is decided" /></label>
-            <button class="btn btn-primary">Add as proposed</button>
           </form>
         </section>
       )}

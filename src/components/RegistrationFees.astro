@@ -1,0 +1,152 @@
+---
+// The registration fees and deadlines of an edition, as an applicant sees them
+// before paying (src/db/registration-pricing.ts priceBoard): the period in
+// force, the fee now, the next increase and when, the closing dates with live
+// countdowns, the whole schedule, what each fee covers, and the refund policy.
+// Only fees the federation has approved are shown with an amount.
+import { formatMinor } from '@/lib/inr';
+import { usdText, type PriceBoard } from '@/db/registration-pricing';
+import { countdownText } from '@/scripts/countdown';
+
+interface Props { board: PriceBoard; compact?: boolean; headingLevel?: 2 | 3 }
+const { board, compact = false, headingLevel = 2 } = Astro.props;
+const H = headingLevel === 2 ? 'h2' : 'h3';
+const rupees = (p: number) => formatMinor(p).replace(/\.00$/, '');
+const day = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const left = (iso: string | null) => (iso ? countdownText(Date.parse(iso) - Date.now()) : '');
+const entryFees = board.fees.filter((f) => f.group === 'athletes' || f.group === 'teams');
+const otherFees = board.fees.filter((f) => f.group !== 'athletes' && f.group !== 'teams');
+const main = entryFees.find((f) => f.group === 'athletes') ?? entryFees[0] ?? null;
+const nextStart = board.next?.startsOn ?? null;
+---
+<section class="rf" aria-labelledby="rf-h">
+  <H id="rf-h">Registration fees and deadlines</H>
+
+  {board.phase === 'closed' ? (
+    <p class="rf-state rf-closed">Registration is closed. The late period ended on {board.lateCloseOn ? day(board.lateCloseOn) : day(board.normalCloseOn)}.</p>
+  ) : (
+    <div class="rf-now">
+      <p class="rf-period">
+        <span class:list={['rf-badge', board.phase === 'late' && 'rf-badge-late']}>{board.current?.label}{board.phase === 'late' ? ' — subject to approval' : ''}</span>
+        {board.current && <span class="rf-until">until {day(board.current.endsOn)}</span>}
+      </p>
+      {main && main.nowCents != null && (
+        <p class="rf-price">
+          <strong>{usdText(main.nowCents)}</strong> <span class="rf-inr">({rupees(main.nowPaise!)})</span>
+          <span class="rf-unit">{main.unit}</span>
+        </p>
+      )}
+      {main?.nextCents != null && nextStart && (
+        <p class="rf-next">
+          Rises to <strong>{usdText(main.nextCents)}</strong> ({rupees(main.nextPaise!)}) on {day(nextStart)}{board.next?.late ? ', the late period' : ''} — in <time data-countdown={board.nextChangeAt} data-countdown-done="the next period" datetime={board.nextChangeAt ?? undefined}>{left(board.nextChangeAt)}</time>.
+        </p>
+      )}
+      <ul class="rf-dates" role="list">
+        <li>
+          <span>Normal registration closes</span>
+          <strong>{day(board.normalCloseOn)}</strong>
+          {board.phase === 'open' && <em>in <time data-countdown={board.normalCloseAt} data-countdown-done="now" datetime={board.normalCloseAt}>{left(board.normalCloseAt)}</time></em>}
+        </li>
+        {board.lateCloseOn && (
+          <li>
+            <span>Late applications close</span>
+            <strong>{day(board.lateCloseOn)}</strong>
+            <em>subject to availability and approval</em>
+          </li>
+        )}
+      </ul>
+      {board.phase === 'late' && <p class="rf-late" role="note">{board.lateNotice}</p>}
+    </div>
+  )}
+
+  {!compact && entryFees.length > 0 && (
+    <p class="rf-cap">Entry fees by period, in US dollars; charged in rupees at {board.rate}.</p>
+    <div class="rf-scroll" tabindex="0" role="region" aria-label="Entry fees by period">
+      <table class="rf-t">
+        <caption class="rf-sr">Entry fees by period</caption>
+        <thead>
+          <tr><th scope="col">Entry</th>{board.windows.map((w) => <th scope="col" class:list={[w.key === board.current?.key && 'rf-cur']}>{w.label}{w.late ? '*' : ''}<span class="rf-th-d">{w.startsOn ? `${day(w.startsOn).replace(/ \d{4}$/, '')} – ` : 'to '}{day(w.endsOn)}</span></th>)}</tr>
+        </thead>
+        <tbody>
+          {entryFees.map((f) => (
+            <tr>
+              <th scope="row">{f.label}<span class="rf-th-d">{f.unit}</span></th>
+              {f.schedule.map((p) => <td class:list={[p.key === board.current?.key && 'rf-cur']} data-label={`${p.label}${p.key === board.current?.key ? ' (now)' : ''}`}><span>{usdText(p.cents)}</span><span class="rf-td-inr">{rupees(p.paise)}</span></td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {board.lateCloseOn && <p class="rf-foot">* {board.lateNotice}</p>}
+    </div>
+  )}
+
+  {!compact && (
+    <details class="rf-more">
+      <summary>What each fee covers, and the refund policy</summary>
+      <dl class="rf-dl">
+        {[...entryFees, ...otherFees].map((f) => (
+          <div>
+            <dt>{f.label}{f.status === 'exempt' ? ' — no fee' : f.nowCents != null && !f.tiered ? ` — ${usdText(f.nowCents)} (${rupees(f.nowPaise!)})` : ''}</dt>
+            <dd>{f.covers} {f.includes} <span class="rf-dim">Who: {f.eligibility}</span></dd>
+          </div>
+        ))}
+      </dl>
+      <ul class="rf-rules">{board.rules.map((r) => <li>{r}</li>)}</ul>
+      <p><strong>Refunds.</strong> {board.refundPolicy}</p>
+      {board.pendingCount > 0 && <p class="rf-dim">Fees for delegations, accreditation, officials and other services are published here once the federation approves them.</p>}
+    </details>
+  )}
+</section>
+
+<script>
+  import { startCountdowns } from '@/scripts/countdown';
+  startCountdowns();
+</script>
+
+<style>
+  .rf { margin: 32px 0; padding: 22px 24px; border-radius: var(--radius-lg, 16px); background: var(--card); border: 1px solid var(--border); display: grid; gap: 14px; min-width: 0; }
+  .rf h2, .rf h3 { margin: 0; font-family: var(--font-display); font-size: 1.35rem; }
+  .rf-now { display: grid; gap: 8px; }
+  .rf-period { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0; }
+  .rf-badge { display: inline-block; padding: 3px 12px; border-radius: 999px; background: #E7F3EA; color: #0B5B2B; font-weight: 700; font-size: .85rem; }
+  .rf-badge-late { background: #FFF1DC; color: #6B4300; }
+  .rf-until { color: var(--muted); font-size: .92rem; }
+  .rf-price { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .rf-price strong { font-family: var(--font-display); font-size: 2rem; color: var(--white); }
+  .rf-inr { font-size: 1.05rem; color: var(--off-white); }
+  .rf-unit { color: var(--muted); font-size: .92rem; }
+  .rf-next { margin: 0; color: var(--off-white); }
+  .rf-dates { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+  .rf-dates li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .rf-dates span { color: var(--muted); min-width: 13em; }
+  .rf-dates em { font-style: normal; color: var(--muted); font-size: .9rem; }
+  .rf-late { margin: 0; padding: 10px 12px; border-radius: 10px; background: #FFF1DC; color: #4A3100; }
+  .rf-closed { margin: 0; font-weight: 600; }
+  .rf-scroll { overflow-x: auto; border-radius: 8px; }
+  .rf-scroll:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+  .rf-t { width: 100%; border-collapse: collapse; font-size: .92rem; min-width: 560px; }
+  .rf-cap { color: var(--muted); font-size: .86rem; margin: 0; }
+  .rf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rf-t th, .rf-t td { text-align: left; padding: 9px 10px; border-top: 1px solid var(--border); vertical-align: top; }
+  .rf-t thead th { border-top: 0; font-size: .82rem; color: var(--muted); }
+  .rf-th-d, .rf-td-inr { display: block; font-weight: 400; font-size: .8rem; color: var(--muted); }
+  .rf-cur { background: rgba(0, 113, 227, .07); }
+  .rf-foot, .rf-dim { color: var(--muted); font-size: .86rem; margin: 0; }
+  /* A phone reads each entry as a short list of periods, not a wide table. */
+  @media (max-width: 640px) {
+    .rf-t { min-width: 0; }
+    .rf-t, .rf-t tbody, .rf-t tr, .rf-t th, .rf-t td { display: block; width: 100%; }
+    .rf-t thead { display: none; }
+    .rf-t tr { border-top: 1px solid var(--border); padding: 10px 0; }
+    .rf-t th, .rf-t td { border: 0; padding: 4px 8px; }
+    .rf-t td { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-radius: 6px; }
+    .rf-t td::before { content: attr(data-label); color: var(--muted); font-size: .86rem; }
+    .rf-t td .rf-td-inr { display: inline; margin-left: 8px; }
+    .rf-t td > span:first-child { margin-left: auto; }
+  }
+  .rf-more > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+  .rf-dl { display: grid; gap: 10px; margin: 8px 0; }
+  .rf-dl dt { font-weight: 600; }
+  .rf-dl dd { margin: 2px 0 0; line-height: 1.6; }
+  .rf-rules { margin: 8px 0; padding-left: 1.2em; line-height: 1.6; }
+</style>
