@@ -14,6 +14,7 @@ import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { whatsappStatus } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 import { whatsappConversations, whatsappMessages, whatsappNotes, whatsappContacts } from '@/db/whatsapp.schema';
 import { outboxCounts } from '@/db/whatsapp-outbox';
 import { whatsappTemplates } from '@/db/whatsapp.schema';
@@ -23,7 +24,7 @@ export const prerender = false;
 const identity = await identify(Astro.request.headers.get('cookie'));
 const mayRead = !!identity && canAnywhere(identity.principal, 'support:read');
 const mayAct = !!identity && !identity.shared && canAnywhere(identity.principal, 'support:write');
-const status = whatsappStatus();
+const status = whatsappStatus(isConfigured() ? await integrationEnv(db()) : process.env);
 const connected = status.phoneNumberId && status.accessToken && status.appSecret;
 const WEBHOOK = 'https://www.mmakf.in/api/whatsapp/webhook';
 
@@ -128,10 +129,10 @@ const href = (params: Record<string, string | null>) => {
 const keys = status.accessToken && status.appSecret && status.verifyToken;
 const STEPS = [
   { done: status.phoneNumberId, title: 'Connect the federation\'s WhatsApp number', how: 'Meta developer app → WhatsApp → API Setup: add the federation\'s own number and copy its Phone number ID.', tech: ['WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_BUSINESS_ACCOUNT_ID', 'WHATSAPP_DISPLAY_NUMBER'] },
-  { done: keys, title: 'Add the security keys in Vercel', how: 'A permanent System User token, the app secret, and a verify token you choose. Typed into Vercel only — never into chat or email — then redeploy.', tech: ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'] },
+  { done: keys, title: 'Add the security keys', how: 'At Admin → API connections: a permanent System User token, the app secret, and a verify token. Typed there only — never into chat or email. They are encrypted, and never shown again.', tech: ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'] },
   { done: stats.open > 0 || conversations.length > 0, title: 'Point Meta\'s webhook here', how: 'WhatsApp → Configuration → Webhook: paste the address below, the same verify token, and subscribe to “messages”. Then send “hi” from your phone.', tech: [] },
   { done: templatesApproved > 0, title: 'Get the message templates approved', how: templatesTotal ? `${templatesApproved} of ${templatesTotal} approved by Meta. Submit the rest from Templates.` : 'Open Templates, load the standard set and submit it to Meta.', tech: [] },
-  { done: status.sendEnabled, title: 'Switch sending on', how: 'Until then everything is composed and recorded as a dry run. When the test answers look right, set sending on in Vercel and redeploy.', tech: ['WHATSAPP_SEND_ENABLED = true'] },
+  { done: status.sendEnabled, title: 'Switch sending on', how: 'Until then everything is composed and recorded as a dry run. When the test answers look right, switch live sending on at Admin → API connections; it checks the connection with Meta first.', tech: ['WHATSAPP_SEND_ENABLED'] },
 ];
 const stepsDone = STEPS.filter((x) => x.done).length;
 const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['office', 'For the office'], ['mine', 'Assigned to me'], ['unassigned', 'Unassigned'], ['closed', 'Closed']];

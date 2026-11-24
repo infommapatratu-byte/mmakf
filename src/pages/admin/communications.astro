@@ -17,6 +17,7 @@ import { rateLimit } from '@/lib/ratelimit';
 import { readSubmission } from '@/lib/form-intake';
 import { formatINR } from '@/db/orders';
 import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 import { checkMailbox, sendEmailNow, transportStatus, retryConfigFailures, emailPause, pauseText, clearEmailPause, closeResolvedMailTasks, EMAIL_PAUSE_MINUTES } from '@/lib/notifications';
 import { contactEmail } from '@/db/sign-in-ids';
 import * as s from '@/db/schema';
@@ -91,8 +92,9 @@ if (principal && isConfigured()) {
     }
   } catch { /* the page still works */ }
 }
-const wa = whatsappStatus();
-const cfg = whatsappConfig();
+const waEnv = isConfigured() ? await integrationEnv(db()) : process.env;
+const wa = whatsappStatus(waEnv);
+const cfg = whatsappConfig(waEnv);
 const enabledAutos = autos.filter((a: any) => a.enabled).length;
 const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', account: 'Account' };
 ---

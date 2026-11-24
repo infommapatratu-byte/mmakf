@@ -32,6 +32,7 @@
 // existed. See src/db/onboarding.ts.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import PageHero from '@/components/PageHero.astro';
 import Icon from '@/components/Icon.astro';
 import { identify, clientIp } from '@/lib/session';
@@ -524,6 +525,7 @@ const conferred = new Map<Role, string[]>(
             </div>
 
             <button type="submit" class="btn btn-primary join-submit">File this application</button>
+            <LegalNote kind="form" />
           </form>
 
           {/* ── Seller application ───────────────────────────────────────── */}

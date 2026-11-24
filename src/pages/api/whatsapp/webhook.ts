@@ -2,10 +2,12 @@
 //
 //   GET   the subscription handshake. Meta sends hub.mode=subscribe,
 //         hub.verify_token and hub.challenge; the challenge is echoed only when
-//         the token is OUR WHATSAPP_VERIFY_TOKEN.
+//         the token is OUR verify token (saved at Admin → API connections, or
+//         WHATSAPP_VERIFY_TOKEN in Vercel).
 //   POST  message and delivery-status events. AUTHENTICATED BY SIGNATURE, not by
 //         origin: X-Hub-Signature-256 must be the HMAC of the raw body under
-//         WHATSAPP_APP_SECRET, checked before the body is parsed. That is why the
+//         the app secret (the portal's, or WHATSAPP_APP_SECRET), checked before
+//         the body is parsed. That is why the
 //         path is listed in src/middleware.ts SIGNATURE_AUTHENTICATED.
 //
 // Answers 200 once an event is durably handled; Meta re-delivers anything it
@@ -15,6 +17,14 @@ import type { APIRoute } from 'astro';
 import { db, isConfigured } from '@/db';
 import { whatsappConfig, verifySignature, verifySubscription } from '@/lib/whatsapp';
 import { handleWebhook } from '@/db/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
+
+// The deployment's variables with the values saved in the portal on top
+// (src/db/integration-settings.ts). Without a database, the deployment's own.
+// The handshake reads fresh: it happens once, while the office is setting the
+// webhook up in Meta, often seconds after saving the token, and a server
+// instance that cached the settings before the save would refuse it.
+const currentEnv = async (fresh = false) => (isConfigured() ? integrationEnv(db(), process.env, { fresh }) : process.env);
 
 export const prerender = false;
 
@@ -28,14 +38,14 @@ function json(status: number, body: Record<string, unknown>): Response {
 }
 
 export const GET: APIRoute = async ({ url }) => {
-  const verifyToken = (process.env.WHATSAPP_VERIFY_TOKEN ?? '').trim();
+  const verifyToken = ((await currentEnv(true)).WHATSAPP_VERIFY_TOKEN ?? '').trim();
   const challenge = verifySubscription(url.searchParams, verifyToken);
   if (challenge == null) return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
   return new Response(challenge, { status: 200, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } });
 };
 
 export const POST: APIRoute = async ({ request }) => {
-  const cfg = whatsappConfig();
+  const cfg = whatsappConfig(await currentEnv());
   if (!cfg) return json(503, { error: 'WhatsApp is not connected on this deployment.' });
 
   const declared = Number(request.headers.get('content-length') ?? '0');

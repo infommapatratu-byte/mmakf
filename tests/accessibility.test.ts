@@ -590,8 +590,16 @@ describe('WCAG 2.4.6 — every surface has a top-level heading', () => {
 
   // A page whose highest heading is h2 gives a screen-reader user no title to
   // land on. /admin was the one surface with no h1 at all.
+  // A page that only redirects (its frontmatter returns Astro.redirect and it
+  // has no markup at all, like /privacy → /privacy-policy) renders nothing a
+  // screen reader could land on; the page it sends people to is checked here.
+  const onlyRedirects = (f: string) => {
+    const src = read(f);
+    const parts = src.split(/^---\s*$/m);
+    return /return Astro\.redirect\(/.test(parts[1] ?? '') && (parts[2] ?? '').trim() === '';
+  };
   const surfaces = TEMPLATES.filter(
-    (f) => f.startsWith('src/pages/') && !f.endsWith('404.astro'),
+    (f) => f.startsWith('src/pages/') && !f.endsWith('404.astro') && !(f.endsWith('.astro') && onlyRedirects(f)),
   );
 
   for (const f of surfaces) {

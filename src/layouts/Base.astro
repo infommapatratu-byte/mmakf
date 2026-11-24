@@ -21,6 +21,8 @@ import OperationsBar from '@/components/OperationsBar.astro';
 import FloatingDock from '@/components/FloatingDock.astro';
 import { initialsOf, shortNameOf } from '@/lib/account-areas';
 import { displayNumber } from '@/lib/whatsapp';
+import { isConfigured, db } from '@/db';
+import { integrationEnv } from '@/db/integration-settings';
 
 // Official channels, loaded here so every page footer links to them. The site
 // previously had no outbound links at all, which is why none of the
@@ -118,9 +120,11 @@ const h = (p: string) => linkTo(surface, p);
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 // Operations pages wear the operations look (src/styles/admin.css).
 const adminUi = surface === 'admin' || currentPath === '/admin' || currentPath.startsWith('/admin/');
-// The federation's WhatsApp number, from WHATSAPP_DISPLAY_NUMBER. The chat
-// button appears only when it is set; no number is written into the code.
-const waNumber = surface === 'public' ? displayNumber() : null;
+// The federation's WhatsApp number: saved at Admin → API connections
+// (src/db/integration-settings.ts), or WHATSAPP_DISPLAY_NUMBER in Vercel. The
+// chat button appears only when one is set; no number is written into the code.
+const waEnv = surface === 'public' && !Astro.isPrerendered && isConfigured() ? await integrationEnv(db(), process.env, { timeoutMs: 1500 }) : process.env;
+const waNumber = surface === 'public' ? displayNumber(waEnv) : null;
 
 // ── The navigation ─────────────────────────────────────────────────────────
 //
@@ -564,6 +568,12 @@ const orgSchema = {
 
           <div class="ft-bottom">
             <div>© {new Date().getFullYear()} MMAKF — Modern Martial Arts Karate-Do Federation of India.</div>
+            {/* The three addresses Meta's app settings ask for, on every page. */}
+            <nav class="ft-legal" aria-label="Policies">
+              <a href={h('/privacy-policy')}>Privacy policy</a>
+              <a href={h('/terms')}>Terms of service</a>
+              <a href={h('/data-deletion')}>Data deletion</a>
+            </nav>
             <div class="text-muted">Shotokan Karate-Do · Established 1983</div>
           </div>
         </div>
@@ -949,6 +959,14 @@ const orgSchema = {
         color: #A9A296;                    /* 5.4:1 on #14120F */
       }
       .ft-bottom .text-muted { color: #A9A296; }
+      .ft-legal { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+      .ft-legal a {
+        color: #D8D2C6;                    /* 10.4:1 on #14120F */
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        padding: 6px 0;                    /* larger hit area */
+      }
+      .ft-legal a:hover, .ft-legal a:focus-visible { color: #E8D28F; }
     </style>
 
     {/*

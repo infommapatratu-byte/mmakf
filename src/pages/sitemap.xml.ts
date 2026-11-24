@@ -37,7 +37,7 @@ import { TECHNIQUES, SYSTEMS, CONCEPTS } from '@/data/shotokan';
 import { KATA } from '@/data/kata';
 import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
-import { publishedDocuments, PRIVACY_NOTICE_CODE } from '@/db/public-documents';
+import { publishedDocuments, PRIVACY_NOTICE_CODE, TERMS_CODE } from '@/db/public-documents';
 import { statesWithClubs } from '@/db/state-pages';
 import { seriesEditions } from '@/db/nkl';
 import { liveArticleSlugs } from '@/db/knowledge';
@@ -391,10 +391,11 @@ export const GET: APIRoute = async ({ site }) => {
 
   const routes = discoveredRoutes();
   const docCodes = await documentCodes();
-  // /privacy is a public page that answers 404 until the federation publishes
-  // its notice; it is advertised only while a version is in force.
+  // /privacy-policy and /terms answer 404 until the federation publishes their
+  // documents, so each is advertised only while a version is in force. /privacy
+  // is now a redirect to /privacy-policy (EXCLUSIONS in src/lib/seo.ts).
   const paths = routes.filter((r) => classifyRoute(r).kind === 'public')
-    .filter((r) => r !== '/privacy' || docCodes.includes(PRIVACY_NOTICE_CODE));
+    .filter((r) => (r !== '/privacy-policy' || docCodes.includes(PRIVACY_NOTICE_CODE)) && (r !== '/terms' || docCodes.includes(TERMS_CODE)));
 
   if (routes.includes('/people/[slug]')) paths.push(...(await peopleRoutes()));
   if (routes.includes('/learn/[audience]')) paths.push(...audienceRoutes());

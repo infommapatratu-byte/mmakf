@@ -579,6 +579,8 @@ export * from './comms.schema';
 export * from './auth-recovery.schema';
 // National Karate League foundations (0093). Lazy references only.
 export * from './nkl.schema';
+// Encrypted API credentials and personal-data requests (0101). No eager references.
+export * from './privacy.schema';
 
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the

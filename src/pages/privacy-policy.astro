@@ -1,0 +1,54 @@
+---
+// /privacy-policy — the federation's privacy policy: the address given to Meta
+// (App settings → Basic → Privacy policy URL) and to Razorpay. /privacy
+// redirects here.
+//
+// The wording is the federation's own, published through the document register
+// at /admin/governance under the code MMAKF-DOC-PRIVACY; this page shows the
+// version in force today. Until a version is published the address is a 404:
+// a privacy policy nobody approved is worse than none (docs/PRIVACY.md). A
+// draft written from what the system actually does is offered there
+// (src/data/privacy-notice-draft.ts).
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import OfficialDocument from '@/components/OfficialDocument.astro';
+import { isConfigured, db } from '@/db';
+import { publishedDocument, PRIVACY_NOTICE_CODE, type PublishedDocument } from '@/db/public-documents';
+import { escapeHtml } from '@/lib/markdown-lite';
+
+export const prerender = false;
+
+let doc: PublishedDocument | null = null;
+try {
+  doc = isConfigured() ? await publishedDocument(db(), PRIVACY_NOTICE_CODE) : null;
+} catch {
+  doc = null;
+}
+if (!doc) Astro.response.status = 404;
+---
+
+<Base
+  title={doc ? `${doc.title} — MMAKF` : 'Page not found — MMAKF'}
+  description={doc ? 'How MMAKF collects, uses, shares and protects personal information, the rights you have, and how to reach the federation about it.' : 'Page not found.'}
+  breadcrumbs={doc ? [{ name: doc.title, url: '/privacy-policy' }] : undefined}
+  noindex={!doc}
+>
+  <PageHero eyebrow={doc ? 'Policies' : 'Not found'} title={doc ? escapeHtml(doc.title) : 'Page not found'} />
+  <div class="container">
+    {doc ? (
+      <>
+        <OfficialDocument doc={doc} />
+        <p class="lg-also">Also: <a href="/terms">Terms of service</a> · <a href="/data-deletion">Ask us to delete or correct your data</a></p>
+      </>
+    ) : (
+      <p class="nf">This page is not available. <a href="/contact">Contact the federation</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .nf { padding: 8px 0 88px; line-height: 1.7; }
+  .nf a, .lg-also a { text-decoration: underline; }
+  .lg-also { margin: 0 0 72px; line-height: 1.7; }
+</style>

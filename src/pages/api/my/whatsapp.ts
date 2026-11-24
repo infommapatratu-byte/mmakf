@@ -13,6 +13,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isConfigured, db } from '@/db';
 import { createLinkCode, linkedNumbers, unlinkAll, optIn, optOut, LINK_CODE_MINUTES } from '@/db/whatsapp-contacts';
 import { displayNumber } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 
 export const prerender = false;
 
@@ -34,7 +35,7 @@ export const POST: APIRoute = async ({ request }) => {
     switch (String(body?.action ?? '')) {
       case 'link-code': {
         const { code, expiresAt } = await createLinkCode(db(), identity.userId);
-        const number = displayNumber();
+        const number = displayNumber(await integrationEnv(db()));
         return json({
           ok: true, code, expiresAt, minutes: LINK_CODE_MINUTES,
           number,

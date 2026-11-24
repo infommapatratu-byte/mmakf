@@ -15,6 +15,7 @@ import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { approvalState } from '@/lib/approvals';
 import { whatsappConfig } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 import { listTemplates } from '@/db/whatsapp-templates';
 import { listCampaigns, campaignDetail, needsApproval, TWO_PERSON_THRESHOLD, NATIONWIDE_THRESHOLD } from '@/db/whatsapp-campaigns';
 import { SEGMENT_KINDS, SEGMENT_LABEL, parseSegment, isNationwide } from '@/db/whatsapp-segments';
@@ -23,7 +24,7 @@ export const prerender = false;
 
 const identity = await identify(Astro.request.headers.get('cookie'));
 const maySend = !!identity && !identity.shared && canAnywhere(identity.principal, 'notification:send');
-const cfg = whatsappConfig();
+const cfg = whatsappConfig(isConfigured() ? await integrationEnv(db()) : process.env);
 const id = Number(Astro.url.searchParams.get('id')) || null;
 
 let campaigns: any[] = [];
@@ -72,7 +73,7 @@ const STATUS: Record<string, string> = { draft: 'Draft', awaiting_approval: 'Awa
   <WhatsAppNav active="campaigns" />
   {loadError && <p class="msg msg-bad" role="alert">{loadError}</p>}
   <div id="wc-msg" class="msg" role="status" hidden></div>
-  {!cfg?.sendEnabled && <p class="msg">Sending is switched off (dry run): announcements go through every step and are recorded, but nothing reaches a phone until WHATSAPP_SEND_ENABLED is true.</p>}
+  {!cfg?.sendEnabled && <p class="msg">Sending is switched off (dry run): announcements go through every step and are recorded, but nothing reaches a phone until live sending is switched on at Admin → API connections.</p>}
 
   {c ? (
     <>

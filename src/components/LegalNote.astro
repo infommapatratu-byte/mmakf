@@ -1,0 +1,19 @@
+---
+// The privacy policy and the terms, beside every form that collects personal
+// information, signs someone in or takes a payment (the owner's Meta app
+// brief, 24 November 2026). Plain links: nothing here is a consent box, and
+// a form that needs consent asks for it in its own words.
+interface Props { kind?: 'form' | 'signin' | 'payment' }
+const { kind = 'form' } = Astro.props;
+---
+
+<p class="legal-note">
+  {kind === 'payment'
+    ? <>Payments and refunds: <a href="/terms">Terms of service</a> · <a href="/privacy-policy">Privacy policy</a></>
+    : <>How we use your information: <a href="/privacy-policy">Privacy policy</a> · <a href="/terms">Terms of service</a></>}
+</p>
+
+<style>
+  .legal-note { margin: 12px 0 0; font-size: .84rem; line-height: 1.6; color: var(--muted); }
+  .legal-note a { text-decoration: underline; text-underline-offset: 2px; color: inherit; }
+</style>

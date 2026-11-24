@@ -1,0 +1,237 @@
+---
+// /admin/data-requests/<id> — one request: who asked, the member records and
+// sign-ins that may be theirs (exact matches only), and the office's steps:
+// verify, decide, record what is kept and why, log each step, complete. Every
+// step is recorded and the requester is emailed at each stage
+// (src/db/data-requests.ts). Nothing on this page deletes anything: each step
+// is carried out with the desk named beside it.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  dataRequestDetail, verifyRequester, linkMemberRecord, decideRequest, addRetention, logStep, completeRequest,
+  REQUEST_KINDS, ACTING_FOR, STATUS_LABEL, VERIFICATION_METHODS, DECISIONS, RETENTION_CATEGORIES, DataRequestError,
+  type HistoryEntry, type RetentionItem,
+} from '@/db/data-requests';
+
+export const prerender = false;
+const id = Number(Astro.params.id);
+const SELF = `/admin/data-requests/${id}`;
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const mayRead = !!principal && canAnywhere(principal, 'person:read_pii');
+const mayAct = !!principal && canAnywhere(principal, 'profilechange:decide');
+let message = '';
+let ok = false;
+
+if (Astro.request.method === 'POST' && principal && configured && mayAct && Number.isInteger(id)) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new DataRequestError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-data-requests', 40, 60);
+    if (!limit.ok) throw new DataRequestError('rate', 'Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'Data request' };
+    switch (str('action')) {
+      case 'verify':
+        await verifyRequester(db(), ctx, id, { method: str('method'), outcome: str('outcome') === 'failed' ? 'failed' : 'confirmed', note: str('note'), memberRef: str('memberRef') });
+        message = str('outcome') === 'failed' ? 'Recorded: identity not confirmed, and the request refused. The requester has been told.' : 'Identity confirmed. The requester has been told.';
+        break;
+      case 'link':
+        await linkMemberRecord(db(), ctx, id, str('memberRef'));
+        message = 'Linked to the member record.';
+        break;
+      case 'decide':
+        await decideRequest(db(), ctx, id, { decision: str('decision'), reason: str('reason') });
+        message = 'Decision recorded. The requester has been told.';
+        break;
+      case 'retain':
+        await addRetention(db(), ctx, id, { category: str('category'), records: str('records'), reason: str('reason') });
+        message = 'Recorded: those records are kept, with the reason.';
+        break;
+      case 'step':
+        await logStep(db(), ctx, id, str('note'));
+        message = 'Step recorded.';
+        break;
+      case 'complete':
+        await completeRequest(db(), ctx, id, str('message'));
+        message = 'Completed. The requester has been sent what was done and what was kept.';
+        break;
+      default:
+        throw new DataRequestError('action', 'That action is not on this page.');
+    }
+    ok = true;
+  } catch (err: any) {
+    ok = false;
+    message = err instanceof DataRequestError ? err.message
+      : err?.name === 'ForbiddenError' ? 'Acting on a data request needs profilechange:decide at national level.'
+        : `Not done: ${String(err?.message ?? err).slice(0, 200)}`;
+  }
+}
+
+let detail: Awaited<ReturnType<typeof dataRequestDetail>> = null;
+let loadError = '';
+if (principal && configured && mayRead && Number.isInteger(id)) {
+  try {
+    detail = await dataRequestDetail(db(), principal, id);
+    if (!detail) loadError = 'No such request.';
+  } catch (err: any) {
+    loadError = err?.name === 'ForbiddenError' ? 'Data requests need person:read_pii at national level.' : `Could not load the request: ${String(err?.message ?? err).slice(0, 160)}`;
+  }
+}
+const r: any = detail?.row ?? null;
+const history: HistoryEntry[] = (r?.history ?? []) as HistoryEntry[];
+const retention: RetentionItem[] = (r?.retention ?? []) as RetentionItem[];
+const fmt = (d: Date | string | null) => d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '—';
+const isOpen = r && ['received', 'verified', 'in_progress'].includes(r.status);
+---
+
+<AdminShell title={r ? `Data request ${r.ref}` : 'Data request'} requires="person:read_pii" intro="Check who is asking, decide, carry each step out with the desk named below, record any records kept and why, then complete. The requester is emailed at each stage. Nothing here deletes anything by itself.">
+  <div class="nkd">
+    <p><a href="/admin/data-requests">← All data requests</a></p>
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    {r && detail && (
+      <>
+        <section class="nk-card" aria-labelledby="drq-h">
+          <h2 id="drq-h">{REQUEST_KINDS[r.kind as keyof typeof REQUEST_KINDS] ?? r.kind} · {STATUS_LABEL[r.status as keyof typeof STATUS_LABEL] ?? r.status}</h2>
+          <dl class="drq-dl">
+            <div><dt>From</dt><dd>{r.requesterName} · <a href={`mailto:${r.requesterEmail}`}>{r.requesterEmail}</a>{r.requesterPhone ? ` · ${r.requesterPhone}` : ''}</dd></div>
+            <div><dt>About</dt><dd>{ACTING_FOR[r.actingFor as keyof typeof ACTING_FOR] ?? r.actingFor}{r.subjectName ? `: ${r.subjectName}` : ''}</dd></div>
+            <div><dt>MMAKF ID given</dt><dd>{r.memberRef ?? '—'}</dd></div>
+            <div><dt>Received</dt><dd>{fmt(r.createdAt)}{r.submittedUserId ? ' · made while signed in' : ''}</dd></div>
+            <div><dt>Email address</dt><dd>{r.emailConfirmedAt ? `confirmed by the emailed link, ${fmt(r.emailConfirmedAt)}` : 'not confirmed yet (the link has not been opened)'}</dd></div>
+            <div><dt>Details</dt><dd class="drq-pre">{r.details ?? '—'}</dd></div>
+            {r.verifiedAt && <div><dt>Identity</dt><dd>{VERIFICATION_METHODS[r.verificationMethod as keyof typeof VERIFICATION_METHODS] ?? r.verificationMethod} · {fmt(r.verifiedAt)}</dd></div>}
+            {r.decision && <div><dt>Decision</dt><dd>{DECISIONS[r.decision as keyof typeof DECISIONS] ?? r.decision}{r.decisionReason ? `: ${r.decisionReason}` : ''}</dd></div>}
+            {r.completedAt && <div><dt>Completed</dt><dd class="drq-pre">{fmt(r.completedAt)}: {r.completionNote}</dd></div>}
+          </dl>
+        </section>
+
+        <section class="nk-card" aria-labelledby="drq-m-h">
+          <h2 id="drq-m-h">Records that may be theirs</h2>
+          <p class="nk-dim">Matched exactly on the email address, the mobile number, the MMAKF ID given or a record already linked. Check before acting: a match is not proof.</p>
+          {detail.persons.length === 0 ? <p class="nk-flag">No member record matches.</p> : (
+            <ul class="drq-list">
+              {detail.persons.map((p) => <li><a href={`/admin/records/${p.id}`}>{p.federationId}</a> · {p.fullName} · {p.status}{r.personId === p.id ? ' · linked' : ''}</li>)}
+            </ul>
+          )}
+          {detail.accounts.length > 0 && (
+            <>
+              <h3>Sign-ins</h3>
+              <ul class="drq-list">{detail.accounts.map((a) => <li>Account #{a.id} · {a.email} · {a.status}{r.userId === a.id ? ' · linked' : ''}</li>)}</ul>
+            </>
+          )}
+          {mayAct && isOpen && (
+            <form method="post" action={SELF} class="nk-inline">
+              <input type="hidden" name="action" value="link" />
+              <label>Link to MMAKF ID <input name="memberRef" maxlength="40" placeholder="MMAKF-MEM-2026-000123" required /></label>
+              <button class="btn btn-ghost btn-sm">Link</button>
+            </form>
+          )}
+        </section>
+
+        {mayAct && r.status === 'received' && (
+          <section class="nk-card" aria-labelledby="drq-v-h">
+            <h2 id="drq-v-h">1. Check who is asking</h2>
+            <p class="nk-dim">A request about a child comes from the parent or guardian on the record. If you cannot be sure, do not carry it out: record that it could not be confirmed.</p>
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="verify" />
+              <label>How it was checked
+                <select name="method" required>{Object.entries(VERIFICATION_METHODS).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+              </label>
+              <fieldset class="drq-fs">
+                <legend>Outcome</legend>
+                <label class="nk-check"><input type="radio" name="outcome" value="confirmed" checked /> Confirmed</label>
+                <label class="nk-check"><input type="radio" name="outcome" value="failed" /> Could not be confirmed (the request is refused and they are told)</label>
+              </fieldset>
+              <label>Their MMAKF ID, to link the record (optional) <input name="memberRef" maxlength="40" placeholder="MMAKF-MEM-2026-000123" /></label>
+              <label>Note (what was checked; never shown to the requester) <textarea name="note" rows="2" maxlength="1000"></textarea></label>
+              <button class="btn btn-primary">Record the check</button>
+            </form>
+          </section>
+        )}
+
+        {mayAct && (r.status === 'received' || r.status === 'verified') && (
+          <section class="nk-card" aria-labelledby="drq-d-h">
+            <h2 id="drq-d-h">2. Decide</h2>
+            <p class="nk-dim">{r.status === 'received' ? 'Carrying a request out needs the identity confirmed first; refusing does not.' : 'The requester reads the reason for a partial decision or a refusal.'}</p>
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="decide" />
+              <label>Decision
+                <select name="decision" required>{Object.entries(DECISIONS).filter(([k]) => r.status === 'verified' || k === 'refuse').map(([k, l]) => <option value={k}>{l}</option>)}</select>
+              </label>
+              <label>Reason (required for "in part" and "refused") <textarea name="reason" rows="3" maxlength="2000"></textarea></label>
+              <button class="btn btn-primary">Record the decision</button>
+            </form>
+          </section>
+        )}
+
+        {mayAct && (r.status === 'verified' || r.status === 'in_progress') && (
+          <section class="nk-card" aria-labelledby="drq-k-h">
+            <h2 id="drq-k-h">Records kept, and why</h2>
+            {retention.length === 0 ? <p class="nk-flag">None recorded.</p> : (
+              <ul class="drq-list">{retention.map((k) => <li><strong>{RETENTION_CATEGORIES[k.category] ?? k.category}:</strong> {k.records}. {k.reason} <span class="nk-dim">({k.by})</span></li>)}</ul>
+            )}
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="retain" />
+              <label>Kind of record
+                <select name="category" required>{Object.entries(RETENTION_CATEGORIES).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+              </label>
+              <label>Which records <input name="records" maxlength="300" required placeholder="e.g. receipts MMAKF-INV-… for 2026" /></label>
+              <label>Why they are kept (the requester reads this) <textarea name="reason" rows="2" maxlength="600" required></textarea></label>
+              <button class="btn btn-ghost">Record</button>
+            </form>
+          </section>
+        )}
+
+        {mayAct && r.status === 'in_progress' && (
+          <section class="nk-card" aria-labelledby="drq-c-h">
+            <h2 id="drq-c-h">3. Carry it out, then complete</h2>
+            <ul class="drq-list">
+              <li>Contact details and the membership form: the member record{r.personId ? <> (<a href={`/admin/records/${r.personId}`}>open it</a>)</> : ''}. A name or date of birth goes through <a href="/admin/profile-changes">Profile changes</a>.</li>
+              <li>A sign-in: <a href="/admin/accounts">Accounts</a> (disable it).</li>
+              <li>WhatsApp messages: the <a href="/admin/whatsapp">WhatsApp desk</a> (opt the number out).</li>
+              <li>Gradings, certificates and results are never erased: a correction is a new entry.</li>
+            </ul>
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="step" />
+              <label>Record a step (for colleagues; not shown to the requester) <textarea name="note" rows="2" maxlength="1000" required></textarea></label>
+              <button class="btn btn-ghost">Record the step</button>
+            </form>
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="complete" />
+              <label>What was done (the requester reads this, with the records kept) <textarea name="message" rows="3" maxlength="2000" required></textarea></label>
+              <button class="btn btn-primary">Complete and tell the requester</button>
+            </form>
+          </section>
+        )}
+
+        <section class="nk-card" aria-labelledby="drq-hist-h">
+          <h2 id="drq-hist-h">History</h2>
+          <ol class="drq-list">
+            {history.map((h) => <li>{fmt(h.at)} · {h.by}: {h.event}{h.note ? ` (${h.note})` : ''}{h.public ? '' : ' · office only'}</li>)}
+          </ol>
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>
+
+<style>
+  .drq-dl { display: grid; gap: 6px; margin: 0; }
+  .drq-dl div { display: grid; grid-template-columns: minmax(8rem, 11rem) 1fr; gap: 10px; }
+  .drq-dl dt { font-weight: 600; }
+  .drq-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .drq-pre { white-space: pre-wrap; }
+  .drq-list { margin: 0 0 12px; padding-left: 1.2rem; line-height: 1.6; }
+  .drq-fs { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+  @media (max-width: 640px) { .drq-dl div { grid-template-columns: 1fr; gap: 0; } }
+</style>

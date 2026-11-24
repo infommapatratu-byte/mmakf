@@ -11,6 +11,7 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere, visibleScopes } from '@/lib/rbac';
 import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 import { listTemplates, STANDARD_TEMPLATES } from '@/db/whatsapp-templates';
 
 export const prerender = false;
@@ -18,8 +19,9 @@ export const prerender = false;
 const identity = await identify(Astro.request.headers.get('cookie'));
 const mayManage = !!identity && !identity.shared && canAnywhere(identity.principal, 'notification:send')
   && visibleScopes(identity.principal, 'notification:send').kind === 'all';
-const cfg = whatsappConfig();
-const st = whatsappStatus();
+const waEnv = isConfigured() ? await integrationEnv(db()) : process.env;
+const cfg = whatsappConfig(waEnv);
+const st = whatsappStatus(waEnv);
 let templates: any[] = [];
 let loadError: string | null = null;
 if (isConfigured() && identity && canAnywhere(identity.principal, 'notification:read')) {
@@ -47,7 +49,7 @@ const TONE: Record<string, string> = { APPROVED: 'ok', PENDING: 'wait', REJECTED
         <button class="btn" data-act="templates-load">Load the standard templates</button>
         <button class="btn" data-act="templates-sync" disabled={!cfg || !st.businessAccountId}>Sync decisions from Meta</button>
       </div>
-      {(!cfg || !st.businessAccountId) && <p class="wt-sub">Submitting and syncing need the number connected and WHATSAPP_BUSINESS_ACCOUNT_ID set.</p>}
+      {(!cfg || !st.businessAccountId) && <p class="wt-sub">Submitting and syncing need the number connected and the WhatsApp Business Account ID saved at Admin → API connections.</p>}
       <p class="wt-sub">Meta usually decides within minutes to a day. A rejected template shows Meta's reason; edit nothing here — submit a corrected version under a new name if needed.</p>
     </section>
   )}

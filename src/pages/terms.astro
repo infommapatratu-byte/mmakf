@@ -1,0 +1,51 @@
+---
+// /terms — the federation's terms of service: the address given to Meta (App
+// settings → Basic → Terms of service URL).
+//
+// Published through the document register at /admin/governance under the code
+// MMAKF-DOC-TERMS; this page shows the version in force today, and is a 404
+// until one is published. A draft is offered there (src/data/terms-draft.ts).
+// Event-specific rules are separate documents and prevail for their event.
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import OfficialDocument from '@/components/OfficialDocument.astro';
+import { isConfigured, db } from '@/db';
+import { publishedDocument, TERMS_CODE, type PublishedDocument } from '@/db/public-documents';
+import { escapeHtml } from '@/lib/markdown-lite';
+
+export const prerender = false;
+
+let doc: PublishedDocument | null = null;
+try {
+  doc = isConfigured() ? await publishedDocument(db(), TERMS_CODE) : null;
+} catch {
+  doc = null;
+}
+if (!doc) Astro.response.status = 404;
+---
+
+<Base
+  title={doc ? `${doc.title} — MMAKF` : 'Page not found — MMAKF'}
+  description={doc ? 'The terms for using the MMAKF website and app: accounts, membership, registration for events, payments and refunds, conduct, and how disputes are handled.' : 'Page not found.'}
+  breadcrumbs={doc ? [{ name: doc.title, url: '/terms' }] : undefined}
+  noindex={!doc}
+>
+  <PageHero eyebrow={doc ? 'Policies' : 'Not found'} title={doc ? escapeHtml(doc.title) : 'Page not found'} />
+  <div class="container">
+    {doc ? (
+      <>
+        <OfficialDocument doc={doc} />
+        <p class="lg-also">Also: <a href="/privacy-policy">Privacy policy</a> · <a href="/data-deletion">Ask us to delete or correct your data</a></p>
+      </>
+    ) : (
+      <p class="nf">This page is not available. <a href="/contact">Contact the federation</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .nf { padding: 8px 0 88px; line-height: 1.7; }
+  .nf a, .lg-also a { text-decoration: underline; }
+  .lg-also { margin: 0 0 72px; line-height: 1.7; }
+</style>

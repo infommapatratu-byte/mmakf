@@ -47,6 +47,7 @@
 // front rather than after the buyer has typed an address.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import { isConfigured } from '@/db';
 import { identify } from '@/lib/session';
 import { activeProvider } from '@/lib/payments';
@@ -154,6 +155,7 @@ Astro.response.headers.set('Cache-Control', 'no-store, private');
             <button class="btn btn-gold" type="submit" id="mkSubmit" style="margin-top:16px">
               Place the order
             </button>
+            <LegalNote kind="payment" />
           </form>
 
           <div id="mkResult" hidden style="margin-top:24px"></div>

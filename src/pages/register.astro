@@ -28,6 +28,7 @@
 // addresses hold MMAKF accounts.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import PageHero from '@/components/PageHero.astro';
 import { identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
@@ -280,6 +281,7 @@ const today = new Date().toISOString().slice(0, 10);
               </fieldset>
 
               <button type="submit" class="btn btn-primary acc-submit">Create my account</button>
+              <LegalNote kind="form" />
               <p class="field-help" style="margin-top:16px">
                 Already have an account? <a class="text-gold" href={signInHref}>Sign in</a>.
               </p>

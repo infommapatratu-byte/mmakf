@@ -1,0 +1,72 @@
+---
+// /admin/data-requests — requests to delete, correct or restrict personal data,
+// made at www.mmakf.in/data-deletion (src/db/data-requests.ts). Reading needs
+// person:read_pii at national level; acting on one, profilechange:decide.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { listDataRequests, REQUEST_KINDS, STATUS_LABEL } from '@/db/data-requests';
+
+export const prerender = false;
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const filterParam = Astro.url.searchParams.get('f');
+const filter = filterParam === 'closed' || filterParam === 'all' ? filterParam : 'open';
+let rows: any[] = [];
+let counts: Record<string, number> = {};
+let loadError = '';
+if (principal && isConfigured() && canAnywhere(principal, 'person:read_pii')) {
+  try {
+    ({ rows, counts } = await listDataRequests(db(), principal, { filter }));
+  } catch (err: any) {
+    loadError = err?.name === 'ForbiddenError' ? 'Data requests need person:read_pii at national level.' : `Could not load the requests: ${String(err?.message ?? err).slice(0, 160)}`;
+  }
+}
+const days = (d: Date | string) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000));
+const fmt = (d: Date | string | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
+const open = (counts.received ?? 0) + (counts.verified ?? 0) + (counts.in_progress ?? 0);
+---
+
+<AdminShell title="Data requests" requires="person:read_pii" intro="Requests to delete an account or personal data, to correct it, or to restrict its use, made at www.mmakf.in/data-deletion. Check who is asking, decide, carry each step out with the existing desks, record any records kept and why, and complete. Nothing is deleted automatically.">
+  <div class="nkd">
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+    <div class="nk-kpis">
+      <div class="nk-kpi"><strong>{open}</strong> open</div>
+      <div class="nk-kpi"><strong>{counts.received ?? 0}</strong> to verify</div>
+      <div class="nk-kpi"><strong>{counts.verified ?? 0}</strong> to decide</div>
+      <div class="nk-kpi"><strong>{counts.in_progress ?? 0}</strong> being carried out</div>
+      <div class="nk-kpi"><strong>{counts.completed ?? 0}</strong> completed</div>
+    </div>
+    <p class="nk-row">
+      <a href="/admin/data-requests" class:list={['btn btn-sm', filter === 'open' ? 'btn-primary' : 'btn-ghost']}>Open</a>
+      <a href="/admin/data-requests?f=closed" class:list={['btn btn-sm', filter === 'closed' ? 'btn-primary' : 'btn-ghost']}>Closed</a>
+      <a href="/admin/data-requests?f=all" class:list={['btn btn-sm', filter === 'all' ? 'btn-primary' : 'btn-ghost']}>All</a>
+    </p>
+    <section class="nk-card" aria-labelledby="dr-h">
+      <h2 id="dr-h">{filter === 'open' ? 'Open requests' : filter === 'closed' ? 'Closed requests' : 'All requests'}</h2>
+      {rows.length === 0 ? (
+        <p class="nk-flag">No request here.</p>
+      ) : (
+        <div class="nk-scroll">
+          <table class="nk-t">
+            <thead><tr><th scope="col">Reference</th><th scope="col">Request</th><th scope="col">From</th><th scope="col">Received</th><th scope="col">Email</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr>
+                  <td><a href={`/admin/data-requests/${r.id}`}>{r.ref}</a></td>
+                  <td>{REQUEST_KINDS[r.kind as keyof typeof REQUEST_KINDS] ?? r.kind}</td>
+                  <td>{r.requesterName}{r.actingFor !== 'self' && r.subjectName ? ` for ${r.subjectName}` : ''}</td>
+                  <td>{fmt(r.createdAt)}{['received', 'verified', 'in_progress'].includes(r.status) ? ` (${days(r.createdAt)} days)` : ''}</td>
+                  <td>{r.emailConfirmedAt ? 'confirmed' : 'not confirmed'}</td>
+                  <td>{STATUS_LABEL[r.status as keyof typeof STATUS_LABEL] ?? r.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  </div>
+</AdminShell>

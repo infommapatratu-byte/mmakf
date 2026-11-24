@@ -33,6 +33,7 @@ import { get } from '@/lib/storage';
 import { enqueueAutomations } from '@/db/whatsapp-automations';
 import { processOutbox } from '@/db/whatsapp-outbox';
 import { whatsappConfig } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 
 export const prerender = false;
 
@@ -124,8 +125,10 @@ export const GET: APIRoute = async ({ request }) => {
   // outbox is left untouched until it is.
   // Nothing is queued while WhatsApp is not connected, so no backlog goes out
   // late the day it is (the outbox also drops what is two days stale).
-  await step(report, 'whatsappAutomations', async () => (whatsappConfig() ? enqueueAutomations(db()) : { skipped: 'WhatsApp is not connected' }));
-  await step(report, 'whatsappOutbox', () => processOutbox(db(), whatsappConfig(), {
+  // The credentials saved at Admin → API connections, or Vercel's.
+  const waCfg = whatsappConfig(await integrationEnv(db()));
+  await step(report, 'whatsappAutomations', async () => (waCfg ? enqueueAutomations(db()) : { skipped: 'WhatsApp is not connected' }));
+  await step(report, 'whatsappOutbox', () => processOutbox(db(), waCfg, {
     limit: Math.min(Number(process.env.WHATSAPP_BATCH_SIZE) || 120, 300), pauseMs: 60,
   }));
 

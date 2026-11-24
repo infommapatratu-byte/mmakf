@@ -1,0 +1,320 @@
+---
+// /admin/integrations — API connections. The WhatsApp Cloud API keys are
+// entered here instead of in Vercel (owner, 24 November 2026: "create [a]
+// section of api and all to put from the portal"), stored encrypted, and never
+// shown again; the webhook; live sending, behind a check with Meta; the
+// addresses Meta's app settings ask for; and the state of the other
+// connections, which stay in Vercel. The rules are in
+// src/db/integration-settings.ts.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  connectionView, saveWhatsAppSettings, removeSetting, runConnectionCheck, subscribeWebhooks, setLiveSending,
+  WHATSAPP_FIELDS, IntegrationError, type ConnectionCheck,
+} from '@/db/integration-settings';
+import { publishedDocument, LEGAL_PAGES } from '@/db/public-documents';
+import { smtpConfig } from '@/lib/notifications';
+import { pushStatus } from '@/lib/push';
+import { providerHasCredentials, razorpay } from '@/lib/payments';
+
+export const prerender = false;
+const SELF = '/admin/integrations';
+const SITE = 'https://www.mmakf.in';
+const WEBHOOK_URL = `${SITE}/api/whatsapp/webhook`;
+const ICON = '/brand/mmakf-app-icon-1024.png';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const mayManage = !!principal && canAnywhere(principal, 'role:grant');
+const labelOf = (k: string) => WHATSAPP_FIELDS.find((f) => f.key === k)?.label ?? k;
+let message = '';
+let ok = false;
+let fresh: ConnectionCheck | null = null;
+
+if (Astro.request.method === 'POST' && principal && configured && mayManage) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new IntegrationError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-integrations', 20, 60);
+    if (!limit.ok) throw new IntegrationError('rate', 'Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'API connections' };
+    switch (str('action')) {
+      case 'save': {
+        const input: Record<string, string> = {};
+        for (const fl of WHATSAPP_FIELDS) input[fl.key] = str(fl.key);
+        const r = await saveWhatsAppSettings(db(), ctx, input);
+        message = `Saved and encrypted: ${r.saved.map(labelOf).join(', ')}.`;
+        ok = true;
+        break;
+      }
+      case 'remove': {
+        await removeSetting(db(), ctx, str('key'));
+        message = `${labelOf(str('key'))} removed from the portal.`;
+        ok = true;
+        break;
+      }
+      case 'check': {
+        fresh = await runConnectionCheck(db(), ctx);
+        ok = fresh.ok && fresh.problems.length === 0;
+        message = fresh.ok ? (fresh.problems.length ? `Meta answered, with something still to do: ${fresh.problems.join(' ')}` : 'Meta answered: the connection works.') : `The check found a problem: ${fresh.problems.join(' ')}`;
+        break;
+      }
+      case 'subscribe': {
+        await subscribeWebhooks(db(), ctx);
+        message = 'Done: Meta now sends this WhatsApp account’s messages and delivery reports to the webhook. Run “Check now” to confirm.';
+        ok = true;
+        break;
+      }
+      case 'live-on': {
+        await setLiveSending(db(), ctx, { on: true, confirmed: str('confirmed') === 'yes' });
+        message = 'Live sending is on. Messages now reach phones.';
+        ok = true;
+        break;
+      }
+      case 'live-off': {
+        await setLiveSending(db(), ctx, { on: false });
+        message = 'Live sending is off. Messages are composed and recorded, and none leaves.';
+        ok = true;
+        break;
+      }
+      default:
+        message = 'That action is not on this page.';
+    }
+  } catch (err: any) {
+    ok = false;
+    message = err instanceof IntegrationError
+      ? err.message
+      : err?.name === 'ForbiddenError'
+        ? 'Your account does not hold role:grant at national level, which API connections need.'
+        : `Not done: ${String(err?.message ?? err).slice(0, 200)}`;
+  }
+}
+
+let view: Awaited<ReturnType<typeof connectionView>> | null = null;
+let loadError = '';
+if (principal && configured && mayManage) {
+  try {
+    view = await connectionView(db(), principal);
+  } catch (err: any) {
+    loadError = err?.name === 'ForbiddenError'
+      ? 'API connections need role:grant at national level.'
+      : `The saved settings could not be read: ${String(err?.message ?? err).slice(0, 160)}`;
+  }
+}
+const check = fresh ?? view?.lastCheck ?? null;
+
+const legal = configured && mayManage
+  ? await Promise.all(LEGAL_PAGES.map(async (p) => ({ ...p, live: !!(await publishedDocument(db(), p.code).catch(() => null)) })))
+  : [];
+
+const others = [
+  { name: 'Email (the federation mailbox)', on: !!smtpConfig(), where: 'SMTP_HOST, SMTP_USER, SMTP_PASS' },
+  { name: 'Payments (Razorpay)', on: providerHasCredentials(razorpay), where: 'RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET' },
+  { name: 'Notifications on phones (web push)', on: pushStatus().configured, where: 'VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY' },
+  { name: 'File storage (photos and documents)', on: !!(process.env.BLOB_READ_WRITE_TOKEN ?? '').trim(), where: 'BLOB_READ_WRITE_TOKEN' },
+];
+
+const when = (d: Date | string | null) => d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+const KEY_TEXT: Record<string, string> = {
+  INTEGRATION_SECRETS_KEY: 'Values are encrypted with a key derived from INTEGRATION_SECRETS_KEY.',
+  ADMIN_SESSION_SECRET: 'Values are encrypted with a key derived from ADMIN_SESSION_SECRET. Changing that variable means entering these values again.',
+};
+---
+
+<AdminShell title="API connections" requires="role:grant" intro="The WhatsApp Cloud API keys, entered here instead of in Vercel and stored encrypted; the webhook; live sending; and the addresses Meta's app settings ask for. A secret is never shown again once saved.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {!configured && <p class="nk-msg nk-bad" role="alert">The register is not available on this deployment, so nothing can be saved here.</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    {view && (
+      <>
+        <section class="nk-card" aria-labelledby="ic-wa-h">
+          <h2 id="ic-wa-h">WhatsApp Cloud API</h2>
+          <p class="nk-dim">
+            {view.ready ? 'Every key WhatsApp needs is present.' : `Still missing: ${view.missing.join(', ')}.`}
+            {' '}{view.keySource ? KEY_TEXT[view.keySource] : 'This deployment has no key to encrypt with: set INTEGRATION_SECRETS_KEY in Vercel before saving here.'}
+            {' '}A box left empty keeps what is saved.
+          </p>
+          <form method="post" action={SELF} class="nk-form ic-form" autocomplete="off">
+            <input type="hidden" name="action" value="save" />
+            {view.fields.map((f) => (
+              <div class="ic-field">
+                <label for={`ic-${f.key}`}>{f.label}{f.optional ? ' (optional)' : ''}</label>
+                {f.secret ? (
+                  <input id={`ic-${f.key}`} type="password" name={f.key} autocomplete="new-password" spellcheck="false" maxlength="4096"
+                    placeholder={f.source === 'portal' ? 'Saved. Type a new one to replace it' : 'Paste it here'} aria-describedby={`ic-${f.key}-help`} />
+                ) : (
+                  <input id={`ic-${f.key}`} name={f.key} spellcheck="false" maxlength="200" value={f.source === 'portal' ? (f.value ?? '') : ''}
+                    placeholder={f.source === 'vercel' ? `Set in Vercel: ${f.value ?? ''}` : ''} aria-describedby={`ic-${f.key}-help`} />
+                )}
+                {f.key === 'WHATSAPP_VERIFY_TOKEN' && <button type="button" class="btn btn-ghost btn-sm ic-make" data-make-token>Make one</button>}
+                <p class="ic-help" id={`ic-${f.key}-help`}>
+                  {f.help}{' '}
+                  <span class:list={['ic-state', f.source ? 'ic-on' : 'ic-off']}>
+                    {f.unreadable
+                      ? 'Saved, but it can no longer be opened (the encryption key changed): enter it again.'
+                      : f.source === 'portal'
+                        ? `Saved here${f.updatedBy ? ` by ${f.updatedBy}` : ''}${f.updatedAt ? ` on ${when(f.updatedAt)}` : ''}.`
+                        : f.source === 'vercel' ? 'Set in Vercel.' : 'Not set.'}
+                  </span>
+                </p>
+              </div>
+            ))}
+            <button class="btn btn-primary">Save</button>
+          </form>
+          {view.fields.some((f) => f.source === 'portal' || f.unreadable) && (
+            <div class="ic-remove">
+              <p class="nk-dim">Remove a saved value (the Vercel variable of the same name, if any, applies again):</p>
+              {view.fields.filter((f) => f.source === 'portal' || f.unreadable).map((f) => (
+                <form method="post" action={SELF} class="nk-inline">
+                  <input type="hidden" name="action" value="remove" />
+                  <input type="hidden" name="key" value={f.key} />
+                  <button class="btn btn-ghost btn-sm">Remove {f.label}</button>
+                </form>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="ic-chk-h">
+          <h2 id="ic-chk-h">Check the connection</h2>
+          <p class="nk-dim">Asks Meta about the phone number and the webhook subscription. It only reads: no message is sent.</p>
+          {check ? (
+            <dl class="ic-dl">
+              <div><dt>Checked</dt><dd>{when(check.at)}: {check.ok ? 'the token reads the number' : 'the token could not read the number'}</dd></div>
+              {check.phone && (
+                <>
+                  <div><dt>Number</dt><dd>{check.phone.display ?? '—'}{check.phone.verifiedName ? ` · ${check.phone.verifiedName}` : ''}</dd></div>
+                  <div><dt>Verification</dt><dd>{check.phone.codeVerification ?? '—'}{check.phone.nameStatus ? ` · display name ${check.phone.nameStatus}` : ''}</dd></div>
+                  <div><dt>Quality</dt><dd>{check.phone.quality ?? '—'}{check.phone.platform ? ` · ${check.phone.platform}` : ''}</dd></div>
+                </>
+              )}
+              <div><dt>Webhooks</dt><dd>{check.webhooks === 'subscribed' ? 'Connected to this app' : check.webhooks === 'not_subscribed' ? 'Not connected yet' : 'Not checked'}</dd></div>
+              {check.problems.length > 0 && <div><dt>To do</dt><dd><ul class="ic-list">{check.problems.map((p) => <li>{p}</li>)}</ul></dd></div>}
+            </dl>
+          ) : <p class="nk-flag">Not checked yet.</p>}
+          <form method="post" action={SELF} class="nk-inline">
+            <input type="hidden" name="action" value="check" />
+            <button class="btn btn-primary" disabled={!view.ready}>Check now</button>
+          </form>
+        </section>
+
+        <section class="nk-card" aria-labelledby="ic-wh-h">
+          <h2 id="ic-wh-h">Webhook</h2>
+          <dl class="ic-dl">
+            <div><dt>Callback URL</dt><dd><code>{WEBHOOK_URL}</code></dd></div>
+            <div><dt>Verify token</dt><dd>{view.fields.find((f) => f.key === 'WHATSAPP_VERIFY_TOKEN')?.value ? <code>{view.fields.find((f) => f.key === 'WHATSAPP_VERIFY_TOKEN')?.value}</code> : 'Not set yet: save one above first.'}</dd></div>
+            <div><dt>Field to subscribe</dt><dd><code>messages</code></dd></div>
+          </dl>
+          <p class="nk-dim">In Meta: WhatsApp → Configuration → Webhook → Edit. Paste the callback URL and the verify token, choose “Verify and save”, then subscribe to <code>messages</code>. Meta calls this site to check the token, so save the keys here first. Then connect the WhatsApp account:</p>
+          <form method="post" action={SELF} class="nk-inline">
+            <input type="hidden" name="action" value="subscribe" />
+            <button class="btn btn-ghost" disabled={!view.ready}>Connect webhooks to this WhatsApp account</button>
+          </form>
+        </section>
+
+        <section class="nk-card" aria-labelledby="ic-live-h">
+          <h2 id="ic-live-h">Live sending</h2>
+          <p>
+            <strong>{view.liveSending.on ? 'On: messages reach phones.' : 'Off: a dry run. Messages are composed and recorded, and none leaves.'}</strong>
+            {' '}{view.liveSending.source === 'portal' ? `Set here${view.liveSending.updatedBy ? ` by ${view.liveSending.updatedBy}` : ''}${view.liveSending.updatedAt ? ` on ${when(view.liveSending.updatedAt)}` : ''}.` : view.liveSending.source === 'vercel' ? 'Set in Vercel.' : ''}
+          </p>
+          {view.liveSending.on ? (
+            <form method="post" action={SELF} class="nk-inline">
+              <input type="hidden" name="action" value="live-off" />
+              <button class="btn btn-primary">Switch live sending off</button>
+            </form>
+          ) : (
+            <form method="post" action={SELF} class="nk-form">
+              <input type="hidden" name="action" value="live-on" />
+              <label class="nk-check"><input type="checkbox" name="confirmed" value="yes" required /> The number is registered in Meta, a payment method is added to the WhatsApp account, the templates are approved, and test messages went only to authorised test numbers.</label>
+              <button class="btn btn-primary" disabled={!view.ready}>Check with Meta and switch on</button>
+            </form>
+          )}
+        </section>
+      </>
+    )}
+
+    {mayManage && configured && (
+      <section class="nk-card" aria-labelledby="ic-meta-h">
+        <h2 id="ic-meta-h">Meta app settings: what to enter</h2>
+        <p class="nk-dim">Meta App Dashboard → App settings → Basic, for the app “MMAKF Services”. Enter an address only once its page is live.</p>
+        <div class="nk-scroll">
+          <table class="nk-t">
+            <thead><tr><th scope="col">Field</th><th scope="col">Value</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              <tr><td>Display name</td><td>MMAKF Services</td><td></td></tr>
+              <tr><td>App domains</td><td>mmakf.in</td><td></td></tr>
+              <tr><td>Contact email</td><td>admin@mmakf.in</td><td></td></tr>
+              {legal.map((p) => (
+                <tr>
+                  <td>{p.path === '/privacy-policy' ? 'Privacy policy URL' : p.path === '/terms' ? 'Terms of service URL' : 'User data deletion (instructions URL)'}</td>
+                  <td><code>{SITE}{p.path}</code></td>
+                  <td>{p.live
+                    ? <a href={p.path}>Live</a>
+                    : p.path === '/data-deletion'
+                      ? <a href={p.path}>Live (the request form); publish the text at Admin → Governance</a>
+                      : <span>Not live: publish it at <a href="/admin/governance#documents">Admin → Governance</a></span>}</td>
+                </tr>
+              ))}
+              <tr><td>App icon (1024 × 1024)</td><td><a href={ICON} download>mmakf-app-icon-1024.png</a></td><td></td></tr>
+              <tr><td>Category</td><td>Sports, if listed; otherwise the closest offered</td><td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+
+    {mayManage && (
+      <section class="nk-card" aria-labelledby="ic-oth-h">
+        <h2 id="ic-oth-h">Other connections</h2>
+        <p class="nk-dim">These stay in Vercel and are not changed here; shown so the whole picture is on one page.</p>
+        <ul class="ic-list">
+          {others.map((o) => <li><strong>{o.name}:</strong> {o.on ? 'connected' : 'not connected'} <span class="nk-dim">({o.where})</span></li>)}
+        </ul>
+      </section>
+    )}
+  </div>
+</AdminShell>
+
+<style>
+  .ic-form { display: grid; gap: 14px; }
+  .ic-field { display: grid; gap: 4px; }
+  .ic-field label { font-weight: 600; }
+  .ic-field input { max-width: 46rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ic-help { margin: 0; font-size: .86rem; color: var(--muted, #555); max-width: 60rem; }
+  .ic-state { font-weight: 600; }
+  .ic-on { color: #1f6f3a; }
+  .ic-off { color: #8a4b00; }
+  .ic-make { justify-self: start; }
+  .ic-remove { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ic-remove p { flex-basis: 100%; margin: 0; }
+  .ic-dl { display: grid; gap: 6px; margin: 0 0 12px; }
+  .ic-dl div { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 10px; }
+  .ic-dl dt { font-weight: 600; }
+  .ic-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .ic-list { margin: 0; padding-left: 1.2rem; }
+  @media (max-width: 640px) { .ic-dl div { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+
+<script>
+  // "Make one": a random verify token, made in the browser. It is saved only
+  // when the form is.
+  document.querySelectorAll<HTMLButtonElement>('[data-make-token]').forEach((b) => b.addEventListener('click', () => {
+    const input = document.querySelector<HTMLInputElement>('input[name="WHATSAPP_VERIFY_TOKEN"]');
+    if (!input) return;
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    input.value = Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('');
+    input.focus();
+    input.select();
+  }));
+</script>

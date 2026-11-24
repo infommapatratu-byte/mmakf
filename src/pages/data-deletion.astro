@@ -1,0 +1,178 @@
+---
+// /data-deletion — ask MMAKF to delete an account or personal data, to correct
+// it, or to restrict how it is used. The address given to Meta (App settings →
+// Basic → User data deletion → Data deletion instructions URL).
+//
+// The procedure's wording is the federation's: published in the document
+// register as MMAKF-DOC-DATA-RIGHTS and shown above the form once it is (a
+// draft is offered at /admin/governance, src/data/data-rights-draft.ts). The
+// form works from the start: it records the request (src/db/data-requests.ts),
+// emails the requester a private link, and puts it in front of the office at
+// /admin/data-requests. Nothing is deleted automatically.
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import OfficialDocument from '@/components/OfficialDocument.astro';
+import { isConfigured, db } from '@/db';
+import * as s from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import { identify, clientIp } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { publishedDocument, DATA_RIGHTS_CODE, type PublishedDocument } from '@/db/public-documents';
+import { submitDataRequest, sendReceivedEmail, REQUEST_KINDS, ACTING_FOR, DataRequestError } from '@/db/data-requests';
+
+export const prerender = false;
+const configured = isConfigured();
+
+let doc: PublishedDocument | null = null;
+try {
+  doc = configured ? await publishedDocument(db(), DATA_RIGHTS_CODE) : null;
+} catch {
+  doc = null;
+}
+
+let signedInUserId: number | null = null;
+try {
+  signedInUserId = configured ? (await identify(Astro.request.headers.get('cookie')))?.userId ?? null : null;
+} catch {
+  signedInUserId = null;
+}
+
+const FIELDS = ['kind', 'name', 'email', 'phone', 'memberRef', 'actingFor', 'subjectName', 'details'] as const;
+let values: Record<string, string> = {};
+let done: { ref: string; emailed: boolean } | null = null;
+let error = '';
+
+if (Astro.request.method === 'POST') {
+  try {
+    if (!configured) throw new DataRequestError('unavailable', 'Requests cannot be taken here just now. Write to admin@mmakf.in instead.');
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new DataRequestError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'data-requests', 5, 3600);
+    if (!limit.ok) throw new DataRequestError('rate', 'Too many requests from this connection. Try again in an hour, or write to admin@mmakf.in.');
+    const f = await readSubmission(Astro.request);
+    for (const k of FIELDS) values[k] = String(f.get(k) ?? '');
+    let personId: number | null = null;
+    if (signedInUserId) {
+      const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, signedInUserId)).limit(1);
+      personId = u?.personId ?? null;
+    }
+    const r = await submitDataRequest(db(), { ...values, declaration: String(f.get('declaration') ?? ''), website: String(f.get('website') ?? '') }, {
+      ip: clientIp(Astro.request), userId: signedInUserId, personId,
+    });
+    const mail = await sendReceivedEmail(db(), r.id, r.code);
+    done = { ref: r.ref, emailed: mail.sent };
+    values = {};
+  } catch (err: any) {
+    if (err instanceof DataRequestError) error = err.message;
+    else {
+      error = 'The request could not be recorded. Try again, or write to admin@mmakf.in.';
+      console.error('[data-requests] submit failed', String(err?.message ?? err).slice(0, 200));
+    }
+  }
+}
+const v = (k: string) => values[k] ?? '';
+const kindNow = v('kind') || 'account_deletion';
+const actingNow = v('actingFor') || 'self';
+---
+
+<Base
+  title="Delete or correct your data — MMAKF"
+  description="Ask MMAKF to delete your account or your personal data, to correct it, or to restrict how it is used, and follow the request by email."
+  breadcrumbs={[{ name: 'Data deletion', url: '/data-deletion' }]}
+>
+  <PageHero eyebrow="Your data" title="Delete or correct your data" />
+  <div class="container dd">
+    {doc && <OfficialDocument doc={doc} />}
+
+    {done ? (
+      <section class="dd-card dd-done" aria-labelledby="dd-done-h" role="status">
+        <h2 id="dd-done-h">Request received</h2>
+        <p>Your reference is <strong class="dd-ref">{done.ref}</strong>.</p>
+        {done.emailed
+          ? <p>We have emailed you a link. Open it to confirm that the email address is yours and to follow the request; every update is sent there too.</p>
+          : <p>We could not email you just now. The federation office has your request and will contact you; you can also write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> quoting your reference.</p>}
+      </section>
+    ) : (
+      <section class="dd-card" aria-labelledby="dd-form-h">
+        <h2 id="dd-form-h">Make a request</h2>
+        <p>Use this form to ask MMAKF to delete your account or your personal data, to correct it, or to restrict how it is used. You can also write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a>.</p>
+        <ol class="dd-steps">
+          <li>We email you a private link. Opening it confirms the email address is yours, and shows the request's progress.</li>
+          <li>The federation office checks that the request comes from you, or from someone entitled to make it.</li>
+          <li>The office decides the request and writes to you at each step.</li>
+          <li>Some records may have to be kept, such as payment records the law requires, grading records and certificates, competition results and safeguarding records. If any are, we tell you which and why.</li>
+        </ol>
+        <p>A request about a child is made by a parent or guardian.{signedInUserId ? ' You are signed in, so the request is linked to your account.' : ''}</p>
+
+        {error && <p class="dd-err" role="alert">{error}</p>}
+
+        <form method="post" action="/data-deletion" class="dd-form" novalidate>
+          <fieldset>
+            <legend class="input-label">What are you asking for?</legend>
+            {Object.entries(REQUEST_KINDS).map(([k, label]) => (
+              <label class="dd-radio"><input type="radio" name="kind" value={k} checked={kindNow === k} required /> {label}</label>
+            ))}
+          </fieldset>
+
+          <div>
+            <label class="input-label" for="dd-acting">Whom is the request about?</label>
+            <select class="input" id="dd-acting" name="actingFor">
+              {Object.entries(ACTING_FOR).map(([k, label]) => <option value={k} selected={actingNow === k}>{label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label class="input-label" for="dd-subject">Their full name, if the request is not about you</label>
+            <input class="input" id="dd-subject" name="subjectName" maxlength="120" value={v('subjectName')} autocomplete="off" />
+          </div>
+          <div>
+            <label class="input-label" for="dd-name">Your full name</label>
+            <input class="input" id="dd-name" name="name" required maxlength="120" value={v('name')} autocomplete="name" />
+          </div>
+          <div>
+            <label class="input-label" for="dd-email">Your email address</label>
+            <input class="input" id="dd-email" name="email" type="email" required maxlength="200" value={v('email')} autocomplete="email" />
+          </div>
+          <div>
+            <label class="input-label" for="dd-phone">Your mobile number (optional)</label>
+            <input class="input" id="dd-phone" name="phone" type="tel" inputmode="tel" maxlength="20" value={v('phone')} autocomplete="tel" />
+          </div>
+          <div>
+            <label class="input-label" for="dd-member">MMAKF ID (optional)</label>
+            <input class="input" id="dd-member" name="memberRef" maxlength="40" value={v('memberRef')} placeholder="MMAKF-MEM-2026-000123" autocomplete="off" />
+          </div>
+          <div>
+            <label class="input-label" for="dd-details">Details</label>
+            <textarea class="input" id="dd-details" name="details" rows="5" maxlength="2000" aria-describedby="dd-details-hint">{v('details')}</textarea>
+            <p class="dd-hint" id="dd-details-hint">For a correction, say what is wrong and what it should say. For a restriction, say which use you want stopped or limited.</p>
+          </div>
+          <div class="dd-hp" aria-hidden="true">
+            <label>Website <input name="website" tabindex="-1" autocomplete="off" /></label>
+          </div>
+          <label class="dd-check"><input type="checkbox" name="declaration" value="yes" required /> What I have written is true, and the request is about me or about someone I am entitled to act for.</label>
+          <button type="submit" class="btn btn-primary">Send the request</button>
+          <p class="dd-hint">How we use the details on this form: <a href="/privacy-policy">Privacy policy</a>. Already made a request? Use the link in the email we sent you.</p>
+        </form>
+      </section>
+    )}
+  </div>
+</Base>
+
+<style>
+  .dd { padding-bottom: 80px; }
+  .dd-card { max-width: 44rem; margin: 0 0 32px; line-height: 1.7; }
+  .dd-card h2 { margin: 0 0 10px; }
+  .dd-card a { text-decoration: underline; }
+  .dd-steps { margin: 0 0 14px; padding-left: 1.3rem; }
+  .dd-form { display: grid; gap: 16px; margin-top: 18px; }
+  .dd-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .dd-radio, .dd-check { display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; }
+  .dd-radio input, .dd-check input { margin-top: 4px; flex: none; width: 18px; height: 18px; }
+  .dd-hint { margin: 4px 0 0; font-size: .88rem; color: var(--muted); }
+  .dd-err { padding: 12px 14px; border-left: 3px solid var(--red); background: var(--card-2, #f6f1ea); }
+  .dd-done { padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; }
+  .dd-ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .dd-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .dd-form .btn { justify-self: start; }
+</style>

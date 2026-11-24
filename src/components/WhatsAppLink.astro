@@ -5,6 +5,7 @@
 import { isConfigured, db } from '@/db';
 import { linkedNumbers } from '@/db/whatsapp-contacts';
 import { displayNumber } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 
 export interface Props { userId: number | null }
 const { userId } = Astro.props;
@@ -12,7 +13,7 @@ let links: any[] = [];
 if (userId && isConfigured()) {
   try { links = await linkedNumbers(db(), userId); } catch { links = []; }
 }
-const number = displayNumber();
+const number = displayNumber(isConfigured() ? await integrationEnv(db(), process.env, { timeoutMs: 1500 }) : process.env);
 const mask = (wa: string) => `+${wa.slice(0, 2)} ${'•'.repeat(Math.max(0, wa.length - 6))}${wa.slice(-4)}`;
 const on = links.some((l) => l.optedInAt && !l.optedOutAt);
 ---

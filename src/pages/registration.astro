@@ -9,6 +9,7 @@
 // No fee amount is stated anywhere: the federation has not published one.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import Icon from '@/components/Icon.astro';
 import PageHero from '@/components/PageHero.astro';
 import { get, redisHealthy } from '@/lib/storage';
@@ -467,6 +468,7 @@ const isFull = (f: FieldDef) =>
             >
               Submit Application
             </button>
+            <LegalNote kind="form" />
             {!canSubmit && (
               <p id="submit-blocked" class="field-err" style="text-align:center">
                 Submission is unavailable until the federation's state unit list is restored.

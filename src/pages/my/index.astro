@@ -20,6 +20,7 @@
 // says so — an empty table is never dressed up as a measurement.
 
 import WhatToBring from '@/components/WhatToBring.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import Base from '@/layouts/Base.astro';
 import { viewerFor } from '@/lib/viewer';
 import AccountAreas from '@/components/AccountAreas.astro';
@@ -345,6 +346,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             <div id="signInErr" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
 
             <button type="submit" class="btn btn-primary" style="width:100%;margin-top:20px;min-height:44px">Sign in</button>
+            <LegalNote kind="signin" />
 
             <details id="member-reset" style="margin-top:18px">
               <summary style="cursor:pointer;color:var(--gold);font-size:.78rem">Reset password with date of birth</summary>

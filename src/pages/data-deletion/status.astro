@@ -1,0 +1,111 @@
+---
+// /data-deletion/status — one data request, reached by the private link emailed
+// to the requester: the reference and the access code, checked together, and
+// one identical answer for "no such reference" and "wrong code". The first
+// visit confirms the email address is the requester's. Never cached, never
+// indexed, never in the sitemap (src/lib/seo.ts EXCLUSIONS).
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { openByLink, withdrawRequest, DataRequestError } from '@/db/data-requests';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+
+const configured = isConfigured();
+let ref = (Astro.url.searchParams.get('ref') ?? '').trim();
+let code = (Astro.url.searchParams.get('code') ?? '').trim();
+let view: Awaited<ReturnType<typeof openByLink>> = null;
+let message = '';
+let ok = false;
+
+try {
+  if (!configured) throw new DataRequestError('unavailable', 'Requests cannot be looked up here just now. Write to admin@mmakf.in.');
+  const limit = await rateLimit(Astro.request, 'data-request-status', 30, 600);
+  if (!limit.ok) throw new DataRequestError('rate', 'Too many attempts from this connection. Try again in ten minutes.');
+  if (Astro.request.method === 'POST') {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new DataRequestError('origin', 'The request came from another site and was refused.');
+    const f = await readSubmission(Astro.request);
+    ref = String(f.get('ref') ?? '').trim();
+    code = String(f.get('code') ?? '').trim();
+    if (String(f.get('action') ?? '') === 'withdraw') {
+      view = await withdrawRequest(db(), ref, code);
+      message = 'Your request has been withdrawn.';
+      ok = true;
+    }
+  } else if (ref || code) {
+    view = await openByLink(db(), ref, code);
+  }
+  if (!view && (ref || code) && !message) message = 'No request matches that link. Open the link in the email we sent you, exactly as it is.';
+} catch (err: any) {
+  message = err instanceof DataRequestError ? err.message : 'The request could not be shown just now. Try again later.';
+}
+if (!view && (ref || code)) Astro.response.status = 404;
+
+const fmt = (d: Date | string | null) => d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '';
+---
+
+<Base title="Your data request — MMAKF" description="The progress of a request about your personal data." noindex>
+  <PageHero eyebrow="Your data" title="Your data request" />
+  <div class="container ds">
+    {message && <p class:list={['ds-msg', ok ? 'ds-ok' : 'ds-bad']} role="status">{message}</p>}
+
+    {view ? (
+      <section class="ds-card" aria-labelledby="ds-h">
+        <h2 id="ds-h">{view.ref}</h2>
+        <dl class="ds-dl">
+          <div><dt>Request</dt><dd>{view.kind}</dd></div>
+          <div><dt>Received</dt><dd>{fmt(view.receivedAt)}</dd></div>
+          <div><dt>Status</dt><dd><strong>{view.statusLabel}</strong></dd></div>
+          <div><dt>Email address</dt><dd>{view.emailConfirmed ? 'Confirmed' : 'Not confirmed yet'}</dd></div>
+          {view.decision && <div><dt>Decision</dt><dd>{view.decision}{view.decisionReason ? `: ${view.decisionReason}` : ''}</dd></div>}
+          {view.completionNote && <div><dt>What was done</dt><dd class="ds-pre">{view.completionNote}</dd></div>}
+        </dl>
+        {view.retention.length > 0 && (
+          <>
+            <h3>Records kept, and why</h3>
+            <ul class="ds-list">{view.retention.map((r) => <li><strong>{r.category}:</strong> {r.records}. {r.reason}</li>)}</ul>
+          </>
+        )}
+        <h3>Progress</h3>
+        <ol class="ds-list">
+          {view.history.map((h) => <li>{fmt(h.at)}: {h.event}{h.note ? ` (${h.note})` : ''}</li>)}
+        </ol>
+        {view.canWithdraw && (
+          <form method="post" action="/data-deletion/status" class="ds-withdraw">
+            <input type="hidden" name="action" value="withdraw" />
+            <input type="hidden" name="ref" value={ref} />
+            <input type="hidden" name="code" value={code} />
+            <button class="btn btn-ghost" type="submit">Withdraw this request</button>
+          </form>
+        )}
+      </section>
+    ) : !message && (
+      <p class="ds-msg">Open the link in the email we sent you when you made the request. To make a new request, go to <a href="/data-deletion">Delete or correct your data</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .ds { padding-bottom: 80px; }
+  .ds-card { max-width: 44rem; line-height: 1.7; }
+  .ds-card h2 { margin: 0 0 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.2rem; }
+  .ds-card h3 { margin: 20px 0 6px; font-size: 1.05rem; }
+  .ds-dl { display: grid; gap: 6px; margin: 0; }
+  .ds-dl div { display: grid; grid-template-columns: 10rem 1fr; gap: 10px; }
+  .ds-dl dt { font-weight: 600; }
+  .ds-dl dd { margin: 0; }
+  .ds-pre { white-space: pre-wrap; }
+  .ds-list { margin: 0; padding-left: 1.3rem; }
+  .ds-msg { max-width: 44rem; padding: 12px 14px; line-height: 1.6; }
+  .ds-msg a { text-decoration: underline; }
+  .ds-bad { border-left: 3px solid var(--red); }
+  .ds-ok { border-left: 3px solid #1f6f3a; }
+  .ds-withdraw { margin-top: 20px; }
+  @media (max-width: 640px) { .ds-dl div { grid-template-columns: 1fr; gap: 0; } }
+</style>

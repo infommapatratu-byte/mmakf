@@ -9,6 +9,7 @@
 // charge. The renewal each year is /affiliation/renew.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import { isConfigured, db } from '@/db';
 import { publicFeeList, priceText, type PublicFee } from '@/db/public-fees';
 import { levelsWithFees, levelByKey, levelByFeeCode } from '@/db/affiliation-payments';
@@ -115,6 +116,7 @@ const faqLd = {
         <p class="af-error" id="af-error" role="alert" hidden></p>
         <button class="btn btn-primary af-submit" id="af-submit" type="submit">Apply</button>
         <p class="af-small">The fee comes from the federation’s fee register. Payment is taken by Razorpay — UPI, card or net banking — and the receipt is emailed.</p>
+        <LegalNote kind="payment" />
       </form>
 
       <div class="af-result" id="af-result" role="status" hidden></div>

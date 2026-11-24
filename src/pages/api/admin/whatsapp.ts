@@ -29,6 +29,7 @@ import { isConfigured, db } from '@/db';
 import { canAnywhere, visibleScopes, ForbiddenError, type Principal } from '@/lib/rbac';
 import { writeAudit, type AuditContext } from '@/db/federation';
 import { whatsappConfig, sendText, toWaId } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 import { whatsappMessages, whatsappConversations, whatsappNotes } from '@/db/whatsapp.schema';
 import { contactState, optIn, optOut } from '@/db/whatsapp-contacts';
 import {
@@ -81,7 +82,7 @@ export const POST: APIRoute = async ({ request }) => {
       throw e;
     }
   };
-  const cfg = whatsappConfig();
+  const cfg = whatsappConfig(await integrationEnv(db()));
   const waIdOf = (v: unknown) => toWaId(String(v ?? '')) ?? String(v ?? '').replace(/\D/g, '');
 
   try {

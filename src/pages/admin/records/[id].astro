@@ -17,6 +17,7 @@ import { resendPaymentReceipt, receiptLink } from '@/lib/receipts';
 import { formatMinor } from '@/lib/inr';
 import { dueDateText } from '@/db/fees-due';
 import { whatsappConfig } from '@/lib/whatsapp';
+import { integrationEnv } from '@/db/integration-settings';
 
 export const prerender = false;
 const id = Number(Astro.params.id);
@@ -74,7 +75,7 @@ if (Astro.request.method === 'POST' && principal && configured && Number.isInteg
       }
       case 'whatsapp-receipt': {
         if (!canAnywhere(principal, 'finance:read')) throw new ForbiddenError('finance:read' as any);
-        const cfg = whatsappConfig();
+        const cfg = whatsappConfig(await integrationEnv(db()));
         if (!cfg) throw new Error('WhatsApp is not connected yet. Finish the setup at Admin → WhatsApp; until then, email the receipt or print it from its link.');
         const orderId = Number(str('orderId'));
         if (!view.orders.some((o: any) => o.id === orderId)) throw new Error('That payment is not on this record.');
@@ -82,7 +83,7 @@ if (Astro.request.method === 'POST' && principal && configured && Number.isInteg
         const r = await queueReceiptOnWhatsApp(db(), orderId);
         message = cfg.sendEnabled
           ? `The receipt goes out on WhatsApp within five minutes, to ${r.queued} number${r.queued === 1 ? '' : 's'}.`
-          : `Queued for WhatsApp, but sending is switched off (a dry run): nothing leaves until WHATSAPP_SEND_ENABLED is true.`;
+          : `Queued for WhatsApp, but sending is switched off (a dry run): nothing leaves until live sending is switched on at Admin → API connections.`;
         break;
       }
       case 'signin': {
@@ -108,7 +109,7 @@ const mayWrite = Boolean(principal && canAnywhere(principal, 'person:write'));
 const mayPay = Boolean(principal && canAnywhere(principal, 'finance:write'));
 const maySeeMoney = Boolean(principal && canAnywhere(principal, 'finance:read'));
 const mayAccount = Boolean(principal && canAnywhere(principal, 'user:write'));
-const waConnected = Boolean(whatsappConfig());
+const waConnected = configured ? Boolean(whatsappConfig(await integrationEnv(db()))) : false;
 const rupees = (p: number) => formatMinor(p).replace(/\.00$/, '');
 const plainRupees = (p: number) => formatMinor(p).replace(/[^\d.]/g, '').replace(/\.00$/, '');
 const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');

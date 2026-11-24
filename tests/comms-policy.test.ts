@@ -273,7 +273,9 @@ describe('what to bring', () => {
 
 describe('WhatsApp never sends a backlog late', () => {
   it('nothing is queued while WhatsApp is not connected', () => {
-    expect(readFileSync('src/pages/api/cron/notify.ts', 'utf8')).toContain('whatsappConfig() ? enqueueAutomations(db())');
+    const notify = readFileSync('src/pages/api/cron/notify.ts', 'utf8');
+    expect(notify).toContain('const waCfg = whatsappConfig(await integrationEnv(db()));');
+    expect(notify).toContain('waCfg ? enqueueAutomations(db())');
   });
 
   it('a notice two days stale is dropped; a receipt is still judged as ever', async () => {

@@ -63,6 +63,8 @@ export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/
  */
 export const EXCLUSIONS: Record<string, string> = {
   '/404': 'The error page. Indexing it puts a "page not found" result in search for the federation.',
+  '/privacy': 'A permanent redirect to /privacy-policy, the address given to Meta and Razorpay. The sitemap lists the destination, never the redirect.',
+  '/data-deletion/status': 'One person’s data request, reached only by the private link emailed to them. It carries noindex and answers 404 without the access code.',
   '/offline': 'What the installed app shows when there is no connection and the page asked for was never stored. It carries noindex and means nothing to a search engine.',
   '/scoreboard': 'The live scoreboard for a competition in progress. Between events it is nearly empty (48 words in the crawl of 11 November 2026), and during one its scores change by the second, so an indexed copy is always wrong. Results are published on /competitions and /rankings.',
   '/seller/apply':

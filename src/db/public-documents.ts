@@ -21,6 +21,23 @@ type DB = any;
 /** The privacy notice's code in the register; www.mmakf.in/privacy shows its version in force. */
 export const PRIVACY_NOTICE_CODE = 'MMAKF-DOC-PRIVACY';
 
+/** The terms of service; www.mmakf.in/terms shows its version in force. */
+export const TERMS_CODE = 'MMAKF-DOC-TERMS';
+
+/** How to ask for deletion, correction or restriction; shown on www.mmakf.in/data-deletion above the request form. */
+export const DATA_RIGHTS_CODE = 'MMAKF-DOC-DATA-RIGHTS';
+
+/**
+ * The three addresses Meta's app settings ask for, and the register document
+ * each one shows. A page whose document is not yet published answers 404 —
+ * except /data-deletion, whose request form works from the start.
+ */
+export const LEGAL_PAGES = [
+  { path: '/privacy-policy', code: PRIVACY_NOTICE_CODE, label: 'Privacy policy' },
+  { path: '/terms', code: TERMS_CODE, label: 'Terms of service' },
+  { path: '/data-deletion', code: DATA_RIGHTS_CODE, label: 'Data deletion and your rights' },
+] as const;
+
 export const CATEGORY_LABEL: Record<string, string> = {
   constitution: 'Constitution',
   byelaw: 'Bye-laws',

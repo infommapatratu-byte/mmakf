@@ -114,7 +114,8 @@ export const LOGIN_CODE_TEMPLATE = 'mmakf_login_code';
  */
 export async function sendResetCodeByWhatsApp(db: DB, signIn: unknown, now: Date = new Date(), fetchImpl?: typeof fetch): Promise<SendResult> {
   const { whatsappConfig, sendAuthCode } = await import('@/lib/whatsapp');
-  const cfg = whatsappConfig();
+  const { integrationEnv } = await import('./integration-settings');
+  const cfg = whatsappConfig(await integrationEnv(db));
   if (!cfg) return 'not-sent';
   const user = await usable(db, signIn, now);
   if (!user?.personId) return 'not-sent';

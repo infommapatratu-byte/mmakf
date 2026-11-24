@@ -13,6 +13,7 @@
 // does work. No Pay button is rendered that cannot work.
 
 import Base from '@/layouts/Base.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import PageHero from '@/components/PageHero.astro';
 import { get } from '@/lib/storage';
 import { isConfigured, db, schema as s } from '@/db';
@@ -464,6 +465,7 @@ const payNote = pay.automatic
                 scripting off this form has no lines and no handler, and would
                 otherwise reload the page while appearing to place an order. */}
             <button type="submit" class="btn btn-primary co-submit" disabled>Place the order</button>
+            <LegalNote kind="payment" />
           </form>
 
           <div id="coResult" class="co-result" aria-live="polite"></div>

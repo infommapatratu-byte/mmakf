@@ -312,4 +312,24 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   results, publish; /rankings adds medal standings (official results only; athlete, academy, state;
   all time or season) and the approved ranking rules; athlete profiles list published positions.
   Waiting on the federation: the ranking points formula itself (technical commission).
+- **24 Nov 2026 — Meta app readiness: API keys from the portal, the three legal addresses, and data
+  requests.** The owner pasted a brief for the existing Meta app "MMAKF Services" (privacy policy,
+  terms, data deletion, app icon, WhatsApp Cloud API readiness) and asked for "a section of api and
+  all to put from the portal". Built: /admin/integrations (src/db/integration-settings.ts) — the
+  WhatsApp keys entered on the site, sealed with AES-256-GCM under a key derived from
+  INTEGRATION_SECRETS_KEY or ADMIN_SESSION_SECRET (never in the database), secrets write-only, portal
+  values over Vercel's, a read-only connection check with Meta, "connect webhooks"
+  (subscribed_apps), and live sending switched on only after a passing check and a named
+  confirmation; every WhatsApp reader (webhook, cron, desk, receipts, recovery codes, the "message us"
+  number) now reads portal-over-Vercel. /privacy-policy (canonical; /privacy redirects), /terms and
+  /data-deletion show register documents MMAKF-DOC-PRIVACY, -TERMS and -DATA-RIGHTS; the drafts are
+  offered at /admin/governance and keep their blanks (grievance officer, retention periods, refund
+  rule, approver). The privacy draft was corrected from an audit: GoDaddy mail (not Titan), Vercel Web
+  Analytics is on, Google Fonts/Maps, YouTube and Unsplash load third-party content. /data-deletion
+  takes requests (src/db/data-requests.ts, migration 0101 + lockdown 0102): an emailed private link
+  confirms the address, the office verifies, decides, records records kept and why, logs steps and
+  completes at /admin/data-requests, emailing at each stage; nothing is deleted automatically. Footer
+  and sign-in, registration and payment pages link the policies. The Meta app icon is the crest at
+  1024 × 1024 (public/brand/mmakf-app-icon-1024.png). Waiting on the owner: deploy, publish the three
+  documents, enter the keys, and the Meta dashboard steps.
 

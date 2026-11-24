@@ -603,6 +603,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // an issued certificate says. Separated from 'person:write' for the same
       // reason as the row above.
       { href: '/admin/profile-changes', label: 'Profile changes', action: 'profilechange:decide' },
+      // Requests to delete, correct or restrict personal data, from
+      // www.mmakf.in/data-deletion (src/db/data-requests.ts).
+      { href: '/admin/data-requests', label: 'Data requests — deletion and correction', action: 'person:read_pii' },
       { href: '/admin/governance', label: 'Governance', action: 'content:read' },
     ],
   },
@@ -633,6 +636,10 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/support', label: 'Support desk', action: 'support:read' },
       // Members' WhatsApp messages, the automatic answers, and office replies.
       { href: '/admin/whatsapp', label: 'WhatsApp desk', action: 'support:read' },
+      // The WhatsApp Cloud API keys, entered from the portal and kept encrypted
+      // (src/db/integration-settings.ts). role:grant, because whoever holds the
+      // keys can message every member in the federation's name.
+      { href: '/admin/integrations', label: 'API connections — WhatsApp and Meta', action: 'role:grant' },
       // How the federation answers "what did the system do on our behalf?"
       // without reading TypeScript.
       { href: '/admin/workflows', label: 'Automations', action: 'workflow:read' },

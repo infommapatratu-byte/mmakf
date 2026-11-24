@@ -148,7 +148,7 @@ describe('courses and the shop come first, and a phone has them one tap away', (
     const dock = readFileSync('src/components/FloatingDock.astro', 'utf8');
     expect(base).toContain('<FloatingDock currentPath={currentPath} signedIn={Boolean(viewer)} waNumber={waNumber} />');
     for (const href of ['/courses', '/shop', '/fees', '/clubs', '/my', '/events']) expect(dock).toContain(`href: '${href}'`);
-    expect(base).toContain('displayNumber()');
+    expect(base).toContain('displayNumber(waEnv)');
     expect(base + dock).not.toMatch(/wa\.me\/\d/);
   });
 });
