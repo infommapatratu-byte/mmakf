@@ -298,4 +298,18 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   by name + mobile, and an empty date of birth, gender or name is filled in from the form directly;
   changing one already set still needs a second officer. Not done: the "executive" extra fee — its
   amount and to whom it applies were not stated.
+- **24 Nov 2026 — The federation ecosystem audit (WKF/Sportdata benchmark); the ranking engine gets
+  its door.** NKL 2027 is live in production (MMAKF-EVT-2026-000001, created by the owner). The owner
+  pasted a brief to build a full federation ecosystem on the WKF/Sportdata model. Audit: athlete
+  identity and public profiles (/athlete/<id>, /athletes, one member ID, duplicates and merging at
+  /admin/duplicates, governed corrections at /admin/profile-changes), competition calendar and
+  results (/events, /competitions, /compete, draws, Tatami OS, scoreboard, protests), grading,
+  certificates with QR verification (/verify), black-belt register, officials' licences and public
+  directory (/officials), coaches, affiliation and the unit hierarchy already exist. The ranking engine
+  (src/db/rankings.ts) was complete and unreachable. Built: /admin/rankings (src/db/ranking-rulesets.ts)
+  — write a ruleset (points per placing per ranked event kind, window, best-N, tie-break; nothing
+  pre-filled), approve it (sanction authority, named person), compute a category table from final
+  results, publish; /rankings adds medal standings (official results only; athlete, academy, state;
+  all time or season) and the approved ranking rules; athlete profiles list published positions.
+  Waiting on the federation: the ranking points formula itself (technical commission).
 

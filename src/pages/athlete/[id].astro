@@ -32,6 +32,7 @@
 import Base from '@/layouts/Base.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { publicAthleteProfile, type PublicAthleteProfile, type Provenance } from '@/db/athletes';
+import { publishedPositions } from '@/db/ranking-rulesets';
 import { eq } from 'drizzle-orm';
 import ShareButton from '@/components/ShareButton.astro';
 import { LEVELS } from '@/data/academy-catalogue';
@@ -48,6 +49,9 @@ type PageState = 'found' | 'not_found' | 'not_configured' | 'unavailable' | 'bad
 
 let state: PageState = 'not_configured';
 let profile: PublicAthleteProfile | null = null;
+// Positions in published ranking tables (src/db/ranking-rulesets.ts), each linked to its working.
+let positions: Awaited<ReturnType<typeof publishedPositions>> = [];
+let athletePersonId: number | null = null;
 let stateName: string | null = null;
 let dojoName: string | null = null;
 let dojoCode: string | null = null;
@@ -58,6 +62,10 @@ if (!looksLikeId) {
   try {
     const database = db();
     profile = await publicAthleteProfile(database, federationId);
+    if (profile) {
+      const [pp] = await database.select({ id: s.persons.id }).from(s.persons).where(eq(s.persons.federationId, profile.federationId)).limit(1);
+      if (pp) { athletePersonId = pp.id; positions = await publishedPositions(database, pp.id).catch(() => []); }
+    }
     if (!profile) {
       state = 'not_found';
     } else {
@@ -347,6 +355,24 @@ const pageTitle =
       </section>
 
       {/* ═══════ CERTIFICATES ═══════ */}
+      {positions.length > 0 && (
+        <section id="ranking" class="pf-sec">
+          <div class="container">
+            <div class="section-head fade">
+              <div class="eyebrow">Ranking</div>
+              <h2 class="display-2">Published <em class="r">rankings</em>.</h2>
+              <div class="rule"></div>
+              <p class="lead">Positions in ranking tables the federation has published, each with the working that produced it.</p>
+            </div>
+            <ul class="ath-rank-list">
+              {positions.map((r) => (
+                <li><a href={`/rankings?period=${r.periodId}&why=${athletePersonId}#working`}><strong>#{r.rank}</strong> · {r.label} · {r.points} points</a> <span class="ath-rank-key">{r.categoryKey}</span></li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       <section id="certificates" class="pf-sec">
         <div class="container">
           <div class="section-head fade">
@@ -536,6 +562,10 @@ const pageTitle =
 </Base>
 
 <style>
+  .ath-rank-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .ath-rank-list li { padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .ath-rank-list a { text-decoration: underline; }
+  .ath-rank-key { color: var(--muted); font-size: .85rem; margin-left: 6px; }
   /* ── Profile header: cover in the belt's colour, initials, stats, tabs ── */
   .pf { padding: 0 0 4px; background: var(--bg); }
   .pf-cover { height: 132px; background: var(--belt); background: linear-gradient(135deg, var(--belt) 0%, color-mix(in srgb, var(--belt) 72%, #000) 100%); }

@@ -44,6 +44,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { explainRanking, type RankingExplanation } from '@/db/rankings';
+import { publicRulesets, medalStandings, EVENT_KIND_LABEL, TIE_BREAKS } from '@/db/ranking-rulesets';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
@@ -94,6 +95,13 @@ let entries: EntryRow[] = [];
 let explanation: RankingExplanation | null = null;
 let explainError: string | null = null;
 let whoIsExplained: EntryRow | null = null;
+let rules: Awaited<ReturnType<typeof publicRulesets>> = [];
+let standings: Awaited<ReturnType<typeof medalStandings>> = [];
+const standingsBy = (['athlete', 'academy', 'state'].includes(String(params.get('by'))) ? params.get('by') : 'athlete') as 'athlete' | 'academy' | 'state';
+const yearParam = Number(params.get('year'));
+const standingsYear = Number.isInteger(yearParam) && yearParam >= 1983 && yearParam <= 2100 ? yearParam : null;
+const thisYear = new Date().getFullYear();
+const ORDINAL: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd', 5: '5th', 7: '7th', 9: '9th' };
 
 if (isConfigured()) {
   try {
@@ -165,6 +173,14 @@ if (isConfigured()) {
         }
       }
     }
+
+    // The approved formulas, and the medal standings counted from official
+    // results alone (src/db/ranking-rulesets.ts) - shown even before any points
+    // table is published, because neither invents anything.
+    try {
+      rules = await publicRulesets(database);
+      standings = await medalStandings(database, standingsBy, { year: standingsYear, limit: 50 });
+    } catch { rules = []; standings = []; }
 
     state = 'ready';
   } catch (err) {
@@ -815,6 +831,72 @@ const pills: string[] =
       </section>
     </Fragment>
   )}
+
+  {state === 'ready' && (
+    <Fragment>
+      {/* ═══════ MEDAL STANDINGS: official results only ═══════ */}
+      <section id="standings">
+        <div class="container">
+          <div class="section-head fade">
+            <div class="eyebrow">Standings</div>
+            <h2 class="display-2">Medals from <em class="r">official</em> results.</h2>
+            <div class="rule"></div>
+            <p class="lead">Gold, then silver, then bronze, counted from final results and nothing else — {standingsYear ? `the ${standingsYear} season` : 'all time'}. Not a points ranking: points need a formula the federation has approved.</p>
+          </div>
+          <nav class="rk-tabs" aria-label="Standings by">
+            {(['athlete', 'academy', 'state'] as const).map((b) => <a href={`/rankings?by=${b}${standingsYear ? `&year=${standingsYear}` : ''}#standings`} aria-current={standingsBy === b ? 'page' : undefined}>{b === 'athlete' ? 'Athletes' : b === 'academy' ? 'Academies' : 'States'}</a>)}
+            <span class="rk-tabs-sep" aria-hidden="true">·</span>
+            <a href={`/rankings?by=${standingsBy}#standings`} aria-current={!standingsYear ? 'page' : undefined}>All time</a>
+            {[thisYear, thisYear - 1].map((y) => <a href={`/rankings?by=${standingsBy}&year=${y}#standings`} aria-current={standingsYear === y ? 'page' : undefined}>{y}</a>)}
+          </nav>
+          {standings.length === 0 ? (
+            <p class="body-txt">No medal is recorded in official results {standingsYear ? `for ${standingsYear}` : 'yet'}. Standings appear here as soon as championship results are finalised.</p>
+          ) : (
+            <div class="rk-scroll" tabindex="0" role="region" aria-label="Medal standings">
+              <table class="rk-std">
+                <thead><tr><th scope="col">#</th><th scope="col">{standingsBy === 'athlete' ? 'Athlete' : standingsBy === 'academy' ? 'Academy' : 'State'}</th><th scope="col">Gold</th><th scope="col">Silver</th><th scope="col">Bronze</th></tr></thead>
+                <tbody>
+                  {standings.map((r) => (
+                    <tr>
+                      <td>{r.rank}</td>
+                      <td>{standingsBy === 'athlete' && r.ref ? <a href={`/athlete/${encodeURIComponent(r.ref)}`}>{r.name}</a> : r.name}</td>
+                      <td>{r.gold}</td><td>{r.silver}</td><td>{r.bronze}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ═══════ RANKING RULES ═══════ */}
+      <section id="rules" class="bg2">
+        <div class="container">
+          <div class="section-head fade">
+            <div class="eyebrow">Ranking rules</div>
+            <h2 class="display-2">How points are <em class="r">worked out</em>.</h2>
+            <div class="rule"></div>
+          </div>
+          {rules.length === 0 ? (
+            <p class="body-txt">The federation has not yet approved a ranking formula. Until it does, no points ranking is published — only the medal standings above, which need none.</p>
+          ) : rules.map((r) => (
+            <div class="rk-rule">
+              <h3>{r.title} <span class="rk-rule-code">{r.code}</span></h3>
+              <p class="body-txt">{r.discipline ? `${r.discipline.replace('_', ' ')} only` : 'All disciplines'} · in force from {r.effectiveFrom}{r.effectiveTo ? ` to ${r.effectiveTo}` : ''} · {r.windowMonths ? `results from the last ${r.windowMonths} months` : 'all results'} · {r.bestNResults ? `best ${r.bestNResults} count` : 'every result counts'}{r.tieBreak.length ? ` · ties broken by ${r.tieBreak.map((t) => (TIE_BREAKS[t.key] ?? t.key).toLowerCase()).join(', then ')}` : ''}.</p>
+              {r.description && <p class="body-txt">{r.description}</p>}
+              <div class="rk-scroll" tabindex="0" role="region" aria-label={`Points in ${r.code}`}>
+                <table class="rk-std">
+                  <thead><tr><th scope="col">Event</th>{[1, 2, 3, 5, 7, 9].map((p) => <th scope="col">{ORDINAL[p]}</th>)}</tr></thead>
+                  <tbody>{Object.entries(r.points).map(([k, row]) => <tr><th scope="row">{EVENT_KIND_LABEL[k] ?? k}</th>{[1, 2, 3, 5, 7, 9].map((p) => <td>{row[String(p)] ?? '—'}</td>)}</tr>)}</tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </Fragment>
+  )}
 </Base>
 
 <style>
@@ -825,6 +907,20 @@ const pills: string[] =
     padding: 0; margin: -1px; overflow: hidden;
     clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
   }
+
+  /* ── Standings and rules ── */
+  .rk-tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 18px; }
+  .rk-tabs a { padding: 8px 14px; border: 1px solid var(--border); border-radius: 999px; font-size: .9rem; min-height: 40px; display: inline-flex; align-items: center; }
+  .rk-tabs a[aria-current] { background: var(--card); border-color: var(--gold-dim); font-weight: 600; }
+  .rk-tabs-sep { color: var(--muted); }
+  .rk-scroll { overflow-x: auto; }
+  .rk-std { width: 100%; border-collapse: collapse; min-width: 420px; }
+  .rk-std th, .rk-std td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); }
+  .rk-std thead th { border-top: 0; color: var(--muted); font-size: .85rem; }
+  .rk-std td a { text-decoration: underline; }
+  .rk-rule { margin: 0 0 28px; }
+  .rk-rule h3 { font-family: var(--font-display); font-size: 1.15rem; margin: 0 0 8px; }
+  .rk-rule-code { color: var(--muted); font-size: .85rem; font-family: inherit; }
 
   /* ── State panels ── */
   .rk-state {

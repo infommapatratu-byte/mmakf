@@ -1,0 +1,292 @@
+---
+// /admin/rankings — the ranking engine's door (src/db/ranking-rulesets.ts,
+// src/db/rankings.ts): the technical commission drafts a ruleset, the
+// federation approves it, a table is computed from final results for one
+// category and published to /rankings with the working behind every position.
+// Nothing here sets a point value: every number is the commission's.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import * as s from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import { computeRanking, publishRanking } from '@/db/rankings';
+import {
+  listRulesets, createRuleset, updateRuleset, approveRuleset, retireRuleset, rankableCategories, rankingTables, tableEntries,
+  RANKED_EVENT_KINDS, EVENT_KIND_LABEL, PLACINGS, TIE_BREAKS, RULESET_STATUS_LABEL, type RulesetInput,
+} from '@/db/ranking-rulesets';
+
+export const prerender = false;
+const SELF = '/admin/rankings';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const url = Astro.url;
+let message = '';
+let ok = false;
+let tableParam = Number(url.searchParams.get('table')) || null;
+const editParam = Number(url.searchParams.get('edit')) || null;
+const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+function rulesetFrom(f: { get(k: string): unknown }): RulesetInput {
+  const str = (k: string) => String(f.get(k) ?? '').trim();
+  const points: Record<string, Record<string, number>> = {};
+  for (const kind of RANKED_EVENT_KINDS) {
+    for (const p of PLACINGS) {
+      const v = str(`pt_${kind}_${p}`);
+      if (v === '') continue;
+      if (!/^\d{1,6}$/.test(v)) throw new Error(`Points must be whole numbers (${EVENT_KIND_LABEL[kind]}, placing ${p}).`);
+      (points[kind] ??= {})[String(p)] = Number(v);
+    }
+  }
+  const tieBreak: Array<{ key: string; direction: 'asc' | 'desc' }> = [];
+  for (let i = 1; i <= 3; i++) {
+    const key = str(`tb_${i}`);
+    // As each tie-break is labelled: "most …" and "most recent" rank higher first; the best placing is the lowest number.
+    if (key) tieBreak.push({ key, direction: key === 'bestPlacing' ? 'asc' : 'desc' });
+  }
+  return {
+    code: str('code'), title: str('title'), discipline: str('discipline') || null, effectiveFrom: str('effectiveFrom'),
+    points, windowMonths: str('windowMonths') ? Number(str('windowMonths')) : null, bestNResults: str('bestN') ? Number(str('bestN')) : null,
+    tieBreak, description: str('description') || null,
+  };
+}
+
+async function myPersonId() {
+  if (principal?.userId == null) return null;
+  const [u] = await db().select({ personId: s.users.personId }).from(s.users).where(eq(s.users.id, principal.userId)).limit(1);
+  return u?.personId ?? null;
+}
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== url.origin) throw new Error('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-rankings', 40, 60);
+    if (!limit.ok) throw new Error('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: str('reason') || 'Rankings desk' };
+    switch (str('action')) {
+      case 'create': {
+        const r = await createRuleset(db(), ctx, rulesetFrom(f));
+        message = `Draft ${r.code} saved. It is not in force until it is approved.`;
+        break;
+      }
+      case 'update': {
+        await updateRuleset(db(), ctx, Number(str('id')), rulesetFrom(f));
+        message = 'Draft saved.';
+        break;
+      }
+      case 'approve': {
+        let approver = Number(str('approverPersonId')) || null;
+        if (str('approverMemberId')) {
+          const [p] = await db().select({ id: s.persons.id }).from(s.persons).where(eq(s.persons.federationId, str('approverMemberId').toUpperCase())).limit(1);
+          if (!p) throw new Error(`No one on the register has the ID ${str('approverMemberId').toUpperCase()}.`);
+          approver = p.id;
+        }
+        if (!approver) throw new Error('Name the person who approved the formula, by member ID.');
+        if (f.get('confirm') !== 'yes') throw new Error('Tick the confirmation: approving makes these points official.');
+        await approveRuleset(db(), ctx, { id: Number(str('id')), approverPersonId: approver, note: str('note') });
+        message = 'Approved. Tables can now be computed under it.';
+        break;
+      }
+      case 'retire': {
+        await retireRuleset(db(), ctx, { id: Number(str('id')), lastDay: str('lastDay') });
+        message = 'Retired from that day. Published tables are unchanged.';
+        break;
+      }
+      case 'compute': {
+        const key = str('categoryKey') || str('categoryKeyManual');
+        const r: any = await computeRanking(db(), ctx, { rulesetId: Number(str('rulesetId')), categoryKey: key, asOf: str('asOf') || todayIst, label: str('label') || undefined });
+        tableParam = r.periodId;
+        message = `Table computed: ${r.athleteCount} athletes from ${r.eventCount} events. Check it below, then publish it.`;
+        break;
+      }
+      case 'publish': {
+        await publishRanking(db(), ctx, Number(str('periodId')));
+        tableParam = Number(str('periodId'));
+        message = 'Published. It now shows on /rankings, with the working behind every position.';
+        break;
+      }
+      default: throw new Error('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    message = e instanceof ForbiddenError ? 'Your role cannot make this change.' : String(e?.message ?? e).slice(0, 400);
+  }
+}
+
+let rulesets: any[] = [];
+let categories: Awaited<ReturnType<typeof rankableCategories>> = [];
+let tables: Awaited<ReturnType<typeof rankingTables>> = [];
+let entries: Awaited<ReturnType<typeof tableEntries>> = [];
+let selfPersonId: number | null = null;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    rulesets = await listRulesets(db());
+    categories = await rankableCategories(db());
+    tables = await rankingTables(db());
+    if (tableParam) entries = await tableEntries(db(), tableParam);
+    selfPersonId = await myPersonId();
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const mayWrite = Boolean(principal && canAnywhere(principal, 'competition:write'));
+const mayApprove = Boolean(principal && canAnywhere(principal, 'competition:sanction'));
+const mayPublish = Boolean(principal && canAnywhere(principal, 'result:finalize'));
+const approved = rulesets.filter((r) => r.status === 'approved' || r.status === 'active');
+const editing = editParam ? rulesets.find((r) => r.id === editParam && r.status === 'draft') ?? null : null;
+const selectedTable = tableParam ? tables.find((t) => t.id === tableParam) ?? null : null;
+const cell = (r: any, kind: string, p: number) => r?.rules?.points?.[kind]?.[String(p)] ?? r?.rules?.[kind]?.[String(p)] ?? '';
+const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+const DISC: Record<string, string> = { kata: 'Kata', kumite: 'Kumite', team_kata: 'Team kata', team_kumite: 'Team kumite' };
+---
+<AdminShell title="Rankings" requires="competition:read" intro="National rankings from final results: the technical commission writes the formula, the federation approves it, a table is computed for a category and published with the working behind every position. No point value is set anywhere but here.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    <section class="nk-card" aria-labelledby="rk-rs-h">
+      <h2 id="rk-rs-h">Rulesets</h2>
+      {rulesets.length === 0 ? (
+        <p class="nk-flag">No ruleset yet, so no ranking can be computed. The technical commission writes the first one below; it is official only once approved.</p>
+      ) : (
+        <div class="nk-scroll">
+          <table class="nk-t nk-stack-sm">
+            <thead><tr><th scope="col">Ruleset</th><th scope="col">Points</th><th scope="col">Options</th><th scope="col">Status</th><th scope="col">Act</th></tr></thead>
+            <tbody>
+              {rulesets.map((r) => (
+                <tr>
+                  <td><strong>{r.code}</strong><br /><span class="nk-dim">{r.title}{r.discipline ? ` · ${DISC[r.discipline] ?? r.discipline}` : ' · all disciplines'} · from {String(r.effectiveFrom)}{r.effectiveTo ? ` to ${String(r.effectiveTo)}` : ''}</span></td>
+                  <td>{Object.entries(r.rules?.points ?? {}).map(([k, row]: [string, any]) => <div class="nk-dim">{EVENT_KIND_LABEL[k] ?? k}: {Object.entries(row).map(([p, v]) => `${p}→${v}`).join(', ')}</div>)}</td>
+                  <td class="nk-dim">{r.windowMonths ? `${r.windowMonths} months` : 'no window'} · {r.bestNResults ? `best ${r.bestNResults}` : 'all results'}{Array.isArray(r.tieBreak) && r.tieBreak.length ? ` · ties: ${r.tieBreak.map((t: any) => TIE_BREAKS[t.key] ?? t.key).join(', ')}` : ''}</td>
+                  <td><span class={`nk-st ${r.status === 'draft' ? 'nk-st-proposed' : r.status === 'retired' ? '' : 'nk-st-approved'}`}>{RULESET_STATUS_LABEL[r.status] ?? r.status}</span></td>
+                  <td>
+                    {r.status === 'draft' && mayWrite && <a class="btn btn-ghost btn-sm" href={`${SELF}?edit=${r.id}#rk-new-h`}>Edit</a>}
+                    {r.status === 'draft' && mayApprove && (
+                      <details class="nk-more"><summary>Approve</summary>
+                        <form method="post" action={SELF} class="nk-form">
+                          <input type="hidden" name="action" value="approve" /><input type="hidden" name="id" value={r.id} />
+                          {selfPersonId ? <input type="hidden" name="approverPersonId" value={selfPersonId} /> : null}
+                          <label>Approved by (member ID){selfPersonId ? ' — empty: you' : ''} <input name="approverMemberId" maxlength="40" placeholder="MMAKF-MEM-…" required={!selfPersonId} /></label>
+                          <label>Decision reference or note <input name="note" maxlength="300" placeholder="e.g. Technical commission meeting of …" /></label>
+                          <label class="nk-check nk-wide"><input type="checkbox" name="confirm" value="yes" /> These points are the federation's approved ranking formula.</label>
+                          <button class="btn btn-primary btn-sm">Approve</button>
+                        </form>
+                      </details>
+                    )}
+                    {r.status !== 'draft' && r.status !== 'retired' && mayApprove && (
+                      <details class="nk-more"><summary>Retire</summary>
+                        <form method="post" action={SELF} class="nk-inline">
+                          <input type="hidden" name="action" value="retire" /><input type="hidden" name="id" value={r.id} />
+                          <label>Last day it applies <input type="date" name="lastDay" required value={todayIst} /></label>
+                          <button class="btn btn-ghost btn-sm">Retire</button>
+                        </form>
+                      </details>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+
+    {mayWrite && (
+      <section class="nk-card" aria-labelledby="rk-new-h">
+        <h2 id="rk-new-h">{editing ? `Change draft ${editing.code}` : 'Write a ruleset'}</h2>
+        <p class="nk-dim">Points for each placing at each kind of ranked event. A cell left empty is not set: a result there scores nothing and the table says why. Placings 3, 5, 7 and 9 are shared by the athletes who reach them.</p>
+        <form method="post" action={SELF} class="nk-form">
+          <input type="hidden" name="action" value={editing ? 'update' : 'create'} />
+          {editing && <input type="hidden" name="id" value={editing.id} />}
+          <label>Code <input name="code" required maxlength="40" value={editing?.code ?? ''} placeholder="NKL-RANK-2027" readonly={Boolean(editing)} /></label>
+          <label>Title <input name="title" required maxlength="120" value={editing?.title ?? ''} placeholder="MMAKF national ranking 2027" /></label>
+          <label>Discipline
+            <select name="discipline"><option value="">All disciplines</option>{Object.entries(DISC).map(([k, l]) => <option value={k} selected={editing?.discipline === k}>{l}</option>)}</select>
+          </label>
+          <label>Takes effect <input type="date" name="effectiveFrom" required value={editing ? String(editing.effectiveFrom) : todayIst} /></label>
+          <div class="nk-scroll nk-wide">
+            <table class="nk-t">
+              <caption class="nk-dim" style="text-align:left">Points by placing</caption>
+              <thead><tr><th scope="col">Event</th>{PLACINGS.map((p) => <th scope="col" class="num">{p === 1 ? '1st' : p === 2 ? '2nd' : p === 3 ? '3rd' : `${p}th`}</th>)}</tr></thead>
+              <tbody>
+                {RANKED_EVENT_KINDS.map((k) => (
+                  <tr>
+                    <th scope="row">{EVENT_KIND_LABEL[k]}</th>
+                    {PLACINGS.map((p) => <td><input name={`pt_${k}_${p}`} inputmode="numeric" maxlength="6" value={String(cell(editing, k, p))} aria-label={`${EVENT_KIND_LABEL[k]}, placing ${p}`} style="width:5.5em" /></td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <label>Window (months of results counted; empty: all) <input name="windowMonths" inputmode="numeric" value={editing?.windowMonths ?? ''} /></label>
+          <label>Best results counted (empty: all) <input name="bestN" inputmode="numeric" value={editing?.bestNResults ?? ''} /></label>
+          {[1, 2, 3].map((i) => (
+            <label>Tie-break {i}
+              <select name={`tb_${i}`}><option value="">—</option>{Object.entries(TIE_BREAKS).map(([k, l]) => <option value={k} selected={editing?.tieBreak?.[i - 1]?.key === k}>{l}</option>)}</select>
+            </label>
+          ))}
+          <label class="nk-wide">Notes shown with the rules <textarea name="description" maxlength="1000">{editing?.rules?.description ?? ''}</textarea></label>
+          <button class="btn btn-primary">{editing ? 'Save the draft' : 'Save as draft'}</button>
+        </form>
+      </section>
+    )}
+
+    <section class="nk-card" aria-labelledby="rk-cmp-h">
+      <h2 id="rk-cmp-h">Compute a table</h2>
+      {approved.length === 0 ? <p class="nk-dim">A table is computed under an approved ruleset; there is none yet.</p> : categories.length === 0 ? <p class="nk-dim">No category has a final result yet. Tables are computed once results are finalised.</p> : mayWrite ? (
+        <form method="post" action={SELF} class="nk-form">
+          <input type="hidden" name="action" value="compute" />
+          <label>Ruleset <select name="rulesetId">{approved.map((r) => <option value={r.id}>{r.code} — {r.title}</option>)}</select></label>
+          <label>Category <select name="categoryKey">{categories.map((c) => <option value={c.key}>{c.label} ({c.results} results)</option>)}</select></label>
+          <label>As at <input type="date" name="asOf" value={todayIst} /></label>
+          <label>Table name <input name="label" maxlength="60" placeholder="e.g. 2027 season" /></label>
+          <button class="btn btn-primary">Compute from final results</button>
+        </form>
+      ) : <p class="nk-dim">Computing a table needs the authority to run competitions.</p>}
+    </section>
+
+    <section class="nk-card" aria-labelledby="rk-tab-h">
+      <h2 id="rk-tab-h">Tables</h2>
+      {tables.length === 0 ? <p class="nk-dim">No table computed yet.</p> : (
+        <div class="nk-scroll">
+          <table class="nk-t nk-stack-sm">
+            <thead><tr><th scope="col">Table</th><th scope="col">Category</th><th scope="col">Ruleset</th><th scope="col" class="num">Athletes</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              {tables.map((t) => (
+                <tr>
+                  <td><a href={`${SELF}?table=${t.id}#rk-tab-h`}>{t.label}</a><br /><span class="nk-dim">computed {when(t.computedAt)}</span></td>
+                  <td><code>{t.categoryKey}</code></td>
+                  <td>{t.rulesetCode}</td>
+                  <td class="num">{t.athleteCount ?? '—'}</td>
+                  <td>{t.publishedAt ? <><span class="nk-st nk-st-published">Published</span> <a href={`/rankings?period=${t.id}`}>view</a></> : <span class="nk-st nk-st-proposed">Not published</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {selectedTable && (
+        <>
+          <h3>{selectedTable.label} — <code>{selectedTable.categoryKey}</code></h3>
+          {entries.length === 0 ? <p class="nk-dim">No athlete scored under this ruleset in this category.</p> : (
+            <ol class="nk-dim">{entries.slice(0, 50).map((e) => <li>#{e.rank} {e.fullName} ({e.federationId}) — {e.points} points</li>)}</ol>
+          )}
+          {!selectedTable.publishedAt && mayPublish && entries.length > 0 && (
+            <form method="post" action={SELF}>
+              <input type="hidden" name="action" value="publish" /><input type="hidden" name="periodId" value={selectedTable.id} />
+              <button class="btn btn-primary btn-sm">Publish this table</button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  </div>
+</AdminShell>
