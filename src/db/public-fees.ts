@@ -133,7 +133,8 @@ const PUBLIC_NOTES: Record<string, string> = {
   'course.shotokan.02-the-black-belt': '54 months, white belt to Shodan. Includes the ₹45,000 online student kit.',
   'course.shotokan.advanced-black-belt': 'Courses 03A and 03B together.',
   'delivery.online-belt': 'Added to a shop order when a belt is posted to you. Collecting a belt in person carries no delivery charge.',
-  'executive.online.month': 'At most 9 participants in a cohort.',
+  'executive.online.month': 'Four classes a month, at most 9 participants in a cohort. A class beyond the four, such as a fifth week in the month, is charged per class.',
+  'executive.extra-class': 'Each class beyond the four a month includes: a fifth week in the month, or any extra session.',
 };
 const HELD_NOTE = 'The federation office is confirming how this is priced.';
 

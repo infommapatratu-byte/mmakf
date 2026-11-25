@@ -17,6 +17,7 @@ import { resendPaymentReceipt, receiptLink } from '@/lib/receipts';
 import { formatMinor } from '@/lib/inr';
 import { dueDateText } from '@/db/fees-due';
 import { whatsappConfig } from '@/lib/whatsapp';
+import { executiveSummary, EXECUTIVE } from '@/db/executive-classes';
 import { integrationEnv } from '@/db/integration-settings';
 
 export const prerender = false;
@@ -58,7 +59,7 @@ if (Astro.request.method === 'POST' && principal && configured && Number.isInteg
       }
       case 'pay': {
         const r = await recordEarlierPayment(db(), ctx, {
-          member: view.person.federationId, feeCode: str('feeCode'), months: str('months'), description: str('description'),
+          member: view.person.federationId, feeCode: str('feeCode'), months: str('months'), classes: str('classes'), description: str('description'),
           amountRupees: str('amountRupees'), paidOn: str('paidOn'), method: str('method'), reference: str('reference'), note: str('note'),
           applyUpgradeCredit: f.get('applyUpgradeCredit') === 'yes' ? 'yes' : '',
         });
@@ -106,6 +107,9 @@ if (principal && configured && canAnywhere(principal, 'person:read') && Number.i
   try { view = await recordView(db(), principal, id); } catch (e: any) { loadError = String(e?.message ?? e).slice(0, 300); }
 }
 const mayWrite = Boolean(principal && canAnywhere(principal, 'person:write'));
+// The Executive programme's classes: four a month, the rest charged per class (src/db/executive-classes.ts).
+let executive: Awaited<ReturnType<typeof executiveSummary>> = null;
+try { if (view && configured) executive = await executiveSummary(db(), view.person.id); } catch { executive = null; }
 const mayPay = Boolean(principal && canAnywhere(principal, 'finance:write'));
 const maySeeMoney = Boolean(principal && canAnywhere(principal, 'finance:read'));
 const mayAccount = Boolean(principal && canAnywhere(principal, 'user:write'));
@@ -155,6 +159,22 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
               ))}
               {view.courses.map((c) => <div class="nk-kpi"><span>Course paid</span><strong>{c.label}</strong><em>{rupees(c.paidPaise)} paid</em></div>)}
             </div>
+            {executive && (
+              <div class="rc-exec">
+                <h3>Executive classes: four a month, the rest per class</h3>
+                {executive.days.length === 0 ? (
+                  <p class="nk-flag">Add the class days under Details (“Class days”, for example “Sat” or “Tue and Thu”) to count each month's classes.</p>
+                ) : (
+                  <>
+                    <p class="nk-dim">Class days: {executive.daysText}. Extra classes owed for the months paid: <strong>{executive.extraOwed}</strong>; paid: <strong>{executive.extraPaid}</strong>; due now: <strong>{executive.extraDue}</strong>.</p>
+                    <ul class="rc-exec-months">
+                      {executive.months.map((m) => <li>{m.label}{m.paid ? '' : ' (next, not paid yet)'}: {m.classes} classes{m.extra ? ` — ${m.extra} extra` : ''}</li>)}
+                    </ul>
+                    {mayPay && executive.extraDue > 0 && <a class="btn btn-primary btn-sm" href={`${SELF}?pay=${EXECUTIVE.extraClassFee}#rc-pay-h`}>Record {executive.extraDue} extra class{executive.extraDue === 1 ? '' : 'es'}</a>}
+                  </>
+                )}
+              </div>
+            )}
             {view.upgrades.map((u) => (
               <div class="nk-row nk-flag">
                 <span><strong>Upgrade available:</strong> {u.toLabel} — {rupees(u.toPricePaise)} less {rupees(u.creditPaise)} already paid for {u.fromLabel} = <strong>{rupees(u.payPaise)}</strong>.</span>
@@ -177,6 +197,7 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
                 </select>
               </label>
               <label>Months paid for (monthly fees: calendar months from the month received — the next month if received after the 23rd) <input name="months" type="number" min="1" max="36" step="1" value="1" inputmode="numeric" /></label>
+              <label>Classes paid for (per-class fees, such as an Executive extra class) <input name="classes" type="number" min="1" max="31" step="1" value={executive?.extraDue && prePay === EXECUTIVE.extraClassFee ? executive.extraDue : 1} inputmode="numeric" /></label>
               <label>Amount received (₹) <input name="amountRupees" required inputmode="decimal" maxlength="12" value={preUpgrade ? plainRupees(preUpgrade.payPaise) : ''} /></label>
               <label>Date received <input name="paidOn" type="date" required max={todayIst} value={todayIst} /></label>
               <label>How it was paid <select name="method" required>{Object.entries(PAYMENT_METHODS).map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
@@ -279,3 +300,9 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
     )}
   </div>
 </AdminShell>
+
+<style>
+  .rc-exec { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+  .rc-exec h3 { font-size: 1rem; margin: 0 0 6px; }
+  .rc-exec-months { margin: 6px 0 10px; padding-left: 1.2rem; }
+</style>

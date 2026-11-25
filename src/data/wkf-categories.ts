@@ -27,7 +27,7 @@ export const WKF_RULES = {
   url: 'https://karateliitto.fi/app/uploads/2024/02/WKF_Kumite_Competition_Rules_2024.pdf',
 } as const;
 
-export type WkfGroupKey = 'U14' | 'CAD' | 'JUN' | 'U21' | 'SEN';
+export type WkfGroupKey = 'U12' | 'U14' | 'CAD' | 'JUN' | 'U21' | 'SEN';
 export type CategoryDiscipline = 'kata' | 'kumite' | 'team_kata' | 'team_kumite';
 export type Sex = 'male' | 'female';
 
@@ -60,6 +60,28 @@ export const WKF_AGE_GROUPS: readonly WkfAgeGroup[] = [
   { key: 'U21', name: 'Under 21', minAge: 18, maxAge: 20, kumite: SENIOR_WEIGHTS },
   { key: 'SEN', name: 'Senior', minAge: 18, maxAge: null, kumite: SENIOR_WEIGHTS },
 ];
+
+/**
+ * Younger groups the federation runs itself (owner, 25 November 2026: "we will
+ * also accept applications from under-12 categories"). NOT WKF groups — the
+ * WKF's youngest is Under 14 — so they are listed apart and labelled national.
+ * There is no WKF weight table for them: kumite divisions are the ones the
+ * office types when it adds the categories (planCategories' `weights`), and
+ * without them no Under-12 kumite category is made.
+ */
+export const NATIONAL_AGE_GROUPS: readonly WkfAgeGroup[] = [
+  { key: 'U12', name: 'Under 12', minAge: 10, maxAge: 11, kumite: { male: [], female: [] } },
+];
+
+/** Every group the category planner offers, youngest first. */
+export const ALL_AGE_GROUPS: readonly WkfAgeGroup[] = [...NATIONAL_AGE_GROUPS, ...WKF_AGE_GROUPS];
+
+/** "-30,-35,+40" → weight divisions; anything else is ignored. */
+export function parseWeights(text: string | null | undefined): WeightDivision[] {
+  return String(text ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^[+-]\d{2,3}$/.test(x))
+    .map((x) => ({ kg: Number(x.slice(1)), over: x.startsWith('+') }))
+    .sort((a, b) => (a.kg - b.kg) || (a.over ? 1 : -1));
+}
 
 /** How many competitors make up a team (the number named on a team entry). */
 export const WKF_TEAM_SIZE: Record<'team_kata' | 'team_kumite', Record<Sex, number>> = {

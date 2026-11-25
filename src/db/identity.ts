@@ -50,7 +50,7 @@ import { MINOR_AGE } from '@/lib/registration';
 import { publish, type PublishInput } from '@/lib/domain-events';
 import { log } from '@/lib/observability';
 import {
-  assertCan, assertCanAnywhere, can, canAnywhere, visibleScopes, ForbiddenError,
+  assertCan, assertCanAnywhere, can, canAnywhere, visibleScopes, ForbiddenError, isSuperAdmin,
   type Principal,
 } from '@/lib/rbac';
 
@@ -1851,7 +1851,10 @@ export async function decideProfileChange(
       + 'it can be shown to have been taken by somebody else. It must be re-filed from a named '
       + 'account.');
   }
-  if (r.requestedByUserId === ctx.principal.userId) {
+  // The one exception the federation made (owner, 25 November 2026: "super
+  // admin can do anything"): a named SUPER_ADMIN may decide a request they filed
+  // themselves. The decision is audited under their name like any other.
+  if (r.requestedByUserId === ctx.principal.userId && !isSuperAdmin(ctx.principal)) {
     throw new IdentityError('self_decision',
       'A change request must be decided by somebody other than the person who filed it.');
   }

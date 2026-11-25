@@ -12,6 +12,7 @@
 // in the kit. Officials choose men's or women's tailoring and are asked the
 // measurements that tailoring uses.
 import Base from '@/layouts/Base.astro';
+import { rankSuggestions } from '@/lib/shop-recommend';
 import ShopIllustration from '@/components/ShopIllustration.astro';
 import { isConfigured, db } from '@/db';
 import { shopProduct, allShopProducts, type ShopProductView } from '@/db/shop-categories';
@@ -76,6 +77,14 @@ if (product) {
     }
   } catch { /* sections stay out */ }
 }
+// ONE short list of what goes with this item (src/lib/shop-recommend.ts): a
+// curated pairing, what is bought in the same order, what completes the kit —
+// merged, ranked, at most four and two per category. The browser re-ranks it
+// with its own history (below) and hides what is already in the basket.
+const suggestions = product ? rankSuggestions([
+  ...related.map((r) => ({ key: String(r.product.id), category: r.product.category, base: 3, why: r.why })),
+  ...together.map((t) => ({ key: String(t.product.id), category: t.product.category, base: /^Bought in the same order (\d+)/.test(t.why) ? 2 + Number(t.why.match(/(\d+)/)![1]) : 5, why: t.why })),
+], { viewed: [], saved: [], basket: [] }, 6).map((c) => ({ ...c, product: others.find((o) => String(o.id) === c.key)! })).filter((c) => c.product) : [];
 const stars = (n: number) => '★★★★★'.slice(0, Math.round(n)) + '☆☆☆☆☆'.slice(0, 5 - Math.round(n));
 const giConfig: any = product?.personalisation?.kind === 'gi' ? product.personalisation : null;
 const charges = giConfig ? chargeList(giConfig) : [];
@@ -334,30 +343,19 @@ const jsonLd = p ? [{
           </div>
         )}
 
-        {related.length > 0 && (
-          <div class="pd-block">
-            <h2 class="pd-h2">Goes well with</h2>
+        {suggestions.length > 0 && (
+          <div class="pd-block" data-suggest>
+            <h2 class="pd-h2">Goes with this</h2>
             <ul class="pd-rel" role="list">
-              {related.map((r) => (
-                <li>
+              {suggestions.map((r, i) => (
+                <li data-suggest-item data-key={r.key} data-category={r.product.category} data-base={r.base} data-variants={r.product.variants.map((x: any) => x.id).join(',')} hidden={i >= 4}>
                   <a href={`/shop/${r.product.category}/${r.product.slug}`}>
-                    <span class="pd-rel-img">{r.product.photos[0] ? <img src={thumbUrl(r.product.photos[0].url)} alt="" loading="lazy" width="300" height="200" /> : <ShopIllustration kind={illustrationFor(r.product.category, r.product.sku)} label={r.product.name} caption={false} />}</span>
+                    <span class="pd-rel-img">{r.product.photos[0] ? <img src={thumbUrl(r.product.photos[0].url)} alt="" loading="lazy" width="300" height="200" /> : <ShopIllustration kind={illustrationFor(r.product.category, r.product.sku)} />}</span>
                     <strong>{r.product.name}</strong>
                     <span>{r.why}</span>
                     <span class="pd-rel-p">{r.product.fromPaise != null ? (r.product.variants.length > 1 ? `From ${formatINR(r.product.fromPaise)}` : formatINR(r.product.fromPaise)) : ''}</span>
                   </a>
                 </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {together.length > 0 && (
-          <div class="pd-block">
-            <h2 class="pd-h2">Often bought together</h2>
-            <ul class="pd-rel" role="list">
-              {together.map((r) => (
-                <li><a href={`/shop/${r.product.category}/${r.product.slug}`}><strong>{r.product.name}</strong><span>{r.why}</span><span class="pd-rel-p">{r.product.fromPaise != null ? formatINR(r.product.fromPaise) : ''}</span></a></li>
               ))}
             </ul>
           </div>
@@ -949,6 +947,37 @@ const jsonLd = p ? [{
 
     if (new URLSearchParams(location.search).get('buy') === '1') form.scrollIntoView({ block: 'start' });
   }
+
+  // "Goes with this", re-ranked with this browser's own history and never
+  // showing what is already in the basket or saved (src/lib/shop-recommend.ts).
+  try {
+    const box = document.querySelector<HTMLElement>('[data-suggest]');
+    if (box && localStorage.getItem('mmakf.shop.private.v1') !== '1') {
+      const read = (k: string) => { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+      const idOf = (x: any) => String(x?.id ?? x?.pid ?? '');
+      const recent = read('mmakf.shop.recent.v1');
+      const held = new Set(read('mmakf.shop.saved.v1').map(idOf).filter(Boolean));
+      const inBasket = new Set(read('mmakf.basket.v1').map((l: any) => String(l?.v ?? '')).filter(Boolean));
+      const catViews = new Map<string, number>();
+      recent.forEach((r: any, i: number) => { const c = String(r?.category ?? (String(r?.href ?? '').split('/')[2] ?? '')); if (c) catViews.set(c, (catViews.get(c) ?? 0) + 1 / (i + 1)); });
+      const items = Array.from(box.querySelectorAll<HTMLElement>('[data-suggest-item]'));
+      const ranked = items.filter((li) => !held.has(li.dataset.key || '') && !(li.dataset.variants || '').split(',').some((v) => inBasket.has(v)))
+        .map((li) => ({ li, score: Number(li.dataset.base || 0) + 0.3 * (catViews.get(li.dataset.category || '') ?? 0) }))
+        .sort((a, b) => b.score - a.score);
+      const perCat = new Map<string, number>();
+      const shown: HTMLElement[] = [];
+      for (const { li } of ranked) {
+        const c = li.dataset.category || '';
+        if ((perCat.get(c) ?? 0) >= 2 || shown.length >= 4) continue;
+        perCat.set(c, (perCat.get(c) ?? 0) + 1);
+        shown.push(li);
+      }
+      const list = box.querySelector('ul');
+      for (const li of items) li.hidden = !shown.includes(li);
+      for (const li of shown) list?.appendChild(li);
+      box.hidden = shown.length === 0;
+    }
+  } catch { /* storage unavailable: the server's order stands */ }
 
   // "Recently viewed" on /shop: kept in this browser only, never sent anywhere.
   try {

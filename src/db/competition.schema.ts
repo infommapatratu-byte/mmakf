@@ -29,6 +29,8 @@ export const eventKind = pgEnum('event_kind', [
   'national_championship', 'open_national', 'state_championship',
   'district_championship', 'selection_trial', 'seminar', 'camp',
   'grading', 'technical_course', 'referee_course', 'other',
+  // 0103: open registration for training of every kind (owner, 25 November 2026).
+  'training_session', 'dan_training',
 ]);
 
 /** Explicit lifecycle. Registration cannot open before sanction. */

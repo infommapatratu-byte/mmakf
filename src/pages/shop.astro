@@ -1003,6 +1003,7 @@ const listLd = configs.length ? {
 <script>
   import { searchConfigurations, suggest, type SearchDoc } from '@/lib/shop-front';
   import { track, shopPrivate, setShopPrivate } from '@/lib/shop-track';
+  import { rankSuggestions } from '@/lib/shop-recommend';
   // ── The marketplace basket bar ────────────────────────────────────────────
   //
   // READS THE MARKETPLACE KEY, which is NOT the federation one. The two
@@ -1364,8 +1365,20 @@ const listLd = configs.length ? {
         const c = configs.find((x) => x.key === r.key);
         if (c && !seenHrefs.has(c.href.split('?')[0]) && !picks.some((p) => p.c.key === c.key)) picks.push({ c, why: r.why });
       }
-      if (picks.length) {
-        recList.innerHTML = picks.slice(0, 3).map((p) => tile({ href: p.c.href, name: p.c.name, price: p.c.priceText, img: p.c.img }, p.why)).join('');
+      // Ranked by this browser's own activity (src/lib/shop-recommend.ts): recent
+      // views count more than old ones, a save or a basket line more than a
+      // glance; at most four, at most two of a kind.
+      const keyOfHref = (h: string) => configs.find((x) => x.href.split('?')[0] === h.split('?')[0])?.key;
+      const viewedKeys = recent.map((r: any) => keyOfHref(r.href)).filter(Boolean) as string[];
+      const savedKeys = store.get(SAVED).map((r: any) => keyOfHref(r.href)).filter(Boolean) as string[];
+      const basketCfgKeys = configs.filter((c) => basketKeys.has(String(c.variantId))).map((c) => c.key);
+      const categoryOf: Record<string, string> = Object.fromEntries(configs.map((c) => [c.key, String(c.category ?? c.href.split('/')[2] ?? '')]));
+      const ranked = rankSuggestions(
+        picks.map((p) => ({ key: p.c.key, category: categoryOf[p.c.key] ?? '', base: 3, why: p.why, from: fromKeys.filter((k) => (relations[k] ?? []).some((r: any) => r.key === p.c.key)) })),
+        { viewed: viewedKeys, saved: savedKeys, basket: basketCfgKeys, categoryOf },
+      );
+      if (ranked.length) {
+        recList.innerHTML = ranked.map((r) => { const c = configs.find((x) => x.key === r.key); return tile({ href: c.href, name: c.name, price: c.priceText, img: c.img }, r.why); }).join('');
         recBox.hidden = false;
       }
     }

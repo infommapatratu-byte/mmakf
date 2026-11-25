@@ -27,7 +27,7 @@ import { savePricingPlan, validatePlan, categoryFeeCode, registrationCloses, typ
 import { loadAwardsCatalogue } from './edition-awards';
 import { NKL_POLICY_V1 } from '@/data/nkl-policy';
 import {
-  WKF_AGE_GROUPS, WKF_TEAM_SIZE, WKF_RULES, DISCIPLINE_LABEL,
+  WKF_AGE_GROUPS, ALL_AGE_GROUPS, WKF_TEAM_SIZE, WKF_RULES, DISCIPLINE_LABEL,
   type WkfGroupKey, type CategoryDiscipline, type Sex,
 } from '@/data/wkf-categories';
 
@@ -56,7 +56,12 @@ export const DEFAULT_ENTRY_FEES: Record<CategoryDiscipline, string> = {
   team_kumite: 'event.tournament.team-entry',
 };
 
-export interface CategoryChoice { group: WkfGroupKey; discipline: CategoryDiscipline }
+export interface CategoryChoice {
+  group: WkfGroupKey;
+  discipline: CategoryDiscipline;
+  /** Kumite divisions for a national group with no WKF table (Under 12), as the office typed them. */
+  weights?: Partial<Record<'male' | 'female', Array<{ kg: number; over: boolean }>>>;
+}
 
 export interface PlannedCategory {
   code: string;
@@ -80,7 +85,12 @@ export interface PlannedCategory {
 export function planCategories(choices: CategoryChoice[], fees: Record<CategoryDiscipline, string> = DEFAULT_ENTRY_FEES): PlannedCategory[] {
   const wanted = new Set(choices.map((c) => `${c.group}:${c.discipline}`));
   const out: PlannedCategory[] = [];
-  for (const g of WKF_AGE_GROUPS) {
+  for (const g0 of ALL_AGE_GROUPS) {
+    // A national group's kumite divisions are the office's (WKF groups keep the WKF table).
+    const typed = choices.find((c) => c.group === g0.key && c.discipline === 'kumite')?.weights;
+    const g = typed && !WKF_AGE_GROUPS.some((w) => w.key === g0.key)
+      ? { ...g0, kumite: { male: typed.male ?? [], female: typed.female ?? [] } }
+      : g0;
     for (const discipline of DISCIPLINES) {
       if (!wanted.has(`${g.key}:${discipline}`)) continue;
       for (const sex of SEXES) {
@@ -360,3 +370,40 @@ export async function entryFeeOptions(db: DB, now: Date = new Date()) {
 }
 
 export { CompetitionError };
+
+/**
+ * Add categories to an edition that already exists: an age group not chosen
+ * at setup, or the national Under-12 group (owner, 25 November 2026: "we will
+ * also accept applications from under-12 categories"). A code the edition
+ * already has is skipped, so running it twice adds nothing. A priced edition's
+ * new categories take its own entry fees (the individual fee, or the team fee
+ * for the team's size); a team size with no fee in the price list is refused
+ * rather than added unpriced.
+ */
+export async function addEditionCategories(db: DB, ctx: AuditContext, eventId: number, choices: CategoryChoice[]) {
+  const [event] = await db.select().from(s.competitionEvents).where(eq(s.competitionEvents.id, eventId)).limit(1);
+  if (!event) throw new EditionSetupError('unknown_event', 'No such edition.');
+  if (!choices.length) throw new EditionSetupError('no_categories', 'Tick at least one age group and discipline.');
+  const existing = await db.select({ code: s.eventCategories.code, displayOrder: s.eventCategories.displayOrder }).from(s.eventCategories).where(eq(s.eventCategories.eventId, eventId));
+  const have = new Set((existing as any[]).map((c) => c.code));
+  const planned = planCategories(choices).filter((c) => !have.has(c.code));
+  const { parsePlan } = await import('./registration-pricing');
+  const plan = parsePlan(event.registrationPricing);
+  if (plan) {
+    for (const c of planned) {
+      const code = categoryFeeCode(plan, c as any);
+      if (!code) throw new EditionSetupError('category_without_fee', `${c.label} has no fee in this edition's price list (a team of ${c.teamSize ?? '?'}). Add a team fee for that size first.`);
+      c.feeCode = code;
+    }
+  }
+  let order = (existing as any[]).reduce((m, c) => Math.max(m, Number(c.displayOrder) || 0), 0) + 1;
+  for (const c of planned) {
+    await addCategory(db, ctx, {
+      eventId, code: c.code, label: c.label, discipline: c.discipline as any,
+      gender: c.gender, ageGroup: c.ageGroup, minAgeYears: c.minAgeYears, maxAgeYears: c.maxAgeYears,
+      minWeightGrams: c.minWeightGrams, maxWeightGrams: c.maxWeightGrams, teamSize: c.teamSize,
+      feeCode: c.feeCode, displayOrder: order++,
+    } as any);
+  }
+  return { added: planned.map((c) => c.label), skipped: planCategories(choices).length - planned.length };
+}

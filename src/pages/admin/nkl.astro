@@ -24,8 +24,8 @@ import { registerScale, recordWeighing, correctWeighing, requestException, decid
 import { NKL_POLICY_V1 } from '@/data/nkl-policy';
 import { checkIn } from '@/db/competition';
 import { cloneEventConfiguration } from '@/db/event-clone';
-import { setupEdition, planCategories, sanctionCandidates, entryFeeOptions, DEFAULT_ENTRY_FEES, DISCIPLINES, EditionSetupError } from '@/db/edition-setup';
-import { WKF_AGE_GROUPS, WKF_RULES, DISCIPLINE_LABEL, ageRange } from '@/data/wkf-categories';
+import { setupEdition, addEditionCategories, planCategories, sanctionCandidates, entryFeeOptions, DEFAULT_ENTRY_FEES, DISCIPLINES, EditionSetupError } from '@/db/edition-setup';
+import { WKF_AGE_GROUPS, ALL_AGE_GROUPS, NATIONAL_AGE_GROUPS, WKF_RULES, DISCIPLINE_LABEL, ageRange, parseWeights } from '@/data/wkf-categories';
 import { NKL_2027_BRIEF } from '@/data/nkl-2027-brief';
 import { formatMinor } from '@/lib/inr';
 import { nkl2027Plan, NKL_2027_RATE, NKL_2027_PERIODS } from '@/data/nkl-2027-pricing';
@@ -94,6 +94,15 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
         message = 'Edition settings saved.';
         break;
       }
+      case 'add-categories': {
+        // Age groups added to an edition that already exists, the national
+        // Under 12 included (owner, 25 November 2026).
+        const choices: any[] = [];
+        for (const g of ALL_AGE_GROUPS) for (const d of DISCIPLINES) if (f.get(`add_${g.key}_${d}`) === 'on') choices.push({ group: g.key, discipline: d, ...(d === 'kumite' && NATIONAL_AGE_GROUPS.some((n) => n.key === g.key) ? { weights: { male: parseWeights(str(`aw_${g.key}_male`)), female: parseWeights(str(`aw_${g.key}_female`)) } } : {}) });
+        const r = await addEditionCategories(db(), ctx, eventId!, choices);
+        message = r.added.length ? `Added ${r.added.length} categor${r.added.length === 1 ? 'y' : 'ies'}: ${r.added.slice(0, 8).join('; ')}${r.added.length > 8 ? '…' : ''}.${r.skipped ? ` ${r.skipped} already existed.` : ''}` : 'Nothing added: those categories already exist (or no Under-12 kumite weights were given).';
+        break;
+      }
       case 'setup-edition': {
         // One act: event, categories, facts, policy, sanction, publication and
         // (when ticked) registration — src/db/edition-setup.ts. The person is
@@ -101,7 +110,7 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
         const picked = num('sanctionPersonId');
         const byId = str('sanctionFederationId') ? await personByFederationId(str('sanctionFederationId')) : null;
         const categories: Array<{ group: any; discipline: any }> = [];
-        for (const g of WKF_AGE_GROUPS) for (const d of DISCIPLINES) if (f.get(`cat_${g.key}_${d}`) === 'on') categories.push({ group: g.key, discipline: d });
+        for (const g of ALL_AGE_GROUPS) for (const d of DISCIPLINES) if (f.get(`cat_${g.key}_${d}`) === 'on') categories.push({ group: g.key, discipline: d, ...(d === 'kumite' && NATIONAL_AGE_GROUPS.some((n) => n.key === g.key) ? { weights: { male: parseWeights(str(`w_${g.key}_male`)), female: parseWeights(str(`w_${g.key}_female`)) } } : {}) });
         const fees: Record<string, string> = {};
         for (const d of DISCIPLINES) if (str(`fee_${d}`)) fees[d] = str(`fee_${d}`);
         if (f.get('confirm') !== 'yes') throw new Error('Tick the confirmation: setting up an edition records the sanction in your name.');
@@ -415,9 +424,11 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
               <table class="nk-t">
                 <thead><tr><th scope="col">Age group</th>{DISCIPLINES.map((d) => <th scope="col">{DISCIPLINE_LABEL[d]}</th>)}</tr></thead>
                 <tbody>
-                  {WKF_AGE_GROUPS.map((g) => (
+                  {ALL_AGE_GROUPS.map((g) => (
                     <tr>
-                      <th scope="row">{g.name} <span class="nk-dim">({ageRange(g)})</span></th>
+                      <th scope="row">{g.name} <span class="nk-dim">({ageRange(g)}{NATIONAL_AGE_GROUPS.some((n) => n.key === g.key) ? '; national group, not WKF' : ''})</span>
+                        {NATIONAL_AGE_GROUPS.some((n) => n.key === g.key) && <span class="nk-wts">Kumite weights, boys <input name={`w_${g.key}_male`} placeholder="-30,-35,-40,+40" size="16" /> girls <input name={`w_${g.key}_female`} placeholder="-30,-35,+35" size="16" /></span>}
+                      </th>
                       {DISCIPLINES.map((d) => (
                         <td>
                           <label class="nk-check">
@@ -528,6 +539,33 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
             ))}
           </ul>
           <p class="nk-dim">Every line is read from the edition's own records: nothing here is ticked by hand.</p>
+        </section>
+      )}
+
+      {tab === 'settings' && canAnywhere(principal, 'competition:write') && (
+        <section class="nk-card" aria-labelledby="nk-addcat-h">
+          <h2 id="nk-addcat-h">Add categories to this edition</h2>
+          <p class="nk-dim">For an age group not chosen at setup, or the national Under 12 (ages 10 and 11 on the first day). A category the edition already has is skipped. Under-12 kumite needs its weight divisions typed (for example -30,-35,-40,+40): the WKF has no table for that age.</p>
+          <form method="post" action={SELF + `?event=${event.id}&tab=settings`} class="nk-form">
+            <input type="hidden" name="action" value="add-categories" /><input type="hidden" name="eventId" value={event.id} />
+            <div class="nk-scroll nk-wide">
+              <table class="nk-t">
+                <thead><tr><th scope="col">Age group</th>{DISCIPLINES.map((d) => <th scope="col">{DISCIPLINE_LABEL[d]}</th>)}</tr></thead>
+                <tbody>
+                  {ALL_AGE_GROUPS.map((g) => (
+                    <tr>
+                      <th scope="row">{g.name} <span class="nk-dim">({ageRange(g)})</span>
+                        {NATIONAL_AGE_GROUPS.some((n) => n.key === g.key) && <span class="nk-wts">Kumite weights, boys <input name={`aw_${g.key}_male`} placeholder="-30,-35,-40,+40" size="16" /> girls <input name={`aw_${g.key}_female`} placeholder="-30,-35,+35" size="16" /></span>}
+                      </th>
+                      {DISCIPLINES.map((d) => <td><label class="nk-check"><input type="checkbox" name={`add_${g.key}_${d}`} /> add</label></td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <label>Reason (recorded) <input name="reason" maxlength="200" placeholder="e.g. Under-12 categories added for NKL 2027" /></label>
+            <button class="btn btn-primary">Add the categories</button>
+          </form>
         </section>
       )}
 
@@ -970,4 +1008,6 @@ const athletesOf = (d: any) => (d?.members ?? []).filter((m: any) => m.role === 
     .nk-t tr { border-top: 1px solid var(--border); padding: 8px 0; }
     .nk-t td { border: 0; padding: 4px 0; }
   }
+  .nk-wts { display: block; font-weight: 400; font-size: .82rem; margin-top: 4px; }
+  .nk-wts input { margin: 2px 4px; }
 </style>

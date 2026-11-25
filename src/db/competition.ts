@@ -275,8 +275,13 @@ export async function transitionEvent(
         'Registration cannot open on an event that has not been sanctioned.'
       );
     }
-    const counted = await db.select({ n: sql<number>`count(*)::int` })
-      .from(s.eventCategories).where(eq(s.eventCategories.eventId, event.id));
+    // A competition is entered by category, so it needs some. A seminar, camp,
+    // training session, Dan training, grading or course is registered for
+    // without categories (src/db/event-registrations.ts, 25 November 2026).
+    const COMPETITIONS = ['national_championship', 'open_national', 'state_championship', 'district_championship', 'selection_trial'];
+    const counted = COMPETITIONS.includes(String(event.kind))
+      ? await db.select({ n: sql<number>`count(*)::int` }).from(s.eventCategories).where(eq(s.eventCategories.eventId, event.id))
+      : [{ n: 1 }];
     if (Number(counted[0]?.n ?? 0) === 0) {
       throw new CompetitionError(
         'no_categories',

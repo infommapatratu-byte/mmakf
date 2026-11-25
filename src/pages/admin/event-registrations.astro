@@ -1,0 +1,175 @@
+---
+// /admin/event-registrations — who has registered for each event, and the
+// event's registration settings (src/db/event-registrations.ts). Reading needs
+// competition:read; changing settings and deciding registrations needs
+// competition:write for the event's own level (national, state, district or
+// the organising club). ?event=<id>&format=csv downloads the list.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  deskEvents, deskEvent, saveSettings, decideRegistration, registrationsCsv, ROLES, STATUS_LABEL, RegistrationError, type Role,
+} from '@/db/event-registrations';
+import { FEE_MASTER } from '@/data/fee-master-2026';
+import { FEE_ADDITIONS } from '@/data/fee-additions-2026-11-08';
+
+export const prerender = false;
+const SELF = '/admin/event-registrations';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const eventId = Number(Astro.url.searchParams.get('event') ?? '');
+let message = '';
+let ok = false;
+
+if (Astro.request.method === 'POST' && principal && configured && Number.isInteger(eventId) && eventId > 0) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new RegistrationError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-event-registrations', 60, 60);
+    if (!limit.ok) throw new RegistrationError('rate', 'Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'Event registration' };
+    if (str('action') === 'settings') {
+      await saveSettings(db(), ctx, eventId, {
+        open: str('open'), roles: f.getAll('roles').map(String), capacity: str('capacity'), feeCode: str('feeCode'),
+        minAge: str('minAge'), maxAge: str('maxAge'), membersOnly: str('membersOnly'), note: str('note'),
+      });
+      message = 'Registration settings saved.';
+    } else if (str('action') === 'decide') {
+      const r = await decideRegistration(db(), ctx, Number(str('id')), { status: str('status'), note: str('note') });
+      message = `${STATUS_LABEL[r.status]}.${r.emailed ? ' The person has been emailed.' : ' No email was sent (none given, or the mailbox is not connected): tell them by phone.'}`;
+    } else throw new RegistrationError('action', 'That action is not on this page.');
+    ok = true;
+  } catch (err: any) {
+    ok = false;
+    message = err instanceof RegistrationError ? err.message
+      : err?.name === 'ForbiddenError' ? 'Your account does not hold competition:write for this event.'
+        : `Not done: ${String(err?.message ?? err).slice(0, 200)}`;
+  }
+}
+
+let events: any[] = [];
+let one: Awaited<ReturnType<typeof deskEvent>> = null;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    if (Number.isInteger(eventId) && eventId > 0) one = await deskEvent(db(), principal, eventId);
+    else events = await deskEvents(db(), principal);
+  } catch (err: any) { loadError = `Could not load: ${String(err?.message ?? err).slice(0, 160)}`; }
+}
+if (one && Astro.url.searchParams.get('format') === 'csv' && one.mayManage) {
+  return new Response(registrationsCsv(one.rows), {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${one.event.code}-registrations.csv"`, 'Cache-Control': 'private, no-store' },
+  });
+}
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—');
+// Every fee a seminar, camp, course, grading or session could be charged at.
+const feeOptions = [...FEE_MASTER, ...FEE_ADDITIONS].filter((f) => ['training', 'course', 'grading', 'event_entry', 'other'].includes(String(f.kind)));
+const byRole = (rows: any[]) => Object.entries(ROLES).map(([k, l]) => [l, rows.filter((r) => r.role === k && r.status !== 'cancelled').length] as const).filter(([, n]) => n > 0);
+---
+
+<AdminShell title={one ? `Registrations — ${one.event.title}` : 'Event registrations'} requires="competition:read" intro="Everyone registered for each event: participants and coaches at seminars, camps, training sessions, Dan training, gradings and courses; coaches, referees, judges, officials and delegations at competitions. Members and non-members alike. An event takes registrations while it is open for registration and its settings here allow it.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+
+    {!one && (
+      <section class="nk-card" aria-labelledby="er-h">
+        <h2 id="er-h">Events</h2>
+        <p class="nk-dim">Create an event at <a href="/admin/competition">Competitions</a> (kinds include seminar, camp, training session, Dan training, grading, technical course and referee course), take it through sanction and publication, and open its registration. It then takes registrations at www.mmakf.in/events/&lt;code&gt;.</p>
+        {events.length === 0 ? <p class="nk-flag">No event yet.</p> : (
+          <div class="nk-scroll">
+            <table class="nk-t">
+              <thead><tr><th scope="col">Event</th><th scope="col">Kind</th><th scope="col">Starts</th><th scope="col">Status</th><th scope="col">Received</th><th scope="col">Confirmed</th><th scope="col">Waiting</th></tr></thead>
+              <tbody>
+                {events.map((e) => (
+                  <tr>
+                    <td><a href={`${SELF}?event=${e.id}`}>{e.title}</a><br /><span class="nk-dim">{e.code}</span></td>
+                    <td>{e.kindLabel}</td><td>{day(e.startsOn)}</td><td>{String(e.status).replace(/_/g, ' ')}</td>
+                    <td>{e.received}</td><td>{e.confirmed}</td><td>{e.waitlisted}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )}
+
+    {one && (
+      <>
+        <p><a href={SELF}>← All events</a> · <a href={`/events/${encodeURIComponent(one.event.code)}`}>Public page</a>{one.mayManage && <> · <a href={`${SELF}?event=${one.event.id}&format=csv`}>Download the list (CSV)</a></>}</p>
+        <section class="nk-card" aria-labelledby="er-s-h">
+          <h2 id="er-s-h">{one.kindLabel} · {day(one.event.startsOn)} · {one.state.open ? 'taking registrations' : one.state.why}</h2>
+          {one.event.status !== 'registration_open' && <p class="nk-flag">The event itself is {String(one.event.status).replace(/_/g, ' ')}: it takes registrations once it is moved to “registration open” at <a href="/admin/competition">Competitions</a>.</p>}
+          <p class="nk-row">{byRole(one.rows).map(([l, n]) => <span class="nk-st nk-st-approved">{l}: {n}</span>)}</p>
+          {one.mayManage && (
+            <form method="post" action={`${SELF}?event=${one.event.id}`} class="nk-form">
+              <input type="hidden" name="action" value="settings" />
+              <label class="nk-check"><input type="checkbox" name="open" value="yes" checked={one.settings.open} /> Registration open (while the event is)</label>
+              <fieldset class="er-roles"><legend>Who may register</legend>
+                {Object.entries(ROLES).map(([k, l]) => <label class="nk-check"><input type="checkbox" name="roles" value={k} checked={one!.settings.roles.includes(k as Role)} /> {l}</label>)}
+              </fieldset>
+              <label>Places (empty: no limit) <input name="capacity" inputmode="numeric" value={one.settings.capacity ?? ''} /></label>
+              <label>Youngest participant (age on the first day) <input name="minAge" inputmode="numeric" value={one.settings.minAge ?? ''} placeholder="e.g. 5" /></label>
+              <label>Oldest participant <input name="maxAge" inputmode="numeric" value={one.settings.maxAge ?? ''} /></label>
+              <label>Fee (from the fee register; empty: no fee)
+                <select name="feeCode"><option value="">No fee</option>{feeOptions.map((f) => <option value={f.code} selected={one!.settings.feeCode === f.code}>{f.label}</option>)}</select>
+              </label>
+              <label class="nk-check"><input type="checkbox" name="membersOnly" value="yes" checked={one.settings.membersOnly} /> MMAKF members only (normally off: non-members are welcome)</label>
+              <label>Note shown on the event page <textarea name="note" rows="2" maxlength="600">{one.settings.note ?? ''}</textarea></label>
+              <button class="btn btn-primary">Save settings</button>
+            </form>
+          )}
+        </section>
+
+        <section class="nk-card" aria-labelledby="er-l-h">
+          <h2 id="er-l-h">Registrations ({one.rows.length})</h2>
+          {one.rows.length === 0 ? <p class="nk-flag">Nobody has registered yet.</p> : (
+            <div class="nk-scroll">
+              <table class="nk-t">
+                <thead><tr><th scope="col">Ref</th><th scope="col">Name</th><th scope="col">As</th><th scope="col">Age</th><th scope="col">Member</th><th scope="col">Academy · grade</th><th scope="col">Contact</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  {one.rows.map((r) => (
+                    <tr>
+                      <td>{r.ref}</td>
+                      <td>{r.fullName}{r.qualification ? <><br /><span class="nk-dim">{r.qualification}</span></> : ''}</td>
+                      <td>{ROLES[r.role as Role] ?? r.role}</td>
+                      <td>{r.age != null ? `${r.age} · ${r.band}` : '—'}{r.guardianName ? <><br /><span class="nk-dim">Guardian: {r.guardianName}</span></> : ''}</td>
+                      <td>{r.personId ? 'Member' : r.memberRef ? `Not matched (${r.memberRef})` : 'Non-member'}</td>
+                      <td>{[r.academy, r.grade].filter(Boolean).join(' · ') || '—'}{r.city || r.state ? <><br /><span class="nk-dim">{[r.city, r.state, r.country].filter(Boolean).join(', ')}</span></> : ''}</td>
+                      <td>{r.phone ?? ''}{r.email ? <><br />{r.email}</> : ''}</td>
+                      <td>
+                        {STATUS_LABEL[r.status] ?? r.status}
+                        {one!.mayManage && (
+                          <form method="post" action={`${SELF}?event=${one!.event.id}`} class="nk-inline">
+                            <input type="hidden" name="action" value="decide" /><input type="hidden" name="id" value={r.id} />
+                            <select name="status" aria-label={`Decide ${r.ref}`}>
+                              {['confirmed', 'waitlisted', 'cancelled', 'submitted'].filter((x) => x !== r.status).map((x) => <option value={x}>{STATUS_LABEL[x]}</option>)}
+                            </select>
+                            <button class="btn btn-ghost btn-sm">Save</button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </>
+    )}
+  </div>
+</AdminShell>
+
+<style>
+  .er-roles { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .er-roles legend { font-weight: 600; margin-bottom: 4px; }
+</style>

@@ -8,6 +8,7 @@ import { isConfigured, db } from '@/db';
 import { entryOpenCatalogue } from '@/db/competition';
 import { publicEvents } from '@/pages/api/competition/[...action]';
 import { isProposed, proposedSuffix } from '@/lib/event-facts';
+import { EVENT_KIND_LABEL, COMPETITION_KINDS, openRegistrationCodes } from '@/db/event-registrations';
 
 export const prerender = false;
 
@@ -30,6 +31,10 @@ try {
     competitions = ((await publicEvents(60)) as any[]).filter((e) => !['results_final', 'archived'].includes(e.status) && (!e.endsOn || e.endsOn >= today));
   }
 } catch (err) { console.error('[events] competitions', err); }
+// Events whose open registration (src/db/event-registrations.ts) takes people now:
+// participants and coaches for training of every kind, officials at a competition.
+let registering = new Set<string>();
+try { if (isConfigured()) registering = await openRegistrationCodes(db()); } catch (err) { console.error('[events] registration', err); }
 const COMP_STATUS: Record<string, string> = {
   published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
   check_in: 'Check-in', live: 'Under way', results_pending: 'Results to follow',
@@ -69,14 +74,15 @@ const programs = await get<any[]>('programs');
               {e.startsOn && <div class="event-yr">{String(e.startsOn).slice(0, 4)}</div>}
             </div>
             <div>
-              <div class="event-type">Competition · {COMP_STATUS[e.status] ?? e.status}{isProposed(e, 'dates') ? ' · Proposed dates' : ''}</div>
+              <div class="event-type">{EVENT_KIND_LABEL[e.kind] ?? 'Event'} · {COMP_STATUS[e.status] ?? e.status}{isProposed(e, 'dates') ? ' · Proposed dates' : ''}</div>
               <div class="event-title">{e.title}</div>
               {e.city && <div class="event-loc">{e.city}{proposedSuffix(e, 'city')}</div>}
             </div>
             <div class="event-right">
-              {e.status === 'registration_open'
-                ? <a href={`/compete/${encodeURIComponent(e.code)}`} class="btn btn-primary">Register a team</a>
-                : <a href={`/competitions?event=${e.id}`} class="btn btn-ghost">Event page</a>}
+              {registering.has(e.code) && !COMPETITION_KINDS.includes(e.kind) && <a href={`/events/${encodeURIComponent(e.code)}#register`} class="btn btn-primary">Register</a>}
+              {e.status === 'registration_open' && COMPETITION_KINDS.includes(e.kind) && <a href={`/compete/${encodeURIComponent(e.code)}`} class="btn btn-primary">Register a team</a>}
+              {registering.has(e.code) && COMPETITION_KINDS.includes(e.kind) && <a href={`/events/${encodeURIComponent(e.code)}#register`} class="btn btn-ghost">Coaches, referees, judges</a>}
+              <a href={`/events/${encodeURIComponent(e.code)}`} class="btn btn-ghost">Event page</a>
             </div>
           </div>
         ))}
@@ -534,7 +540,7 @@ const programs = await get<any[]>('programs');
   .event-row:hover { border-color: var(--gold); }
   @media (max-width: 640px) {
     .event-row { grid-template-columns: 70px 1fr; }
-    .event-right { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding-top: 14px; border-top: 1px dashed var(--border); }
+    .event-right { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding-top: 14px; border-top: 1px dashed var(--border); }
   }
   .event-date { text-align: center; }
   .event-day {

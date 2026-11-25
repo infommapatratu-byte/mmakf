@@ -401,6 +401,13 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/learn/[audience]')) paths.push(...audienceRoutes());
   if (routes.includes('/kata/[slug]')) paths.push(...kataRoutes());
   if (routes.includes('/documents/[code]')) paths.push(...docCodes.map((c) => `/documents/${encodeURIComponent(c)}`));
+  if (routes.includes('/events/[code]') && isConfigured()) {
+    // Every event the public can see has its own page (src/pages/events/[code].astro).
+    try {
+      const { publicEvents } = await import('@/pages/api/competition/[...action]');
+      paths.push(...((await publicEvents(200)) as any[]).map((e) => `/events/${encodeURIComponent(e.code)}`));
+    } catch { /* the page list stays without them */ }
+  }
   if (routes.includes('/shotokan/techniques/[slug]')) paths.push(...techniqueRoutes());
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));

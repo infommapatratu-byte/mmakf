@@ -1,0 +1,123 @@
+---
+// /admin/activations — switch an offer or a feature on or off for everyone,
+// one state, or one account (src/db/activations.ts). The most specific rule
+// decides: the account's own, then its state's, then everyone's, then the
+// feature's default. role:grant, national.
+import AdminShell from '@/components/AdminShell.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import * as s from '@/db/schema';
+import { asc } from 'drizzle-orm';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { FEATURES, SCOPES, listRules, addRule, endRule, ActivationError } from '@/db/activations';
+
+export const prerender = false;
+const SELF = '/admin/activations';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+const mayManage = !!principal && canAnywhere(principal, 'role:grant');
+let message = '';
+let ok = false;
+
+if (Astro.request.method === 'POST' && principal && configured && mayManage) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new ActivationError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'admin-activations', 30, 60);
+    if (!limit.ok) throw new ActivationError('rate', 'Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: 'Offers and access' };
+    if (str('action') === 'add') {
+      await addRule(db(), ctx, { feature: str('feature'), scope: str('scope'), stateUnitId: str('stateUnitId'), account: str('account'), on: str('on') === 'yes', note: str('note') });
+      message = 'Saved. It applies at once.';
+    } else if (str('action') === 'end') {
+      await endRule(db(), ctx, Number(str('id')));
+      message = 'Rule ended. The next rule up (state, everyone, or the default) applies again.';
+    } else throw new ActivationError('action', 'That action is not on this page.');
+    ok = true;
+  } catch (err: any) {
+    ok = false;
+    message = err instanceof ActivationError ? err.message : err?.name === 'ForbiddenError' ? 'This needs role:grant at national level.' : `Not done: ${String(err?.message ?? err).slice(0, 200)}`;
+  }
+}
+
+let rules: any[] = [];
+let states: Array<{ id: number; name: string }> = [];
+if (principal && configured && mayManage) {
+  try {
+    rules = await listRules(db(), principal);
+    states = await db().select({ id: s.stateUnits.id, name: s.stateUnits.state }).from(s.stateUnits).orderBy(asc(s.stateUnits.state));
+  } catch (err: any) { message = message || `Could not load: ${String(err?.message ?? err).slice(0, 160)}`; }
+}
+const live = rules.filter((r) => !r.endedAt);
+const past = rules.filter((r) => r.endedAt).slice(0, 30);
+const when = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
+---
+
+<AdminShell title="Offers and access" requires="role:grant" intro="Switch an offer or a feature on or off for everyone, for one state, or for one account. The most specific rule decides: an account's own rule, then its state's, then everyone's, then the default shown below.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+
+    <section class="nk-card" aria-labelledby="ac-f-h">
+      <h2 id="ac-f-h">What can be switched</h2>
+      <div class="nk-scroll">
+        <table class="nk-t">
+          <thead><tr><th scope="col">Offer or feature</th><th scope="col">Default</th><th scope="col">Where it shows</th></tr></thead>
+          <tbody>{Object.entries(FEATURES).map(([, f]) => <tr><td>{f.label}</td><td>{f.default ? 'On' : 'Off'}</td><td>{f.help}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </section>
+
+    {mayManage && (
+      <section class="nk-card" aria-labelledby="ac-add-h">
+        <h2 id="ac-add-h">Add a rule</h2>
+        <form method="post" action={SELF} class="nk-form">
+          <input type="hidden" name="action" value="add" />
+          <label>Offer or feature <select name="feature" required>{Object.entries(FEATURES).map(([k, f]) => <option value={k}>{f.label}</option>)}</select></label>
+          <label>For <select name="scope" required>{Object.entries(SCOPES).map(([k, l]) => <option value={k}>{l}</option>)}</select></label>
+          <label>State (for “one state”) <select name="stateUnitId"><option value="">—</option>{states.map((x) => <option value={x.id}>{x.name}</option>)}</select></label>
+          <label>Account (for “one account”): sign-in email or MMAKF ID <input name="account" maxlength="200" placeholder="name@example.com or MMAKF-MEM-2026-000123" /></label>
+          <fieldset class="ac-on"><legend>Switch</legend>
+            <label class="nk-check"><input type="radio" name="on" value="yes" checked /> On</label>
+            <label class="nk-check"><input type="radio" name="on" value="no" /> Off</label>
+          </fieldset>
+          <label>Note (why) <input name="note" maxlength="300" /></label>
+          <button class="btn btn-primary">Save the rule</button>
+        </form>
+      </section>
+    )}
+
+    <section class="nk-card" aria-labelledby="ac-live-h">
+      <h2 id="ac-live-h">Rules in force ({live.length})</h2>
+      {live.length === 0 ? <p class="nk-flag">None: every offer and feature follows its default.</p> : (
+        <div class="nk-scroll">
+          <table class="nk-t">
+            <thead><tr><th scope="col">Offer or feature</th><th scope="col">For</th><th scope="col">Switch</th><th scope="col">Since</th><th scope="col">Note</th><th scope="col"></th></tr></thead>
+            <tbody>
+              {live.map((r) => (
+                <tr>
+                  <td>{r.featureLabel}</td><td>{r.target}</td><td>{r.active ? 'On' : 'Off'}</td><td>{when(r.createdAt)}</td><td>{r.note ?? ''}</td>
+                  <td>{mayManage && <form method="post" action={SELF} class="nk-inline"><input type="hidden" name="action" value="end" /><input type="hidden" name="id" value={r.id} /><button class="btn btn-ghost btn-sm">End</button></form>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {past.length > 0 && (
+        <details><summary>Ended rules ({past.length})</summary>
+          <ul>{past.map((r) => <li>{r.featureLabel} · {r.target} · {r.active ? 'On' : 'Off'} · {when(r.createdAt)} to {when(r.endedAt)}</li>)}</ul>
+        </details>
+      )}
+    </section>
+  </div>
+</AdminShell>
+
+<style>
+  .ac-on { border: 0; padding: 0; margin: 0; display: flex; gap: 18px; }
+</style>

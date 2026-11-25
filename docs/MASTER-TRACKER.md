@@ -332,4 +332,28 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
   and sign-in, registration and payment pages link the policies. The Meta app icon is the crest at
   1024 × 1024 (public/brand/mmakf-app-icon-1024.png). Waiting on the owner: deploy, publish the three
   documents, enter the keys, and the Meta dashboard steps.
+- **25 Nov 2026 — Open event registration, Under-12 categories, offers by region or account, the
+  Executive programme's extra classes, the super admin's direct changes, one short list of shop
+  suggestions.** Owner's requests of 24–25 Nov. /events/<code> (src/db/event-registrations.ts,
+  migration 0103 + lockdown 0104): every event kind registers its own people — participants and
+  coaches at seminars, camps, training sessions, Dan training (new kinds training_session and
+  dan_training), gradings and courses; referees and judges at referee courses; coaches, referees,
+  judges, technical officials, team managers and medical officers at competitions (athletes still
+  enter through the entry register). Non-competition events now open registration without categories
+  (transitionEvent refused them all before). Members are linked by MMAKF ID and date of birth; non-members
+  register with their own details and are never charged a membership to take part. Under-18s need a
+  guardian's name, number and consent; officials give their qualification. Share (phone share sheet,
+  WhatsApp, copy link). Office desk /admin/event-registrations: places, ages, roles, fee, members-only,
+  confirm/waitlist/cancel with an email, CSV. /admin/activations (src/db/activations.ts): switch an
+  offer or feature on or off for everyone, a state or one account (membership invitation, affiliation
+  offer, Executive programme offer on /my, event registration). Under 12 (ages 10–11, national, not
+  WKF) in the category planner; its kumite divisions are typed by the office; "Add categories to this
+  edition" for a live edition. Executive programme: four classes a month; executive.extra-class
+  (proposed, the monthly fee over four) for a fifth week or any extra session; the records desk counts
+  each month's classes from the member's class days and records extra classes by the class; the desk
+  now names the 8 November catalogue additions. SUPER_ADMIN changes name, date of birth and gender
+  directly (audited with old and new values) and may decide a change request they filed. The shop
+  shows one ranked list of at most four suggestions, re-ranked in the browser by its own history.
+  Declined: publishing 100,000 vacancies that are not real, approved posts; recreating another
+  institution's homepage design.
 

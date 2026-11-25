@@ -15,7 +15,8 @@
 //     ASSERTED link the guardianship desk verifies, never authority by itself;
 //   - name, date of birth and gender are governed: the desk files a change
 //     request (requestProfileChange) that another officer decides at
-//     /admin/profile-changes — the four-eyes rule is not bypassed here;
+//     /admin/profile-changes — except for the super admin, who changes them
+//     directly (owner, 25 November 2026), audited with old and new values;
 //   - a payment is recordEarlierPayment() (src/db/recorded-payments.ts): order,
 //     receipt in the one series, ledger, and the receipt email;
 //   - the form's other answers (school, parents, emergency number, address as
@@ -27,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import * as s from './schema';
 import * as idn from './identity.schema';
 import { createPerson, writeAudit, type AuditContext } from './federation';
-import { assertCan, assertCanAnywhere, canAnywhere, type Principal } from '@/lib/rbac';
+import { assertCan, assertCanAnywhere, canAnywhere, isSuperAdmin, type Principal } from '@/lib/rbac';
 import { assertRelationship, requestProfileChange } from './identity';
 
 type DB = any;
@@ -51,6 +52,7 @@ export const OFFICE_FIELDS = {
   purpose: 'Purpose of joining',
   formDate: 'Date of the membership form',
   formReference: 'Form or payment reference',
+  classDays: 'Class days (Executive programme: e.g. Sat, or Tue and Thu)',
   notes: "Office's notes",
 } as const;
 export type OfficeField = keyof typeof OFFICE_FIELDS;
@@ -318,6 +320,14 @@ export async function saveRecord(db: DB, ctx: AuditContext, personId: number, in
     if (!current) {
       await db.update(s.persons).set({ [field]: value, updatedAt: new Date() }).where(eq(s.persons.id, personId));
       await writeAudit(db, ctx, { entityType: 'person', entityId: personId, action: 'update', newValue: { filledFromForm: field } });
+      filled.push(field);
+      continue;
+    }
+    // The super admin may change a governed field directly (owner, 25 November
+    // 2026: "super admin can do anything"); the old and new values are audited.
+    if (isSuperAdmin(ctx.principal)) {
+      await db.update(s.persons).set({ [field]: value, updatedAt: new Date() }).where(eq(s.persons.id, personId));
+      await writeAudit(db, ctx, { entityType: 'person', entityId: personId, action: 'update', oldValue: { [field]: current }, newValue: { [field]: value, governedChangeBySuperAdmin: true } });
       filled.push(field);
       continue;
     }

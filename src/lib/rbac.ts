@@ -1087,6 +1087,20 @@ export function canAnywhere(
   );
 }
 
+/**
+ * Does the principal hold an active SUPER_ADMIN binding, from a named account?
+ *
+ * Owner, 25 November 2026: "the super admin can do anything". Used only where
+ * the federation decided the super admin may act alone: a governed profile
+ * change (name, date of birth, gender) applied or approved without a second
+ * officer (src/db/member-records.ts, src/db/identity.ts). Every such act is
+ * still audited under the super admin's own name.
+ */
+export function isSuperAdmin(principal: Principal | null | undefined): boolean {
+  if (!principal || !Array.isArray(principal.bindings) || principal.userId == null) return false;
+  return principal.bindings.some((b) => b.role === 'SUPER_ADMIN' && bindingActive(b));
+}
+
 /** Throwing variant for endpoints: returns void or throws ForbiddenError. */
 export class ForbiddenError extends Error {
   // Declared as a field rather than a constructor parameter property, so this

@@ -88,6 +88,8 @@ let dependants = 0;
 let pendingClaims = 0;
 // A coach or instructor: offered /my/teaching (requests to teach, their week).
 let teaches = false;
+// Offers the office has switched on for this account, its state or everyone (src/db/activations.ts).
+let offers: { affiliation: boolean; executive: boolean } = { affiliation: false, executive: false };
 let loadError: string | null = null;
 
 let passport: AthletePassport | null = null;
@@ -110,6 +112,11 @@ if (!configured) {
     gate = 'no_person';
   } else {
     person = (await db().select().from(s.persons).where(eq(s.persons.id, user.personId)).limit(1))[0] ?? null;
+    try {
+      const { isActive } = await import('@/db/activations');
+      const who = { userId: identity.userId, stateUnitId: person?.stateUnitId ?? null };
+      offers = { affiliation: await isActive(db(), 'affiliation_offer', who), executive: await isActive(db(), 'executive_programme', who) };
+    } catch { /* no offers shown */ }
     if (!person) {
       gate = 'no_person';
     } else {
@@ -477,6 +484,26 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           <div style="margin:0 0 28px">
             <ProfilePhotoForm personId={person.id} name={person.fullName} photoUrl={person.photoUrl ?? null} minorSelf={(ageOn(person.dob, new Date()) ?? 99) < 18} />
           </div>
+
+          {(offers.affiliation || offers.executive) && (
+            <section class="my-offers" aria-labelledby="mo-h">
+              <h2 id="mo-h" class="fd-title">For you</h2>
+              <div class="my-offers-grid">
+                {offers.affiliation && (
+                  <a class="my-offer" href="/affiliation">
+                    <strong>Affiliate with MMAKF</strong>
+                    <span>For a club, academy, school or coach: recognition, your students' gradings and entries through the federation.</span>
+                  </a>
+                )}
+                {offers.executive && (
+                  <a class="my-offer" href="/fees#executive">
+                    <strong>The Executive programme</strong>
+                    <span>Four classes a month in a small group. A class beyond the four, such as a fifth week, is charged per class.</span>
+                  </a>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* ── Your fees: what is paid, what is due, one tap to pay ───── */}
           <section class="fd" aria-labelledby="fd-h">
@@ -1000,4 +1027,10 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
   .fd-overdue .fd-what span { color: var(--red, #8e1212); font-weight: 600; }
   .fd-off { font-size: .88rem; color: var(--muted); }
   @media (max-width: 560px) { .fd-pay { width: 100%; } }
+  .my-offers { margin: 0 0 28px; }
+  .my-offers-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
+  .my-offer { display: grid; gap: 4px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); text-decoration: none; color: inherit; }
+  .my-offer strong { font-size: 1.02rem; }
+  .my-offer span { font-size: .9rem; color: var(--muted); line-height: 1.5; }
+  .my-offer:hover, .my-offer:focus-visible { border-color: var(--gold-dim, #8a6d1f); }
 </style>

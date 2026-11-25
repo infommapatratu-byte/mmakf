@@ -1,0 +1,274 @@
+---
+// /events/<event code> — one event's page: what, when and where, a share
+// button, and registration for everyone (src/db/event-registrations.ts).
+// Seminars, camps, training sessions, Dan training, gradings and courses take
+// participants and coaches; a competition takes its officials and delegation
+// here, while athletes enter through the entry register. Members are linked to
+// their record; non-members register with their own details and are invited,
+// never required, to join.
+
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { publicFeeList, findFee, priceText, payLink } from '@/db/public-fees';
+import { publicEventByCode, register, sendRegistrationEmail, ROLES, STATUS_LABEL, RegistrationError, type Role } from '@/db/event-registrations';
+import { isActive, whoFor } from '@/db/activations';
+
+export const prerender = false;
+const code = String(Astro.params.code ?? '').toUpperCase();
+const configured = isConfigured();
+let page: Awaited<ReturnType<typeof publicEventByCode>> = null;
+try { page = configured ? await publicEventByCode(db(), code) : null; } catch (err) { console.error('[event page]', err); page = null; }
+if (!page) Astro.response.status = 404;
+
+let userId: number | null = null;
+try { userId = configured ? (await identify(Astro.request.headers.get('cookie')))?.userId ?? null : null; } catch { userId = null; }
+
+const FIELDS = ['role', 'fullName', 'dob', 'gender', 'phone', 'email', 'academy', 'city', 'state', 'country', 'grade', 'qualification', 'memberRef', 'guardianName', 'guardianPhone', 'notes'] as const;
+let values: Record<string, string> = {};
+let error = '';
+let done: { ref: string; status: string; member: boolean; unmatched: boolean; emailed: boolean } | null = null;
+
+if (Astro.request.method === 'POST' && page) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new RegistrationError('origin', 'The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'event-register', 10, 3600);
+    if (!limit.ok) throw new RegistrationError('rate', 'Too many registrations from this connection. Try again in an hour, or write to admin@mmakf.in.');
+    const f = await readSubmission(Astro.request);
+    for (const k of FIELDS) values[k] = String(f.get(k) ?? '');
+    const r = await register(db(), code, {
+      ...values, guardianConsent: String(f.get('guardianConsent') ?? ''), declaration: String(f.get('declaration') ?? ''), website: String(f.get('website') ?? ''),
+    }, { ip: clientIp(Astro.request), userId });
+    const mail = await sendRegistrationEmail(db(), r.id);
+    done = { ref: r.ref, status: r.status, member: r.member, unmatched: r.memberRefUnmatched, emailed: mail.sent };
+    values = {};
+    page = await publicEventByCode(db(), code);
+  } catch (err: any) {
+    if (err instanceof RegistrationError) error = err.message;
+    else {
+      error = 'The registration could not be recorded. Try again, or write to admin@mmakf.in.';
+      console.error('[event register]', String(err?.message ?? err).slice(0, 200));
+    }
+  }
+}
+
+const e: any = page?.event ?? null;
+const settings = page?.settings ?? null;
+let fee: { text: string; href: string | null; label: string } | null = null;
+if (page && settings?.feeCode) {
+  try {
+    const f = findFee(await publicFeeList(db()), settings.feeCode);
+    if (f) { const link = f.amountPaise != null ? payLink(f, Boolean(userId)) : null; fee = { text: priceText(f), href: link?.href ?? null, label: f.label }; }
+  } catch { fee = null; }
+}
+let invite = true;
+try { invite = configured ? await isActive(db(), 'membership_invite', await whoFor(db(), userId)) : true; } catch { invite = true; }
+
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
+const when = e ? (e.startsOn ? `${day(e.startsOn)}${e.endsOn && e.endsOn !== e.startsOn ? ` – ${day(e.endsOn)}` : ''}` : 'Dates to be announced') : '';
+const closes = e?.registrationClosesAt ? new Date(e.registrationClosesAt).toLocaleString('en-IN', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : null;
+const url = e ? `https://www.mmakf.in/events/${encodeURIComponent(e.code)}` : '';
+const shareText = e ? `${e.title}${e.startsOn ? `, ${day(e.startsOn)}` : ''}${e.city ? `, ${e.city}` : ''}. Register: ${url}` : '';
+const v = (k: string) => values[k] ?? '';
+const roleNow = v('role') || settings?.roles[0] || 'participant';
+const officialRoles = ['referee', 'judge', 'technical_official', 'medical'];
+---
+
+<Base
+  title={e ? `${e.title} — register — MMAKF` : 'Event not found — MMAKF'}
+  description={e ? `${page!.kindLabel}${e.startsOn ? `, ${day(e.startsOn)}` : ''}${e.city ? `, ${e.city}` : ''}. Register online with MMAKF${page!.isCompetition ? ' as a coach, referee, judge or official' : ''}.` : 'Event not found.'}
+  breadcrumbs={e ? [{ name: 'Events', url: '/events' }, { name: e.title, url: `/events/${e.code}` }] : undefined}
+  noindex={!e}
+>
+  {!e ? (
+    <section><div class="container ep-nf"><h1 class="display-2">This event is not on the calendar.</h1><p><a href="/events">See every event</a></p></div></section>
+  ) : (
+    <>
+      <section class="ep-hero">
+        <div class="container">
+          <p class="ep-kind">{page!.kindLabel}{page!.open ? ' · Registration open' : ''}</p>
+          <h1 class="ep-title">{e.title}</h1>
+          <ul class="ep-facts" role="list">
+            <li><strong>When</strong> {when}</li>
+            {(e.venue || e.city) && <li><strong>Where</strong> {[e.venue, e.city].filter(Boolean).join(', ')}</li>}
+            {closes && page!.open && <li><strong>Registration closes</strong> {closes}</li>}
+            {page!.placesLeft != null && page!.open && <li><strong>Places left</strong> {page!.placesLeft === 0 ? 'none — new registrations join the waiting list' : page!.placesLeft}</li>}
+            {fee && <li><strong>Fee</strong> {fee.text}</li>}
+            <li><strong>Reference</strong> {e.code}</li>
+          </ul>
+          <div class="ep-share" data-share data-url={url} data-title={e.title} data-text={shareText}>
+            <button type="button" class="btn btn-ghost" data-share-native hidden>Share</button>
+            <a class="btn btn-ghost" href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>
+            <button type="button" class="btn btn-ghost" data-share-copy>Copy link</button>
+            <span class="ep-copied" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="ep-body">
+        <div class="container ep-grid">
+          <div class="ep-about">
+            {e.description && <div class="ep-desc">{e.description}</div>}
+            {settings?.note && <p class="ep-note">{settings.note}</p>}
+            {page!.isCompetition && (
+              <div class="ep-card">
+                <h2>Athletes</h2>
+                <p>Athletes enter with their MMAKF ID at <a href="/events#register">Event registration</a>, or through their club or state team at <a href={`/compete/${encodeURIComponent(e.code)}`}>team registration</a>. This page is for coaches, referees, judges, technical officials, team managers and medical officers.</p>
+              </div>
+            )}
+            <div class="ep-card">
+              <h2>Who can register</h2>
+              <p>{settings!.roles.map((r) => ROLES[r]).join(' · ')}</p>
+              <p>{settings!.membersOnly ? 'This event is for MMAKF members.' : 'Members and non-members are welcome. You do not need to be a member of MMAKF or of any other federation.'}{settings!.minAge != null || settings!.maxAge != null ? ` Participants aged ${settings!.minAge ?? 'any'}${settings!.maxAge != null ? ` to ${settings!.maxAge}` : ' and over'} on the first day.` : ' Children of every age are welcome, under 12 included, with a parent’s or guardian’s consent.'}</p>
+            </div>
+            {invite && !done?.member && (
+              <div class="ep-card ep-join">
+                <h2>Train with MMAKF all year</h2>
+                <p>Members get an MMAKF ID that anyone can verify, their gradings, results and certificates kept in one place, and entry to federation competitions.</p>
+                <a class="btn btn-ghost" href="/registration">Become a member</a>
+              </div>
+            )}
+          </div>
+
+          <div class="ep-reg" id="register">
+            {done ? (
+              <div class="ep-card ep-done" role="status">
+                <h2>{done.status === 'waitlisted' ? 'You are on the waiting list' : 'Registration received'}</h2>
+                <p>Your reference is <strong class="ep-ref">{done.ref}</strong>. {STATUS_LABEL[done.status]}.</p>
+                <p>{done.emailed ? 'We have emailed you the details.' : 'Keep the reference: the office confirms your place by phone or email.'}</p>
+                {done.unmatched && <p>The MMAKF ID you gave did not match the date of birth on that record, so you are registered with the details you typed. The office will check it.</p>}
+                {fee?.href && <p><a class="btn btn-primary" href={fee.href}>Pay {fee.text}</a></p>}
+                <p><a href={`/events/${encodeURIComponent(e.code)}#register`}>Register someone else</a></p>
+              </div>
+            ) : page!.open ? (
+              <form method="post" action={`/events/${encodeURIComponent(e.code)}#register`} class="ep-card ep-form" novalidate>
+                <h2>Register</h2>
+                {error && <p class="ep-err" role="alert">{error}</p>}
+                <fieldset>
+                  <legend class="input-label">Taking part as</legend>
+                  {settings!.roles.map((r) => (
+                    <label class="ep-radio"><input type="radio" name="role" value={r} checked={roleNow === r} data-official={officialRoles.includes(r) ? 'yes' : 'no'} /> {ROLES[r as Role]}</label>
+                  ))}
+                </fieldset>
+                <div><label class="input-label" for="ep-name">Full name</label><input class="input" id="ep-name" name="fullName" required maxlength="120" autocomplete="name" value={v('fullName')} /></div>
+                <div class="ep-two">
+                  <div><label class="input-label" for="ep-dob">Date of birth</label><input class="input" id="ep-dob" name="dob" type="date" value={v('dob')} data-dob /></div>
+                  <div><label class="input-label" for="ep-gender">Gender</label>
+                    <select class="input" id="ep-gender" name="gender"><option value="">—</option>{['male', 'female', 'other'].map((g) => <option value={g} selected={v('gender') === g}>{g[0].toUpperCase() + g.slice(1)}</option>)}</select></div>
+                </div>
+                <div class="ep-two">
+                  <div><label class="input-label" for="ep-phone">Mobile</label><input class="input" id="ep-phone" name="phone" type="tel" inputmode="tel" required maxlength="20" autocomplete="tel" value={v('phone')} /></div>
+                  <div><label class="input-label" for="ep-email">Email (for the confirmation)</label><input class="input" id="ep-email" name="email" type="email" maxlength="200" autocomplete="email" value={v('email')} /></div>
+                </div>
+                <div><label class="input-label" for="ep-member">MMAKF ID, if you are a member</label><input class="input" id="ep-member" name="memberRef" maxlength="40" placeholder="MMAKF-MEM-2026-000123" autocomplete="off" value={v('memberRef')} /></div>
+                <div class="ep-two">
+                  <div><label class="input-label" for="ep-academy">Academy, club or school</label><input class="input" id="ep-academy" name="academy" maxlength="160" value={v('academy')} /></div>
+                  <div><label class="input-label" for="ep-grade">Grade (belt or Dan)</label><input class="input" id="ep-grade" name="grade" maxlength="80" placeholder="e.g. 3rd Kyu, 1st Dan" value={v('grade')} /></div>
+                </div>
+                <div class="ep-three">
+                  <div><label class="input-label" for="ep-city">City</label><input class="input" id="ep-city" name="city" maxlength="80" value={v('city')} /></div>
+                  <div><label class="input-label" for="ep-state">State</label><input class="input" id="ep-state" name="state" maxlength="80" value={v('state')} /></div>
+                  <div><label class="input-label" for="ep-country">Country</label><input class="input" id="ep-country" name="country" maxlength="80" placeholder="India" value={v('country')} /></div>
+                </div>
+                <div data-qualification>
+                  <label class="input-label" for="ep-qual">Qualification or licence</label>
+                  <input class="input" id="ep-qual" name="qualification" maxlength="300" placeholder="e.g. National Judge B, 2025; coaching certificate" value={v('qualification')} />
+                  <p class="ep-hint">Referees, judges, technical and medical officials: the course, level and year. Write "none yet" if you have none.</p>
+                </div>
+                <fieldset class="ep-guardian" data-guardian>
+                  <legend class="input-label">For anyone under 18: a parent or guardian</legend>
+                  <div class="ep-two">
+                    <div><label class="input-label" for="ep-gname">Parent’s or guardian’s name</label><input class="input" id="ep-gname" name="guardianName" maxlength="120" value={v('guardianName')} /></div>
+                    <div><label class="input-label" for="ep-gphone">Their mobile</label><input class="input" id="ep-gphone" name="guardianPhone" type="tel" inputmode="tel" maxlength="20" value={v('guardianPhone')} /></div>
+                  </div>
+                  <label class="ep-check"><input type="checkbox" name="guardianConsent" value="yes" /> I am the parent or guardian, and I agree to this registration.</label>
+                </fieldset>
+                <div><label class="input-label" for="ep-notes">Anything the office should know (optional)</label><textarea class="input" id="ep-notes" name="notes" rows="2" maxlength="600">{v('notes')}</textarea></div>
+                <div class="ep-hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off" /></label></div>
+                <label class="ep-check"><input type="checkbox" name="declaration" value="yes" required /> The details are true.</label>
+                <button type="submit" class="btn btn-primary">Register</button>
+                <p class="ep-hint">How we use these details: <a href="/privacy-policy">Privacy policy</a> · <a href="/terms">Terms</a></p>
+              </form>
+            ) : (
+              <div class="ep-card"><h2>Registration</h2><p>{page!.why}</p><p>Questions: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a></p></div>
+            )}
+          </div>
+        </div>
+      </section>
+    </>
+  )}
+</Base>
+
+<style>
+  .ep-nf { padding: 64px 0; }
+  .ep-hero { padding: 48px 0 28px; border-bottom: 1px solid var(--border); }
+  .ep-kind { font-family: 'Oswald', sans-serif; letter-spacing: .14em; text-transform: uppercase; font-size: .8rem; color: var(--gold-dim, #8a6d1f); margin: 0 0 8px; }
+  .ep-title { font-family: 'Oswald', sans-serif; font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.05; margin: 0 0 18px; }
+  .ep-facts { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 6px; }
+  .ep-facts strong { display: inline-block; min-width: 10.5rem; }
+  .ep-share { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ep-copied { font-size: .9rem; color: var(--muted); }
+  .ep-body { padding: 32px 0 80px; }
+  .ep-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 32px; align-items: start; }
+  .ep-about { display: grid; gap: 18px; }
+  .ep-desc { white-space: pre-wrap; line-height: 1.7; }
+  .ep-note { line-height: 1.7; }
+  .ep-card { background: var(--card, #fff); border: 1px solid var(--border); border-radius: 14px; padding: 22px; line-height: 1.65; }
+  .ep-card h2 { font-size: 1.15rem; margin: 0 0 8px; }
+  .ep-card a:not(.btn) { text-decoration: underline; }
+  .ep-join { border-color: var(--gold-dim, #8a6d1f); }
+  .ep-form { display: grid; gap: 14px; }
+  .ep-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .ep-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ep-three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .ep-radio, .ep-check { display: flex; gap: 10px; align-items: flex-start; line-height: 1.45; }
+  .ep-radio input, .ep-check input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+  .ep-guardian { padding: 12px !important; border: 1px dashed var(--border) !important; border-radius: 10px; }
+  .ep-hint { margin: 4px 0 0; font-size: .86rem; color: var(--muted); }
+  .ep-err { padding: 10px 12px; border-left: 3px solid var(--red); background: var(--card-2, #f6f1ea); margin: 0; }
+  .ep-ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ep-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .ep-form .btn { justify-self: start; }
+  @media (max-width: 860px) { .ep-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) { .ep-two, .ep-three { grid-template-columns: 1fr; } .ep-facts strong { min-width: 0; display: block; } }
+</style>
+
+<script>
+  // Share: the phone's own share sheet where there is one; copying the link everywhere.
+  document.querySelectorAll<HTMLElement>('[data-share]').forEach((box) => {
+    const url = box.dataset.url || location.href;
+    const native = box.querySelector<HTMLButtonElement>('[data-share-native]');
+    const said = box.querySelector<HTMLElement>('.ep-copied');
+    if (native && 'share' in navigator) {
+      native.hidden = false;
+      native.addEventListener('click', () => { navigator.share({ title: box.dataset.title, text: box.dataset.text, url }).catch(() => {}); });
+    }
+    box.querySelector('[data-share-copy]')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(url); if (said) said.textContent = 'Link copied.'; } catch { if (said) said.textContent = url; }
+    });
+  });
+  // The guardian block for anyone under 18, and the qualification for officials.
+  const form = document.querySelector<HTMLFormElement>('.ep-form');
+  if (form) {
+    const dob = form.querySelector<HTMLInputElement>('[data-dob]');
+    const guardian = form.querySelector<HTMLElement>('[data-guardian]');
+    const qual = form.querySelector<HTMLElement>('[data-qualification]');
+    const update = () => {
+      let minor = false;
+      if (dob?.value) {
+        const b = new Date(`${dob.value}T00:00:00`);
+        const t = new Date();
+        const age = t.getFullYear() - b.getFullYear() - ((t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) ? 1 : 0);
+        minor = age < 18;
+      }
+      if (guardian) guardian.hidden = !minor;
+      const role = form.querySelector<HTMLInputElement>('input[name="role"]:checked');
+      if (qual) qual.hidden = role?.dataset.official !== 'yes';
+    };
+    form.addEventListener('change', update);
+    update();
+  }
+</script>

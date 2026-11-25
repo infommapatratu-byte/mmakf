@@ -41,6 +41,12 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
     notes: 'Proposed. A three-month package.' },
   { group: '10 Executive Education', code: 'executive.online.month', label: 'Executive Online (per participant, per month)', kind: 'training', amountPaise: rs(20000), status: 'proposed',
     notes: 'Proposed. At most 9 participants in a cohort.' },
+  // Owner, 25 November 2026: "for executive ... they have 4 classes per month;
+  // for any extra classes they have to [pay], even for a 5th week in a month,
+  // like per class cost." The figure proposed is the monthly fee over its four
+  // classes; it is charged only once the office approves it in the price list.
+  { group: '10 Executive Education', code: 'executive.extra-class', label: 'Executive extra class (per class, beyond the four a month includes)', kind: 'training', amountPaise: rs(5000), status: 'proposed',
+    notes: 'Proposed: the monthly fee (₹20,000) over its four classes. A fifth week in a month, or any extra session, is one extra class each.' },
   { group: '10 Executive Education', code: 'executive.private', label: 'Executive Private, one-to-one (per participant)', kind: 'training', amountPaise: rs(150000), status: 'proposed',
     notes: 'Proposed. Whether this is per month or per programme is still to be confirmed.' },
   // Women's Self-Defence, as the owner set it on 14 November 2026: "18000 per

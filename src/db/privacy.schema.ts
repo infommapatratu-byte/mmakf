@@ -1,4 +1,4 @@
-// Migration 0101: encrypted API credentials entered from the admin portal, and
+// Migrations 0101 and 0103: encrypted API credentials entered from the admin portal, and
 // requests to delete, correct or restrict personal data (src/db/
 // integration-settings.ts, src/db/data-requests.ts).
 //
@@ -6,7 +6,7 @@
 // so this file can be re-exported from schema.ts safely. The foreign keys to
 // users and persons are declared in the SQL.
 
-import { pgTable, serial, text, integer, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, serial, text, integer, timestamp, jsonb, boolean, date } from 'drizzle-orm/pg-core';
 
 /** One credential per row, the value sealed with AES-256-GCM; the key is never in the database. */
 export const integrationSettings = pgTable('integration_settings', {
@@ -51,4 +51,70 @@ export const dataRequests = pgTable('data_requests', {
   completedByUserId: integer('completed_by_user_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ─── Migration 0103: open event registration, and activations ───────────────
+
+
+/** The office's settings for one event's registration (src/db/event-registrations.ts). */
+export const eventRegistrationSettings = pgTable('event_registration_settings', {
+  eventId: integer('event_id').primaryKey(),
+  open: boolean('open').notNull().default(true),
+  roles: jsonb('roles').notNull().default([]),
+  capacity: integer('capacity'),
+  feeCode: text('fee_code'),
+  minAge: integer('min_age'),
+  maxAge: integer('max_age'),
+  membersOnly: boolean('members_only').notNull().default(false),
+  note: text('note'),
+  updatedByUserId: integer('updated_by_user_id'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** One person's registration for one event, in one role. Members and non-members alike. */
+export const eventRegistrations = pgTable('event_registrations', {
+  id: serial('id').primaryKey(),
+  ref: text('ref').notNull().unique(),
+  eventId: integer('event_id').notNull(),
+  role: text('role').notNull(),
+  status: text('status').notNull().default('submitted'),
+  personId: integer('person_id'),
+  memberRef: text('member_ref'),
+  fullName: text('full_name').notNull(),
+  dob: date('dob'),
+  gender: text('gender'),
+  phone: text('phone'),
+  email: text('email'),
+  academy: text('academy'),
+  city: text('city'),
+  state: text('state'),
+  country: text('country'),
+  grade: text('grade'),
+  qualification: text('qualification'),
+  guardianName: text('guardian_name'),
+  guardianPhone: text('guardian_phone'),
+  guardianConsent: boolean('guardian_consent').notNull().default(false),
+  notes: text('notes'),
+  ipHash: text('ip_hash'),
+  submittedUserId: integer('submitted_user_id'),
+  decidedByUserId: integer('decided_by_user_id'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decisionNote: text('decision_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A feature or offer switched on for everyone, one state, or one account (src/db/activations.ts). */
+export const activations = pgTable('activations', {
+  id: serial('id').primaryKey(),
+  feature: text('feature').notNull(),
+  scope: text('scope').notNull(),
+  stateUnitId: integer('state_unit_id'),
+  userId: integer('user_id'),
+  active: boolean('active').notNull().default(true),
+  note: text('note'),
+  createdByUserId: integer('created_by_user_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  endedByUserId: integer('ended_by_user_id'),
 });

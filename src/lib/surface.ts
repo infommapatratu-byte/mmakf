@@ -613,6 +613,9 @@ export const ADMIN_GROUPS: AdminGroup[] = [
     label: 'Sport',
     modules: [
       { href: '/admin/competition', label: 'Competitions', action: 'competition:read' },
+      // Open registration for seminars, camps, training, courses, and a
+      // competition's officials and delegations (src/db/event-registrations.ts).
+      { href: '/admin/event-registrations', label: 'Event registrations', action: 'competition:read' },
       // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
       // participation policy, delegations, withdrawals and substitutions, weigh-in.
       { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },
@@ -640,6 +643,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // (src/db/integration-settings.ts). role:grant, because whoever holds the
       // keys can message every member in the federation's name.
       { href: '/admin/integrations', label: 'API connections — WhatsApp and Meta', action: 'role:grant' },
+      // Offers and features switched on for everyone, a state or one account (src/db/activations.ts).
+      { href: '/admin/activations', label: 'Offers and access — by region or account', action: 'role:grant' },
       // How the federation answers "what did the system do on our behalf?"
       // without reading TypeScript.
       { href: '/admin/workflows', label: 'Automations', action: 'workflow:read' },

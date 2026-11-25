@@ -27,6 +27,12 @@ import { writeAudit } from './federation';
 import { issueInvoice, nextOrderNo } from './orders';
 import { personByRef } from './offers';
 import { FEE_MASTER } from '../data/fee-master-2026';
+import { FEE_ADDITIONS, isRetiredFee } from '../data/fee-additions-2026-11-08';
+
+// The whole catalogue the fee register loads: the master and the additions of
+// 8 November 2026 (the Executive programme, Women's Self-Defence and the rest),
+// which the desk could not name before.
+const CATALOGUE = [...FEE_MASTER, ...FEE_ADDITIONS.filter((r) => !isRetiredFee(r.code) && !FEE_MASTER.some((m) => m.code === r.code))];
 import { isPerMonth } from './public-fees';
 import { formatMinor } from '../lib/inr';
 
@@ -54,7 +60,7 @@ export type PaymentMethod = keyof typeof PAYMENT_METHODS;
 export const methodPhrase = (label: string) => label.replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase());
 
 /** The register's fees an office may name on a recorded payment. */
-export const RECORDABLE_FEES = FEE_MASTER
+export const RECORDABLE_FEES = CATALOGUE
   .filter((f) => ['training', 'course', 'membership', 'grading', 'certificate', 'admission'].includes(String(f.kind)) || f.code.startsWith('admission.'))
   .map((f) => ({ code: f.code, label: f.label, group: f.group, monthly: isPerMonth(f.code, f.label) }));
 
@@ -65,7 +71,7 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const person = await personByRef(db, input.member).catch((e: any) => { throw new RecordedPaymentError(e.code ?? 'not_found', e.message); });
 
   const feeCode = String(input.feeCode ?? '').trim();
-  const fee = feeCode ? FEE_MASTER.find((f) => f.code === feeCode) : null;
+  const fee = feeCode ? CATALOGUE.find((f) => f.code === feeCode) : null;
   if (feeCode && !fee) throw new RecordedPaymentError('invalid', 'Choose the fee from the list, or leave it empty and describe the payment.');
   // A monthly fee says how many months the money paid for. The student's
   // "paid until" date, and every fee reminder, is counted from these months
@@ -75,9 +81,15 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const monthsText = String(input.months ?? '').trim();
   const months = monthly && monthsText ? Number(monthsText) : 1;
   if (monthly && !(Number.isInteger(months) && months >= 1 && months <= 36)) throw new RecordedPaymentError('invalid', 'Months paid for must be a whole number from 1 to 36.');
+  // A per-class fee (the Executive programme's extra classes) says how many classes.
+  const perClass = !!fee && /per class/i.test(fee.label);
+  const classesText = String(input.classes ?? '').trim();
+  const classes = perClass && classesText ? Number(classesText) : 1;
+  if (perClass && !(Number.isInteger(classes) && classes >= 1 && classes <= 31)) throw new RecordedPaymentError('invalid', 'Classes paid for must be a whole number from 1 to 31.');
+  const qty = monthly ? months : perClass ? classes : 1;
   const plainLabel = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '') : '';
   let description = (String(input.description ?? '').trim()
-    || (monthly ? `${plainLabel}, ${months} month${months === 1 ? '' : 's'}` : fee?.label) || '').slice(0, 200);
+    || (monthly ? `${plainLabel}, ${months} month${months === 1 ? '' : 's'}` : perClass ? `${fee!.label.replace(/ \(per class.*\)$/i, '')}, ${classes} class${classes === 1 ? '' : 'es'}` : fee?.label) || '').slice(0, 200);
   if (description.length < 3) throw new RecordedPaymentError('invalid', 'Say what the payment was for.');
 
   const amountText = String(input.amountRupees ?? '').trim().replace(/[₹,\s]/g, '');
@@ -156,10 +168,10 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
     }).returning();
     // The total is exactly what was received. Per month it is whole paise,
     // rounded down by integer arithmetic where the months do not divide it.
-    const unit = (grossPaise - (grossPaise % months)) / months;
+    const unit = (grossPaise - (grossPaise % qty)) / qty;
     const [line] = await tx.insert(s.orderLines).values({
       orderId: order.id, kind, feeCode: fee?.code ?? null, refType: 'recorded_payment',
-      description, quantity: months, unitPricePaise: unit, taxRateBps: 0, taxPaise: 0, totalPaise: grossPaise,
+      description, quantity: qty, unitPricePaise: unit, taxRateBps: 0, taxPaise: 0, totalPaise: grossPaise,
     }).returning();
     const [payment] = await tx.insert(s.payments).values({
       orderId: order.id, provider: 'recorded', providerOrderId: orderNo,
