@@ -20,6 +20,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import * as w from '../src/db/workforce.schema';
+import { departments } from '../src/db/team.schema';
 import {
   COLUMNS, validateFields, parseGrade, assess, ageOn, scaleFor,
   createCatalogueVacancy, actOnVacancies, approveSalary, completeApplication, screenInBulk,
@@ -425,8 +426,8 @@ describe('the management structure, intern to C-suite (migration 0111)', () => {
     const all = await db.select().from(w.vacancies);
     const rows = all.filter((r: any) => r.authorizationRef === STRUCTURE);
     const instructors = all.filter((r: any) => r.title === 'Karate Instructor');
-    expect(rows).toHaveLength(522);
-    expect(rows.reduce((t: number, r: any) => t + r.openings, 0)).toBe(11_134);
+    expect(rows).toHaveLength(536);
+    expect(rows.reduce((t: number, r: any) => t + r.openings, 0)).toBe(11_144);
     expect(new Set(rows.map((r: any) => r.level))).toEqual(new Set(['internship', 'entry', 'executive', 'specialist', 'team_lead', 'manager', 'director', 'vp', 'c_suite']));
     for (const r of rows) {
       expect(r).toMatchObject({ status: 'open', published: true, salaryStatus: 'approved', approvedByUserId: 40, salaryApprovedByUserId: 40, salaryCurrency: 'INR', international: false });
@@ -450,6 +451,15 @@ describe('the management structure, intern to C-suite (migration 0111)', () => {
       'Chief Operating Officer', 'Chief Sports and Technical Officer', 'Chief Technology Officer',
     ]);
     expect(all.some((r: any) => /Chief Executive/.test(r.title))).toBe(false);
+    // Five headquarters, each with its director and whole national functions.
+    const hqDirectors = rows.filter((r: any) => r.title.startsWith('Headquarters Director, '));
+    expect(hqDirectors.map((r: any) => r.state).sort()).toEqual(['Gujarat', 'Jammu and Kashmir', 'Jharkhand', 'Kerala', 'Punjab']);
+    const at = (title: string) => rows.find((r: any) => r.title === title);
+    expect(at('Chief Financial Officer')).toMatchObject({ state: 'Gujarat', city: 'Ahmedabad' });
+    expect(at('Chief Technology Officer')).toMatchObject({ state: 'Kerala' });
+    expect(at('Chief Human Resources Officer')).toMatchObject({ state: 'Jammu and Kashmir' });
+    expect(at('Vice President, Competitions and Events')).toMatchObject({ state: 'Punjab' });
+    expect(at('Chief Operating Officer')).toMatchObject({ state: 'Jharkhand' });
     const pay = async (title: string) => (await careersSearch(db, { q: title })).rows.find((r: any) => r.title === title)?.salary;
     expect(await pay('Chief Operating Officer')).toBe('₹1,00,00,000 – ₹2,00,00,000 a year');
     expect(await pay('Cluster Head Instructor')).toBe('₹70,000 – ₹1,10,000 a month');
@@ -475,5 +485,64 @@ describe('the management structure, intern to C-suite (migration 0111)', () => {
     await run(S0111);
     const v = await createCatalogueVacancy(db, ctx(), fields({ title: 'Treasury Manager', department: 'Finance and accounts', level: 'Manager', employment_type: 'Permanent', state: 'Jharkhand', city: 'Ranchi', qualifications: 'CA', experience: 'Seven years' }));
     expect(v).toMatchObject({ salaryCurrency: 'INR', salaryMinMinor: 240_000_000, salaryMaxMinor: 410_000_000, salaryPeriod: 'year', salaryStatus: 'approved' });
+  });
+});
+
+describe('programmes for corporates, government and institutions, and MMAKF Globe (migration 0112)', () => {
+  const statements = (f: string) => readFileSync(f, 'utf8').split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
+  const S0109 = statements('drizzle/0109_owner_pay_scales_and_security_posts.sql');
+  const S0110 = statements('drizzle/0110_karate_instructors_by_district.sql');
+  const S0111 = statements('drizzle/0111_management_structure.sql');
+  const S0112 = statements('drizzle/0112_programmes_and_mmakf_globe.sql');
+  const run = async (list: string[]) => { for (const st of list) await db.execute(st); };
+  const PROGRAMMES = "Owner's instruction, 28 November 2026 (programmes and MMAKF Globe)";
+
+  it('loads nothing without a super administrator', async () => {
+    await run(S0112);
+    expect(await db.select().from(w.vacancies)).toEqual([]);
+  });
+
+  it('publishes the programme teams in India and MMAKF Globe abroad, each on the approved scale for where it is, once', async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    for (const list of [S0109, S0110, S0111, S0112, S0112]) await run(list);
+    const all = await db.select().from(w.vacancies);
+    const rows = all.filter((r: any) => r.authorizationRef === PROGRAMMES);
+    expect(rows).toHaveLength(259);
+    expect(rows.reduce((t: number, r: any) => t + r.openings, 0)).toBe(1_142);
+    for (const r of rows) expect(r).toMatchObject({ status: 'open', published: true, salaryStatus: 'approved', approvedByUserId: 40 });
+    // Abroad: contracts, in US dollars, from the international scale of 0109.
+    const abroad = rows.filter((r: any) => r.country !== 'India');
+    expect(abroad.reduce((t: number, r: any) => t + r.openings, 0)).toBe(101);
+    for (const r of abroad) {
+      expect(r).toMatchObject({ international: true, salaryCurrency: 'USD', employmentType: 'contract' });
+      expect(r.state).toBeNull();
+    }
+    for (const r of rows.filter((x: any) => x.country === 'India')) expect(r).toMatchObject({ international: false, salaryCurrency: 'INR' });
+    const find = (title: string) => rows.find((r: any) => r.title === title);
+    expect(find('Regional Director, MMAKF Globe — North America')).toMatchObject({ city: 'New York', country: 'United States', salaryMinMinor: 19_000_000, salaryMaxMinor: 28_000_000, salaryPeriod: 'year' });
+    expect(find('Regional Director, MMAKF Globe — United Kingdom and Ireland')).toMatchObject({ city: 'London', country: 'United Kingdom' });
+    expect(rows.filter((r: any) => r.title.startsWith('Regional Director, MMAKF Globe'))).toHaveLength(7);
+    expect(rows.filter((r: any) => r.title === 'MMAKF Globe Instructor').reduce((t: number, r: any) => t + r.openings, 0)).toBe(35);
+    // The Globe's own team and its chief are in Ahmedabad, on India's scale.
+    expect(find('Chief Global Officer, MMAKF Globe')).toMatchObject({ state: 'Gujarat', city: 'Ahmedabad', salaryCurrency: 'INR', salaryMinMinor: 1_000_000_000 });
+    expect(find('Chief Business Officer')).toMatchObject({ state: 'Gujarat', level: 'c_suite' });
+    // Corporate trainers teach karate, so they are paid on the instructors' scale.
+    expect(rows.filter((r: any) => r.title === 'Corporate Wellbeing and Team-Building Trainer').every((r: any) => r.salaryMinMinor === 4_000_000 && r.salaryPeriod === 'month')).toBe(true);
+    // An institutional partnerships executive for every district, a liaison officer for every state office.
+    const instructors = all.filter((r: any) => r.title === 'Karate Instructor');
+    const sum = (title: string) => rows.filter((r: any) => r.title === title).reduce((t: number, r: any) => t + r.openings, 0);
+    expect(sum('Institutional Partnerships Executive')).toBe(instructors.length);
+    expect(sum('State Government Liaison Officer')).toBe(28);
+    expect(find('Vice President, Government Programmes')).toMatchObject({ state: 'Jammu and Kashmir' });
+    expect(find('Vice President, Education Programmes')).toMatchObject({ state: 'Kerala' });
+    const depts = await db.select().from(departments);
+    expect(depts.map((d: any) => d.code)).toEqual(expect.arrayContaining(['GLOBE', 'SALES', 'PROGRAMMES', 'GOVT']));
+    const globeId = depts.find((d: any) => d.code === 'GLOBE').id;
+    expect((await careersSearch(db, { dept: 'GLOBE' })).total).toBe(rows.filter((r: any) => r.departmentId === globeId).length);
+    const intl = await careersSearch(db, { international: 'yes' });
+    expect(intl.rows.length).toBeGreaterThan(0);
+    expect(intl.rows.every((r: any) => /\$|USD/.test(r.salary))).toBe(true);
+    const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction-programmes'));
+    expect(audit).toHaveLength(rows.length);
   });
 });

@@ -105,6 +105,11 @@ export const DEPARTMENT_CATALOGUE: Array<{ code: string; name: string }> = [
   { code: 'MEDICAL', name: 'Medical and athlete welfare' },
   { code: 'REGIONAL', name: 'Regional, state and district administration' },
   { code: 'SECURITY', name: 'Security, protection and risk' },
+  // Owner, 28 November 2026: programmes for corporates, government and institutions, and MMAKF Globe.
+  { code: 'SALES', name: 'Sales and business development' },
+  { code: 'PROGRAMMES', name: 'Programmes for corporates, government and institutions' },
+  { code: 'GOVT', name: 'Government relations and liaison' },
+  { code: 'GLOBE', name: 'MMAKF Globe: institutions worldwide' },
 ];
 
 /** Karate grades in order: 10th Kyu (lowest) to 1st Kyu, then 1st Dan to 10th Dan. */

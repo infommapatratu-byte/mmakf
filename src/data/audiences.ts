@@ -155,11 +155,11 @@ export const AUDIENCES: Audience[] = [
     navLabel: 'Corporates',
     title: 'Martial arts and self-defence at work',
     standfirst:
-      'MMAKF runs self-defence, women’s safety and martial arts programmes for companies, at the workplace or at a federation centre.',
+      'MMAKF runs self-defence, women’s safety, wellbeing, team-building and martial arts programmes for companies, at the workplace or at a federation centre.',
     publicPath: '/karate-for-corporates',
     seoTitle: 'Corporate self-defence and martial arts training — MMAKF',
     seoDescription:
-      'Workplace self-defence, women’s safety and martial arts programmes for companies in India, delivered by instructors of the Modern Martial Arts Karate-Do Federation of India.',
+      'Workplace self-defence, women’s safety, wellbeing, team-building and martial arts programmes for companies in India, delivered by instructors of the Modern Martial Arts Karate-Do Federation of India.',
     action: { href: '/learn/apply?audience=corporate', label: 'Request corporate training' },
     sections: [
       {
@@ -170,6 +170,8 @@ export const AUDIENCES: Audience[] = [
           'Self-defence — practical, short-format, no grading requirement',
           'Women’s safety — taught as its own programme, and where requested by a female instructor',
           'Continuing martial arts — a regular class, optionally on the graded syllabus',
+          'Wellbeing — a regular class in the company’s wellbeing calendar, at the office or online',
+          'Team building — partner drills, kata and short team challenges for a team day or an offsite',
           'Workshops and seminars — single sessions, including at offsites and annual events',
           'Online and hybrid delivery — for distributed teams',
         ],
@@ -229,6 +231,54 @@ export const AUDIENCES: Audience[] = [
       'A department or student affairs contact who can authorise the engagement',
       'A regular space and slot, if the engagement is a continuing club',
       'Expected student numbers and whether the programme is credit-bearing',
+    ],
+  },
+
+  {
+    // Owner, 28 November 2026: "MMAKF Globe", the federation's programme for
+    // institutions abroad. Written under this file's rule: what a programme is
+    // made of and how it runs, never a partnership or result that does not exist.
+    slug: 'globe',
+    kind: 'university',
+    navLabel: 'MMAKF Globe',
+    title: 'MMAKF Globe: universities and schools worldwide',
+    standfirst:
+      'MMAKF Globe is the federation’s programme for universities, colleges, schools and training institutes outside India: Shotokan karate, self-defence, wellbeing and team building, taught on the institution’s own campus.',
+    publicPath: '/mmakf-globe',
+    seoTitle: 'MMAKF Globe — karate programmes for universities and schools worldwide',
+    seoDescription:
+      'Shotokan karate, self-defence, wellbeing and team-building programmes for universities, colleges, schools and training institutes around the world, from the Modern Martial Arts Karate-Do Federation of India.',
+    action: { href: '/learn/apply?audience=university', label: 'Bring MMAKF Globe to your institution' },
+    sections: [
+      {
+        heading: 'What an MMAKF Globe programme is made of',
+        body:
+          'The same components the federation uses with schools, universities and companies in India, put together for one institution and its students, staff or teams.',
+        points: [
+          'Shotokan karate — the graded syllabus, with examinations under the federation’s technical authority',
+          'Student clubs — a regular class, with a route into competition',
+          'Self-defence — practical courses, including programmes for women students and staff',
+          'Wellbeing and team building — sessions for staff, departments and student societies',
+          'Coach and referee education — for an institution that wants its own instructors and officials',
+          'Certification — MMAKF certificates, verifiable by anyone who is shown one',
+        ],
+      },
+      {
+        heading: 'Who it is for',
+        body:
+          'Universities, colleges, schools and training institutes anywhere in the world, from leading research universities to local colleges and schools. MMAKF makes no claim to existing partnerships abroad: this page is an invitation, and every programme starts with a written agreement with the institution.',
+      },
+      {
+        heading: 'Who teaches, and under which rules',
+        body:
+          'Federation instructors whose grade, first-aid certificate and safeguarding clearance are on the federation’s record. Where the country requires a local background check, licence or work permit, the programme waits until it is in place.',
+      },
+    ],
+    needsFromYou: [
+      'A department, sports office or student-affairs contact who can authorise the programme',
+      'The country, the city and the campus or campuses involved',
+      'Who takes part — students, staff or both — and roughly how many',
+      'A regular space and time, if the programme is a continuing class or club',
     ],
   },
 

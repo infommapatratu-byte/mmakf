@@ -85,6 +85,7 @@ const OK_ROUTES = [
   '/karate-for-schools',
   '/karate-for-corporates',
   '/karate-for-universities',
+  '/mmakf-globe',
 
   // ── Public pages added or rebuilt ──
   '/shotokan',

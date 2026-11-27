@@ -292,6 +292,7 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/karate-for-schools', label: 'For schools' },
       { href: '/karate-for-corporates', label: 'For corporates' },
       { href: '/karate-for-universities', label: 'For universities' },
+      { href: '/mmakf-globe', label: 'MMAKF Globe', note: 'Universities, schools and institutes worldwide' },
       // /start decides which intake runs and hands the visitor to it.
       { href: '/start', label: 'Begin an engagement' },
       { href: '/training', label: 'Training and engagement' },
