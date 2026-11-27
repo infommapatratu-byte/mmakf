@@ -335,3 +335,40 @@ describe("the owner's pay scales and security posts (migration 0109)", () => {
     expect(guard).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 5_500_000 });
   });
 });
+
+describe('karate instructors in every district (migration 0110)', () => {
+  const statements = (f: string) => readFileSync(f, 'utf8').split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
+  const S0109 = statements('drizzle/0109_owner_pay_scales_and_security_posts.sql');
+  const S0110 = statements('drizzle/0110_karate_instructors_by_district.sql');
+  const run = async (list: string[]) => { for (const st of list) await db.execute(st); };
+
+  it('loads nothing without a super administrator', async () => {
+    await run(S0110);
+    expect(await db.select().from(w.vacancies)).toEqual([]);
+  });
+
+  it('publishes one post per district, about 200 openings on average, paid on the approved scale, once', async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    await run(S0109);
+    await run(S0110);
+    await run(S0110);
+    const rows = (await db.select().from(w.vacancies)).filter((r: any) => r.title === 'Karate Instructor');
+    expect(rows.length).toBeGreaterThan(700);
+    const total = rows.reduce((t: number, r: any) => t + r.openings, 0);
+    expect(Math.round(total / rows.length)).toBe(200);
+    expect(Math.min(...rows.map((r: any) => r.openings))).toBeGreaterThanOrEqual(25);
+    for (const r of rows) {
+      expect(r).toMatchObject({ status: 'open', published: true, salaryStatus: 'approved', salaryMinMinor: 4_000_000, salaryMaxMinor: 7_000_000, salaryPeriod: 'month', minAge: 18, requiredGrade: '1st Dan' });
+      expect(r.city).toMatch(/ district$/);
+    }
+    expect(new Set(rows.map((r: any) => r.state)).size).toBe(36);
+    // Larger, denser districts get more than small ones.
+    const pick = (city: string) => rows.find((r: any) => r.city === city)?.openings ?? 0;
+    expect(pick('Mumbai Suburban district')).toBeGreaterThan(pick('Ramgarh district'));
+    expect(pick('Ramgarh district')).toBeGreaterThan(pick('Lakshadweep district'));
+    const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction-districts'));
+    expect(audit).toHaveLength(rows.length);
+    const search = await careersSearch(db, { state: 'Jharkhand', q: 'Ramgarh' });
+    expect(search.rows[0]).toMatchObject({ title: 'Karate Instructor', salary: '₹40,000 – ₹70,000 a month' });
+  });
+});
