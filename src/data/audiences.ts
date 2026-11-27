@@ -243,12 +243,12 @@ export const AUDIENCES: Audience[] = [
     navLabel: 'MMAKF Globe',
     title: 'MMAKF Globe: universities and schools worldwide',
     standfirst:
-      'MMAKF Globe is the federation’s programme for universities, colleges, schools and training institutes outside India: Shotokan karate, self-defence, wellbeing and team building, taught on the institution’s own campus.',
+      'MMAKF Globe is the federation’s programme for universities, colleges, schools and training institutes outside India, run in collaboration with each institution: Shotokan karate, self-defence, wellbeing and team building, taught on the institution’s own campus.',
     publicPath: '/mmakf-globe',
     seoTitle: 'MMAKF Globe — karate programmes for universities and schools worldwide',
     seoDescription:
-      'Shotokan karate, self-defence, wellbeing and team-building programmes for universities, colleges, schools and training institutes around the world, from the Modern Martial Arts Karate-Do Federation of India.',
-    action: { href: '/learn/apply?audience=university', label: 'Bring MMAKF Globe to your institution' },
+      'Shotokan karate, self-defence, wellbeing and team-building programmes for universities, colleges, schools and training institutes around the world, run in collaboration with each institution by the Modern Martial Arts Karate-Do Federation of India.',
+    action: { href: '/learn/apply?audience=university', label: 'Propose an MMAKF Globe collaboration' },
     sections: [
       {
         heading: 'What an MMAKF Globe programme is made of',
@@ -267,6 +267,11 @@ export const AUDIENCES: Audience[] = [
         heading: 'Who it is for',
         body:
           'Universities, colleges, schools and training institutes anywhere in the world, from leading research universities to local colleges and schools. MMAKF makes no claim to existing partnerships abroad: this page is an invitation, and every programme starts with a written agreement with the institution.',
+      },
+      {
+        heading: 'Working in collaboration',
+        body:
+          'Most MMAKF Globe programmes are collaborations. The federation and the institution design the programme together, and where it helps, local clubs, federations or organisations join in — for venues, local instructors and the country’s own requirements. The written agreement says who does what.',
       },
       {
         heading: 'Who teaches, and under which rules',

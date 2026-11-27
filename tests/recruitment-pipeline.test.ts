@@ -26,7 +26,7 @@ import {
   createCatalogueVacancy, actOnVacancies, approveSalary, completeApplication, screenInBulk,
   savePayScale, approvePayScales, payScales, applyScalesToOpenPosts,
   createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INDIAN_STATES, PROPOSAL_NOTE,
-  careerVacancy, careersSearch, hiringFunnel,
+  careerVacancy, careersSearch, hiringFunnel, careerSlugs,
 } from '../src/db/recruitment';
 import { applyForVacancy } from '../src/db/workforce';
 import { approvalCentre, approveInSection, approveEverything } from '../src/db/approval-centre';
@@ -542,6 +542,10 @@ describe('programmes for corporates, government and institutions, and MMAKF Glob
     const intl = await careersSearch(db, { international: 'yes' });
     expect(intl.rows.length).toBeGreaterThan(0);
     expect(intl.rows.every((r: any) => /\$|USD/.test(r.salary))).toBe(true);
+    // Search: every open post is in the sitemap, and a post carries its approved pay as figures for its JobPosting markup.
+    expect(await careerSlugs(db)).toHaveLength(all.length);
+    const rd = await careerVacancy(db, find('Regional Director, MMAKF Globe — North America').slug);
+    expect(rd!.schemaPay).toEqual({ currency: 'USD', min: 190_000, max: 280_000, period: 'year' });
     const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction-programmes'));
     expect(audit).toHaveLength(rows.length);
   });

@@ -53,6 +53,7 @@ import {
   LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
 import { sendEmailNow } from '@/lib/notifications';
+import { SITE_ORIGIN, CREST_ABSOLUTE } from '@/lib/brand';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
 
@@ -168,11 +169,69 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
 const trackStages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES) as Stage[]) : [];
 const requiredRank = vacancy?.requiredGrade ? (KARATE_GRADES.find((g) => g.label === vacancy.requiredGrade)?.rank ?? null) : null;
 const STEP_NAMES = ['About you', 'Eligibility', 'Experience', 'Review'];
+
+// ── Search: a title and description of its own for every post ──
+// Each district's post would otherwise share its state's title.
+const placeLabel = vacancy
+  ? ([vacancy.city, vacancy.state || (vacancy.country && vacancy.country !== 'India' ? vacancy.country : null)].filter(Boolean).join(', ') || (vacancy.workArrangement === 'remote' ? 'Remote' : ''))
+  : '';
+const pageTitle = vacancy ? `${vacancy.title}${placeLabel ? `, ${placeLabel}` : ''} — Careers — MMAKF` : 'Post not found — Careers — MMAKF';
+const pageDescription = vacancy
+  ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. Pay: ${vacancy.salary}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'opening' : 'openings'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
+  : 'A post advertised by the Modern Martial Arts Karate-Do Federation of India.';
+
+// ── Google for Jobs: JobPosting markup, only while the post takes applications ──
+// Built from the row already read for the page, so it costs no query. Pay only
+// once approved (schemaPay is null otherwise). `<` is escaped so text from the
+// desk can never close the script element.
+const SCHEMA_EMPLOYMENT: Record<string, string> = { permanent: 'FULL_TIME', fixed_term: 'TEMPORARY', contract: 'CONTRACTOR', consultant: 'CONTRACTOR', intern: 'INTERN', apprentice: 'INTERN', volunteer: 'VOLUNTEER', secondment: 'OTHER' };
+const SCHEMA_UNIT: Record<string, string> = { hour: 'HOUR', month: 'MONTH', year: 'YEAR' };
+const COUNTRY_CODE: Record<string, string> = {
+  India: 'IN', 'United States': 'US', Canada: 'CA', 'United Kingdom': 'GB', Ireland: 'IE', France: 'FR', Germany: 'DE', Switzerland: 'CH',
+  Netherlands: 'NL', 'United Arab Emirates': 'AE', 'Saudi Arabia': 'SA', 'South Africa': 'ZA', Singapore: 'SG', 'South Korea': 'KR',
+  Malaysia: 'MY', Thailand: 'TH', Australia: 'AU', 'New Zealand': 'NZ', Brazil: 'BR', Mexico: 'MX',
+};
+const escHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const jobPosting = vacancy && intake.open ? (() => {
+  const v = vacancy;
+  const country = v.country || 'India';
+  const quals = v.qualifications ?? v.requirements;
+  const posting: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'JobPosting',
+    title: v.title,
+    description: [
+      ...String(v.description ?? '').split(/\n\n+/).filter(Boolean).map((p: string) => `<p>${escHtml(p)}</p>`),
+      items(v.responsibilities).length ? `<p><strong>Responsibilities</strong></p><ul>${items(v.responsibilities).map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>` : '',
+      quals ? `<p><strong>Required qualifications</strong></p><p>${escHtml(String(quals))}</p>` : '',
+      v.experience ? `<p><strong>Required experience</strong></p><p>${escHtml(String(v.experience))}</p>` : '',
+    ].filter(Boolean).join(''),
+    identifier: { '@type': 'PropertyValue', name: 'MMAKF', value: v.reference },
+    datePosted: v.publishedAt ? new Date(v.publishedAt).toISOString().slice(0, 10) : undefined,
+    validThrough: v.closesOn ? `${v.closesOn}T23:59:59+05:30` : undefined,
+    employmentType: SCHEMA_EMPLOYMENT[v.employmentType] ?? 'OTHER',
+    hiringOrganization: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', sameAs: SITE_ORIGIN, logo: CREST_ABSOLUTE },
+    directApply: true,
+    totalJobOpenings: Number(v.openings) || undefined,
+    url: `${SITE_ORIGIN}/careers/${v.slug}`,
+  };
+  if (v.workArrangement === 'remote') {
+    posting.jobLocationType = 'TELECOMMUTE';
+    posting.applicantLocationRequirements = { '@type': 'Country', name: country };
+  } else {
+    posting.jobLocation = { '@type': 'Place', address: { '@type': 'PostalAddress', addressLocality: v.city || undefined, addressRegion: v.state || undefined, addressCountry: COUNTRY_CODE[country] ?? country } };
+  }
+  if (v.schemaPay && SCHEMA_UNIT[v.schemaPay.period]) {
+    posting.baseSalary = { '@type': 'MonetaryAmount', currency: v.schemaPay.currency, value: { '@type': 'QuantitativeValue', minValue: v.schemaPay.min, maxValue: v.schemaPay.max, unitText: SCHEMA_UNIT[v.schemaPay.period] } };
+  }
+  if (v.minExperienceYears) posting.experienceRequirements = { '@type': 'OccupationalExperienceRequirements', monthsOfExperience: v.minExperienceYears * 12 };
+  return JSON.stringify(posting).replace(/</g, '\\u003c');
+})() : null;
 ---
 
 <Base
-  title={vacancy ? `${vacancy.title}${vacancy.state ? `, ${vacancy.state}` : ''} — Careers — MMAKF` : 'Post not found — Careers — MMAKF'}
-  description={vacancy?.summary ?? 'A post advertised by the Modern Martial Arts Karate-Do Federation of India.'}
+  title={pageTitle}
+  description={pageDescription}
   breadcrumbs={[
     { name: 'Federation', url: '/about' },
     { name: 'Careers', url: '/careers' },
@@ -207,6 +266,7 @@ const STEP_NAMES = ['About you', 'Eligibility', 'Experience', 'Review'];
     </>
   ) : (
     <>
+      {jobPosting && <script type="application/ld+json" set:html={jobPosting} />}
       <PageHero
         eyebrow={vacancy.departmentName ? `MMAKF · ${vacancy.departmentName}` : 'MMAKF'}
         title={vacancy.title}

@@ -108,11 +108,16 @@ const active = [
 const WEEK = 7 * 86_400_000;
 const isNew = (v: any) => v.publishedAt && Date.now() - new Date(v.publishedAt).getTime() < WEEK;
 const sortNow = filters.sort || 'closing';
+// Search engines see every variant as /careers (the canonical drops the query);
+// the description carries today's numbers, read in the same query as the page.
+const metaDescription = result && result.total > 0
+  ? `Work for MMAKF: ${nf(result.total)} posts and ${nf(result.openings)} openings — karate instructors in every district of India, federation jobs from intern to C-suite, and MMAKF Globe roles abroad.`
+  : 'Work for the Modern Martial Arts Karate-Do Federation of India: karate instructors in every district, and posts from intern to leadership in federation administration, competitions, education, media and finance.';
 ---
 
 <Base
   title="Careers — MMAKF"
-  description="Work for the Modern Martial Arts Karate-Do Federation of India: karate instructors in every district, and posts from intern to leadership in federation administration, competitions, education, media and finance."
+  description={metaDescription}
   breadcrumbs={[
     { name: 'Federation', url: '/about' },
     { name: 'Careers', url: '/careers' },
@@ -238,7 +243,7 @@ const sortNow = filters.sort || 'closing';
             <p class="c-sort">
               <span class="c-sort-l">Sort:</span>
               {Object.entries(CAREERS_SORTS).map(([k, l]) => (
-                <a href={linkWith({ sort: k === 'closing' ? '' : k })} class:list={{ on: sortNow === k }} aria-current={sortNow === k ? 'true' : undefined}>{l}</a>
+                <a href={linkWith({ sort: k === 'closing' ? '' : k })} rel="nofollow" class:list={{ on: sortNow === k }} aria-current={sortNow === k ? 'true' : undefined}>{l}</a>
               ))}
             </p>
           )}

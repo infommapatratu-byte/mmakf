@@ -1498,7 +1498,27 @@ export async function careerVacancy(db: DB, slug: string) {
     minExperienceYears: w.vacancies.minExperienceYears, requiredGrade: w.vacancies.requiredGrade,
   }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
     .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), eq(w.vacancies.published, true), eq(w.vacancies.status, 'open'))).limit(1);
-  return r ? publicRow(r) : null;
+  if (!r) return null;
+  // The approved pay as figures, for the page's JobPosting markup (Google for
+  // Jobs): the same pay the page states in words, and nothing while unapproved.
+  const schemaPay = r.salaryStatus === 'approved' && r.salaryMinMinor != null && r.salaryCurrency && r.salaryPeriod
+    ? { currency: String(r.salaryCurrency), min: Number(r.salaryMinMinor) / 100, max: Number(r.salaryMaxMinor ?? r.salaryMinMinor) / 100, period: String(r.salaryPeriod) }
+    : null;
+  return { ...publicRow(r), schemaPay };
+}
+
+/**
+ * Every advertised post's address, for the sitemap: the same two conditions
+ * careerVacancy() renders a page on (published and open), with no cap — the
+ * shared list stopped at 200, so most posts never reached the sitemap. One
+ * short column, so the read stays cheap however many posts there are, and the
+ * sitemap itself is cached at the edge for a day.
+ */
+export async function careerSlugs(db: DB): Promise<string[]> {
+  const rows = await db.select({ slug: w.vacancies.slug }).from(w.vacancies)
+    .where(and(eq(w.vacancies.published, true), eq(w.vacancies.status, 'open')))
+    .orderBy(asc(w.vacancies.id)).limit(45_000);
+  return (rows as any[]).map((x) => x.slug).filter(Boolean);
 }
 
 /** Whether the job page takes applications today, and if not, why. */

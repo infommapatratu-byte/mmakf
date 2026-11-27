@@ -283,6 +283,17 @@ describe('the public careers pages', () => {
     expect(detail).toContain('<ApplicationTimeline');
   });
 
+  it('mark up each open post for Google for Jobs from the row already read, pay only once approved', () => {
+    expect(detail).toContain("'@type': 'JobPosting'");
+    expect(detail).toMatch(/const jobPosting = vacancy && intake\.open \?/);
+    expect(detail).toContain('directApply: true');
+    expect(detail).toContain('v.schemaPay');
+    // Text from the desk can never close the script element.
+    expect(detail).toContain(".replace(/</g, '\\\\u003c')");
+    // Sorted copies of the list are not offered to crawlers.
+    expect(idx).toMatch(/rel="nofollow"/);
+  });
+
   it('search with what and where first, everything else folded away', () => {
     expect(idx).toMatch(/<details class="c-more"/);
     expect(idx).toContain('aria-label="Posts by level"');

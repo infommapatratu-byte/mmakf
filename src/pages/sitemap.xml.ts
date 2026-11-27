@@ -41,7 +41,7 @@ import { publishedDocuments, PRIVACY_NOTICE_CODE, TERMS_CODE } from '@/db/public
 import { statesWithClubs } from '@/db/state-pages';
 import { seriesEditions } from '@/db/nkl';
 import { liveArticleSlugs } from '@/db/knowledge';
-import { publicVacancies } from '@/db/workforce';
+import { careerSlugs } from '@/db/recruitment';
 import { publicCatalogue } from '@/db/course-catalogue';
 import { LEVELS, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
 import {
@@ -173,9 +173,10 @@ async function clubRoutes(): Promise<string[]> {
 /**
  * The open vacancies that have a public page.
  *
- * ONE PREDICATE DECIDES BOTH THIS AND THE PAGE. publicVacancies() filters on
- * `published = true AND status = 'open'`, and publicVacancy() — which
- * /careers/[slug] resolves through — applies the identical pair. So a post that
+ * ONE PREDICATE DECIDES BOTH THIS AND THE PAGE. careerSlugs() filters on
+ * `published = true AND status = 'open'`, and careerVacancy() — which
+ * /careers/[slug] resolves through — applies the identical pair. It has no
+ * cap: publicVacancies() stopped at 200, which left most posts out. So a post that
  * is filled, withdrawn or closed leaves the sitemap in the same query that
  * stops it rendering, and the stale listing a job board usually accumulates
  * cannot form here.
@@ -201,8 +202,7 @@ async function courseRoutes(): Promise<string[]> {
 async function vacancyRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
-    const vacancies = await publicVacancies(db());
-    return vacancies.map((v: any) => `/careers/${v.slug}`);
+    return (await careerSlugs(db())).map((slug) => `/careers/${slug}`);
   } catch {
     return [];
   }
