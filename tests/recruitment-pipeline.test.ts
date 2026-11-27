@@ -372,3 +372,71 @@ describe('karate instructors in every district (migration 0110)', () => {
     expect(search.rows[0]).toMatchObject({ title: 'Karate Instructor', salary: '₹40,000 – ₹70,000 a month' });
   });
 });
+
+describe('the management structure, intern to C-suite (migration 0111)', () => {
+  const statements = (f: string) => readFileSync(f, 'utf8').split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
+  const S0109 = statements('drizzle/0109_owner_pay_scales_and_security_posts.sql');
+  const S0110 = statements('drizzle/0110_karate_instructors_by_district.sql');
+  const S0111 = statements('drizzle/0111_management_structure.sql');
+  const run = async (list: string[]) => { for (const st of list) await db.execute(st); };
+  const STRUCTURE = "Owner's instruction, 27 November 2026 (management structure)";
+
+  it('loads nothing without a super administrator', async () => {
+    await run(S0111);
+    expect(await db.select().from(w.vacancies)).toEqual([]);
+    expect(await payScales(db)).toEqual([]);
+  });
+
+  it('publishes every level from intern to C-suite, sized to the instructors, on approved pay, once', async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    await run(S0109);
+    await run(S0110);
+    await run(S0111);
+    await run(S0111);
+    const all = await db.select().from(w.vacancies);
+    const rows = all.filter((r: any) => r.authorizationRef === STRUCTURE);
+    const instructors = all.filter((r: any) => r.title === 'Karate Instructor');
+    expect(rows).toHaveLength(522);
+    expect(rows.reduce((t: number, r: any) => t + r.openings, 0)).toBe(11_134);
+    expect(new Set(rows.map((r: any) => r.level))).toEqual(new Set(['internship', 'entry', 'executive', 'specialist', 'team_lead', 'manager', 'director', 'vp', 'c_suite']));
+    for (const r of rows) {
+      expect(r).toMatchObject({ status: 'open', published: true, salaryStatus: 'approved', approvedByUserId: 40, salaryApprovedByUserId: 40, salaryCurrency: 'INR', international: false });
+      expect(r.salaryMinMinor).toBeGreaterThan(0);
+      expect(r.minAge).toBeGreaterThanOrEqual(18);
+      expect(r.departmentId).toBeTruthy();
+    }
+    const sum = (title: string, state?: string) => rows.filter((r: any) => r.title === title && (!state || r.state === state)).reduce((t: number, r: any) => t + r.openings, 0);
+    // A district manager for every district; a cluster head for every 25 instructors in each district.
+    expect(sum('District Manager')).toBe(instructors.length);
+    const clusters = new Map<string, number>();
+    for (const i of instructors) clusters.set(i.state, (clusters.get(i.state) ?? 0) + Math.ceil(i.openings / 25));
+    for (const [state, n] of clusters) expect(sum('Cluster Head Instructor', state)).toBe(n);
+    expect(instructors.every((i: any) => i.reportsTo === 'Cluster Head Instructor')).toBe(true);
+    // 28 state offices, six zones, seven chiefs; the Chief Executive's post is the owner's and is not advertised.
+    expect(sum('State Director') + sum('State Manager')).toBe(28);
+    expect(rows.find((r: any) => r.title === 'District Manager' && r.state === 'Lakshadweep').reportsTo).toBe('State Director, Kerala');
+    expect(rows.filter((r: any) => r.title.startsWith('Zonal Vice President, '))).toHaveLength(6);
+    expect(rows.filter((r: any) => r.level === 'c_suite').map((r: any) => r.title).sort()).toEqual([
+      'Chief Financial Officer', 'Chief Human Resources Officer', 'Chief Legal and Compliance Officer', 'Chief Marketing Officer',
+      'Chief Operating Officer', 'Chief Sports and Technical Officer', 'Chief Technology Officer',
+    ]);
+    expect(all.some((r: any) => /Chief Executive/.test(r.title))).toBe(false);
+    const pay = async (title: string) => (await careersSearch(db, { q: title })).rows.find((r: any) => r.title === title)?.salary;
+    expect(await pay('Chief Operating Officer')).toBe('₹1,00,00,000 – ₹2,00,00,000 a year');
+    expect(await pay('Cluster Head Instructor')).toBe('₹70,000 – ₹1,10,000 a month');
+    expect(await pay('District Operations Intern')).toBe('₹25,000 – ₹40,000 a month');
+    expect(await payScales(db)).toHaveLength(28);
+    const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction-structure'));
+    expect(audit.filter((a: any) => a.entityType === 'vacancy' && a.action === 'approve')).toHaveLength(rows.length);
+    expect(audit.filter((a: any) => a.action === 'update')).toHaveLength(instructors.length);
+    expect(audit.filter((a: any) => a.entityType === 'pay_scale')).toHaveLength(10);
+  });
+
+  it('then a new post on the desk is paid on the same approved scale for its level', async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    await run(S0109);
+    await run(S0111);
+    const v = await createCatalogueVacancy(db, ctx(), fields({ title: 'Treasury Manager', department: 'Finance and accounts', level: 'Manager', employment_type: 'Permanent', state: 'Jharkhand', city: 'Ranchi', qualifications: 'CA', experience: 'Seven years' }));
+    expect(v).toMatchObject({ salaryCurrency: 'INR', salaryMinMinor: 240_000_000, salaryMaxMinor: 410_000_000, salaryPeriod: 'year', salaryStatus: 'approved' });
+  });
+});
