@@ -54,6 +54,7 @@ import {
 } from '@/db/recruitment';
 import { sendEmailNow } from '@/lib/notifications';
 import { SITE_ORIGIN, CREST_ABSOLUTE } from '@/lib/brand';
+import { firstFitting } from '@/lib/seo';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
 
@@ -173,9 +174,15 @@ const STEP_NAMES = ['About you', 'Eligibility', 'Experience', 'Review'];
 // ── Search: a title and description of its own for every post ──
 // Each district's post would otherwise share its state's title.
 const placeLabel = vacancy
-  ? ([vacancy.city, vacancy.state || (vacancy.country && vacancy.country !== 'India' ? vacancy.country : null)].filter(Boolean).join(', ') || (vacancy.workArrangement === 'remote' ? 'Remote' : ''))
+  ? ([...new Set([vacancy.city, vacancy.state || (vacancy.country && vacancy.country !== 'India' ? vacancy.country : null)].filter(Boolean))].join(', ') || (vacancy.workArrangement === 'remote' ? 'Remote' : ''))
   : '';
-const pageTitle = vacancy ? `${vacancy.title}${placeLabel ? `, ${placeLabel}` : ''} — Careers — MMAKF` : 'Post not found — Careers — MMAKF';
+const titled = vacancy ? `${vacancy.title}${placeLabel ? `, ${placeLabel}` : ''}` : '';
+// The longest form that fits a results page (65 characters), so a long title
+// keeps its place instead of losing it to the generic shortening — which cut
+// "Regional Director, MMAKF Globe — Asia" back to a title all seven regions shared.
+const pageTitle = vacancy
+  ? firstFitting([`${titled} — Careers — MMAKF`, `${titled} — MMAKF`, titled, `${vacancy.title} — MMAKF`, vacancy.title])
+  : 'Post not found — Careers — MMAKF';
 const pageDescription = vacancy
   ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. Pay: ${vacancy.salary}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'opening' : 'openings'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
   : 'A post advertised by the Modern Martial Arts Karate-Do Federation of India.';
