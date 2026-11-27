@@ -54,6 +54,8 @@ export interface Props {
   title: string;
   /** The action this module needs. The page is refused without it. */
   requires: Action;
+  /** Or any one of these — for a page that serves several authorities, such as the approval centre. */
+  requiresAny?: Action[];
   intro?: string;
   /**
    * What this page is looking at, for the command palette contextual section.
@@ -75,7 +77,7 @@ export interface Props {
   header?: Omit<PageHeaderProps, 'title' | 'headingLevel'> & { title?: string };
 }
 
-const { title, requires, intro, entity = null, header } = Astro.props;
+const { title, requires, requiresAny, intro, entity = null, header } = Astro.props;
 
 // Resolved once per request and shared with the masthead (src/lib/viewer.ts).
 const viewer = await viewerFor(Astro);
@@ -84,7 +86,7 @@ const principal: Principal | null = identity?.principal ?? null;
 const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const h = (p: string) => surfaceHref(surface, p);
 
-const permitted = !!principal && canAnywhere(principal, requires);
+const permitted = !!principal && (requiresAny?.length ? requiresAny.some((a) => canAnywhere(principal, a)) : canAnywhere(principal, requires));
 const groups = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 // The module this page is, named on the folded phone menu.

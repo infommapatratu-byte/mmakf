@@ -49,7 +49,7 @@ import { identify } from '@/lib/session';
 import { applyForVacancy, isWorkforceError } from '@/db/workforce';
 import {
   careerVacancy, applicationWindow, completeApplication, acknowledgementEmail, applicationPath,
-  LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, INDIAN_STATES, defaultStages, type Stage,
+  LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
 import { sendEmailNow } from '@/lib/notifications';
 import { readSubmission } from '@/lib/form-intake';
@@ -91,6 +91,8 @@ if (Astro.request.method === 'POST') {
     yearsExperience: get('yearsExperience'),
     experienceSummary: get('experienceSummary'),
     coverNote: get('coverNote'),
+    dateOfBirth: get('dateOfBirth'),
+    karateGrade: get('karateGrade'),
   };
 
   // Spam control. An advertised post on a public page with no login is the one
@@ -127,18 +129,20 @@ if (Astro.request.method === 'POST') {
         // rather than allowed to become a claim of zero years.
         yearsExperience: years != null && Number.isFinite(years) ? Math.trunc(years) : null,
         coverNote: sent.coverNote || null,
+        dateOfBirth: sent.dateOfBirth || null,
       });
       const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
       const code = await completeApplication(db(), applied.reference, {
         userId: identity && !identity.shared ? identity.principal.userId : null,
         city: sent.city, state: sent.state, education: sent.education, experienceSummary: sent.experienceSummary,
+        dateOfBirth: sent.dateOfBirth, karateGrade: sent.karateGrade,
       });
       const mail = acknowledgementEmail({ reference: applied.reference, applicantName: sent.applicantName }, applied.vacancyTitle, code);
       const result = await sendEmailNow(sent.applicantEmail, mail.subject, mail.text, { db: db(), priority: 'high', label: 'Job application' }).catch(() => ({ sent: false }));
       submitted = { ...applied, link: applicationPath(applied.reference, code), mailed: Boolean(result?.sent), email: sent.applicantEmail };
     } catch (err: any) {
       if (isWorkforceError(err)) {
-        Astro.response.status = err.code === 'duplicate_application' ? 409 : 400;
+        Astro.response.status = err.code === 'duplicate_application' || err.code === 'one_application' ? 409 : 400;
         error = err.message;
       } else {
         console.error('[careers/apply] failed', err);
@@ -214,6 +218,7 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
               <div><dt>Openings</dt><dd>{Number(vacancy.openings).toLocaleString('en-IN')}</dd></div>
               <div><dt>Pay</dt><dd>{vacancy.salary}</dd></div>
               {vacancy.reportsTo && <div><dt>Reports to</dt><dd>{vacancy.reportsTo}</dd></div>}
+              <div><dt>Eligibility</dt><dd>Age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.minExperienceYears ? `, ${vacancy.minExperienceYears}+ years' experience` : ''}{vacancy.requiredGrade ? `, ${vacancy.requiredGrade} or above` : ''}</dd></div>
               {vacancy.opensOn && <div><dt>Applications open</dt><dd><time datetime={vacancy.opensOn}>{vacancy.opensOn}</time></dd></div>}
               {vacancy.closesOn && <div><dt>Closes</dt><dd><time datetime={vacancy.closesOn}>{vacancy.closesOn}</time></dd></div>}
               <div><dt>Reference</dt><dd class="v-ref">{vacancy.reference}</dd></div>
@@ -303,6 +308,16 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
                   <label class="input-label" for="ap-phone">Mobile number (optional)</label>
                   <input class="input" id="ap-phone" name="applicantPhone" type="tel" maxlength="40" autocomplete="tel" value={sent.applicantPhone ?? ''} />
 
+                  <label class="input-label" for="ap-dob">Date of birth{vacancy.minAge != null || vacancy.maxAge != null ? '' : ' (optional)'}</label>
+                  <input class="input" id="ap-dob" name="dateOfBirth" type="date" autocomplete="bday" required={vacancy.minAge != null || vacancy.maxAge != null} value={sent.dateOfBirth ?? ''} />
+                  <p class="v-hint">Used only to check the post's age requirement.</p>
+
+                  <label class="input-label" for="ap-grade">Karate grade{vacancy.requiredGrade ? '' : ' (if any)'}</label>
+                  <select class="input" id="ap-grade" name="karateGrade" required={!!vacancy.requiredGrade}>
+                    <option value="">{vacancy.requiredGrade ? 'Choose your grade' : 'None'}</option>
+                    {KARATE_GRADES.slice().reverse().map((g) => <option value={g.label} selected={sent.karateGrade === g.label}>{g.label}</option>)}
+                  </select>
+
                   <label class="input-label" for="ap-city">City or town (optional)</label>
                   <input class="input" id="ap-city" name="city" maxlength="80" autocomplete="address-level2" value={sent.city ?? ''} />
 
@@ -342,7 +357,8 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
                     Your application goes to the federation's recruiting office
                     against a reference shown on the next screen, with a private
                     link to follow it. No account is needed and there is no CV
-                    upload — write what matters in the boxes above.
+                    upload — write what matters in the boxes above. You can
+                    apply for one post at a time.
                   </p>
                 </form>
               </>

@@ -348,6 +348,12 @@ export const vacancies = pgTable('vacancies', {
   approvedAt: timestamp('approved_at', { withTimezone: true }),
   importId: integer('import_id'),
   dedupeKey: text('dedupe_key'),
+  // ── 0107: eligibility, and where the wording came from ──
+  minAge: integer('min_age'),
+  maxAge: integer('max_age'),
+  minExperienceYears: integer('min_experience_years'),
+  requiredGrade: text('required_grade'),
+  proposalNote: text('proposal_note'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -382,6 +388,12 @@ export const jobApplications = pgTable('job_applications', {
   state: text('state'),
   education: text('education'),
   experienceSummary: text('experience_summary'),
+  // ── 0107: what the candidate told us that eligibility is checked against, and the result ──
+  dateOfBirth: date('date_of_birth'),
+  karateGrade: text('karate_grade'),
+  fitScore: integer('fit_score'),
+  fitNotes: jsonb('fit_notes'),
+  meetsRequirements: boolean('meets_requirements'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -495,6 +507,26 @@ export const vacancyImports = pgTable('vacancy_imports', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
+});
+
+/** 0107: a pay scale the Chief Executive sets and approves (src/db/recruitment.ts). */
+export const recruitmentPayScales = pgTable('recruitment_pay_scales', {
+  id: serial('id').primaryKey(),
+  level: text('level').notNull(),
+  departmentCode: text('department_code'),
+  /** 'international' | 'all' */
+  appliesTo: text('applies_to').notNull().default('international'),
+  currency: text('currency').notNull().default('USD'),
+  minMinor: bigint('min_minor', { mode: 'number' }).notNull(),
+  maxMinor: bigint('max_minor', { mode: 'number' }),
+  period: text('period').notNull().default('year'),
+  /** 'proposed' | 'approved' */
+  status: text('status').notNull().default('proposed'),
+  proposedByUserId: integer('proposed_by_user_id'),
+  approvedByUserId: integer('approved_by_user_id'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 /** Each row as it arrived, with its errors, and the vacancy it became. */

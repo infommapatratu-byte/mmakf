@@ -474,7 +474,7 @@ describe('the candidate', () => {
 
   it('follows their own application with the private code, and nobody else can', async () => {
     const v = await openPost();
-    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Asha Rao', applicantEmail: 'asha@example.test' });
+    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Asha Rao', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01' });
     const code = await completeApplication(db, applied.reference, { userId: 25, city: 'Pune', state: 'Maharashtra', education: 'BPEd; 2nd Dan' });
     expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
 
@@ -494,7 +494,7 @@ describe('the candidate', () => {
 
   it('moves only through the vacancy’s own stages; the offer keeps its own act', async () => {
     const v = await openPost();
-    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Ravi Kumar', applicantEmail: 'ravi@example.test' });
+    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Ravi Kumar', applicantEmail: 'ravi@example.test', dateOfBirth: '1990-01-01' });
     const [app] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.reference, applied.reference));
     await expect(moveStage(db, ctx(recruiter), app.id, 'group')).rejects.toMatchObject({ code: 'stage' }); // not a teaching-post stage
     await expect(moveStage(db, ctx(recruiter), app.id, 'offer')).rejects.toMatchObject({ code: 'stage' });
@@ -504,7 +504,7 @@ describe('the candidate', () => {
 
   it('withdraws their own application, once', async () => {
     const v = await openPost();
-    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Meera N', applicantEmail: 'meera@example.test' });
+    const applied = await applyForVacancy(db, { slug: v.slug, applicantName: 'Meera N', applicantEmail: 'meera@example.test', dateOfBirth: '1990-01-01' });
     const code = await completeApplication(db, applied.reference, {});
     await expect(withdrawApplication(db, applied.reference, { code: 'WRNG-CODE-XXXX' })).rejects.toMatchObject({ code: 'not_found' });
     await withdrawApplication(db, applied.reference, { code });
@@ -518,7 +518,7 @@ describe('the candidate', () => {
     await actOnVacancies(db, ctx(), [v.id], 'submit');
     await actOnVacancies(db, ctx(), [v.id], 'approve');
     await actOnVacancies(db, ctx(), [v.id], 'publish');
-    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Early', applicantEmail: 'early@example.test' })).rejects.toMatchObject({ code: 'vacancy_not_open' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Early', applicantEmail: 'early@example.test', dateOfBirth: '1990-01-01' })).rejects.toMatchObject({ code: 'vacancy_not_open' });
   });
 });
 

@@ -1,0 +1,291 @@
+---
+// /admin/approval-centre — everything waiting for a decision, on one page.
+//
+// Owner, 27 November 2026: "one button approval and all what will get approved
+// in one interface ... without finding and reading each section", with icons,
+// and each section leading to its own desk when it needs more.
+//
+// Every section is counted by src/db/approval-centre.ts, and every approve
+// calls the same module function the section's own desk calls — so nothing is
+// approved here that the desk would refuse. "Approve everything ticked" runs
+// the one-click sections in order (vacancies are approved before they are
+// published), at most 200 per section per press. Sections that need reading
+// first carry their count and a straight link.
+
+export const prerender = false;
+
+import AdminShell from '@/components/AdminShell.astro';
+import ErrorState from '@/components/states/ErrorState.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { isSuperAdmin, ForbiddenError } from '@/lib/rbac';
+import type { AuditContext } from '@/db/federation';
+import { approvalCentre, approveInSection, approveEverything, SECTION_LABEL, type CentreSection } from '@/db/approval-centre';
+import { describeDeciders, setMyTitle } from '@/db/deciders';
+import { APPROVAL_CENTRE_ACTIONS, href as surfaceHref, type Surface } from '@/lib/surface';
+import { readSubmission } from '@/lib/form-intake';
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+const SELF = h('/admin/approval-centre');
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const configured = isConfigured();
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+
+let notice: string | null = null;
+let error: string | null = null;
+
+if (Astro.request.method === 'POST') {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const rl = await rateLimit(Astro.request, 'approval-centre', 40, 60);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many presses in a short time. Nothing was changed. Try again in ${rl.retryAfterSeconds} seconds.`;
+  } else if (!identity || identity.shared || !configured) {
+    Astro.response.status = identity ? 403 : 401;
+    error = identity ? 'Approvals are recorded against a named person. Sign in with your own account — nothing was changed.' : 'Your session has ended. Sign in again — nothing was changed.';
+  } else {
+    const ctx: AuditContext = { principal: identity.principal, ip: clientIp(Astro.request), authority: 'user', reason: 'Approval centre' };
+    try {
+      if (act === 'everything') {
+        const keys = form.getAll('sections').map(String);
+        if (form.get('confirm') !== 'yes') throw new Error('Tick "I have checked what this approves" first. Nothing was changed.');
+        if (!keys.length) throw new Error('Tick at least one section. Nothing was changed.');
+        const r = await approveEverything(db(), ctx, keys);
+        const parts = Object.entries(r.by).filter(([, v]) => v.approved).map(([k, v]) => `${v.approved} in ${SECTION_LABEL[k]?.toLowerCase() ?? k}`);
+        const failed = Object.values(r.by).flatMap((v) => v.failed);
+        notice = `${r.approved} approved${parts.length ? `: ${parts.join('; ')}` : ''}.${failed.length ? ` ${failed.length} could not be: ${failed.slice(0, 3).join(' ')}` : ''}`;
+      } else if (act === 'section' || act === 'item') {
+        const key = String(form.get('section') ?? '');
+        const ids = act === 'item' ? [Number(form.get('id'))].filter((x) => Number.isInteger(x) && x > 0) : [];
+        const r = await approveInSection(db(), ctx, key, ids);
+        notice = `${r.approved} approved in ${SECTION_LABEL[key]?.toLowerCase() ?? key}.${r.failed.length ? ` ${r.failed.length} could not be: ${r.failed.slice(0, 3).join(' ')}` : ''}`;
+      } else if (act === 'title') {
+        const t = await setMyTitle(db(), ctx, String(form.get('title') ?? ''));
+        notice = `Your decisions now show "${t}" beside your name.`;
+      } else {
+        Astro.response.status = 400;
+        error = 'Unknown action. Nothing was changed.';
+      }
+    } catch (err: any) {
+      Astro.response.status = err instanceof ForbiddenError ? 403 : 400;
+      error = err instanceof ForbiddenError ? 'Your account does not hold the authority for that approval. Nothing was changed.' : String(err?.message ?? 'Nothing was changed.');
+    }
+  }
+}
+
+let centre: { sections: CentreSection[]; total: number; ready: number } | null = null;
+let me: { label: string; title: string | null } | null = null;
+let readFailed = false;
+if (configured && principal) {
+  try {
+    centre = await approvalCentre(db(), principal, h);
+    if (principal.userId) {
+      const d = (await describeDeciders(db(), [principal.userId])).get(principal.userId);
+      if (d) me = { label: d.label, title: d.title };
+    }
+  } catch (err) {
+    console.error('[approval-centre] read failed', err);
+    readFailed = true;
+  }
+}
+const superAdmin = isSuperAdmin(principal);
+const ready = centre?.sections.filter((s) => s.approvable && s.count > 0) ?? [];
+// The one button carries vacancies all the way to the careers page: approving
+// one is pointless to the owner until it is published, so when vacancies are
+// waiting, "publish them" is offered with them, ticked.
+const publishSec = centre?.sections.find((s) => s.key === 'publish' && s.approvable) ?? null;
+const pendingVac = ready.find((s) => s.key === 'vacancies') ?? null;
+const everything = publishSec && pendingVac && !ready.includes(publishSec) ? [...ready, publishSec] : ready;
+const readFirst = centre?.sections.filter((s) => !s.approvable && s.count > 0) ?? [];
+const clear = centre?.sections.filter((s) => s.count === 0) ?? [];
+const nf = (n: number) => Number(n).toLocaleString('en-IN');
+const when = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }) : '');
+
+// Icons: plain strokes, 24-unit grid, drawn for this page.
+const ICONS: Record<string, string> = {
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
+  megaphone: '<path d="M3 11v2a1 1 0 0 0 1 1h3l6 5V5L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 8a5 5 0 0 1 0 8M20 5a9 9 0 0 1 0 14"/>',
+  coins: '<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v3c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.6-2.3-2.8-5.4-3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  'user-check': '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-3.9 3.1-7 7-7 1.6 0 3 .5 4.2 1.3M16 17l2 2 4-4"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16" cy="13.5" r="1.3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
+  scale: '<path d="M12 3v18M5 21h14M7 7h10M7 7l-3 7h6zM17 7l-3 7h6z"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.4-3.4 8.2-8 9-4.6-.8-8-4.6-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  award: '<circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21l5-3 5 3-1.5-7"/>',
+  id: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16c.6-1.6 2-2.5 3.5-2.5s2.9.9 3.5 2.5M15 10h4M15 14h3"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+};
+const icon = (name: string) => ICONS[name] ?? ICONS.receipt;
+---
+
+<AdminShell
+  title="Approval centre"
+  requires="hiring:decide"
+  requiresAny={APPROVAL_CENTRE_ACTIONS as any}
+  intro="Everything waiting for a decision, in one place. Approve one, a whole section, or everything ticked at once; anything that needs reading first takes you straight to its desk."
+>
+  {notice && <p class="ac-ok" role="status">{notice}</p>}
+  {error && <p class="ac-bad" role="alert">{error}</p>}
+
+  {!configured ? (
+    <ErrorState title="The federation database is not configured on this deployment." safe="Nothing was read and nothing can be changed here." retryHref={null} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
+  ) : readFailed || !centre ? (
+    <ErrorState title="The approval centre could not be read." safe="No change has been made." retryHref={SELF} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
+  ) : (
+    <>
+      <section class="ac-who" aria-label="Your authority">
+        <div>
+          <p class="ac-who-name">{me?.label ?? principal?.label}</p>
+          <p class="ac-who-role">
+            {superAdmin
+              ? 'Full authority: every approval on this page is yours to give, and your name and title are recorded on each one. HR and the other desks see who approved.'
+              : 'You see the decisions your role holds. Anything else is approved by someone with that authority.'}
+          </p>
+        </div>
+        {superAdmin && (
+          <form method="post" action={SELF} class="ac-title">
+            <input type="hidden" name="act" value="title" />
+            <label class="input-label" for="ac-title">Title shown beside your name</label>
+            <input class="input" id="ac-title" name="title" maxlength="80" placeholder="Chief Executive Officer" value={me?.title && me.title !== 'Super administrator' ? me.title : ''} />
+            <button class="btn btn-sm" type="submit">Save</button>
+          </form>
+        )}
+      </section>
+
+      <div class="ac-sum">
+        <div class="ac-sum-n"><strong>{nf(centre.total)}</strong><span>waiting in all</span></div>
+        <div class="ac-sum-n"><strong>{nf(centre.ready)}</strong><span>you can approve here</span></div>
+        <div class="ac-sum-n"><strong>{nf(readFirst.reduce((t, s) => t + s.count, 0))}</strong><span>need reading first</span></div>
+      </div>
+
+      {everything.length > 0 && (
+        <form method="post" action={SELF} class="ac-all">
+          <input type="hidden" name="act" value="everything" />
+          <h2>Approve everything ticked</h2>
+          <div class="ac-all-list">
+            {everything.map((s) => (
+              <label class="ac-all-item">
+                <input type="checkbox" name="sections" value={s.key} checked />
+                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} />
+                <span>{s.key === 'publish' && s.count === 0 ? 'Then publish them on the careers page' : s.label}</span><strong>{s.key === 'publish' && s.count === 0 ? nf(pendingVac?.count ?? 0) : nf(s.count)}</strong>
+              </label>
+            ))}
+          </div>
+          <label class="ac-confirm"><input type="checkbox" name="confirm" value="yes" required /> I have checked what this approves.</label>
+          <button class="btn btn-primary ac-go" type="submit">Approve {nf(ready.reduce((t, s) => t + s.count, 0))} items</button>
+          <p class="ac-note">Vacancies are approved before they are published. At most 200 a section per press; press again for the rest.</p>
+        </form>
+      )}
+
+      {centre.total === 0 && (
+        <p class="ac-empty">Nothing is waiting for a decision. When HR submits a vacancy, a member asks to change their record or a fee is proposed, it appears here.</p>
+      )}
+
+      {[...ready, ...readFirst].map((s) => (
+        <section class="ac-sec" id={`sec-${s.key}`}>
+          <header class="ac-sec-h">
+            <span class="ac-ic" aria-hidden="true"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /></span>
+            <div class="ac-sec-t">
+              <h2>{s.label} <span class="ac-count">{nf(s.count)}</span></h2>
+              <p>{s.group}{s.readFirst && ` · ${s.readFirst}`}</p>
+            </div>
+            <div class="ac-sec-acts">
+              {s.approvable && (
+                <form method="post" action={SELF}>
+                  <input type="hidden" name="act" value="section" />
+                  <input type="hidden" name="section" value={s.key} />
+                  <button class="btn btn-sm btn-primary" type="submit">{s.approveLabel} all{s.count > 200 ? ' (200)' : ''}</button>
+                </form>
+              )}
+              <a class="btn btn-sm" href={s.href}>Open the desk →</a>
+            </div>
+          </header>
+          {s.error ? <p class="ac-bad">{s.error}</p> : (
+            <ul class="ac-items">
+              {s.items.map((it) => (
+                <li>
+                  <a class="ac-it-t" href={it.href}>{it.title}</a>
+                  <span class="ac-it-d">{it.detail}</span>
+                  {it.at && <span class="ac-it-w">{when(it.at)}</span>}
+                  {s.approvable && typeof it.id === 'number' && (
+                    <form method="post" action={SELF} class="ac-it-a">
+                      <input type="hidden" name="act" value="item" />
+                      <input type="hidden" name="section" value={s.key} />
+                      <input type="hidden" name="id" value={String(it.id)} />
+                      <button class="btn btn-sm" type="submit">{s.approveLabel}</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+              {s.count > s.items.length && <li class="ac-more"><a href={s.href}>{nf(s.count - s.items.length)} more on the desk →</a></li>}
+            </ul>
+          )}
+        </section>
+      ))}
+
+      {clear.length > 0 && (
+        <section class="ac-clear" aria-label="Sections with nothing waiting">
+          <h2>Nothing waiting</h2>
+          <ul>
+            {clear.map((s) => (
+              <li><a href={s.href}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /> {s.label}</a></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )}
+</AdminShell>
+
+<style>
+  .ac-ok, .ac-bad { padding: 0.75rem 1rem; border-radius: var(--radius, 6px); border: 1px solid var(--c-border, #ddd); margin-bottom: 1rem; }
+  .ac-bad { border-color: var(--c-bad-border, #c66); }
+  .ac-who { display: flex; flex-wrap: wrap; gap: 1rem 2rem; justify-content: space-between; align-items: flex-end; padding: 1rem 1.25rem; margin-bottom: 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
+  .ac-who-name { margin: 0; font-size: 1.1rem; font-weight: 700; }
+  .ac-who-role { margin: 0.2rem 0 0; font-size: 0.88rem; color: var(--c-muted, #595959); max-width: 60ch; }
+  .ac-title { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: flex-end; }
+  .ac-title .input-label { width: 100%; margin: 0; font-size: 0.8rem; }
+  .ac-title .input { max-width: 16rem; }
+  .ac-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+  .ac-sum-n { display: flex; flex-direction: column; padding: 0.9rem 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
+  .ac-sum-n strong { font-size: 1.7rem; line-height: 1.1; }
+  .ac-sum-n span { font-size: 0.82rem; color: var(--c-muted, #595959); }
+  .ac-all { padding: 1rem 1.25rem; margin-bottom: 1.25rem; border: 2px solid var(--c-accent, #8b1d1d); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
+  .ac-all h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+  .ac-all-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.35rem 1rem; margin-bottom: 0.75rem; }
+  .ac-all-item { display: flex; gap: 0.5rem; align-items: center; font-size: 0.92rem; }
+  .ac-all-item strong { margin-left: auto; }
+  .ac-confirm { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; font-size: 0.92rem; }
+  .ac-go { font-size: 1rem; padding: 0.6rem 1.4rem; }
+  .ac-note, .ac-empty { font-size: 0.85rem; color: var(--c-muted, #595959); }
+  .ac-sec { padding: 0; margin-bottom: 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
+  .ac-sec-h { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; padding: 0.85rem 1rem; border-bottom: 1px solid var(--c-border, #eee); }
+  .ac-ic { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--c-surface-2, #f4f4f4); flex: 0 0 auto; }
+  .ac-sec-t { flex: 1 1 16rem; min-width: 0; }
+  .ac-sec-t h2 { margin: 0; font-size: 1rem; }
+  .ac-sec-t p { margin: 0.15rem 0 0; font-size: 0.82rem; color: var(--c-muted, #595959); }
+  .ac-count { display: inline-block; min-width: 1.6rem; padding: 0 0.45rem; margin-left: 0.35rem; border-radius: 999px; background: var(--c-accent, #8b1d1d); color: #fff; font-size: 0.8rem; text-align: center; }
+  .ac-sec-acts { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .ac-items { list-style: none; margin: 0; padding: 0; }
+  .ac-items li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: center; padding: 0.55rem 1rem; border-bottom: 1px solid var(--c-border, #f0f0f0); }
+  .ac-items li:last-child { border-bottom: 0; }
+  .ac-it-t { font-weight: 600; }
+  .ac-it-d { color: var(--c-muted, #595959); font-size: 0.88rem; flex: 1 1 14rem; }
+  .ac-it-w { color: var(--c-muted, #595959); font-size: 0.8rem; }
+  .ac-it-a { margin-left: auto; }
+  .ac-more a { font-size: 0.88rem; }
+  .ac-clear h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .ac-clear ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+  .ac-clear a { display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; color: var(--c-muted, #595959); }
+  .btn-sm { font-size: 0.8rem; padding: 0.25rem 0.7rem; }
+</style>

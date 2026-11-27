@@ -1,0 +1,286 @@
+// The recruitment pipeline, pay scales, proposals and the approval centre
+// (migrations 0107–0108; owner's instructions of 27 November 2026).
+//
+//   · one open application per person, across every post;
+//   · a post's age limit is checked, never trusted to the form; security never
+//     below 18, and only internships or volunteer posts below 18 at all;
+//   · applications are scored against the post with every point explained, and
+//     screened in bulk by people, never decided by the score;
+//   · pay scales are proposed by HR and approved only by the Chief Executive;
+//     an approved scale fills blank pay and refuses pay below its floor;
+//   · proposals become vacancies only when someone presses Create, and then
+//     only as submitted for approval;
+//   · the approval centre approves through the same functions as each desk.
+// Every record below is a fixture in a throwaway in-memory database.
+
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { eq } from 'drizzle-orm';
+import * as s from '../src/db/schema';
+import * as w from '../src/db/workforce.schema';
+import {
+  COLUMNS, validateFields, parseGrade, assess, ageOn, scaleFor,
+  createCatalogueVacancy, actOnVacancies, approveSalary, completeApplication, screenInBulk,
+  savePayScale, approvePayScales, payScales, applyScalesToOpenPosts,
+  createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INDIAN_STATES, PROPOSAL_NOTE,
+  careerVacancy,
+} from '../src/db/recruitment';
+import { applyForVacancy } from '../src/db/workforce';
+import { approvalCentre, approveInSection, approveEverything } from '../src/db/approval-centre';
+import { describeDeciders, setMyTitle } from '../src/db/deciders';
+import { ForbiddenError, type Principal } from '../src/lib/rbac';
+import type { AuditContext } from '../src/db/federation';
+
+let db: any;
+const MIGRATIONS = readdirSync('drizzle').filter((f) => f.endsWith('.sql')).sort();
+const bind = (role: any) => [{ role, scopeType: 'national' as const, scopeId: null }];
+const chief: Principal = { userId: 40, label: 'chief@example.test', bindings: bind('SUPER_ADMIN') };
+const hr: Principal = { userId: 41, label: 'hr officer', bindings: bind('HR_OFFICER') };
+const recruiter: Principal = { userId: 42, label: 'recruiter', bindings: bind('RECRUITER') };
+const approver: Principal = { userId: 43, label: 'approver', bindings: bind('HIRING_APPROVER') };
+const ctx = (p: Principal = hr): AuditContext => ({ principal: p, reason: null, authority: 'test' });
+
+function fields(over: Record<string, string> = {}): Record<string, string> {
+  return {
+    title: 'Karate Instructor', department: 'Karate instruction and coaching', level: 'Specialist or professional',
+    employment_type: 'Contract', openings: '10', country: 'India', state: 'Maharashtra', city: 'Pune',
+    work_arrangement: 'On site', international: 'No',
+    description: 'Teach classes for children and adults.', responsibilities: 'Teach classes; prepare students for gradings; first aid',
+    qualifications: 'Black belt, 1st Dan or above; first aid certificate', experience: 'Two years of teaching', skills: 'teaching children',
+    reports_to: 'State technical director', ...over,
+  };
+}
+async function publishedPost(over: Record<string, string> = {}) {
+  const v = await createCatalogueVacancy(db, ctx(), fields(over));
+  await actOnVacancies(db, ctx(), [v.id], 'submit');
+  await actOnVacancies(db, ctx(), [v.id], 'approve');
+  await actOnVacancies(db, ctx(), [v.id], 'publish');
+  return v;
+}
+
+beforeAll(async () => {
+  const pg = new PGlite();
+  for (const f of MIGRATIONS) {
+    for (const stmt of readFileSync(`drizzle/${f}`, 'utf8').split('--> statement-breakpoint')) {
+      const t = stmt.trim();
+      if (t) await pg.exec(t);
+    }
+  }
+  db = drizzle(pg, { schema: s });
+  for (const id of [40, 41, 42, 43]) {
+    await db.insert(s.users).values({ id, email: `u${id}@example.test`, status: 'active' }).onConflictDoNothing();
+  }
+});
+
+beforeEach(async () => {
+  for (const t of ['binding_grades', 'role_bindings', 'job_application_events', 'job_applications', 'vacancy_import_rows', 'vacancy_imports',
+    'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
+    await db.execute(`delete from ${t}`);
+  }
+});
+
+describe('eligibility', () => {
+  it('reads karate grades in order', () => {
+    expect(parseGrade('1st Dan')!.rank).toBeGreaterThan(parseGrade('1st Kyu')!.rank);
+    expect(parseGrade('Shodan')!.label).toBe('1st Dan');
+    expect(parseGrade('dan 3')!.label).toBe('3rd Dan');
+    expect(parseGrade('2nd kyu')!.label).toBe('2nd Kyu');
+    expect(parseGrade('purple')).toBeNull();
+  });
+
+  it('is an adult post unless it is an internship or volunteer post, and never under 18 in security', () => {
+    expect(validateFields(fields(), []).fields!.minAge).toBe(18);
+    expect(validateFields(fields({ min_age: '16' }), []).errors.join(' ')).toMatch(/cannot be below 18/);
+    expect(validateFields(fields({ level: 'Internship', min_age: '16' }), []).fields!.minAge).toBe(16);
+    const security = validateFields(fields({ department: 'Security, protection and risk', level: 'Volunteer', min_age: '16', state: '', work_arrangement: 'Field-based (travelling)' }), []);
+    expect(security.fields).toBeNull();
+    expect(security.errors.join(' ')).toMatch(/Private Security Agencies \(Regulation\) Act, 2005/);
+    expect(validateFields(fields({ max_age: '17' }), []).errors.join(' ')).toMatch(/maximum age cannot be below/);
+    expect(validateFields(fields({ required_grade: 'purple belt' }), []).errors.join(' ')).toMatch(/is not a grade/);
+    // Field-based work needs no single state.
+    expect(validateFields(fields({ state: '', work_arrangement: 'Field-based (travelling)' }), []).errors).toEqual([]);
+    expect(COLUMNS.map((c) => c.key)).toEqual(expect.arrayContaining(['min_age', 'max_age', 'min_experience', 'required_grade']));
+  });
+
+  it('refuses an application outside the age limit, and asks for the date of birth', async () => {
+    const v = await publishedPost({ min_age: '21', max_age: '45' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'No Date', applicantEmail: 'nodate@example.test' })).rejects.toMatchObject({ code: 'bad_input' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Too Young', applicantEmail: 'young@example.test', dateOfBirth: '2010-01-01' })).rejects.toMatchObject({ code: 'not_eligible' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Just Right', applicantEmail: 'right@example.test', dateOfBirth: '1995-06-01' })).resolves.toMatchObject({ reference: expect.any(String) });
+    expect((await careerVacancy(db, v.slug))).toMatchObject({ minAge: 21, maxAge: 45 });
+  });
+});
+
+describe('one application at a time', () => {
+  it('refuses a second open application to another post, and allows it after withdrawal', async () => {
+    const a = await publishedPost({ state: 'Kerala', city: 'Kochi' });
+    const b = await publishedPost({ state: 'Goa', city: '' });
+    const first = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'Asha@Example.test', dateOfBirth: '1990-01-01' });
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01' }))
+      .rejects.toMatchObject({ code: 'one_application' });
+    await db.update(w.jobApplications).set({ status: 'withdrawn' }).where(eq(w.jobApplications.reference, first.reference));
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01' })).resolves.toBeTruthy();
+  });
+
+  it('is enforced by the database too, so a race cannot slip past', async () => {
+    const a = await publishedPost({ state: 'Assam', city: '' });
+    const b = await publishedPost({ state: 'Bihar', city: '' });
+    const [va] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, a.id));
+    const [vb] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, b.id));
+    await db.insert(w.jobApplications).values({ vacancyId: va.id, reference: 'MMAKF-JOB-2026-AAAAAAAA', applicantName: 'X', applicantEmail: 'x@example.test', status: 'received' });
+    await expect(db.insert(w.jobApplications).values({ vacancyId: vb.id, reference: 'MMAKF-JOB-2026-BBBBBBBB', applicantName: 'X', applicantEmail: 'X@example.test', status: 'screening' })).rejects.toThrow();
+  });
+});
+
+describe('scoring and screening', () => {
+  it('explains every point and decides nothing', () => {
+    const v = { minAge: 21, maxAge: null, minExperienceYears: 3, requiredGrade: '1st Dan', state: 'Maharashtra', workArrangement: 'on_site', qualifications: 'Black belt and first aid certificate', skills: 'teaching children', responsibilities: 'Teach classes' };
+    const strong = assess(v, { dateOfBirth: '1990-01-01', yearsExperience: 6, karateGrade: '2nd Dan', state: 'Maharashtra', education: 'Black belt 2nd Dan; first aid certificate', experienceSummary: 'Teaching children for six years' }, '2026-11-27');
+    const weak = assess(v, { dateOfBirth: '2008-01-01', yearsExperience: 1, karateGrade: '3rd Kyu', state: 'Goa', education: '', experienceSummary: '' }, '2026-11-27');
+    expect(strong.meets).toBe(true);
+    expect(weak.meets).toBe(false);
+    expect(strong.score).toBeGreaterThan(weak.score);
+    expect(strong.score).toBeLessThanOrEqual(100);
+    expect(weak.notes.filter((n) => !n.ok).map((n) => n.text).join(' ')).toMatch(/Age 18 .*21.*1 years of experience.*3rd Kyu/s);
+    expect(strong.notes.map((n) => n.text).join(' ')).toMatch(/Mentions: .*first/);
+    expect(ageOn('2000-11-28', '2026-11-27')).toBe(25);
+    expect(ageOn('2000-11-27', '2026-11-27')).toBe(26);
+  });
+
+  it('moves those who meet the requirements forward, and records the reason for those who do not', async () => {
+    const v = await publishedPost({ min_experience: '3', state: 'Delhi', city: '' });
+    const good = await applyForVacancy(db, { slug: v.slug, applicantName: 'Good', applicantEmail: 'good@example.test', yearsExperience: 5, dateOfBirth: '1990-01-01' });
+    await completeApplication(db, good.reference, { dateOfBirth: '1990-01-01', education: 'Black belt; first aid certificate' });
+    const short = await applyForVacancy(db, { slug: v.slug, applicantName: 'Short', applicantEmail: 'short@example.test', yearsExperience: 1, dateOfBirth: '1990-01-01' });
+    await completeApplication(db, short.reference, { dateOfBirth: '1990-01-01' });
+    const rows = await db.select().from(w.jobApplications);
+    expect(rows.find((r: any) => r.reference === good.reference)).toMatchObject({ meetsRequirements: true });
+    expect(rows.find((r: any) => r.reference === short.reference)).toMatchObject({ meetsRequirements: false });
+
+    await expect(screenInBulk(db, ctx(approver), v.id, 'advance')).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await screenInBulk(db, ctx(recruiter), v.id, 'advance')).toMatchObject({ moved: 1 });
+    expect(await screenInBulk(db, ctx(recruiter), v.id, 'decline')).toMatchObject({ moved: 1 });
+    const after = await db.select().from(w.jobApplications);
+    expect(after.find((r: any) => r.reference === good.reference)).toMatchObject({ stage: 'screening', status: 'screening' });
+    const declined = after.find((r: any) => r.reference === short.reference);
+    expect(declined.status).toBe('rejected');
+    expect(declined.rejectedReason).toMatch(/Does not meet the post's stated requirements: 1 years of experience/);
+  });
+});
+
+describe('pay scales', () => {
+  it('are proposed by HR and approved only by the Chief Executive', async () => {
+    const x = await savePayScale(db, ctx(hr), { level: 'director', appliesTo: 'international', currency: 'USD', min: '120,000', max: '180000', period: 'year' });
+    expect(x.status).toBe('proposed');
+    await expect(approvePayScales(db, ctx(hr), [x.id])).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(approvePayScales(db, ctx(approver), [x.id])).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await approvePayScales(db, ctx(chief), [x.id])).toEqual({ approved: 1 });
+    await expect(savePayScale(db, ctx(recruiter), { level: 'manager', min: '1' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(savePayScale(db, ctx(hr), { level: 'director', appliesTo: 'international', currency: 'USD', min: '1', period: 'year' })).rejects.toMatchObject({ code: 'scale_exists' });
+  });
+
+  it('give blank international pay the scale, refuse pay below it, and leave Indian posts alone', async () => {
+    const x = await savePayScale(db, ctx(hr), { level: 'director', appliesTo: 'international', currency: 'USD', min: '120000', max: '180000', period: 'year' });
+    await approvePayScales(db, ctx(chief), [x.id]);
+    const scales = await payScales(db);
+    expect(scaleFor({ level: 'director', departmentCode: 'ADMIN', international: true }, scales)).toBeTruthy();
+    expect(scaleFor({ level: 'director', departmentCode: 'ADMIN', international: false }, scales)).toBeNull();
+
+    const abroad = { level: 'Director', department: 'International relations', country: 'United Arab Emirates', state: '', city: 'Dubai', title: 'Director, International Relations' };
+    const filled = await createCatalogueVacancy(db, ctx(), fields(abroad));
+    expect(filled).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 12_000_000, salaryMaxMinor: 18_000_000, salaryPeriod: 'year', salaryStatus: 'proposed' });
+    await expect(createCatalogueVacancy(db, ctx(), fields({ ...abroad, city: 'Doha', salary_currency: 'USD', salary_min: '90000', salary_period: 'year' })))
+      .rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/below the approved pay scale/) });
+    const home = await createCatalogueVacancy(db, ctx(), fields({ level: 'Director', title: 'Director of Operations', department: 'Administration and operations' }));
+    expect(home.salaryStatus).toBe('to_be_confirmed');
+  });
+
+  it('can be given to posts already on the desk with no pay', async () => {
+    const v = await createCatalogueVacancy(db, ctx(), fields({ level: 'Manager', title: 'Regional Manager', department: 'International relations', country: 'Nepal', state: '', city: 'Kathmandu' }));
+    expect(v.salaryMinMinor).toBeNull();
+    const x = await savePayScale(db, ctx(hr), { level: 'manager', appliesTo: 'international', currency: 'USD', min: '60000', period: 'year' });
+    await approvePayScales(db, ctx(chief), [x.id]);
+    expect(await applyScalesToOpenPosts(db, ctx(hr))).toEqual({ updated: 1 });
+    const [row] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, v.id));
+    expect(row).toMatchObject({ salaryMinMinor: 6_000_000, salaryStatus: 'proposed' });
+  });
+});
+
+describe('proposals', () => {
+  it('the security proposal is 200 openings of lawful protective security, 18 and over, with no pay invented', () => {
+    const rows = securityRows();
+    expect(rows.reduce((t, r) => t + Number(r.openings), 0)).toBe(200);
+    for (const r of rows) {
+      expect(Number(r.min_age)).toBeGreaterThanOrEqual(18);
+      expect(r.salary_min ?? '').toBe('');
+      expect(`${r.title} ${r.description} ${r.responsibilities} ${r.experience}`).not.toMatch(/(warfare|combat|CIA|MSS|KGB|Mossad|SEALs?|SPG)/i);
+    }
+    expect(SECURITY_PROPOSAL.length).toBe(11);
+  });
+
+  it('becomes vacancies only when created, submitted for approval and never published', async () => {
+    const r = await createFromProposal(db, ctx(recruiter), securityRows(), PROPOSAL_NOTE);
+    expect(r).toMatchObject({ created: 11, openings: 200, refused: [] });
+    const rows = await db.select().from(w.vacancies);
+    expect(rows.every((v: any) => v.status === 'submitted' && v.published === false && v.proposalNote === PROPOSAL_NOTE)).toBe(true);
+    expect(rows.every((v: any) => v.minAge >= 18)).toBe(true);
+    const again = await createFromProposal(db, ctx(recruiter), securityRows(), PROPOSAL_NOTE);
+    expect(again.created).toBe(0);
+    expect(again.refused).toHaveLength(11);
+  });
+
+  it('karate instructors: one post per state the owner gave a number for', async () => {
+    const rows = instructorRows({ Kerala: '40', Goa: '5', Bihar: '', Delhi: '0' });
+    expect(rows.map((r) => r.state)).toEqual(['Goa', 'Kerala']);
+    expect(rows.every((r) => r.required_grade === '1st Dan')).toBe(true);
+    const every = instructorRows(Object.fromEntries(INDIAN_STATES.map((s) => [s, '30'])));
+    expect(every).toHaveLength(36);
+    const r = await createFromProposal(db, ctx(hr), every, 'test');
+    expect(r).toMatchObject({ created: 36, openings: 1080 });
+  });
+});
+
+describe('the approval centre', () => {
+  it('shows each person only what they hold, and approves through the desk functions', async () => {
+    await createFromProposal(db, ctx(recruiter), securityRows().slice(0, 3), PROPOSAL_NOTE);
+    const forRecruiter = await approvalCentre(db, recruiter);
+    const vac = forRecruiter.sections.find((x) => x.key === 'vacancies')!;
+    expect(vac.count).toBe(3);
+    expect(vac.approvable).toBe(false);
+    expect(forRecruiter.sections.some((x) => x.key === 'fees')).toBe(false);
+    await expect(approveInSection(db, ctx(recruiter), 'vacancies')).rejects.toThrow();
+
+    const forChief = await approvalCentre(db, chief);
+    expect(forChief.sections.find((x) => x.key === 'vacancies')).toMatchObject({ count: 3, approvable: true });
+    expect(forChief.sections.find((x) => x.key === 'legal')!.count).toBeGreaterThanOrEqual(3);
+    expect(forChief.ready).toBeGreaterThanOrEqual(3);
+
+    const one = await approveInSection(db, ctx(chief), 'vacancies', [forChief.sections.find((x) => x.key === 'vacancies')!.items[0].id as number]);
+    expect(one.approved).toBe(1);
+    const all = await approveEverything(db, ctx(chief), ['vacancies', 'publish']);
+    expect(all.by.vacancies.approved).toBe(2);
+    expect(all.by.publish.approved).toBe(3);
+    const rows = await db.select().from(w.vacancies);
+    expect(rows.every((v: any) => v.status === 'open' && v.published)).toBe(true);
+  });
+
+  it('a salary approved from the centre shows on the careers page', async () => {
+    const v = await publishedPost({ salary_min: '30000', salary_max: '45000', salary_period: 'month', state: 'Punjab', city: '' });
+    await approveInSection(db, ctx(chief), 'salaries');
+    expect((await careerVacancy(db, v.slug)).salary).toBe('₹30,000 – ₹45,000 a month');
+    await expect(approveSalary(db, ctx(chief), v.id)).resolves.toBeUndefined();
+  });
+});
+
+describe('who decided', () => {
+  it('shows the Chief Executive by name and title, set from the centre', async () => {
+    const [b] = await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' }).returning();
+    expect((await describeDeciders(db, [40])).get(40)).toMatchObject({ title: 'Super administrator' });
+    await setMyTitle(db, ctx(chief), 'Chief Executive Officer');
+    expect((await describeDeciders(db, [40])).get(40)).toMatchObject({ label: 'u40@example.test, Chief Executive Officer' });
+    await expect(setMyTitle(db, ctx(hr), 'CEO')).rejects.toThrow();
+    expect(b.id).toBeTruthy();
+  });
+});

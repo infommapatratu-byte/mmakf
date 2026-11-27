@@ -455,6 +455,8 @@ export interface AdminModule {
   href: string;
   label: string;
   action: string;
+  /** Shown to anyone holding ANY of these (instead of `action`). */
+  anyOf?: string[];
   note?: string;
 }
 
@@ -463,10 +465,18 @@ export interface AdminGroup {
   modules: AdminModule[];
 }
 
+/** Anyone holding one of these has something the approval centre can show them. */
+export const APPROVAL_CENTRE_ACTIONS = [
+  'hiring:read', 'feeframework:read', 'profilechange:decide', 'hr:write', 'competition:read',
+  'content:write', 'person:read_pii', 'certificate:issue', 'role:grant', 'duplicate:review',
+];
+
 export const ADMIN_GROUPS: AdminGroup[] = [
   {
     label: 'Command',
     modules: [
+      // Owner, 27 November 2026: every approval in one place, first in the menu.
+      { href: '/admin/approval-centre', label: 'Approval centre', action: 'hiring:decide', anyOf: APPROVAL_CENTRE_ACTIONS, note: 'Everything waiting for your approval' },
       { href: '/admin/command', label: 'Command centre', action: 'content:read' },
       { href: '/admin/queue', label: 'Approval queue', action: 'content:read' },
       { href: '/admin/report', label: 'Reports', action: 'report:read' },
@@ -703,6 +713,6 @@ export function adminNavFor(
   can: (action: string) => boolean
 ): AdminGroup[] {
   return ADMIN_GROUPS
-    .map((g) => ({ ...g, modules: g.modules.filter((m) => can(m.action)) }))
+    .map((g) => ({ ...g, modules: g.modules.filter((m) => (m.anyOf?.length ? m.anyOf.some((a) => can(a)) : can(m.action))) }))
     .filter((g) => g.modules.length > 0);
 }

@@ -37,10 +37,12 @@ import * as s from './schema';
 import * as w from './workforce.schema';
 import { departments } from './team.schema';
 import { writeAudit, hashIp, type AuditContext } from './federation';
-import { assertCanAnywhere, canAnywhere, type Principal } from '@/lib/rbac';
+import { assertCanAnywhere, canAnywhere, isSuperAdmin, ForbiddenError, type Principal } from '@/lib/rbac';
+import { moveApplication } from './workforce';
 import { reference } from '@/lib/refs';
 import { formatMinor } from '@/lib/inr';
 import { excelSerialToIso, toCsv } from '@/lib/spreadsheet';
+import { describeDeciders } from './deciders';
 
 type DB = any;
 
@@ -76,7 +78,7 @@ export const EMPLOYMENT_TYPES = {
   intern: 'Internship', apprentice: 'Apprenticeship', volunteer: 'Volunteer', secondment: 'Secondment',
 } as const;
 
-export const WORK_ARRANGEMENTS = { on_site: 'On site', hybrid: 'Hybrid', remote: 'Remote' } as const;
+export const WORK_ARRANGEMENTS = { on_site: 'On site', hybrid: 'Hybrid', remote: 'Remote', field: 'Field-based (travelling)' } as const;
 
 export const SALARY_PERIODS = { month: 'a month', year: 'a year', hour: 'an hour', session: 'a session', engagement: 'for the engagement' } as const;
 export const PERIOD_WORDS = { month: 'month', year: 'year', hour: 'hour', session: 'session', engagement: 'engagement' } as const;
@@ -102,7 +104,33 @@ export const DEPARTMENT_CATALOGUE: Array<{ code: string; name: string }> = [
   { code: 'FACILITIES', name: 'Infrastructure and facilities' },
   { code: 'MEDICAL', name: 'Medical and athlete welfare' },
   { code: 'REGIONAL', name: 'Regional, state and district administration' },
+  { code: 'SECURITY', name: 'Security, protection and risk' },
 ];
+
+/** Karate grades in order: 10th Kyu (lowest) to 1st Kyu, then 1st Dan to 10th Dan. */
+export const KARATE_GRADES: Array<{ key: string; label: string; rank: number }> = [
+  ...Array.from({ length: 10 }, (_, i) => {
+    const n = 10 - i;
+    return { key: `kyu${n}`, label: `${ordinal(n)} Kyu`, rank: i + 1 };
+  }),
+  ...Array.from({ length: 10 }, (_, i) => ({ key: `dan${i + 1}`, label: `${ordinal(i + 1)} Dan`, rank: 11 + i })),
+];
+function ordinal(n: number): string {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${tail}`;
+}
+/** "1st Dan", "dan1", "Shodan", "1 dan", "2nd kyu" → the grade, or null. */
+export function parseGrade(text: unknown): { key: string; label: string; rank: number } | null {
+  const t = String(text ?? '').toLowerCase().trim();
+  if (!t) return null;
+  const direct = KARATE_GRADES.find((g) => g.key === t.replace(/\s+/g, '') || g.label.toLowerCase() === t);
+  if (direct) return direct;
+  if (/^shodan\b/.test(t)) return KARATE_GRADES.find((g) => g.key === 'dan1')!;
+  const m = /(\d{1,2})\s*(?:st|nd|rd|th)?\s*(kyu|dan)/.exec(t) ?? /(kyu|dan)\s*(\d{1,2})/.exec(t);
+  if (!m) return null;
+  const [n, kind] = /\d/.test(m[1]) ? [Number(m[1]), m[2]] : [Number(m[2]), m[1]];
+  return KARATE_GRADES.find((g) => g.key === `${kind}${n}`) ?? null;
+}
 
 /** Every stage a recruitment may use; each vacancy uses its own selection, in this order. */
 export const STAGES = {
@@ -288,6 +316,10 @@ export const COLUMNS: Column[] = [
   { key: 'opens_on', label: 'Applications open', required: false, help: 'A date, for example 2026-12-01.' },
   { key: 'closes_on', label: 'Applications close', required: false, help: 'A date on or after the opening date.' },
   { key: 'authorization_ref', label: 'Hiring authorization reference', required: false, help: 'The resolution or approval this hiring rests on.' },
+  { key: 'min_age', label: 'Minimum age', required: false, help: 'Blank means 18. Never below 18 for a security post (Private Security Agencies (Regulation) Act, 2005); 16 is possible only for an internship or volunteer post.' },
+  { key: 'max_age', label: 'Maximum age', required: false, help: 'Optional.' },
+  { key: 'min_experience', label: 'Minimum years of experience', required: false, help: 'Applicants with less are flagged, not refused.' },
+  { key: 'required_grade', label: 'Required karate grade', required: false, help: 'For example 1st Dan. Applicants below it are flagged.' },
 ];
 export const headerLabel = (c: Column) => `${c.label}${c.required ? ' *' : ''}`;
 
@@ -358,6 +390,9 @@ export interface VacancyFields {
   description: string; responsibilities: string; qualifications: string; experience: string; skills: string | null;
   reportsTo: string; salaryCurrency: string; salaryMinMinor: number | null; salaryMaxMinor: number | null; salaryPeriod: string | null;
   opensOn: string | null; closesOn: string | null; authorizationRef: string | null;
+  minAge: number; maxAge: number | null; minExperienceYears: number | null; requiredGrade: string | null;
+  /** True when the pay came from an approved pay scale rather than from the sheet. */
+  salaryFromScale?: boolean;
 }
 
 /** Find a department by code or name: on the desk first (active or not), then in the brief's catalogue. */
@@ -372,7 +407,7 @@ export function findDepartment(value: unknown, onDesk: DepartmentRef[]): Departm
   return onDesk.find((d) => d.code === cat.code) ?? { id: null, code: cat.code, name: cat.name, active: true };
 }
 
-export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentRef[]): { fields: VacancyFields | null; errors: string[] } {
+export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentRef[], scales: PayScale[] = []): { fields: VacancyFields | null; errors: string[] } {
   const errors: string[] = [];
   const need = (k: string, label: string, max = 200, text = false) => {
     const v = text ? cleanText(raw[k], max) : clean(raw[k], max);
@@ -400,7 +435,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   else if (!arrangement) errors.push('Work arrangement must be On site, Hybrid or Remote.');
   const inIndia = key(country) === 'india';
   let state = clean(raw.state, 80) || null;
-  if (inIndia && arrangement !== 'remote' && !state) errors.push('State is required for a post in India that is not remote.');
+  if (inIndia && arrangement !== 'remote' && arrangement !== 'field' && !state) errors.push('State is required for a post in India that is on site or hybrid.');
   if (state && inIndia) {
     const known = INDIAN_STATES.find((x) => key(x) === key(state));
     if (!known) errors.push(`State "${state}" is not an Indian state or union territory.`);
@@ -432,6 +467,58 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   if (opensOn === 'bad') errors.push(`Applications open is not a date (it says "${clean(raw.opens_on, 30)}").`);
   if (closesOn === 'bad') errors.push(`Applications close is not a date (it says "${clean(raw.closes_on, 30)}").`);
   if (opensOn && closesOn && opensOn !== 'bad' && closesOn !== 'bad' && closesOn < opensOn) errors.push('Applications cannot close before they open.');
+  // Eligibility. An adult post unless it is an internship or volunteer post,
+  // and never below 18 in security (the Private Security Agencies (Regulation)
+  // Act, 2005, sets 18 for private security staff).
+  const intOf = (v: unknown, label: string, lo: number, hi: number): number | null => {
+    const t = clean(v, 10).replace(/\.0+$/, '');
+    if (!t) return null;
+    if (!/^\d+$/.test(t) || Number(t) < lo || Number(t) > hi) { errors.push(`${label} must be a whole number from ${lo} to ${hi} (it says "${clean(v, 10)}").`); return null; }
+    return Number(t);
+  };
+  const youngAllowed = (level === 'internship' || level === 'volunteer') && dept?.code !== 'SECURITY';
+  const minAgeGiven = intOf(raw.min_age, 'Minimum age', 14, 70);
+  const minAge = minAgeGiven ?? 18;
+  if (minAgeGiven != null && minAgeGiven < 18) {
+    if (dept?.code === 'SECURITY') errors.push('A security post cannot take anyone under 18: the Private Security Agencies (Regulation) Act, 2005 sets 18 as the minimum age for private security staff, and armed posts need 21 for an arms licence.');
+    else if (!youngAllowed) errors.push('The minimum age cannot be below 18 for a paid post. Only an internship or volunteer post may take 16- and 17-year-olds.');
+    else if (minAgeGiven < 16) errors.push('The minimum age cannot be below 16.');
+  }
+  const maxAge = intOf(raw.max_age, 'Maximum age', 16, 80);
+  if (maxAge != null && maxAge < minAge) errors.push('The maximum age cannot be below the minimum age.');
+  const minExperienceYears = intOf(raw.min_experience, 'Minimum years of experience', 0, 50);
+  let requiredGrade: string | null = null;
+  if (clean(raw.required_grade)) {
+    const g = parseGrade(raw.required_grade);
+    if (!g) errors.push(`Required karate grade "${clean(raw.required_grade, 30)}" is not a grade (for example 1st Kyu or 2nd Dan).`);
+    else requiredGrade = g.label;
+  }
+
+  // A pay scale the Chief Executive approved covers this post: blank pay takes
+  // the scale; pay below the scale's floor is refused.
+  let salaryFromScale = false;
+  let payLo = lo;
+  let payHi = hi;
+  let payCurrency = currency || 'INR';
+  let payPeriod: string | null = period ? String(period) : null;
+  if (dept && level) {
+    const scale = scaleFor({ level: String(level), departmentCode: dept.code, international }, scales);
+    if (scale) {
+      if (!anySalary) {
+        payLo = Number(scale.minMinor);
+        payHi = scale.maxMinor != null ? Number(scale.maxMinor) : null;
+        payCurrency = scale.currency;
+        payPeriod = scale.period;
+        salaryFromScale = true;
+      } else if (payCurrency === scale.currency && payPeriod === scale.period) {
+        const offered = payLo ?? payHi;
+        if (offered != null && offered < Number(scale.minMinor)) {
+          errors.push(`The pay is below the approved pay scale for ${LEVELS[level as Level].toLowerCase()} posts${scale.departmentCode ? ` in ${dept.name}` : scale.appliesTo === 'international' ? ' that are international' : ''}: it starts at ${money(Number(scale.minMinor), scale.currency)} ${SALARY_PERIODS[scale.period as keyof typeof SALARY_PERIODS] ?? ''}. Raise it, or leave the pay blank to use the scale.`.replace(/ +\./g, '.'));
+        }
+      }
+    }
+  }
+
   if (errors.length || !dept) return { fields: null, errors };
   return {
     errors,
@@ -439,9 +526,10 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
       title, departmentCode: dept.code, departmentName: dept.name, level: level as Level, employmentType: String(type), openings,
       country: inIndia ? 'India' : country, state, city: clean(raw.city, 80) || null, workArrangement: String(arrangement), international,
       description, responsibilities, qualifications, experience, skills: cleanText(raw.skills, 4000) || null, reportsTo,
-      salaryCurrency: currency || 'INR', salaryMinMinor: lo, salaryMaxMinor: hi,
-      salaryPeriod: period ? String(period) : null, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
+      salaryCurrency: payCurrency, salaryMinMinor: payLo, salaryMaxMinor: payHi,
+      salaryPeriod: payPeriod, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
       authorizationRef: clean(raw.authorization_ref, 160) || null,
+      minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale,
     },
   };
 }
@@ -457,7 +545,118 @@ export function formValuesOf(v: any, departmentName?: string | null): Record<str
     qualifications: v.qualifications ?? '', experience: v.experience ?? '', skills: v.skills ?? '', reports_to: v.reportsTo ?? '',
     salary_currency: v.salaryCurrency ?? 'INR', salary_min: minorToMajorText(v.salaryMinMinor), salary_max: minorToMajorText(v.salaryMaxMinor),
     salary_period: v.salaryPeriod ?? '', opens_on: v.opensOn ?? '', closes_on: v.closesOn ?? '', authorization_ref: v.authorizationRef ?? '',
+    min_age: v.minAge != null ? String(v.minAge) : '', max_age: v.maxAge != null ? String(v.maxAge) : '',
+    min_experience: v.minExperienceYears != null ? String(v.minExperienceYears) : '', required_grade: v.requiredGrade ?? '',
   };
+}
+
+// ─── Pay scales ─────────────────────────────────────────────────────────────
+//
+// Owner, 27 November 2026: international posts, and posts at the level
+// international candidates apply for, "into global standard, highly paid".
+// The Chief Executive sets the scale (only in the database: the repository is
+// public) and approves it; an approved scale then fills the pay of every post
+// it covers that has none, and refuses pay below its floor. Nothing here
+// invents a figure.
+
+export interface PayScale {
+  id: number; level: string; departmentCode: string | null; appliesTo: string; currency: string;
+  minMinor: number; maxMinor: number | null; period: string; status: string;
+  approvedByUserId?: number | null; approvedAt?: Date | string | null;
+}
+
+/** The approved scale that covers a post: one for its department first, then one for its level. */
+export function scaleFor(post: { level: string; departmentCode: string; international: boolean }, scales: PayScale[]): PayScale | null {
+  const approved = scales.filter((x) => x.status === 'approved' && x.level === post.level);
+  const covers = (x: PayScale) => x.appliesTo === 'all' || post.international;
+  return approved.find((x) => x.departmentCode === post.departmentCode && covers(x))
+    ?? approved.find((x) => !x.departmentCode && covers(x))
+    ?? null;
+}
+
+export async function payScales(db: DB): Promise<PayScale[]> {
+  return db.select().from(w.recruitmentPayScales).orderBy(asc(w.recruitmentPayScales.level), asc(w.recruitmentPayScales.id));
+}
+async function approvedScales(db: DB): Promise<PayScale[]> {
+  return db.select().from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.status, 'approved'));
+}
+
+/** Propose a scale, or change one (a change goes back to proposed). Approving is the Chief Executive's. */
+export async function savePayScale(db: DB, ctx: AuditContext, input: { id?: number | null; level: unknown; departmentCode?: unknown; appliesTo?: unknown; currency?: unknown; min: unknown; max?: unknown; period?: unknown }) {
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
+  const level = clean(input.level, 30);
+  if (!(level in LEVELS)) throw new RecruitmentError('bad_scale', 'Choose an employment level.');
+  const appliesTo = clean(input.appliesTo, 20) === 'all' ? 'all' : 'international';
+  const currency = (clean(input.currency, 3) || 'USD').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new RecruitmentError('bad_scale', 'The currency is a three-letter code such as USD, EUR or INR.');
+  const period = clean(input.period, 20) || 'year';
+  if (!(period in PERIOD_WORDS)) throw new RecruitmentError('bad_scale', 'The period is month, year, hour, session or engagement.');
+  const min = majorToMinor(input.min);
+  const max = majorToMinor(input.max);
+  if (min == null || Number.isNaN(min) || min <= 0) throw new RecruitmentError('bad_scale', 'The scale needs a starting figure above zero.');
+  if (max != null && (Number.isNaN(max) || max < min)) throw new RecruitmentError('bad_scale', 'The top of the scale cannot be below its start.');
+  let departmentCode: string | null = clean(input.departmentCode, 30).toUpperCase() || null;
+  if (departmentCode && !DEPARTMENT_CATALOGUE.some((d) => d.code === departmentCode)) {
+    const [d] = await db.select({ code: departments.code }).from(departments).where(eq(departments.code, departmentCode)).limit(1);
+    if (!d) throw new RecruitmentError('bad_scale', `There is no department with the code ${departmentCode}.`);
+  }
+  const values = { level, departmentCode, appliesTo, currency, minMinor: min, maxMinor: max, period, status: 'proposed', approvedByUserId: null, approvedAt: null, updatedAt: new Date() };
+  let row: any;
+  if (input.id) {
+    [row] = await db.update(w.recruitmentPayScales).set(values).where(eq(w.recruitmentPayScales.id, Number(input.id))).returning();
+    if (!row) throw new RecruitmentError('not_found', 'No such pay scale.');
+  } else {
+    const [clash] = await db.select({ id: w.recruitmentPayScales.id }).from(w.recruitmentPayScales)
+      .where(and(eq(w.recruitmentPayScales.level, level), departmentCode ? eq(w.recruitmentPayScales.departmentCode, departmentCode) : isNull(w.recruitmentPayScales.departmentCode), eq(w.recruitmentPayScales.appliesTo, appliesTo))).limit(1);
+    if (clash) throw new RecruitmentError('scale_exists', 'That scale already exists. Change it instead of adding another.');
+    [row] = await db.insert(w.recruitmentPayScales).values({ ...values, proposedByUserId: ctx.principal.userId ?? null }).returning();
+  }
+  await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: row.id, action: input.id ? 'update' : 'create', newValue: { level, departmentCode, appliesTo, currency, minMinor: min, maxMinor: max, period, status: 'proposed' } });
+  return row;
+}
+
+/** Approve proposed scales. The Chief Executive's act: only a super administrator. */
+export async function approvePayScales(db: DB, ctx: AuditContext, ids: number[]) {
+  if (!isSuperAdmin(ctx.principal)) throw new ForbiddenError('hiring:decide');
+  const list = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, BULK_LIMIT);
+  if (!list.length) return { approved: 0 };
+  const rows: any[] = await db.update(w.recruitmentPayScales).set({ status: 'approved', approvedByUserId: ctx.principal.userId ?? null, approvedAt: new Date(), updatedAt: new Date() })
+    .where(and(inArray(w.recruitmentPayScales.id, list), eq(w.recruitmentPayScales.status, 'proposed'))).returning({ id: w.recruitmentPayScales.id });
+  for (const r of rows) await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: r.id, action: 'approve', newValue: { status: 'approved' } });
+  return { approved: rows.length };
+}
+
+export async function removePayScale(db: DB, ctx: AuditContext, id: number) {
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
+  const [row] = await db.delete(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.id, id)).returning();
+  if (!row) throw new RecruitmentError('not_found', 'No such pay scale.');
+  await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: id, action: 'delete', oldValue: { level: row.level, departmentCode: row.departmentCode, appliesTo: row.appliesTo } });
+}
+
+/**
+ * Give every live post an approved scale covers, and that has no pay yet, the
+ * scale's range as its proposed pay — to be approved like any other salary.
+ */
+export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
+  const scales = await approvedScales(db);
+  if (!scales.length) return { updated: 0 };
+  const posts: any[] = await db.select({ id: w.vacancies.id, level: w.vacancies.level, international: w.vacancies.international, departmentCode: departments.code })
+    .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+    .where(and(notInArray(w.vacancies.status, [...ENDED] as any), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)))
+    .limit(1000);
+  let updated = 0;
+  for (const p of posts) {
+    const scale = p.level ? scaleFor({ level: p.level, departmentCode: p.departmentCode ?? '', international: !!p.international }, scales) : null;
+    if (!scale) continue;
+    await db.update(w.vacancies).set({
+      salaryMinMinor: Number(scale.minMinor), salaryMaxMinor: scale.maxMinor != null ? Number(scale.maxMinor) : null,
+      salaryCurrency: scale.currency, salaryPeriod: scale.period, salaryStatus: 'proposed', updatedAt: new Date(),
+    }).where(and(eq(w.vacancies.id, p.id), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)));
+    updated++;
+  }
+  if (updated) await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: null, action: 'update', newValue: { appliedToPosts: updated } });
+  return { updated };
 }
 
 // ─── Departments ────────────────────────────────────────────────────────────
@@ -528,6 +727,10 @@ function fieldColumns(f: VacancyFields) {
     salaryPeriod: f.salaryPeriod,
     reportsTo: f.reportsTo,
     authorizationRef: f.authorizationRef,
+    minAge: f.minAge,
+    maxAge: f.maxAge,
+    minExperienceYears: f.minExperienceYears,
+    requiredGrade: f.requiredGrade,
     opensOn: f.opensOn,
     closesOn: f.closesOn,
     dedupeKey: dedupeKey(f),
@@ -566,7 +769,7 @@ async function liveDuplicate(db: DB, keyValue: string, exceptId?: number) {
 /** One vacancy from the desk's form: a draft, never advertised. */
 export async function createCatalogueVacancy(db: DB, ctx: AuditContext, raw: Record<string, unknown>) {
   assertCanAnywhere(ctx.principal, 'hiring:write');
-  const { fields, errors } = validateFields(raw, await deskDepartments(db));
+  const { fields, errors } = validateFields(raw, await deskDepartments(db), await approvedScales(db));
   if (!fields) throw new RecruitmentError('invalid', errors.join(' '));
   const dupe = await liveDuplicate(db, dedupeKey(fields));
   if (dupe) throw new RecruitmentError('duplicate', `The same post already exists as ${dupe.reference}. Change its openings instead of adding another.`);
@@ -582,7 +785,7 @@ export async function updateDraftVacancy(db: DB, ctx: AuditContext, vacancyId: n
   const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
   if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
   if (v.status !== 'draft') throw new RecruitmentError('stage', 'Only a draft can be corrected. An approver can return this vacancy to draft first.');
-  const { fields, errors } = validateFields(raw, await deskDepartments(db));
+  const { fields, errors } = validateFields(raw, await deskDepartments(db), await approvedScales(db));
   if (!fields) throw new RecruitmentError('invalid', errors.join(' '));
   const dupe = await liveDuplicate(db, dedupeKey(fields), vacancyId);
   if (dupe) throw new RecruitmentError('duplicate', `The same post already exists as ${dupe.reference}.`);
@@ -659,9 +862,10 @@ export async function stageRows(db: DB, ctx: AuditContext, importId: number, inp
   if (imp.stagedRows + fresh.length > imp.totalRows) throw new RecruitmentError('chunk', 'More rows arrived than the file declared. Cancel this import and upload the file again.');
   const { index } = mapHeader((Array.isArray(input.header) ? input.header : []).map(String));
   const onDesk = await deskDepartments(db);
+  const scales = await approvedScales(db);
   const checked = fresh.map((n) => {
     const raw = rawOf(byNo.get(n)!, index);
-    const { fields, errors } = validateFields(raw, onDesk);
+    const { fields, errors } = validateFields(raw, onDesk, scales);
     return { n, raw, fields, errors: [...errors], key: fields ? dedupeKey(fields) : null };
   });
   // Duplicates: within this chunk, earlier in this file, or already a live vacancy.
@@ -737,10 +941,11 @@ export async function importBatch(db: DB, ctx: AuditContext, importId: number, o
 
     // Validate again — a department may have been switched off since the check.
     const onDesk = await deskDepartments(tx);
+    const scales = await approvedScales(tx);
     const ready: Array<{ rowId: number; fields: VacancyFields }> = [];
     const nowInvalid: Array<{ rowId: number; errors: string[] }> = [];
     for (const r of batch) {
-      const { fields, errors } = validateFields(r.data ?? {}, onDesk);
+      const { fields, errors } = validateFields(r.data ?? {}, onDesk, scales);
       if (fields) ready.push({ rowId: r.id, fields });
       else nowInvalid.push({ rowId: r.id, errors });
     }
@@ -856,7 +1061,7 @@ export async function correctRow(db: DB, ctx: AuditContext, importId: number, ro
   if (!['invalid', 'duplicate'].includes(row.status)) throw new RecruitmentError('stage', 'Only a refused row can be corrected here.');
   const data: Record<string, string> = {};
   for (const c of COLUMNS) data[c.key] = String(raw[c.key] ?? '').slice(0, 8000);
-  const { fields, errors } = validateFields(data, await deskDepartments(db));
+  const { fields, errors } = validateFields(data, await deskDepartments(db), await approvedScales(db));
   let status = fields ? 'valid' : 'invalid';
   const k = fields ? dedupeKey(fields) : null;
   if (fields && k) {
@@ -1025,13 +1230,12 @@ export async function deskVacancy(db: DB, principal: Principal, vacancyId: numbe
     .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
     .where(eq(w.vacancies.id, vacancyId)).limit(1);
   if (!r) return null;
-  const people = new Set([r.v.createdByUserId, r.v.approvedByUserId, r.v.salaryApprovedByUserId].filter((x): x is number => x != null));
-  const names = people.size
-    ? new Map(((await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(inArray(s.users.id, [...people]))) as any[]).map((u) => [u.id, u.email]))
-    : new Map();
+  // Shown as "Name, Title" — so HR sees a decision was the Chief Executive's (src/db/deciders.ts).
+  const names = await describeDeciders(db, [r.v.createdByUserId, r.v.approvedByUserId, r.v.salaryApprovedByUserId]);
+  const label = (id: number | null) => (id != null ? names.get(id)?.label ?? null : null);
   return {
     ...r.v, departmentName: r.departmentName, departmentCode: r.departmentCode,
-    createdBy: names.get(r.v.createdByUserId) ?? null, approvedBy: names.get(r.v.approvedByUserId) ?? null, salaryApprovedBy: names.get(r.v.salaryApprovedByUserId) ?? null,
+    createdBy: label(r.v.createdByUserId), approvedBy: label(r.v.approvedByUserId), salaryApprovedBy: label(r.v.salaryApprovedByUserId),
   };
 }
 
@@ -1045,7 +1249,10 @@ export async function deskApplicants(db: DB, principal: Principal, vacancyId: nu
     city: w.jobApplications.city, state: w.jobApplications.state, education: w.jobApplications.education,
     experienceSummary: w.jobApplications.experienceSummary, coverNote: w.jobApplications.coverNote,
     status: w.jobApplications.status, stage: w.jobApplications.stage, createdAt: w.jobApplications.createdAt,
-  }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId)).orderBy(desc(w.jobApplications.id)).limit(500);
+    dateOfBirth: w.jobApplications.dateOfBirth, karateGrade: w.jobApplications.karateGrade,
+    fitScore: w.jobApplications.fitScore, fitNotes: w.jobApplications.fitNotes, meetsRequirements: w.jobApplications.meetsRequirements,
+  }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId))
+    .orderBy(sql`${w.jobApplications.fitScore} desc nulls last`, desc(w.jobApplications.id)).limit(500);
   const ids = apps.map((a) => a.id);
   const interviews: any[] = ids.length ? await db.select().from(w.interviews).where(inArray(w.interviews.applicationId, ids)).orderBy(asc(w.interviews.round)) : [];
   const offers: any[] = ids.length ? await db.select().from(w.jobOffers).where(inArray(w.jobOffers.applicationId, ids)) : [];
@@ -1165,7 +1372,8 @@ export async function careerVacancy(db: DB, slug: string) {
     ...PUBLIC_COLUMNS,
     description: w.vacancies.description, requirements: w.vacancies.requirements, responsibilities: w.vacancies.responsibilities,
     qualifications: w.vacancies.qualifications, experience: w.vacancies.experience, skills: w.vacancies.skills, reportsTo: w.vacancies.reportsTo,
-    stages: w.vacancies.stages,
+    stages: w.vacancies.stages, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge,
+    minExperienceYears: w.vacancies.minExperienceYears, requiredGrade: w.vacancies.requiredGrade,
   }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
     .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), eq(w.vacancies.published, true), eq(w.vacancies.status, 'open'))).limit(1);
   return r ? publicRow(r) : null;
@@ -1179,6 +1387,196 @@ export function applicationWindow(v: { opensOn?: string | null; closesOn?: strin
   return { open: true, reason: null };
 }
 
+// ─── Proposals the owner loads ──────────────────────────────────────────────
+//
+// Owner, 27 November 2026: "thousands of karate instructors in all regions of
+// India", and 200 security staff at different levels. The owner gave the need
+// and the total; the split, titles and wording below are a PROPOSAL drafted by
+// Claude. Nothing here is a vacancy until someone presses "Create" on the
+// desk, which creates them SUBMITTED FOR APPROVAL — never published — with a
+// note saying where the wording came from. Pay is left blank: "To be
+// confirmed", or the approved pay scale that covers the post.
+//
+// Security is protective security within the law. The minimum age is 18 (21
+// and above for senior and armed posts), as the Private Security Agencies
+// (Regulation) Act, 2005 and the Arms Act, 1959 require; no post is a combat
+// or "warfare" role, and the intelligence posts work from open sources and
+// lawful information only.
+
+export const PROPOSAL_NOTE = 'Proposal drafted by Claude on the owner\'s instruction of 27 November 2026. Check the openings, requirements and wording before approving: approving publishes them under MMAKF\'s name.';
+
+const SEC_EXP = 'service in the armed forces, the central armed police forces, the state police or a licensed security agency';
+export const SECURITY_PROPOSAL: Array<Record<string, string>> = [
+  {
+    title: 'Security Officer — Events and Venues', level: LEVELS.entry, employment_type: 'Contract', openings: '100', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '18', min_experience: '0', reports_to: 'Security Supervisor',
+    description: 'Keep athletes, officials, children and spectators safe at MMAKF championships, gradings, camps and seminars across India: access control, crowd management, accreditation checks and first response.',
+    responsibilities: 'Control entry and accreditation at venues; manage crowds and queues; patrol the venue and report hazards; give first aid and call the emergency services; follow the federation\'s safeguarding rules around children; write incident reports.',
+    qualifications: 'Class 10 or above. Private security training as the Private Security Agencies (Regulation) Act, 2005 requires (or completed before deployment). Physically fit, passing a medical check. Police verification.',
+    experience: `None required; ${SEC_EXP} is preferred.`,
+    skills: 'Crowd management; first aid; clear communication in Hindi and English (a regional language is an advantage).',
+  },
+  {
+    title: 'Senior Security Officer', level: LEVELS.executive, employment_type: 'Contract', openings: '40', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '21', min_experience: '3', reports_to: 'Security Supervisor',
+    description: 'Lead a post or a gate at federation events and venues, brief the officers on it, and handle incidents until they are resolved.',
+    responsibilities: 'Brief and position security officers; run accreditation and searches at entry points; handle incidents and medical emergencies; liaise with venue staff and the local police; keep the shift log.',
+    qualifications: 'Class 12 or above. Private security training certificate. First aid certificate. Police verification.',
+    experience: `At least 3 years of ${SEC_EXP}.`,
+    skills: 'Leading a small team; incident handling; de-escalation; first aid.',
+  },
+  {
+    title: 'Close Protection Officer', level: LEVELS.specialist, employment_type: 'Fixed term', openings: '20', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '23', min_experience: '5', reports_to: 'Head of Security',
+    description: 'Protect dignitaries, guests and athletes at federation events and while they travel: route planning, advance work and close protection.',
+    responsibilities: 'Plan routes and venues in advance; protect the people in your charge in public and in transit; assess and avoid threats; coordinate with event security and the local police; brief the team and write reports.',
+    qualifications: 'Close protection training from a recognised institution. Advanced (trauma) first aid. A clean driving licence; advanced driving is an advantage. Where a post is armed, an arms licence under the Arms Act, 1959 (21 and over).',
+    experience: 'At least 5 years in a special forces unit, an elite VIP or national protection group, the national security forces, or close protection for a licensed agency.',
+    skills: 'Threat assessment; advance planning; defensive driving; de-escalation; unarmed defensive tactics.',
+  },
+  {
+    title: 'Security Supervisor (Shift Lead)', level: LEVELS.team_lead, employment_type: 'Permanent', openings: '15', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '25', min_experience: '6', reports_to: 'Regional Security Manager',
+    description: 'Run security for a shift at a federation event or venue: deployment, briefings, radio control and incident command.',
+    responsibilities: 'Deploy and brief the shift; run radio control; command incidents and evacuations; check that safeguarding rules are kept; report to the security manager after each event.',
+    qualifications: 'Graduate preferred. Private security supervisor training. First aid certificate.',
+    experience: `At least 6 years of ${SEC_EXP}, including 2 years leading a team.`,
+    skills: 'Incident command; deployment planning; radio procedure; report writing.',
+  },
+  {
+    title: 'Intelligence and Risk Analyst', level: LEVELS.specialist, employment_type: 'Permanent', openings: '8', work_arrangement: WORK_ARRANGEMENTS.hybrid, state: 'Jharkhand',
+    min_age: '23', min_experience: '4', reports_to: 'Head of Security',
+    description: 'Assess risks to federation events, people and reputation from open sources and lawful information: venue and travel risk, crowd and weather risk, threats reported to the federation, and integrity risks such as match-fixing.',
+    responsibilities: 'Write risk assessments for events and travel; monitor open sources for threats to federation people and events; brief the security team before each event; keep the risk register; work only within the law, with no surveillance of any person.',
+    qualifications: 'Graduate. Training in intelligence analysis or risk assessment.',
+    experience: 'At least 4 years as an analyst in a national intelligence service, the police, the armed forces or a corporate risk team.',
+    skills: 'Open-source research; clear written assessments; discretion; data protection.',
+  },
+  {
+    title: 'Investigations Officer (Integrity)', level: LEVELS.specialist, employment_type: 'Permanent', openings: '5', work_arrangement: WORK_ARRANGEMENTS.hybrid, state: 'Jharkhand',
+    min_age: '25', min_experience: '5', reports_to: 'Head of Security',
+    description: 'Investigate complaints about competition integrity, safeguarding and misconduct for the federation\'s disciplinary process, by lawful means and with fair process.',
+    responsibilities: 'Take and record complaints; gather evidence lawfully; interview witnesses with due care for children; write findings for the disciplinary panel; refer crimes to the police.',
+    qualifications: 'Graduate; law or criminology preferred. Training in investigation.',
+    experience: 'At least 5 years of investigation in the police, a regulator, a sports body or a corporate integrity team.',
+    skills: 'Interviewing; evidence handling; report writing; confidentiality.',
+  },
+  {
+    title: 'Cyber Security Specialist', level: LEVELS.specialist, employment_type: 'Permanent', openings: '5', work_arrangement: WORK_ARRANGEMENTS.remote,
+    min_age: '21', min_experience: '3', reports_to: 'Head of Security',
+    description: 'Protect the federation\'s website, member records and payments: monitoring, incident response, access reviews and security testing of the federation\'s own systems.',
+    responsibilities: 'Monitor systems and respond to incidents; review who has access to what; test the federation\'s own systems and fix what is found; train staff to spot phishing; keep records of incidents.',
+    qualifications: 'Degree in computing or a recognised security certification.',
+    experience: 'At least 3 years in information security.',
+    skills: 'Incident response; web application security; cloud security; clear reporting.',
+  },
+  {
+    title: 'Defensive Tactics Instructor (Security Team)', level: LEVELS.specialist, employment_type: 'Contract', openings: '3', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '25', min_experience: '5', required_grade: '1st Dan', reports_to: 'Head of Security',
+    description: 'Train the federation\'s security staff in unarmed defensive tactics, lawful restraint and de-escalation.',
+    responsibilities: 'Plan and teach defensive-tactics training; assess each officer; teach de-escalation and the legal limits on the use of force; keep training records.',
+    qualifications: 'Black belt (1st Dan or above). An instructor qualification. First aid certificate.',
+    experience: 'At least 5 years teaching martial arts or defensive tactics, preferably to the armed forces, police or security staff.',
+    skills: 'Teaching adults; safe training practice; de-escalation.',
+  },
+  {
+    title: 'Regional Security Manager', level: LEVELS.manager, employment_type: 'Permanent', openings: '2', work_arrangement: WORK_ARRANGEMENTS.field,
+    min_age: '30', min_experience: '10', reports_to: 'Head of Security',
+    description: 'Lead security for federation events across a region: planning, staffing, contractors and liaison with the police and venues.',
+    responsibilities: 'Plan security for every event in the region; recruit and roster staff; manage licensed security contractors; liaise with the police and venue owners; review incidents and improve plans.',
+    qualifications: 'Graduate. Security management training.',
+    experience: `At least 10 years of ${SEC_EXP}, including 4 years managing operations.`,
+    skills: 'Event security planning; contractor management; budgeting; liaison.',
+  },
+  {
+    title: 'Head of Security', level: LEVELS.director, employment_type: 'Permanent', openings: '1', work_arrangement: WORK_ARRANGEMENTS.hybrid, state: 'Jharkhand',
+    min_age: '35', min_experience: '15', reports_to: 'Chief Security Officer',
+    description: 'Run the federation\'s security function nationally: events, protection, risk, investigations and cyber security.',
+    responsibilities: 'Lead the security managers and specialists; own the security plans and the risk register; set training and conduct standards; report to the federation\'s leadership.',
+    qualifications: 'Graduate; postgraduate preferred.',
+    experience: 'At least 15 years in security, including senior command in the armed forces, a national protection force, the police or a national intelligence service.',
+    skills: 'Leadership; security strategy; crisis management; working with government agencies.',
+  },
+  {
+    title: 'Chief Security Officer', level: LEVELS.c_suite, employment_type: 'Permanent', openings: '1', work_arrangement: WORK_ARRANGEMENTS.hybrid, state: 'Jharkhand',
+    min_age: '40', min_experience: '20', reports_to: 'Chief Executive Officer',
+    description: 'The federation\'s senior officer for security, safety and integrity, accountable to the Chief Executive.',
+    responsibilities: 'Set the federation\'s security policy; oversee protection, risk, investigations and cyber security; advise the leadership; represent the federation to government and law enforcement.',
+    qualifications: 'Graduate; postgraduate preferred.',
+    experience: 'At least 20 years, including senior command in the armed forces, a national protection or security force, a national intelligence service or the police.',
+    skills: 'Executive leadership; governance; crisis leadership; integrity.',
+  },
+];
+
+/** The rows for the security proposal, with any openings the owner changed on the desk. */
+export function securityRows(openings: Record<number, unknown> = {}): Array<Record<string, string>> {
+  return SECURITY_PROPOSAL.map((r, i) => ({
+    country: 'India', state: '', city: '', international: 'No', salary_currency: 'INR',
+    department: 'Security, protection and risk', ...r,
+    openings: openings[i] != null && String(openings[i]).trim() !== '' ? String(openings[i]).trim() : r.openings,
+  }));
+}
+
+export const INSTRUCTOR_DEFAULTS = {
+  employment_type: 'Contract',
+  qualifications: 'Black belt (1st Dan or above) from MMAKF or another recognised national federation. A first aid certificate. Police verification, since the post teaches children.',
+  experience: 'At least 2 years teaching karate.',
+  reports_to: 'State Technical Director',
+  required_grade: '1st Dan',
+  min_experience: '2',
+};
+
+/** Karate instructors: one row per state or union territory the owner gave openings for. */
+export function instructorRows(perState: Record<string, unknown>, common: Partial<typeof INSTRUCTOR_DEFAULTS> = {}): Array<Record<string, string>> {
+  const c = { ...INSTRUCTOR_DEFAULTS, ...Object.fromEntries(Object.entries(common).filter(([, v]) => String(v ?? '').trim() !== '')) } as typeof INSTRUCTOR_DEFAULTS;
+  return INDIAN_STATES.filter((st) => /^\d+$/.test(String(perState[st] ?? '').trim()) && Number(perState[st]) > 0).map((state) => ({
+    title: 'Karate Instructor', department: 'Karate instruction and coaching', level: LEVELS.specialist,
+    employment_type: c.employment_type, openings: String(Number(perState[state])), country: 'India', state, city: '',
+    work_arrangement: WORK_ARRANGEMENTS.on_site, international: 'No',
+    description: `Teach Shotokan Karate-Do to children and adults in ${state}, to the federation's syllabus, at MMAKF and affiliated classes.`,
+    responsibilities: 'Teach classes to the federation syllabus; prepare students for gradings; keep attendance and fees in the MMAKF system; follow the federation safeguarding rules when teaching children; take part in federation events.',
+    qualifications: c.qualifications, experience: c.experience, reports_to: c.reports_to,
+    required_grade: c.required_grade, min_experience: c.min_experience, min_age: '18', salary_currency: 'INR',
+  }));
+}
+
+/**
+ * Create a set of vacancies from rows the owner has looked at on the desk —
+ * SUBMITTED FOR APPROVAL, never published, each carrying the proposal note.
+ * Rows that fail validation or duplicate a live post are reported, not created.
+ */
+export async function createFromProposal(db: DB, ctx: AuditContext, rows: Array<Record<string, unknown>>, note: string) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  if (rows.length > 100) throw new RecruitmentError('too_many', 'At most 100 rows at a time.');
+  const onDesk = await deskDepartments(db);
+  const scales = await approvedScales(db);
+  const now = new Date();
+  const created: Array<{ id: number; reference: string; title: string }> = [];
+  const refused: Array<{ title: string; errors: string[] }> = [];
+  const checked: VacancyFields[] = [];
+  for (const raw of rows) {
+    const { fields, errors } = validateFields(raw, onDesk, scales);
+    if (!fields) { refused.push({ title: clean(raw.title, 120) || 'Untitled', errors }); continue; }
+    if (await liveDuplicate(db, dedupeKey(fields))) { refused.push({ title: fields.title, errors: [`It already exists${fields.state ? ` for ${fields.state}` : ''} — change its openings instead.`] }); continue; }
+    checked.push(fields);
+  }
+  if (checked.length) {
+    const ids = await departmentIds(db, ctx, checked.map((f) => ({ code: f.departmentCode, name: f.departmentName })));
+    const made: any[] = await db.insert(w.vacancies).values(checked.map((f) => vacancyValues(f, ids.get(f.departmentCode)!, ctx, {
+      status: 'submitted', submittedAt: now, proposalNote: clean(note, 400) || null,
+    }))).returning({ id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title, openings: w.vacancies.openings });
+    created.push(...made);
+    const ipHash = hashIp(ctx.ip);
+    await db.insert(s.auditEvents).values(made.map((v) => ({
+      actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label, actorRole: ctx.principal.bindings[0]?.role ?? null,
+      actorIpHash: ipHash, entityType: 'vacancy', entityId: String(v.id), action: 'create' as any,
+      newValue: { reference: v.reference, title: v.title, openings: v.openings, status: 'submitted', from: 'proposal' },
+      reason: clean(note, 300) || null, authority: ctx.authority ?? null, requestId: ctx.requestId ?? null,
+    })));
+  }
+  return { created: created.length, openings: checked.reduce((t, f) => t + f.openings, 0), refused };
+}
+
 // ─── Applicants ─────────────────────────────────────────────────────────────
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1188,8 +1586,109 @@ export function applicationPath(ref: string, code?: string | null): string {
   return `/careers/application?ref=${encodeURIComponent(ref)}${code ? `&code=${encodeURIComponent(code)}` : ''}`;
 }
 
+/** Whole years between a date of birth and a day (both YYYY-MM-DD). */
+export function ageOn(dob: string, day: string): number {
+  const [by, bm, bd] = dob.split('-').map(Number);
+  const [y, m, d] = day.split('-').map(Number);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+
+const STOP = new Set(['with', 'from', 'that', 'this', 'have', 'will', 'your', 'their', 'they', 'them', 'into', 'over', 'such', 'than', 'then', 'when', 'what', 'where', 'which', 'while', 'least', 'years', 'year', 'more', 'other', 'also', 'must', 'each', 'every', 'within', 'about', 'after', 'before', 'under', 'above', 'preferred', 'advantage', 'required', 'training', 'certificate', 'federation', 'mmakf', 'post', 'posts']);
+const words = (t: unknown) => new Set(String(t ?? '').toLowerCase().match(/[a-z][a-z-]{3,}/g)?.filter((x) => !STOP.has(x)) ?? []);
+
+export interface Assessment { meets: boolean; score: number; notes: Array<{ ok: boolean; text: string }> }
+
+/**
+ * How an application measures up to its post: the requirements HR set (age,
+ * years of experience, karate grade) as met or not, and a score out of 100
+ * from the requirements, experience, grade, place and how much of the post's
+ * own vocabulary the application uses. Every point is explained in the notes,
+ * nothing is decided by it — the desk screens with it, people decide. Nothing
+ * about a person other than what the post asks for is read.
+ */
+export function assess(v: any, a: any, today: string = istToday()): Assessment {
+  const notes: Assessment['notes'] = [];
+  let checks = 0;
+  let met = 0;
+  const check = (ok: boolean, text: string) => { checks++; if (ok) met++; notes.push({ ok, text }); };
+  const minAge = v.minAge ?? 18;
+  if (a.dateOfBirth) {
+    const age = ageOn(String(a.dateOfBirth), today);
+    check(age >= minAge && (v.maxAge == null || age <= v.maxAge), `Age ${age} (the post asks for ${minAge}${v.maxAge != null ? `–${v.maxAge}` : ' or over'})`);
+  } else if (v.minAge != null || v.maxAge != null) {
+    check(false, 'Date of birth not given');
+  }
+  if (v.minExperienceYears != null && v.minExperienceYears > 0) {
+    if (a.yearsExperience == null) check(false, `Years of experience not given (the post asks for ${v.minExperienceYears})`);
+    else check(a.yearsExperience >= v.minExperienceYears, `${a.yearsExperience} years of experience (the post asks for ${v.minExperienceYears})`);
+  }
+  const need = v.requiredGrade ? parseGrade(v.requiredGrade) : null;
+  const has = a.karateGrade ? parseGrade(a.karateGrade) : null;
+  if (need) check(!!has && has.rank >= need.rank, has ? `Grade ${has.label} (the post asks for ${need.label})` : `No karate grade given (the post asks for ${need.label})`);
+  const meets = met === checks;
+
+  let score = checks ? Math.round((40 * met) / checks) : 40;
+  const yrs = Number(a.yearsExperience ?? 0);
+  const expPts = Math.round(20 * Math.min(1, yrs / Math.max(1, Number(v.minExperienceYears ?? 3))));
+  score += expPts;
+  if (need && has) score += has.rank >= need.rank ? Math.min(15, 10 + has.rank - need.rank) : 0;
+  else if (!need && has && has.rank >= 11) score += 5;
+  if (v.workArrangement === 'remote' || v.workArrangement === 'field') score += 10;
+  else if (v.state && a.state && String(v.state).toLowerCase() === String(a.state).toLowerCase()) { score += 10; notes.push({ ok: true, text: `Lives in ${v.state}` }); }
+  const asked = words(`${v.qualifications ?? ''} ${v.skills ?? ''} ${v.responsibilities ?? ''}`);
+  const told = words(`${a.education ?? ''} ${a.experienceSummary ?? ''} ${a.coverNote ?? ''}`);
+  const common = [...asked].filter((x) => told.has(x));
+  if (asked.size) score += Math.round(20 * Math.min(1, common.length / Math.min(12, asked.size)));
+  if (common.length) notes.push({ ok: true, text: `Mentions: ${common.slice(0, 6).join(', ')}` });
+  return { meets, score: Math.max(0, Math.min(100, score)), notes };
+}
+
+/** Assess one application against its vacancy and keep the result. */
+export async function assessApplication(db: DB, applicationId: number) {
+  const [a] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, applicationId)).limit(1);
+  if (!a) return null;
+  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, a.vacancyId)).limit(1);
+  if (!v) return null;
+  const r = assess(v, a);
+  await db.update(w.jobApplications).set({ fitScore: r.score, fitNotes: r.notes, meetsRequirements: r.meets }).where(eq(w.jobApplications.id, applicationId));
+  return r;
+}
+
+/**
+ * The desk's two bulk screens, at most 200 applications a press:
+ *   advance — every application still at "received" that meets the post's
+ *             requirements moves to the post's next stage;
+ *   decline — every application at "received" or "screening" that does not
+ *             meet them is recorded as not taken forward, with the unmet
+ *             requirements as the recorded reason.
+ */
+export async function screenInBulk(db: DB, ctx: AuditContext, vacancyId: number, action: 'advance' | 'decline') {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [v] = await db.select({ stages: w.vacancies.stages, level: w.vacancies.level }).from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+  const stages = ((v.stages as string[] | null) ?? defaultStages(v.level));
+  const next = stages[stages.indexOf('received') + 1];
+  const rows: any[] = await db.select({ id: w.jobApplications.id, fitNotes: w.jobApplications.fitNotes }).from(w.jobApplications)
+    .where(and(eq(w.jobApplications.vacancyId, vacancyId),
+      action === 'advance' ? eq(w.jobApplications.status, 'received') : inArray(w.jobApplications.status, ['received', 'screening']),
+      eq(w.jobApplications.meetsRequirements, action === 'advance')))
+    .orderBy(desc(w.jobApplications.fitScore)).limit(BULK_LIMIT);
+  let moved = 0;
+  for (const r of rows) {
+    if (action === 'advance') {
+      if (!next || next === 'offer') break;
+      await moveStage(db, ctx, r.id, next, 'Meets the post\'s requirements (bulk screening)');
+    } else {
+      const unmet = ((r.fitNotes as any[]) ?? []).filter((n) => !n.ok).map((n) => n.text).join('; ');
+      await moveApplication(db, ctx, { applicationId: r.id, status: 'rejected', note: `Does not meet the post's stated requirements: ${unmet || 'see the application'}.` });
+    }
+    moved++;
+  }
+  return { moved, next: next ? STAGES[next as Stage] : null };
+}
+
 /** After applyForVacancy(): the extra details, the candidate's private code, and their account if they were signed in. */
-export async function completeApplication(db: DB, referenceValue: string, extra: { userId?: number | null; city?: unknown; state?: unknown; education?: unknown; experienceSummary?: unknown }) {
+export async function completeApplication(db: DB, referenceValue: string, extra: { userId?: number | null; city?: unknown; state?: unknown; education?: unknown; experienceSummary?: unknown; dateOfBirth?: unknown; karateGrade?: unknown }) {
   let code = '';
   for (const b of crypto.randomBytes(12)) code += CODE_ALPHABET[b % 32];
   code = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
@@ -1197,7 +1696,11 @@ export async function completeApplication(db: DB, referenceValue: string, extra:
     accessCodeHash: sha256(normCode(code)), applicantUserId: extra.userId ?? null, stage: 'received',
     city: clean(extra.city, 80) || null, state: clean(extra.state, 80) || null,
     education: cleanText(extra.education, 2000) || null, experienceSummary: cleanText(extra.experienceSummary, 4000) || null,
+    dateOfBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(extra.dateOfBirth ?? '')) ? String(extra.dateOfBirth) : null,
+    karateGrade: parseGrade(extra.karateGrade)?.label ?? null,
   }).where(eq(w.jobApplications.reference, referenceValue));
+  const [row] = await db.select({ id: w.jobApplications.id }).from(w.jobApplications).where(eq(w.jobApplications.reference, referenceValue)).limit(1);
+  if (row) await assessApplication(db, row.id);
   return code;
 }
 

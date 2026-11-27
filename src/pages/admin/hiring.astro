@@ -51,7 +51,7 @@ import * as s from '@/db/schema';
 import { and, desc, eq } from 'drizzle-orm';
 import { identify, clientIp } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
-import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import { canAnywhere, isSuperAdmin, ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import { moveApplication, makeOffer, acceptOffer, declineOffer, scheduleInterview, isWorkforceError } from '@/db/workforce';
 import {
@@ -61,6 +61,9 @@ import {
   createCatalogueVacancy, updateDraftVacancy, actOnVacancies, approveSalary, setStages,
   deskVacancies, deskVacancy, deskApplicants, hiringDashboard, deskDepartments, addDepartment,
   listImports, importDetail, importRow, correctRow, cancelImport, moveStage, markOfferStage,
+  payScales, savePayScale, approvePayScales, removePayScale, applyScalesToOpenPosts, screenInBulk,
+  createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INSTRUCTOR_DEFAULTS, PROPOSAL_NOTE,
+  INDIAN_STATES, KARATE_GRADES, PERIOD_WORDS, money,
   isRecruitmentError, type Action, type ImportShow, type Stage,
 } from '@/db/recruitment';
 import { sendEmailNow } from '@/lib/notifications';
@@ -96,7 +99,7 @@ const link = (params: Record<string, string | number | null | undefined>) => {
 
 // ?v= is the address the old desk used for one vacancy; it still works.
 const legacyV = intParam('v');
-const VIEWS = ['overview', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments'] as const;
+const VIEWS = ['overview', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals'] as const;
 type View = (typeof VIEWS)[number];
 const askedView = legacyV ? 'vacancy' : (qs.get('view') ?? 'overview');
 const view: View = (VIEWS as readonly string[]).includes(askedView) ? askedView as View : 'overview';
@@ -133,6 +136,8 @@ const ACTED: Record<string, string> = {
 const NEEDS: Record<string, 'hiring:write' | 'hiring:decide'> = {
   create: 'hiring:write', update: 'hiring:write', stages: 'hiring:write', stage: 'hiring:write', reject: 'hiring:write',
   interview: 'hiring:write', correct: 'hiring:write', 'cancel-import': 'hiring:write',
+  screen: 'hiring:write', 'proposal-security': 'hiring:write', 'proposal-instructors': 'hiring:write',
+  'scale-save': 'hiring:decide', 'scale-remove': 'hiring:decide', 'scale-apply': 'hiring:decide', 'scale-approve': 'hiring:decide',
   salary: 'hiring:decide', offer: 'hiring:decide', accept: 'hiring:decide', decline: 'hiring:decide', department: 'hiring:decide',
 };
 
@@ -258,6 +263,41 @@ if (Astro.request.method === 'POST') {
       } else if (act === 'cancel-import') {
         await cancelImport(db(), ctx, num('importId')!);
         return Astro.redirect(link({ view: 'import', id: num('importId'), done: 'cancelled' }), 303);
+      } else if (act === 'screen') {
+        const r = await screenInBulk(db(), ctx, num('vacancyId')!, get('how') === 'decline' ? 'decline' : 'advance');
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'screened', moved: r.moved }) + '#applicants', 303);
+      } else if (act === 'proposal-security') {
+        const openings: Record<number, string> = {};
+        SECURITY_PROPOSAL.forEach((_, i) => { openings[i] = get(`openings_${i}`); });
+        const chosen = securityRows(openings).filter((_, i) => form.get(`take_${i}`) === 'yes');
+        const r = await createFromProposal(db(), ctx, chosen, PROPOSAL_NOTE);
+        if (r.refused.length && !r.created) { Astro.response.status = 400; error = r.refused.map((x) => `${x.title}: ${x.errors.join(' ')}`).join(' — '); }
+        else return Astro.redirect(link({ view: 'vacancies', status: 'pending', done: 'proposed', created: r.created, openings: r.openings, refusedN: r.refused.length }), 303);
+      } else if (act === 'proposal-instructors') {
+        const perState: Record<string, string> = {};
+        for (const st of INDIAN_STATES) perState[st] = get(`state_${st}`) || get('every');
+        const rows = instructorRows(perState, {
+          employment_type: get('employment_type'), qualifications: get('qualifications'), experience: get('experience'),
+          reports_to: get('reports_to'), required_grade: get('required_grade'), min_experience: get('min_experience'),
+        });
+        if (!rows.length) { Astro.response.status = 400; error = 'Type the number of openings for at least one state or union territory. Nothing was created.'; }
+        else {
+          const r = await createFromProposal(db(), ctx, rows, 'Karate instructor openings entered on the desk; the wording is a proposal drafted by Claude (27 November 2026) — check it before approving.');
+          if (r.refused.length && !r.created) { Astro.response.status = 400; error = r.refused.map((x) => `${x.title}: ${x.errors.join(' ')}`).join(' — '); }
+          else return Astro.redirect(link({ view: 'vacancies', status: 'pending', done: 'proposed', created: r.created, openings: r.openings, refusedN: r.refused.length }), 303);
+        }
+      } else if (act === 'scale-save') {
+        await savePayScale(db(), ctx, { id: num('scaleId') ?? null, level: get('level'), departmentCode: get('departmentCode'), appliesTo: get('appliesTo'), currency: get('currency'), min: get('min'), max: get('max'), period: get('period') });
+        return Astro.redirect(link({ view: 'pay', done: 'scale' }), 303);
+      } else if (act === 'scale-remove') {
+        await removePayScale(db(), ctx, num('scaleId')!);
+        return Astro.redirect(link({ view: 'pay', done: 'scale-removed' }), 303);
+      } else if (act === 'scale-approve') {
+        const r = await approvePayScales(db(), ctx, form.getAll('scaleIds').map(Number));
+        return Astro.redirect(link({ view: 'pay', done: 'scale-approved', moved: r.approved }), 303);
+      } else if (act === 'scale-apply') {
+        const r = await applyScalesToOpenPosts(db(), ctx);
+        return Astro.redirect(link({ view: 'pay', done: 'scale-applied', moved: r.updated }), 303);
       }
     } catch (err: any) {
       if (err instanceof ForbiddenError) {
@@ -277,6 +317,13 @@ if (Astro.request.method === 'POST') {
 
 const done = qs.get('done');
 let doneMessage = done && DONE[done] ? DONE[done] : null;
+const movedN = Number(qs.get('moved') ?? 0);
+if (done === 'screened') doneMessage = `${movedN} ${movedN === 1 ? 'application' : 'applications'} moved.`;
+if (done === 'proposed') doneMessage = `${qs.get('created') ?? 0} vacancies (${Number(qs.get('openings') ?? 0).toLocaleString('en-IN')} openings) created and submitted for approval. Nothing is published until they are approved and published — in the Approval centre, in one press.${Number(qs.get('refusedN') ?? 0) ? ` ${qs.get('refusedN')} were not created (already on the desk, or incomplete).` : ''}`;
+if (done === 'scale') doneMessage = 'The pay scale is saved as proposed. It applies once the Chief Executive approves it.';
+if (done === 'scale-removed') doneMessage = 'The pay scale is removed.';
+if (done === 'scale-approved') doneMessage = `${movedN} pay ${movedN === 1 ? 'scale' : 'scales'} approved. New and corrected posts it covers now take it; to give it to posts already on the desk with no pay, use "Apply to posts with no pay".`;
+if (done === 'scale-applied') doneMessage = `${movedN} posts with no pay now carry the approved scale as proposed pay — approve those salaries in the Approval centre.`;
 if (done === 'acted') {
   const moved = Number(qs.get('moved') ?? 0);
   const skipped = Number(qs.get('skipped') ?? 0);
@@ -294,6 +341,7 @@ let depts: any[] = [];
 let imports: any[] = [];
 let detail: any = null;
 let fixRow: any = null;
+let scales: any[] = [];
 
 if (configured && mayRead) {
   try {
@@ -311,7 +359,8 @@ if (configured && mayRead) {
         ]);
       }
     }
-    if (view === 'new' || view === 'departments') depts = await deskDepartments(db());
+    if (view === 'new' || view === 'departments' || view === 'pay') depts = await deskDepartments(db());
+    if (view === 'pay') scales = await payScales(db());
     if (view === 'upload') imports = await listImports(db(), principal!);
     if (view === 'import' && id) {
       detail = await importDetail(db(), principal!, id, { show, page });
@@ -342,6 +391,8 @@ const TABS = [
   { label: 'Awaiting approval', href: link({ view: 'vacancies', status: 'pending' }), on: view === 'vacancies' && statusFilter === 'pending' },
   ...(mayWrite ? [{ label: 'New vacancy', href: link({ view: 'new' }), on: view === 'new' }] : []),
   ...(mayWrite ? [{ label: 'Upload a spreadsheet', href: link({ view: 'upload' }), on: view === 'upload' || view === 'import' }] : []),
+  ...(mayWrite ? [{ label: 'Proposals', href: link({ view: 'proposals' }), on: view === 'proposals' }] : []),
+  { label: 'Pay scales', href: link({ view: 'pay' }), on: view === 'pay' },
   { label: 'Departments', href: link({ view: 'departments' }), on: view === 'departments' },
 ];
 const MODES: Record<string, string> = { in_person: 'In person', video: 'Video call', telephone: 'Telephone' };
@@ -391,7 +442,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         <EmptyState
           title="No vacancy has been entered yet."
           body="Vacancies come from HR: typed one at a time, or uploaded from a spreadsheet. Each starts as a draft, is approved, and only then can be published. A starting sheet for karate instructors in every state and union territory is on the upload page, with the openings, pay and requirements left for HR to fill in."
-          action={mayWrite ? { label: 'Upload a spreadsheet', href: link({ view: 'upload' }) } : { label: 'The public careers page', href: 'https://www.mmakf.in/careers' }}
+          action={mayWrite ? { label: 'Load a proposal: karate instructors, security', href: link({ view: 'proposals' }) } : { label: 'The public careers page', href: 'https://www.mmakf.in/careers' }}
         />
       )}
 
@@ -535,6 +586,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           <div><dt>Reports to</dt><dd>{vacancy.reportsTo ?? '—'}</dd></div>
           <div><dt>Applications</dt><dd>{vacancy.opensOn ? `open ${vacancy.opensOn}` : 'open on publication'}{vacancy.closesOn ? `, close ${vacancy.closesOn}` : ''}</dd></div>
           <div><dt>Hiring authorization</dt><dd>{vacancy.authorizationRef ?? <span class="hi-unset">None recorded</span>}</dd></div>
+          <div><dt>Eligibility</dt><dd>Age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.minExperienceYears ? ` · ${vacancy.minExperienceYears}+ years` : ''}{vacancy.requiredGrade ? ` · ${vacancy.requiredGrade} or above` : ''}</dd></div>
           <div><dt>Drafted by</dt><dd>{vacancy.createdBy ?? '—'}{vacancy.importId && <> · <a href={link({ view: 'import', id: vacancy.importId })}>from a spreadsheet upload</a></>}</dd></div>
           <div><dt>Approved by</dt><dd>{vacancy.approvedBy ? `${vacancy.approvedBy}, ${dateIn(vacancy.approvedAt)}` : <span class="hi-unset">Not approved</span>}</dd></div>
         </dl>
@@ -625,8 +677,44 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           )}
         </section>
 
+        {vacancy.proposalNote && <p class="hi-gate">{vacancy.proposalNote}</p>}
+
         <section class="hi-panel" id="applicants">
           <h3>Applicants ({nf(applicants.length)})</h3>
+          {applicants.length > 0 && (() => {
+            const board = (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)) as Stage[])
+              .map((st) => ({ st, n: applicants.filter((a: any) => a.stage === st && !['rejected', 'withdrawn', 'declined'].includes(a.status)).length }));
+            const eligibleNew = applicants.filter((a: any) => a.status === 'received' && a.meetsRequirements === true).length;
+            const ineligible = applicants.filter((a: any) => ['received', 'screening'].includes(a.status) && a.meetsRequirements === false).length;
+            const closedN = applicants.filter((a: any) => ['rejected', 'withdrawn', 'declined'].includes(a.status)).length;
+            return (
+              <>
+                <ol class="hi-board" aria-label="Where applicants are">
+                  {board.map((b) => <li class:list={[{ on: b.n > 0 }]}><span>{STAGES[b.st]}</span><strong>{b.n}</strong></li>)}
+                  <li><span>Closed</span><strong>{closedN}</strong></li>
+                </ol>
+                {mayWrite && (eligibleNew > 0 || ineligible > 0) && (
+                  <div class="hi-acts-row">
+                    {eligibleNew > 0 && (
+                      <form method="post" action={HERE}>
+                        <input type="hidden" name="act" value="screen" /><input type="hidden" name="how" value="advance" />
+                        <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                        <button class="btn btn-sm btn-primary" type="submit">Move the {eligibleNew} who meet the requirements forward</button>
+                      </form>
+                    )}
+                    {ineligible > 0 && (
+                      <form method="post" action={HERE}>
+                        <input type="hidden" name="act" value="screen" /><input type="hidden" name="how" value="decline" />
+                        <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                        <button class="btn btn-sm" type="submit">Not taken forward: the {ineligible} who do not meet them</button>
+                      </form>
+                    )}
+                  </div>
+                )}
+                <p class="hi-muted">Applicants are listed best match first. The score explains itself under each name; it screens, people decide.</p>
+              </>
+            );
+          })()}
           {applicants.length === 0 ? (
             <p class="hi-muted">Nobody has applied for this post.</p>
           ) : (
@@ -642,8 +730,15 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       <span class="hi-ref">{a.reference}</span>
                       <span class={`hi-st hi-st-${a.status}`}>{closed ? (CLOSED_LABEL[a.status] ?? a.status) : (STAGES[a.stage as Stage] ?? a.stage)}</span>
                     </div>
+                    {a.fitScore != null && (
+                      <div class="hi-fit">
+                        <span class:list={['hi-score', { meets: a.meetsRequirements }]}>{a.fitScore}<small>/100</small></span>
+                        <span class="hi-muted">{a.meetsRequirements ? 'Meets the requirements' : 'Does not meet every requirement'}</span>
+                        <ul>{((a.fitNotes as any[]) ?? []).map((n: any) => <li class:list={[{ no: !n.ok }]}>{n.ok ? '✓' : '✗'} {n.text}</li>)}</ul>
+                      </div>
+                    )}
                     <div class="hi-cand-b">
-                      {a.applicantEmail}{a.applicantPhone && <> · {a.applicantPhone}</>}
+                      {a.applicantEmail}{a.applicantPhone && <> · {a.applicantPhone}</>}{a.karateGrade && <> · {a.karateGrade}</>}
                       {(a.city || a.state) && <> · {[a.city, a.state].filter(Boolean).join(', ')}</>}
                       {a.currentEmployer && <> · {a.currentEmployer}</>}
                       {a.yearsExperience != null && <> · {a.yearsExperience} years</>}
@@ -931,6 +1026,148 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         </nav>
       </>
     )
+  ) : view === 'pay' ? (
+    <>
+      <section class="hi-panel">
+        <h2>Pay scales</h2>
+        <p class="hi-muted">
+          The range a post is paid when a scale covers it. A scale for international posts covers every post marked international at
+          that level; a scale for "every post" covers them all, in one department if one is named. Scales are proposed by HR and
+          approved by the Chief Executive; until then nothing uses them. An approved scale gives its range to posts that have no pay,
+          and refuses pay below its start. The figures live only in the database.
+        </p>
+        {scales.length === 0 ? <p class="hi-muted">No pay scale has been set.</p> : (
+          <form method="post" action={HERE}>
+            <input type="hidden" name="act" value="scale-approve" />
+            <div class="hi-scroll">
+              <table class="hi-table">
+                <thead><tr>{isSuperAdmin(principal) && <th scope="col"><span class="sr-only">Approve</span></th>}<th scope="col">Level</th><th scope="col">Covers</th><th scope="col">Range</th><th scope="col">Status</th><th scope="col"></th></tr></thead>
+                <tbody>
+                  {scales.map((x: any) => (
+                    <tr>
+                      {isSuperAdmin(principal) && <td>{x.status === 'proposed' && <input type="checkbox" name="scaleIds" value={String(x.id)} checked aria-label={`Approve the ${LEVELS[x.level as keyof typeof LEVELS]} scale`} />}</td>}
+                      <th scope="row">{LEVELS[x.level as keyof typeof LEVELS] ?? x.level}</th>
+                      <td>{x.appliesTo === 'all' ? 'Every post' : 'International posts'}{x.departmentCode ? ` · ${depts.find((d: any) => d.code === x.departmentCode)?.name ?? DEPARTMENT_CATALOGUE.find((d) => d.code === x.departmentCode)?.name ?? x.departmentCode}` : ''}</td>
+                      <td>{money(Number(x.minMinor), x.currency)}{x.maxMinor != null ? ` – ${money(Number(x.maxMinor), x.currency)}` : ' and above'} a {x.period}</td>
+                      <td>{x.status === 'approved' ? 'Approved' : 'Proposed'}</td>
+                      <td>
+                        {mayDecide && (
+                          <button class="btn btn-sm" type="submit" form={`rm-${x.id}`}>Remove</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {isSuperAdmin(principal) && scales.some((x: any) => x.status === 'proposed') && <button class="btn btn-primary" type="submit">Approve the ticked scales</button>}
+          </form>
+        )}
+        {scales.map((x: any) => (
+          <form method="post" action={HERE} id={`rm-${x.id}`} hidden>
+            <input type="hidden" name="act" value="scale-remove" /><input type="hidden" name="scaleId" value={String(x.id)} />
+          </form>
+        ))}
+        {mayDecide && scales.some((x: any) => x.status === 'approved') && (
+          <form method="post" action={HERE} class="hi-acts-row">
+            <input type="hidden" name="act" value="scale-apply" />
+            <button class="btn" type="submit">Apply to posts with no pay</button>
+            <span class="hi-muted">Gives the approved range to every live post a scale covers that has no pay yet, as proposed pay to approve.</span>
+          </form>
+        )}
+      </section>
+      {mayDecide && (
+        <section class="hi-panel">
+          <h3>Set a scale</h3>
+          <form method="post" action={HERE} class="hi-inline">
+            <input type="hidden" name="act" value="scale-save" />
+            <label class="input-label" for="ps-level">Level</label>
+            <select class="input" id="ps-level" name="level" required>{Object.entries(LEVELS).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+            <label class="input-label" for="ps-applies">Covers</label>
+            <select class="input" id="ps-applies" name="appliesTo"><option value="international">International posts</option><option value="all">Every post at this level</option></select>
+            <label class="input-label" for="ps-dept">Department (optional)</label>
+            <select class="input" id="ps-dept" name="departmentCode">
+              <option value="">Any department</option>
+              {[...depts.map((d: any) => ({ code: d.code, name: d.name })), ...DEPARTMENT_CATALOGUE.filter((c) => !depts.some((d: any) => d.code === c.code))].map((d) => <option value={d.code}>{d.name}</option>)}
+            </select>
+            <label class="input-label" for="ps-cur">Currency</label>
+            <input class="input" id="ps-cur" name="currency" value="USD" maxlength="3" required />
+            <label class="input-label" for="ps-min">From</label>
+            <input class="input" id="ps-min" name="min" inputmode="decimal" required />
+            <label class="input-label" for="ps-max">To (optional)</label>
+            <input class="input" id="ps-max" name="max" inputmode="decimal" />
+            <label class="input-label" for="ps-per">Per</label>
+            <select class="input" id="ps-per" name="period">{Object.keys(PERIOD_WORDS).map((k) => <option value={k} selected={k === 'year'}>{k}</option>)}</select>
+            <button class="btn" type="submit">Propose</button>
+          </form>
+          <p class="hi-muted">Changing a level that already has a scale: remove it and propose the new one.</p>
+        </section>
+      )}
+    </>
+  ) : view === 'proposals' ? (
+    !mayWrite ? <p class="hi-gate">Loading a proposal needs hiring:write.</p> : (
+    <>
+      <p class="hi-gate">{PROPOSAL_NOTE} Pay is left as "To be confirmed" unless an approved pay scale covers the post.</p>
+      <section class="hi-panel">
+        <h2>Karate instructors, state by state</h2>
+        <p class="hi-muted">Type how many instructors each state or union territory needs (or one number for every state). One vacancy is made per state, submitted for approval.</p>
+        <form method="post" action={HERE}>
+          <input type="hidden" name="act" value="proposal-instructors" />
+          <label class="input-label" for="pi-every">Same number for every state and union territory (optional)</label>
+          <input class="input hi-num" id="pi-every" name="every" inputmode="numeric" />
+          <div class="hi-states">
+            {INDIAN_STATES.map((st) => (
+              <label><span>{st}</span><input class="input hi-num" name={`state_${st}`} inputmode="numeric" aria-label={`Openings in ${st}`} /></label>
+            ))}
+          </div>
+          <div class="hi-inline">
+            <label class="input-label" for="pi-type">Employment type</label>
+            <select class="input" id="pi-type" name="employment_type">{Object.values(EMPLOYMENT_TYPES).map((t) => <option selected={t === INSTRUCTOR_DEFAULTS.employment_type}>{t}</option>)}</select>
+            <label class="input-label" for="pi-grade">Required grade</label>
+            <select class="input" id="pi-grade" name="required_grade">{KARATE_GRADES.slice().reverse().map((g) => <option selected={g.label === INSTRUCTOR_DEFAULTS.required_grade}>{g.label}</option>)}</select>
+            <label class="input-label" for="pi-exp">Minimum years of experience</label>
+            <input class="input hi-num" id="pi-exp" name="min_experience" value={INSTRUCTOR_DEFAULTS.min_experience} inputmode="numeric" />
+            <label class="input-label" for="pi-rep">Reports to</label>
+            <input class="input" id="pi-rep" name="reports_to" value={INSTRUCTOR_DEFAULTS.reports_to} maxlength="160" />
+          </div>
+          <label class="input-label" for="pi-qual">Required qualifications</label>
+          <textarea class="input" id="pi-qual" name="qualifications" rows="3" maxlength="4000">{INSTRUCTOR_DEFAULTS.qualifications}</textarea>
+          <label class="input-label" for="pi-xp">Required experience</label>
+          <textarea class="input" id="pi-xp" name="experience" rows="2" maxlength="2000">{INSTRUCTOR_DEFAULTS.experience}</textarea>
+          <button class="btn btn-primary" type="submit">Create and submit for approval</button>
+        </form>
+      </section>
+      <section class="hi-panel">
+        <h2>Security, protection and risk — 200 openings</h2>
+        <p class="hi-muted">
+          Protective security within the law: event and venue security, close protection, risk and integrity, cyber security.
+          Eligibility asks for service in elite forces, protection groups or intelligence services, without naming any. The minimum age
+          is 18, higher for senior and armed posts (Private Security Agencies (Regulation) Act, 2005; Arms Act, 1959); no post is a
+          combat role. Change any number, untick a post you do not want, then create.
+        </p>
+        <form method="post" action={HERE}>
+          <input type="hidden" name="act" value="proposal-security" />
+          <div class="hi-scroll">
+            <table class="hi-table">
+              <thead><tr><th scope="col">Create</th><th scope="col">Post</th><th scope="col">Level</th><th scope="col">Eligibility</th><th scope="col">Openings</th></tr></thead>
+              <tbody>
+                {SECURITY_PROPOSAL.map((r, i) => (
+                  <tr>
+                    <td><input type="checkbox" name={`take_${i}`} value="yes" checked aria-label={`Create ${r.title}`} /></td>
+                    <th scope="row">{r.title}<span class="hi-dept">{r.description}</span></th>
+                    <td>{r.level}</td>
+                    <td>{r.min_age}+ · {r.min_experience === '0' ? 'no experience needed' : `${r.min_experience}+ years`}{r.required_grade ? ` · ${r.required_grade}` : ''}<span class="hi-dept">{r.experience}</span></td>
+                    <td><input class="input hi-num" name={`openings_${i}`} value={r.openings} inputmode="numeric" aria-label={`Openings for ${r.title}`} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button class="btn btn-primary" type="submit">Create the ticked posts and submit for approval</button>
+        </form>
+      </section>
+    </>
+    )
   ) : view === 'departments' ? (
     <>
       <section class="hi-panel">
@@ -1185,6 +1422,20 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
   progress:not([hidden]) { display: block; }
   .hi-errs { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--c-bad, #a33); }
 
+  .hi-board { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0 0 0.75rem; padding: 0; }
+  .hi-board li { display: flex; flex-direction: column; min-width: 7.5rem; padding: 0.45rem 0.6rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); font-size: 0.78rem; color: var(--c-muted, #595959); }
+  .hi-board li.on { border-color: currentColor; color: inherit; }
+  .hi-board strong { font-size: 1.15rem; }
+  .hi-fit { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: baseline; margin: 0.35rem 0; }
+  .hi-fit ul { flex: 1 1 100%; list-style: none; margin: 0; padding: 0; font-size: 0.82rem; display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; }
+  .hi-fit li.no { color: var(--c-bad, #a33); }
+  .hi-score { font-size: 1.3rem; font-weight: 700; }
+  .hi-score small { font-size: 0.7rem; font-weight: 400; }
+  .hi-score.meets { color: var(--c-ok, #1b6b3a); }
+  .hi-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.3rem 1rem; margin: 0.75rem 0; }
+  .hi-states label { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.88rem; }
+  .hi-num { max-width: 6rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .input-sm { font-size: 0.78rem; padding: 0.2rem 0.4rem; max-width: 12rem; }
   .btn-sm { font-size: 0.78rem; padding: 0.2rem 0.6rem; }
 </style>

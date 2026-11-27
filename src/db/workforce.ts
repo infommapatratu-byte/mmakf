@@ -96,6 +96,8 @@ export type WorkforceErrorCode =
   | 'not_employed' | 'already_employed' | 'already_ended'
   | 'bad_period' | 'bad_state' | 'bad_input' | 'bad_amount'
   | 'duplicate_application' | 'vacancy_not_open'
+  // 0107: one open application per person; outside a post's age limits.
+  | 'one_application' | 'not_eligible'
   | 'self_decision' | 'unattributable'
   | 'insufficient_balance' | 'not_a_panellist' | 'already_given_feedback';
 
@@ -1309,6 +1311,9 @@ export async function publicVacancy(db: DB, slug: string) {
   return row ?? null;
 }
 
+/** The statuses of an application still in progress — one per person at a time. */
+export const OPEN_APPLICATION = ['received', 'screening', 'shortlisted', 'interviewing', 'offered'] as const;
+
 /**
  * APPLY. Takes no principal — a candidate has no login, and requiring one would
  * mean nobody outside the federation could ever apply.
@@ -1323,6 +1328,8 @@ export async function applyForVacancy(
     slug: string; applicantName: string; applicantEmail: string;
     applicantPhone?: string | null; coverNote?: string | null;
     cvRef?: string | null; currentEmployer?: string | null; yearsExperience?: number | null;
+    /** YYYY-MM-DD. Required when the post sets an age limit (0107). */
+    dateOfBirth?: string | null;
   }
 ) {
   const name = input.applicantName?.trim();
@@ -1335,7 +1342,7 @@ export async function applyForVacancy(
     throw new WorkforceError('bad_input', 'Years of experience must be a whole number.');
   }
 
-  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title })
+  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge })
     .from(w.vacancies)
     .where(eq(w.vacancies.slug, String(input.slug || '').toLowerCase()))
     .limit(1);
@@ -1348,6 +1355,39 @@ export async function applyForVacancy(
   }
   if (vacancy.opensOn && vacancy.opensOn > todayIso()) {
     throw new WorkforceError('vacancy_not_open', `Applications for that post open on ${vacancy.opensOn}.`);
+  }
+
+  // AN AGE LIMIT IS CHECKED, NOT TRUSTED TO THE FORM (0107). A post with a
+  // minimum or maximum age takes a date of birth and refuses anyone outside it,
+  // with the limit in the sentence.
+  if (vacancy.minAge != null || vacancy.maxAge != null) {
+    const dob = String(input.dateOfBirth ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || Number.isNaN(Date.parse(dob))) {
+      throw new WorkforceError('bad_input', 'Please give your date of birth: this post has an age requirement.');
+    }
+    const today = todayIso();
+    const [by, bm, bd] = dob.split('-').map(Number);
+    const [ty, tm, td] = today.split('-').map(Number);
+    const age = ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0);
+    const range = vacancy.maxAge != null ? `${vacancy.minAge ?? 18} to ${vacancy.maxAge}` : `${vacancy.minAge} or over`;
+    if ((vacancy.minAge != null && age < vacancy.minAge) || (vacancy.maxAge != null && age > vacancy.maxAge)) {
+      throw new WorkforceError('not_eligible', `This post is for applicants aged ${range}, so this application cannot be accepted.`);
+    }
+  }
+
+  // ONE APPLICATION AT A TIME, ACROSS EVERY POST (owner, 27 November 2026). A
+  // person applies again once their application is withdrawn, not taken
+  // forward, declined or accepted. Also enforced by a partial unique index
+  // (0107), so two posts applied for at the same moment cannot both get in.
+  const [open] = await db.select({ reference: w.jobApplications.reference, vacancyId: w.jobApplications.vacancyId, title: w.vacancies.title })
+    .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
+    .where(and(sql`lower(${w.jobApplications.applicantEmail}) = ${email}`, inArray(w.jobApplications.status, OPEN_APPLICATION as any)))
+    .limit(1);
+  if (open && open.vacancyId !== vacancy.id) {
+    throw new WorkforceError(
+      'one_application',
+      `You already have an application in progress: ${open.reference}, for ${open.title}. You can apply for one post at a time — withdraw that application first (with the link you were given) to apply for this one.`
+    );
   }
 
   // ONE APPLICATION PER EMAIL PER VACANCY. Checked here for the message, and
@@ -1379,8 +1419,16 @@ export async function applyForVacancy(
       status: 'received',
     }).returning();
   } catch (err: any) {
-    // The unique index fired: two submissions raced past the read above.
+    // A unique index fired: two submissions raced past the reads above — the
+    // same post twice, or two posts at once (the one-open-application index).
     if (String(err?.code) === '23505') {
+      const [other] = await db.select({ reference: w.jobApplications.reference, vacancyId: w.jobApplications.vacancyId })
+        .from(w.jobApplications)
+        .where(and(sql`lower(${w.jobApplications.applicantEmail}) = ${email}`, inArray(w.jobApplications.status, OPEN_APPLICATION as any)))
+        .limit(1);
+      if (other && other.vacancyId !== vacancy.id) {
+        throw new WorkforceError('one_application', `You already have an application in progress (${other.reference}). You can apply for one post at a time.`);
+      }
       const [dup] = await db.select({ reference: w.jobApplications.reference })
         .from(w.jobApplications)
         .where(and(eq(w.jobApplications.vacancyId, vacancy.id), sql`lower(${w.jobApplications.applicantEmail}) = ${email}`))

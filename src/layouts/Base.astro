@@ -436,6 +436,13 @@ const orgSchema = {
               : actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-enroll">{actions[0].label}</a>}
           </div>
 
+          {/* THE BAR (owner, 27 November 2026: "the header is so messy").
+              The brand, the one action that matters, search, the basket and a
+              Menu button — at every width. Every destination lives in the
+              panel the button opens (still in the DOM for crawlers). */}
+          {surface !== 'admin' && (primaryArea
+            ? <a href={h(primaryArea.href)} class="nav-cta">{primaryArea.label}</a>
+            : actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-cta">{actions[0].label}</a>)}
           {surface === 'public' && (
             <a class="nav-search-m" href="/search" aria-label="Search MMAKF">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
@@ -447,8 +454,9 @@ const orgSchema = {
               <span class="nav-basket-n" data-basket-n hidden></span>
             </a>
           )}
-          <button class="nav-hamburger" id="navHamburger" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
-            <span></span><span></span><span></span>
+          <button class="nav-hamburger" id="navHamburger" aria-label="Menu" aria-expanded="false" aria-controls="navLinks">
+            <span class="nav-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="nav-menu-word" aria-hidden="true">Menu</span>
           </button>
         </div>
       </nav>
@@ -768,13 +776,7 @@ const orgSchema = {
         flex-direction: column; gap: 5px;
         background: transparent; border: 0; padding: 8px;
       }
-      .nav-hamburger span {
-        display: block; width: 22px; height: 1.6px; background: var(--white);
-        transition: .3s;
-      }
-      .nav-hamburger.open span:nth-child(1) { transform: rotate(45deg) translate(4px, 5px); }
-      .nav-hamburger.open span:nth-child(2) { opacity: 0; }
-      .nav-hamburger.open span:nth-child(3) { transform: rotate(-45deg) translate(4px, -5px); }
+      /* The three bars and their open state are drawn in THE MENU section below. */
 
       @media (max-width: 1080px) {
         .nav-links {
@@ -967,7 +969,95 @@ const orgSchema = {
         padding: 6px 0;                    /* larger hit area */
       }
       .ft-legal a:hover, .ft-legal a:focus-visible { color: #E8D28F; }
+      /* ═══ THE MENU — one button, one full-screen panel, at every width ═══════
+         Owner, 27 November 2026: the masthead was "so messy" — six groups,
+         search, basket, account and register in one row. Now the bar carries
+         the brand, the primary action, search, the basket and a Menu button;
+         the button opens a full-screen panel with every destination in large
+         type, grouped, in columns on a wide screen and one column on a phone.
+         The links stay in the DOM whether or not the panel is open, and the
+         closed panel stays out of the tab order (visibility: hidden). */
+      .nav-links {
+        position: fixed; top: 72px; left: 0; right: 0; bottom: 0;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+        align-content: start; align-items: start; gap: 4px 48px;
+        padding: 36px max(24px, calc((100vw - 1180px) / 2)) 56px;
+        background: var(--bg, #faf7f2);
+        border-top: 1px solid var(--border);
+        overflow-y: auto; overscroll-behavior: contain;
+        max-height: none;
+        transform: none; opacity: 0; visibility: hidden;
+        transition: opacity .18s ease, visibility 0s .18s;
+        z-index: 99;
+      }
+      .nav-links.open { opacity: 1; visibility: visible; transform: none; transition: opacity .18s ease, visibility 0s; }
+      html.menu-open { overflow: hidden; }
+      /* A backdrop-filter makes the bar the containing block of a fixed child,
+         which would shrink the panel to the bar's height; the open panel needs
+         the viewport, so the bar goes solid while it is open. */
+      html.menu-open nav#mainNav { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg, #faf7f2); }
+      .nav-links .nav-item { display: block; padding: 0 0 18px; border: 0; }
+      .nav-links .nav-item > a {
+        display: block; padding: 6px 0 8px; border: 0;
+        font-family: var(--font-display); font-size: 1.55rem; line-height: 1.15;
+        letter-spacing: .02em; text-transform: uppercase; color: var(--white);
+      }
+      .nav-links .nav-item > a:hover, .nav-links .nav-item > a:focus-visible { color: var(--red, #8b1a1a); }
+      .nav-links a.active::after { display: none; }
+      .nav-links .nav-sub {
+        position: static; opacity: 1; visibility: visible; transform: none;
+        background: none; border: 0; border-left: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+        padding: 0; margin: 0; min-width: 0;
+      }
+      .nav-links .nav-sub a {
+        display: block; padding: 6px 0; border: 0; opacity: 1;
+        font-family: inherit; font-size: .98rem; letter-spacing: 0; text-transform: none;
+        color: var(--muted, #555);
+      }
+      .nav-links .nav-sub a:hover, .nav-links .nav-sub a:focus-visible { color: var(--white); text-decoration: underline; text-underline-offset: 3px; background: none; }
+      /* Search, basket, sign in, account and register sit in one row across the top of the panel. */
+      .nav-links .nav-search, .nav-links .nav-basket, .nav-links .nav-signin, .nav-links .nav-account, .nav-links .nav-enroll {
+        grid-row: 1; justify-self: start; align-self: center;
+        margin: 0 0 24px; font-size: .82rem; letter-spacing: .08em; text-transform: uppercase;
+        padding: 10px 16px; border: 1px solid var(--border-2, #ccc); border-radius: 999px; display: inline-flex;
+      }
+      .nav-links .nav-basket { display: inline-flex; }
+      .nav-links .nav-enroll { background: var(--red); color: #f5f0ea; border-color: var(--red-2); }
+      .nav-links .nav-account { padding: 0; border: 0; }
+      .nav-links .nav-item { grid-row: auto; }
+      /* The bar. */
+      .nav-cta {
+        margin-left: auto; padding: 10px 18px; border-radius: var(--radius);
+        background: var(--red); color: #f5f0ea; border: 1px solid var(--red-2);
+        font-family: var(--font-display); font-size: .78rem; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
+      }
+      .nav-cta:hover { background: var(--red-2); color: #fff; }
+      .nav-search-m, .nav-basket-m { display: inline-flex; margin-left: 0; color: var(--white); }
+      .nav-cta + .nav-search-m { margin-left: 4px; }
+      .nav-inner > .nav-search-m:first-of-type { margin-left: auto; }
+      .nav-hamburger {
+        display: inline-flex; flex-direction: row; align-items: center; gap: 10px;
+        padding: 8px 6px 8px 10px; background: transparent; border: 0; cursor: pointer; color: var(--white);
+      }
+      .nav-bars { display: inline-flex; flex-direction: column; gap: 5px; }
+      .nav-bars span { display: block; width: 22px; height: 1.6px; background: currentColor; transition: .25s; }
+      .nav-hamburger.open .nav-bars span:nth-child(1) { transform: rotate(45deg) translate(4px, 5px); }
+      .nav-hamburger.open .nav-bars span:nth-child(2) { opacity: 0; }
+      .nav-hamburger.open .nav-bars span:nth-child(3) { transform: rotate(-45deg) translate(4px, -5px); }
+      .nav-menu-word { font-family: var(--font-display); font-size: .82rem; letter-spacing: .16em; text-transform: uppercase; }
+      .nav-hamburger:focus-visible { outline: 2px solid var(--red, #8b1a1a); outline-offset: 2px; }
+      @media (max-width: 860px) { .nav-inner { flex-wrap: nowrap; } }
+      @media (max-width: 600px) {
+        .nav-cta { display: none; }
+        .nav-menu-word { display: none; }
+        .nav-links { padding: 24px 20px 40px; gap: 0; }
+        .nav-links .nav-item > a { font-size: 1.25rem; }
+        /* On a phone the bar has no room for Register, so sign in, register and search open the panel. */
+        .nav-links .nav-search, .nav-links .nav-basket, .nav-links .nav-signin, .nav-links .nav-account, .nav-links .nav-enroll { grid-row: auto; order: -1; margin: 0 0 10px; }
+      }
+      @media (prefers-reduced-motion: reduce) { .nav-links, .nav-bars span { transition: none; } }
     </style>
+
 
     {/*
       EVERY FORM ON THE SITE, RE-SENT AS JSON.
@@ -1040,13 +1130,16 @@ const orgSchema = {
       const links = document.getElementById('navLinks');
       ham?.addEventListener('click', () => {
         const open = ham.classList.toggle('open');
-        links?.classList.toggle('open');
+        links?.classList.toggle('open', open);
         ham.setAttribute('aria-expanded', String(open));
+        document.documentElement.classList.toggle('menu-open', open);
+        if (open) links?.querySelector<HTMLElement>('.nav-item > a')?.focus({ preventScroll: true });
       });
       links?.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => {
         ham?.classList.remove('open');
         links?.classList.remove('open');
         ham?.setAttribute('aria-expanded', 'false');
+        document.documentElement.classList.remove('menu-open');
       }));
 
       // WCAG 2.1.2: an open panel must be dismissible from the keyboard, and
@@ -1058,6 +1151,7 @@ const orgSchema = {
         ham?.classList.remove('open');
         links.classList.remove('open');
         ham?.setAttribute('aria-expanded', 'false');
+        document.documentElement.classList.remove('menu-open');
         ham?.focus();
       });
 
