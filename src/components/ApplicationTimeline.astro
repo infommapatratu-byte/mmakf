@@ -1,0 +1,75 @@
+---
+// A candidate's application as a tracker: every selection stage of the post,
+// the ones passed ticked, the current one marked with what it means. Used on
+// the receipt after applying and on /careers/application. Reads the same on a
+// phone and a laptop: a vertical line of steps, never a wide table.
+import { STAGES, STAGE_NEXT, type Stage } from '@/db/recruitment';
+
+interface Props {
+  /** The post's stages, in order. */
+  stages: Stage[];
+  /** Where the application is now. */
+  current: Stage;
+  /** Set when the application has ended (withdrawn, not taken forward, an offer declined). */
+  closed?: string | null;
+  label?: string;
+}
+const { stages, current, closed = null, label = 'Your application, stage by stage' } = Astro.props;
+const at = Math.max(0, stages.indexOf(current));
+const pct = Math.round(((at + 1) / Math.max(1, stages.length)) * 100);
+/** Passed, current, where it ended, or still to come. An accepted offer is itself an outcome reached. */
+const stateOf = (i: number) => (i < at ? 'done' : i > at ? 'todo' : closed ? 'stopped' : current === 'acceptance' ? 'done' : 'now');
+---
+
+<div class="tl">
+  <div class="tl-head">
+    <span class="tl-count">{closed ? closed : `Stage ${at + 1} of ${stages.length}`}</span>
+    <span class="tl-track" aria-hidden="true"><span class="tl-fill" style={`width:${pct}%`}></span></span>
+  </div>
+  <ol class="tl-steps" aria-label={label}>
+    {stages.map((st, i) => {
+      const state = stateOf(i);
+      return (
+        <li class:list={['tl-step', `tl-${state}`]} aria-current={state === 'now' ? 'step' : undefined}>
+          <span class="tl-dot" aria-hidden="true">{state === 'done' ? '✓' : i + 1}</span>
+          <span class="tl-body">
+            <span class="tl-label">
+              {STAGES[st]}
+              <span class="sr-only">{state === 'done' ? ' (passed)' : state === 'now' ? ' (where your application is now)' : state === 'stopped' ? ' (where it ended)' : ''}</span>
+            </span>
+            {state === 'now' && <span class="tl-note">{STAGE_NEXT[st]}</span>}
+          </span>
+        </li>
+      );
+    })}
+  </ol>
+</div>
+
+<style>
+  .tl { margin: 0 0 1.25rem; }
+  .tl-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.9rem; }
+  .tl-count { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+  .tl-track { flex: 1; height: 6px; border-radius: 999px; background: var(--card-2, #f1eee7); overflow: hidden; }
+  .tl-fill { display: block; height: 100%; border-radius: inherit; background: var(--red, #8e1212); }
+  .tl-steps { list-style: none; margin: 0; padding: 0; }
+  .tl-step { position: relative; display: flex; gap: 0.75rem; padding: 0 0 1rem; }
+  /* The line between the dots. */
+  .tl-step:not(:last-child)::before {
+    content: ''; position: absolute; left: 0.8rem; top: 1.7rem; bottom: 0.1rem;
+    width: 2px; background: var(--border-2, #d5d0c3);
+  }
+  .tl-done:not(:last-child)::before { background: var(--red, #8e1212); }
+  .tl-dot {
+    flex: 0 0 auto; width: 1.65rem; height: 1.65rem; border-radius: 50%;
+    display: grid; place-items: center; font-size: 0.75rem; font-weight: 700;
+    border: 2px solid var(--control-border, #8c867a); background: var(--card, #fff); color: var(--muted, #706a5f);
+  }
+  .tl-done .tl-dot { background: var(--red, #8e1212); border-color: var(--red, #8e1212); color: #fff; }
+  .tl-now .tl-dot { border-color: var(--red, #8e1212); color: var(--red, #8e1212); box-shadow: 0 0 0 4px var(--red-glow, rgba(142, 18, 18, 0.16)); }
+  .tl-stopped .tl-dot { border-style: dashed; }
+  .tl-body { display: flex; flex-direction: column; gap: 0.2rem; padding-top: 0.2rem; min-width: 0; }
+  .tl-label { font-size: 0.92rem; color: var(--muted, #706a5f); }
+  .tl-done .tl-label { color: var(--white, #1a1713); }
+  .tl-now .tl-label, .tl-stopped .tl-label { color: var(--white, #1a1713); font-weight: 700; }
+  .tl-note { font-size: 0.85rem; color: var(--off-white, #4c463c); max-width: 46ch; }
+</style>

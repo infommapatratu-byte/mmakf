@@ -27,13 +27,23 @@
 // indexed queries however many posts there are.
 //
 // WHEN THERE IS NOTHING TO ADVERTISE the page still says something useful.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// ONE PAGE FOR A PHONE AND A LAPTOP
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// What and where, then Search: the two questions every job seeker asks, on one
+// line on a laptop and stacked on a phone. Everything else folds into "More
+// filters" (a <details>, so it needs no script), the levels are one-tap chips
+// from intern to C-suite, every filter in force shows as a chip that removes
+// it, and each result is a card that opens the post wherever it is tapped.
 
 export const prerender = false;
 
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
-import { careersSearch, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS } from '@/db/recruitment';
+import { careersSearch, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, CAREERS_SORTS } from '@/db/recruitment';
 
 const configured = isConfigured();
 const qs = Astro.url.searchParams;
@@ -45,9 +55,11 @@ const filters = {
   type: qs.get('type') ?? '',
   arrangement: qs.get('arrangement') ?? '',
   international: qs.get('international') === 'yes' ? 'yes' : '',
+  sort: (qs.get('sort') ?? '') in CAREERS_SORTS && qs.get('sort') !== 'closing' ? String(qs.get('sort')) : '',
   page: qs.get('page') ?? '1',
 };
 const filtered = Boolean(filters.q || filters.dept || filters.state || filters.level || filters.type || filters.arrangement || filters.international);
+const moreCount = [filters.dept, filters.type, filters.arrangement, filters.international].filter(Boolean).length;
 
 let result: Awaited<ReturnType<typeof careersSearch>> | null = null;
 let failed = false;
@@ -62,24 +74,45 @@ if (configured) {
 }
 
 const nf = (n: number) => Number(n ?? 0).toLocaleString('en-IN');
-const pageLink = (p: number) => {
+/** This page's address with some filters changed; a change of filter starts again at page one. */
+const linkWith = (change: Record<string, string>) => {
   const u = new URLSearchParams();
-  for (const [k, v] of Object.entries(filters)) if (v && k !== 'page') u.set(k, String(v));
-  if (p > 1) u.set('page', String(p));
+  const next: Record<string, string> = { ...filters, page: '', ...change };
+  for (const [k, v] of Object.entries(next)) if (v && !(k === 'page' && v === '1')) u.set(k, String(v));
   const t = u.toString();
   return t ? `/careers?${t}` : '/careers';
 };
+const pageLink = (p: number) => linkWith({ page: String(p) });
 const where = (v: any) => {
   const at = [v.city, v.state].filter(Boolean).join(', ');
   const abroad = v.country && v.country !== 'India' ? v.country : '';
   if (v.workArrangement === 'remote') return [at || abroad, 'Remote'].filter(Boolean).join(' · ');
   return [at, abroad].filter(Boolean).join(', ') || v.location || '';
 };
+const SHORT_LEVEL: Record<string, string> = {
+  internship: 'Internships', entry: 'Entry and associate', executive: 'Executive', specialist: 'Specialist', team_lead: 'Team lead',
+  manager: 'Manager', director: 'Director', vp: 'Vice president', c_suite: 'C-suite', consultant: 'Consultant', volunteer: 'Volunteer',
+};
+const label = (map: Record<string, string>, k: string) => map[k] ?? k;
+const deptName = (code: string) => result?.depts.find((d: any) => d.code === code.toUpperCase())?.name ?? code;
+// The filters in force, each with the address that drops it.
+const active = [
+  filters.q && { text: `“${filters.q}”`, href: linkWith({ q: '' }) },
+  filters.state && { text: filters.state, href: linkWith({ state: '' }) },
+  filters.level && { text: label(SHORT_LEVEL, filters.level), href: linkWith({ level: '' }) },
+  filters.dept && { text: deptName(filters.dept), href: linkWith({ dept: '' }) },
+  filters.type && { text: label(EMPLOYMENT_TYPES as any, filters.type), href: linkWith({ type: '' }) },
+  filters.arrangement && { text: label(WORK_ARRANGEMENTS as any, filters.arrangement), href: linkWith({ arrangement: '' }) },
+  filters.international && { text: 'International', href: linkWith({ international: '' }) },
+].filter(Boolean) as Array<{ text: string; href: string }>;
+const WEEK = 7 * 86_400_000;
+const isNew = (v: any) => v.publishedAt && Date.now() - new Date(v.publishedAt).getTime() < WEEK;
+const sortNow = filters.sort || 'closing';
 ---
 
 <Base
   title="Careers — MMAKF"
-  description="Work for the Modern Martial Arts Karate-Do Federation of India: karate instructors across India, and posts in federation administration, competitions, education, media and finance."
+  description="Work for the Modern Martial Arts Karate-Do Federation of India: karate instructors in every district, and posts from intern to leadership in federation administration, competitions, education, media and finance."
   breadcrumbs={[
     { name: 'Federation', url: '/about' },
     { name: 'Careers', url: '/careers' },
@@ -88,7 +121,7 @@ const where = (v: any) => {
   <PageHero
     eyebrow="Working at MMAKF"
     title="Careers at the <em>federation</em>"
-    lead="MMAKF is run by instructors in every state and by an office — competitions, credentials, membership, education, media and finance. These are the posts it is advertising now."
+    lead="MMAKF is run by instructors in every district and by an office — competitions, credentials, membership, education, media and finance. These are the posts it is advertising now."
   />
 
   <section class="container c-wrap">
@@ -122,77 +155,124 @@ const where = (v: any) => {
     ) : (
       <>
         <form method="get" action="/careers" class="c-search" role="search" aria-label="Search the posts">
-          <div class="c-f c-f-q">
-            <label class="input-label" for="c-q">Job title, place or department</label>
-            <input class="input" id="c-q" name="q" value={filters.q} maxlength="80" placeholder="Karate instructor, Pune, finance…" />
+          <div class="c-bar">
+            <div class="c-f c-f-q">
+              <label class="input-label" for="c-q">What</label>
+              <input class="input" id="c-q" name="q" type="search" enterkeyhint="search" value={filters.q} maxlength="80" placeholder="Job title, place or department" />
+            </div>
+            <div class="c-f c-f-where">
+              <label class="input-label" for="c-state">Where</label>
+              <select class="input" id="c-state" name="state">
+                <option value="">All of India and abroad</option>
+                {result.states.map((st: any) => <option value={st.state} selected={filters.state === st.state}>{st.state} ({nf(st.n)})</option>)}
+              </select>
+            </div>
+            <button class="btn btn-primary c-search-go" type="submit">Search</button>
           </div>
-          <div class="c-f">
-            <label class="input-label" for="c-dept">Department</label>
-            <select class="input" id="c-dept" name="dept">
-              <option value="">All departments</option>
-              {result.depts.map((d: any) => <option value={d.code} selected={filters.dept.toUpperCase() === d.code}>{d.name} ({nf(d.n)})</option>)}
-            </select>
-          </div>
-          <div class="c-f">
-            <label class="input-label" for="c-state">State</label>
-            <select class="input" id="c-state" name="state">
-              <option value="">All of India and abroad</option>
-              {result.states.map((st: any) => <option value={st.state} selected={filters.state === st.state}>{st.state} ({nf(st.n)})</option>)}
-            </select>
-          </div>
-          <div class="c-f">
-            <label class="input-label" for="c-level">Level</label>
-            <select class="input" id="c-level" name="level">
-              <option value="">Any level</option>
-              {Object.entries(LEVELS).map(([k, l]) => <option value={k} selected={filters.level === k}>{l}</option>)}
-            </select>
-          </div>
-          <div class="c-f">
-            <label class="input-label" for="c-type">Employment</label>
-            <select class="input" id="c-type" name="type">
-              <option value="">Any</option>
-              {Object.entries(EMPLOYMENT_TYPES).map(([k, l]) => <option value={k} selected={filters.type === k}>{l}</option>)}
-            </select>
-          </div>
-          <div class="c-f">
-            <label class="input-label" for="c-arr">Where you work</label>
-            <select class="input" id="c-arr" name="arrangement">
-              <option value="">Any</option>
-              {Object.entries(WORK_ARRANGEMENTS).map(([k, l]) => <option value={k} selected={filters.arrangement === k}>{l}</option>)}
-            </select>
-          </div>
-          <label class="c-check"><input type="checkbox" name="international" value="yes" checked={filters.international === 'yes'} /> International posts only</label>
-          <div class="c-go">
-            <button class="btn btn-primary" type="submit">Search</button>
-            {filtered && <a class="btn btn-ghost" href="/careers">Clear</a>}
-          </div>
+
+          <details class="c-more" open={moreCount > 0}>
+            <summary>More filters{moreCount > 0 && ` (${moreCount})`}</summary>
+            <div class="c-more-grid">
+              <div class="c-f">
+                <label class="input-label" for="c-dept">Department</label>
+                <select class="input" id="c-dept" name="dept">
+                  <option value="">All departments</option>
+                  {result.depts.map((d: any) => <option value={d.code} selected={filters.dept.toUpperCase() === d.code}>{d.name} ({nf(d.n)})</option>)}
+                </select>
+              </div>
+              <div class="c-f">
+                <label class="input-label" for="c-level">Level</label>
+                <select class="input" id="c-level" name="level">
+                  <option value="">Any level</option>
+                  {Object.entries(LEVELS).map(([k, l]) => <option value={k} selected={filters.level === k}>{l}</option>)}
+                </select>
+              </div>
+              <div class="c-f">
+                <label class="input-label" for="c-type">Employment</label>
+                <select class="input" id="c-type" name="type">
+                  <option value="">Any</option>
+                  {Object.entries(EMPLOYMENT_TYPES).map(([k, l]) => <option value={k} selected={filters.type === k}>{l}</option>)}
+                </select>
+              </div>
+              <div class="c-f">
+                <label class="input-label" for="c-arr">Where you work</label>
+                <select class="input" id="c-arr" name="arrangement">
+                  <option value="">Any</option>
+                  {Object.entries(WORK_ARRANGEMENTS).map(([k, l]) => <option value={k} selected={filters.arrangement === k}>{l}</option>)}
+                </select>
+              </div>
+              <label class="c-check"><input type="checkbox" name="international" value="yes" checked={filters.international === 'yes'} /> International posts only</label>
+              <div class="c-go">
+                <button class="btn btn-primary" type="submit">Show posts</button>
+              </div>
+            </div>
+          </details>
+          {filters.sort && <input type="hidden" name="sort" value={filters.sort} />}
         </form>
 
-        <p class="c-count" role="status">
-          {result.total === 0
-            ? 'No post matches these filters.'
-            : `${nf(result.total)} ${result.total === 1 ? 'post' : 'posts'}, ${nf(result.openings)} ${result.openings === 1 ? 'opening' : 'openings'}${filtered ? ' match' : ' advertised'}.`}
-        </p>
+        {result.levels.length > 1 && (
+          <nav class="c-chips" aria-label="Posts by level">
+            <a href={linkWith({ level: '' })} class:list={['c-chip', { on: !filters.level }]} aria-current={!filters.level ? 'page' : undefined}>All levels</a>
+            {result.levels.map((l: any) => (
+              <a href={linkWith({ level: l.level })} class:list={['c-chip', { on: filters.level === l.level }]} aria-current={filters.level === l.level ? 'page' : undefined}>
+                {label(SHORT_LEVEL, l.level)} <span class="c-chip-n">{nf(l.openings)}</span>
+              </a>
+            ))}
+          </nav>
+        )}
+
+        {active.length > 0 && (
+          <ul class="c-active" aria-label="Filters in use">
+            {active.map((a) => <li><a href={a.href} aria-label={`Remove the filter ${a.text}`}>{a.text} <span aria-hidden="true">×</span></a></li>)}
+            <li><a class="c-clear" href="/careers">Clear all</a></li>
+          </ul>
+        )}
+
+        <div class="c-resultbar">
+          <p class="c-count" role="status">
+            {result.total === 0
+              ? 'No post matches these filters.'
+              : <><strong>{nf(result.total)}</strong> {result.total === 1 ? 'post' : 'posts'}, <strong>{nf(result.openings)}</strong> {result.openings === 1 ? 'opening' : 'openings'}{filtered ? ' match' : ' advertised'}.</>}
+          </p>
+          {result.total > 1 && (
+            <p class="c-sort">
+              <span class="c-sort-l">Sort:</span>
+              {Object.entries(CAREERS_SORTS).map(([k, l]) => (
+                <a href={linkWith({ sort: k === 'closing' ? '' : k })} class:list={{ on: sortNow === k }} aria-current={sortNow === k ? 'true' : undefined}>{l}</a>
+              ))}
+            </p>
+          )}
+        </div>
+
+        {result.total === 0 && filtered && (
+          <p class="c-note">Try fewer filters, another state, or a shorter word — or <a href="/careers">see every post</a>.</p>
+        )}
 
         <ul class="c-list">
           {result.rows.map((v: any) => (
-            <li class="c-item">
-              <div class="c-item-main">
-                <h2 class="c-title"><a href={`/careers/${v.slug}`}>{v.title}</a></h2>
-                <p class="c-meta">
-                  {where(v) && <span>{where(v)}</span>}
-                  <span>{EMPLOYMENT_TYPES[v.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? v.employmentType}</span>
-                  {v.level && LEVELS[v.level as keyof typeof LEVELS] && <span>{LEVELS[v.level as keyof typeof LEVELS]}</span>}
-                  {v.departmentName && <span>{v.departmentName}</span>}
-                  {v.international && <span>International</span>}
-                </p>
-                {v.summary && <p class="c-sum">{v.summary}</p>}
+            <li class="c-card">
+              <div class="c-card-top">
+                <h2 class="c-title"><a class="c-card-link" href={`/careers/${v.slug}`}>{v.title}</a></h2>
+                {isNew(v) && <span class="c-new">New</span>}
               </div>
-              <div class="c-item-side">
-                <p class="c-open">{nf(v.openings)} {v.openings === 1 ? 'opening' : 'openings'}</p>
-                <p class="c-pay">Pay: {v.salary}</p>
-                {v.closesOn && <p class="c-closes">Closes {v.closesOn}</p>}
-                <a class="btn btn-primary" href={`/careers/${v.slug}`}>Read and apply →</a>
+              {where(v) && (
+                <p class="c-where">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" /></svg>
+                  {where(v)}
+                </p>
+              )}
+              <p class="c-pay">{v.salary}</p>
+              <p class="c-tags">
+                {v.level && LEVELS[v.level as keyof typeof LEVELS] && <span>{label(SHORT_LEVEL, v.level)}</span>}
+                <span>{EMPLOYMENT_TYPES[v.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? v.employmentType}</span>
+                {v.workArrangement && v.workArrangement !== 'on_site' && <span>{WORK_ARRANGEMENTS[v.workArrangement as keyof typeof WORK_ARRANGEMENTS] ?? v.workArrangement}</span>}
+                {v.international && <span>International</span>}
+              </p>
+              {v.summary && <p class="c-sum">{v.summary}</p>}
+              <div class="c-card-foot">
+                <span class="c-open"><strong>{nf(v.openings)}</strong> {v.openings === 1 ? 'opening' : 'openings'}{v.departmentName && <span class="c-dept"> · {v.departmentName}</span>}</span>
+                {v.closesOn && <span class="c-closes">Closes {v.closesOn}</span>}
+                <a class="btn btn-primary c-apply" href={`/careers/${v.slug}#apply`} aria-label={`Apply: ${v.title}${where(v) ? `, ${where(v)}` : ''}`}>Apply</a>
               </div>
             </li>
           ))}
@@ -200,13 +280,19 @@ const where = (v: any) => {
 
         {result.pages > 1 && (
           <nav class="c-pages" aria-label="Pages of posts">
-            {result.page > 1 && <a href={pageLink(result.page - 1)}>← Previous</a>}
-            <span>Page {result.page} of {nf(result.pages)}</span>
-            {result.page < result.pages && <a href={pageLink(result.page + 1)}>Next →</a>}
+            {result.page > 1 ? <a class="btn" href={pageLink(result.page - 1)}>← Previous</a> : <span></span>}
+            <span class="c-pages-n">Page {result.page} of {nf(result.pages)}</span>
+            {result.page < result.pages ? <a class="btn" href={pageLink(result.page + 1)}>Next →</a> : <span></span>}
           </nav>
         )}
       </>
     )}
+
+    <aside class="c-track">
+      <h2>Already applied?</h2>
+      <p>Follow your application with the private link you were given, or the reference and access code in it.</p>
+      <a class="btn" href="/careers/application">Follow your application</a>
+    </aside>
 
     <div class="c-standing">
       <h2>How MMAKF recruits</h2>
@@ -238,64 +324,140 @@ const where = (v: any) => {
 </Base>
 
 <style>
-  .c-wrap { padding-block: var(--space-8, 2rem) var(--space-12, 3rem); }
+  .c-wrap { padding-block: var(--space-6, 1.5rem) var(--space-12, 3rem); }
 
   .c-note {
     padding: var(--space-4, 1rem);
-    border: 1px solid var(--c-border, #ddd);
-    border-radius: var(--radius, 6px);
+    border: 1px solid var(--border, #e6e2d8);
+    border-radius: var(--radius, 10px);
     max-width: 65ch;
   }
   .c-bad { border-color: var(--c-warn-border, #c99); }
 
   .c-none { max-width: 62ch; }
   .c-none h2 { font-size: 1.15rem; }
-  .c-none p { color: var(--c-text-2, #444); }
+  .c-none p { color: var(--off-white, #4c463c); }
 
+  /* ── Search: what + where on one line, the rest folded away ── */
   .c-search {
-    display: grid; gap: 0.6rem 1rem; align-items: end;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-    padding: var(--space-5, 1.25rem);
-    border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px);
-    background: var(--c-surface-2, #fafafa);
-    margin-bottom: var(--space-5, 1.25rem);
+    padding: var(--space-4, 1rem);
+    border: 1px solid var(--border, #e6e2d8); border-radius: var(--radius-md, 12px);
+    background: var(--card, #fff);
+    box-shadow: 0 1px 2px rgba(26, 23, 19, 0.06);
+    margin-bottom: var(--space-4, 1rem);
   }
-  .c-f .input { width: 100%; }
-  .c-f-q { grid-column: 1 / -1; }
-  .c-check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.92rem; }
+  .c-bar { display: grid; gap: 0.6rem 0.75rem; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; }
+  .c-f .input { width: 100%; min-height: 2.75rem; }
+  .c-search-go { min-height: 2.75rem; padding-inline: 1.5rem; }
+  @media (max-width: 40rem) {
+    .c-bar { grid-template-columns: 1fr; }
+    .c-search-go { width: 100%; }
+  }
+  .c-more { margin-top: 0.6rem; }
+  .c-more summary {
+    cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;
+    min-height: 2.75rem; font-weight: 600; font-size: 0.92rem; color: var(--red, #8e1212);
+  }
+  .c-more-grid {
+    display: grid; gap: 0.6rem 1rem; align-items: end; padding-top: 0.4rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  }
+  .c-check { display: flex; gap: 0.5rem; align-items: center; font-size: 0.92rem; min-height: 2.75rem; }
+  .c-check input { width: 1.15rem; height: 1.15rem; }
   .c-go { display: flex; gap: 0.5rem; }
 
-  .c-count { color: var(--c-muted, #595959); font-size: 0.92rem; }
+  /* ── Level chips: one tap, scroll sideways on a phone ── */
+  .c-chips {
+    display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.15rem 0.1rem 0.6rem;
+    margin-bottom: 0.4rem; scrollbar-width: thin; -webkit-overflow-scrolling: touch;
+  }
+  .c-chip {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 0.4rem;
+    min-height: 2.5rem; padding: 0 0.9rem; border-radius: var(--radius-pill, 999px);
+    border: 1px solid var(--border-2, #d5d0c3); background: var(--card, #fff);
+    color: var(--white, #1a1713); text-decoration: none; font-size: 0.88rem; white-space: nowrap;
+  }
+  .c-chip:hover { border-color: var(--control-border, #8c867a); }
+  .c-chip.on { background: var(--white, #1a1713); border-color: var(--white, #1a1713); color: var(--card, #fff); }
+  .c-chip-n { font-size: 0.78rem; opacity: 0.8; }
+  /* On a laptop every level is in sight; only a phone scrolls the row. */
+  @media (min-width: 48rem) { .c-chips { flex-wrap: wrap; overflow: visible; } }
 
-  .c-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4, 1rem); }
-  .c-item {
-    display: flex; gap: var(--space-5, 1.25rem); flex-wrap: wrap;
-    justify-content: space-between; align-items: flex-start;
+  .c-active { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.75rem; padding: 0; }
+  .c-active a {
+    display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2.25rem; padding: 0 0.75rem;
+    border-radius: var(--radius-pill, 999px); background: var(--card-2, #f1eee7);
+    color: var(--white, #1a1713); text-decoration: none; font-size: 0.85rem;
+  }
+  .c-active a.c-clear { background: none; color: var(--red, #8e1212); text-decoration: underline; }
+
+  .c-resultbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem 1rem; margin-bottom: 0.75rem; }
+  .c-count { margin: 0; color: var(--off-white, #4c463c); font-size: 0.92rem; }
+  .c-sort { margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.85rem; align-items: center; }
+  .c-sort-l { color: var(--muted, #706a5f); }
+  .c-sort a { color: var(--off-white, #4c463c); }
+  .c-sort a.on { color: var(--white, #1a1713); font-weight: 700; text-decoration: none; }
+
+  /* ── Result cards ── */
+  .c-list {
+    list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4, 1rem);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  }
+  .c-card {
+    position: relative; display: flex; flex-direction: column; gap: 0.45rem;
     padding: var(--space-5, 1.25rem);
-    border: 1px solid var(--c-border, #ddd);
-    border-radius: var(--radius, 6px);
-    background: var(--c-surface, #fff);
+    border: 1px solid var(--border, #e6e2d8); border-radius: var(--radius-md, 12px);
+    background: var(--card, #fff);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
-  .c-item-main { flex: 1 1 22rem; min-width: 0; }
-  .c-item-side { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; }
-  .c-title { margin: 0; font-size: 1.15rem; }
-  .c-meta {
-    margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--c-muted, #595959);
-    display: flex; flex-wrap: wrap; gap: 0.75rem;
+  .c-card:hover { border-color: var(--control-border, #8c867a); box-shadow: 0 4px 14px rgba(26, 23, 19, 0.08); }
+  .c-card:focus-within { border-color: var(--red, #8e1212); }
+  .c-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+  .c-title { margin: 0; font-size: 1.08rem; line-height: 1.3; }
+  .c-card-link { color: var(--white, #1a1713); text-decoration: none; }
+  /* The whole card opens the post; the Apply button sits above this layer. */
+  .c-card-link::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+  .c-new {
+    flex: 0 0 auto; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 0.2rem 0.5rem; border-radius: var(--radius-pill, 999px); background: var(--red, #8e1212); color: #fff;
   }
-  .c-meta span + span::before { content: '· '; margin-right: 0.4rem; }
-  .c-sum { margin: 0.5rem 0 0; }
-  .c-open { margin: 0; font-weight: 600; }
-  .c-pay, .c-closes { margin: 0; font-size: 0.85rem; color: var(--c-muted, #595959); }
-  .c-pages { display: flex; gap: 1rem; align-items: center; margin-top: var(--space-5, 1.25rem); }
+  .c-where { margin: 0; display: flex; align-items: center; gap: 0.3rem; font-size: 0.88rem; color: var(--off-white, #4c463c); }
+  .c-pay { margin: 0; font-weight: 700; font-size: 0.98rem; }
+  .c-tags { margin: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .c-tags span {
+    font-size: 0.75rem; padding: 0.2rem 0.55rem; border-radius: var(--radius-pill, 999px);
+    background: var(--card-2, #f1eee7); color: var(--off-white, #4c463c);
+  }
+  .c-sum {
+    margin: 0.1rem 0 0; font-size: 0.9rem; color: var(--off-white, #4c463c);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .c-card-foot {
+    margin-top: auto; padding-top: 0.6rem; border-top: 1px solid var(--border, #e6e2d8);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; font-size: 0.85rem;
+  }
+  .c-open { color: var(--white, #1a1713); }
+  .c-dept, .c-closes { color: var(--muted, #706a5f); }
+  .c-apply { position: relative; z-index: 1; margin-left: auto; min-height: 2.5rem; padding-inline: 1.25rem; }
+
+  .c-pages { display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-top: var(--space-6, 1.5rem); }
+  .c-pages-n { color: var(--off-white, #4c463c); font-size: 0.9rem; }
+
+  .c-track {
+    margin-top: var(--space-8, 2rem); padding: var(--space-5, 1.25rem);
+    border: 1px solid var(--border, #e6e2d8); border-radius: var(--radius-md, 12px); background: var(--card-2, #f1eee7);
+    display: grid; gap: 0.4rem; justify-items: start; max-width: 40rem;
+  }
+  .c-track h2 { margin: 0; font-size: 1.02rem; }
+  .c-track p { margin: 0; font-size: 0.9rem; color: var(--off-white, #4c463c); }
 
   .c-standing {
     margin-top: var(--space-10, 2.5rem);
     padding-top: var(--space-5, 1.25rem);
-    border-top: 1px solid var(--c-border, #ddd);
+    border-top: 1px solid var(--border, #e6e2d8);
     font-size: 0.92rem; max-width: 70ch;
   }
-  .c-standing h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .c-standing h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #706a5f); }
   .c-standing dt { font-weight: 600; margin-top: var(--space-3, 0.75rem); }
-  .c-standing dd { margin: 0.2rem 0 0; color: var(--c-text-2, #444); }
+  .c-standing dd { margin: 0.2rem 0 0; color: var(--off-white, #4c463c); }
 </style>

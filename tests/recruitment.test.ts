@@ -534,6 +534,14 @@ describe('the desk', () => {
     await actOnVacancies(db, ctx(), [a.id], 'publish');
     const d = await hiringDashboard(db, auditor);
     expect(d).toMatchObject({ approvedOpenings: 10, publishedOpenings: 10, pendingVacancies: 1, pendingOpenings: 4, draftVacancies: 1, draftOpenings: 7 });
+    expect(d).toMatchObject({ appliedThisWeek: 0, appliedThisMonth: 0, medianDaysToHire: null });
+    expect(d.funnel.total).toBe(0);
+    // One application: the funnel, this week's count and the stage list all see it.
+    await applyForVacancy(db, { slug: a.slug, applicantName: 'Funnel', applicantEmail: 'funnel@example.test', dateOfBirth: '1990-01-01' });
+    const d2 = await hiringDashboard(db, auditor);
+    expect(d2).toMatchObject({ appliedThisWeek: 1, appliedThisMonth: 1, medianDaysToHire: null });
+    expect(d2.funnel).toMatchObject({ total: 1, inProgress: 1, hired: 0 });
+    expect(d2.funnel.steps[0]).toMatchObject({ key: 'applied', reached: 1, pct: 100, conv: null });
     const pending = await deskVacancies(db, auditor, { status: 'pending' });
     expect(pending.rows.map((r: any) => r.id)).toEqual([b.id]);
     await expect(hiringDashboard(db, admin)).rejects.toBeInstanceOf(ForbiddenError);

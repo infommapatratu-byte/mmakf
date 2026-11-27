@@ -152,6 +152,79 @@ export const STAGES = {
 } as const;
 export type Stage = keyof typeof STAGES;
 export const STAGE_ORDER = Object.keys(STAGES) as Stage[];
+
+/** What each stage means for the candidate, in one sentence. None promises a time. */
+export const STAGE_NEXT: Record<Stage, string> = {
+  received: 'The recruiting office has your application.',
+  screening: "Your application is checked against the post's requirements: age, grade, qualifications and experience.",
+  documents: 'You may be asked for your certificates and proof of identity, to check them against what you wrote.',
+  written: 'A written examination, on a date the office gives you.',
+  domain: 'An assessment of the knowledge the post needs.',
+  practical: 'A practical examination: instructors teach and demonstrate.',
+  group: 'A group discussion with other candidates.',
+  technical: 'An interview with a panel about the work itself.',
+  hr: 'An interview with HR about the terms, the place and when you could start.',
+  leadership: 'An assessment of how you lead people.',
+  background: 'Your references, records and police verification are checked.',
+  final: 'The panel makes its final selection.',
+  offer: 'If you are selected, you receive a written offer to accept or decline.',
+  acceptance: 'You have accepted the offer.',
+  onboarding: 'Joining: your contract, induction and first day.',
+};
+
+/** The funnel's milestones, each the first of a run of stages in STAGE_ORDER. */
+export const FUNNEL_STEPS: Array<{ key: string; label: string; from: Stage }> = [
+  { key: 'applied', label: 'Applied', from: 'received' },
+  { key: 'screening', label: 'Screened', from: 'screening' },
+  { key: 'documents', label: 'Documents checked', from: 'documents' },
+  { key: 'assessment', label: 'Tests and assessments', from: 'written' },
+  { key: 'interview', label: 'Interviews', from: 'technical' },
+  { key: 'background', label: 'Background checked', from: 'background' },
+  { key: 'selected', label: 'Selected', from: 'final' },
+  { key: 'offer', label: 'Offered', from: 'offer' },
+  { key: 'hired', label: 'Hired', from: 'acceptance' },
+];
+
+/**
+ * The recruitment funnel: how many applications got at least as far as each
+ * milestone, how many moved on from the one before, and how many were lost at
+ * each (not taken forward, withdrawn, or an offer declined). Pure — it counts
+ * the rows it is given, grouped or one per application. Given a post's own
+ * stages, milestones that post does not use are left out.
+ */
+export function hiringFunnel(rows: Array<{ stage: string; status: string; n?: number | string }>, stages?: string[] | null) {
+  const idx = (st: string) => Math.max(0, STAGE_ORDER.indexOf(st as Stage));
+  const n = (r: { n?: number | string }) => (r.n == null ? 1 : Number(r.n));
+  // An accepted offer is a hire whatever stage the record was left at.
+  const reach = (r: { stage: string; status: string }) => (r.status === 'accepted' ? Math.max(idx(r.stage), idx('acceptance')) : idx(r.stage));
+  const LOST = ['rejected', 'withdrawn', 'declined'];
+  const total = rows.reduce((t, r) => t + n(r), 0);
+  const bounds = FUNNEL_STEPS.map((st, i) => ({ ...st, lo: idx(st.from), hi: i + 1 < FUNNEL_STEPS.length ? idx(FUNNEL_STEPS[i + 1].from) : STAGE_ORDER.length }));
+  const used = stages?.length ? bounds.filter((b) => b.key === 'applied' || b.key === 'hired' || stages.some((st) => idx(st) >= b.lo && idx(st) < b.hi)) : bounds;
+  let prev: number | null = null;
+  const steps = used.map((b, i) => {
+    const hi = i + 1 < used.length ? used[i + 1].lo : STAGE_ORDER.length;
+    const reached = rows.filter((r) => reach(r) >= b.lo).reduce((t, r) => t + n(r), 0);
+    const lost = rows.filter((r) => LOST.includes(r.status) && reach(r) >= b.lo && reach(r) < hi).reduce((t, r) => t + n(r), 0);
+    const step = {
+      key: b.key, label: b.label, reached, lost,
+      pct: total ? Math.round((reached / total) * 100) : 0,
+      conv: prev == null ? null : prev ? Math.round((reached / prev) * 100) : 0,
+    };
+    prev = reached;
+    return step;
+  });
+  const count = (pred: (status: string) => boolean) => rows.filter((r) => pred(r.status)).reduce((t, r) => t + n(r), 0);
+  const hired = count((st) => st === 'accepted');
+  return {
+    total, steps, hired,
+    inProgress: count((st) => !CLOSED_APPLICATION.includes(st)),
+    notTakenForward: count((st) => st === 'rejected'),
+    withdrawn: count((st) => st === 'withdrawn'),
+    declined: count((st) => st === 'declined'),
+    hireRate: total ? Math.round((hired / total) * 1000) / 10 : 0,
+  };
+}
 /** Stages every vacancy keeps: where an application starts, and the offer at the end. */
 export const FIXED_STAGES: Stage[] = ['received', 'final', 'offer', 'acceptance', 'onboarding'];
 
@@ -1311,7 +1384,19 @@ export async function hiringDashboard(db: DB, principal: Principal) {
   const accepted = count((a) => a.status === 'accepted');
   const stages: Record<string, number> = {};
   for (const a of apps) stages[a.stage] = (stages[a.stage] ?? 0) + Number(a.n);
+  const [recent] = await db.select({
+    week: sql<number>`count(*) filter (where ${w.jobApplications.createdAt} >= now() - interval '7 days')::int`,
+    month: sql<number>`count(*) filter (where ${w.jobApplications.createdAt} >= now() - interval '30 days')::int`,
+  }).from(w.jobApplications);
+  // Days from application to an accepted offer, the median across every hire.
+  const [toHire] = await db.select({ days: sql<number | null>`percentile_cont(0.5) within group (order by extract(epoch from (${w.jobApplicationEvents.createdAt} - ${w.jobApplications.createdAt})) / 86400)` })
+    .from(w.jobApplicationEvents).innerJoin(w.jobApplications, eq(w.jobApplications.id, w.jobApplicationEvents.applicationId))
+    .where(eq(w.jobApplicationEvents.kind, 'accepted'));
   return {
+    funnel: hiringFunnel(apps),
+    appliedThisWeek: Number(recent?.week ?? 0),
+    appliedThisMonth: Number(recent?.month ?? 0),
+    medianDaysToHire: toHire?.days == null ? null : Math.round(Number(toHire.days)),
     approvedOpenings: approved,
     publishedOpenings: sum((r) => r.status === 'open' && r.published, 'openings'),
     publishedVacancies: sum((r) => r.status === 'open' && r.published, 'n'),
@@ -1330,8 +1415,10 @@ export async function hiringDashboard(db: DB, principal: Principal) {
 
 // ─── The public careers portal ──────────────────────────────────────────────
 
-export interface CareersFilters { q?: string; dept?: string; state?: string; level?: string; type?: string; arrangement?: string; international?: string; page?: number | string }
+export interface CareersFilters { q?: string; dept?: string; state?: string; level?: string; type?: string; arrangement?: string; international?: string; sort?: string; page?: number | string }
 export const CAREERS_PAGE = 20;
+/** How the careers page can order its results; the first is the default. */
+export const CAREERS_SORTS = { closing: 'Closing soonest', newest: 'Newest first', openings: 'Most openings' } as const;
 
 function publicWhere(f: CareersFilters, today: string) {
   const conds: any[] = [eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true), or(isNull(w.vacancies.closesOn), gte(w.vacancies.closesOn, today))];
@@ -1354,7 +1441,7 @@ const PUBLIC_COLUMNS = {
   country: w.vacancies.country, workArrangement: w.vacancies.workArrangement, international: w.vacancies.international,
   salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
   salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
-  departmentName: departments.name, departmentCode: departments.code,
+  departmentName: departments.name, departmentCode: departments.code, publishedAt: w.vacancies.publishedAt,
 };
 
 /** A public row: the pay as the public may see it, and never the raw figures. */
@@ -1368,8 +1455,11 @@ export async function careersSearch(db: DB, f: CareersFilters = {}, now: Date = 
   const today = istToday(now);
   const where = publicWhere(f, today);
   const page = Math.max(1, Math.min(5000, Math.trunc(Number(f.page) || 1)));
+  const order = f.sort === 'newest' ? [sql`${w.vacancies.publishedAt} desc nulls last`, desc(w.vacancies.id)]
+    : f.sort === 'openings' ? [desc(w.vacancies.openings), asc(w.vacancies.title), asc(w.vacancies.id)]
+    : [sql`${w.vacancies.closesOn} asc nulls last`, asc(w.vacancies.title), asc(w.vacancies.id)];
   const rows = await db.select(PUBLIC_COLUMNS).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
-    .where(where).orderBy(sql`${w.vacancies.closesOn} asc nulls last`, asc(w.vacancies.title), asc(w.vacancies.id)).limit(CAREERS_PAGE).offset((page - 1) * CAREERS_PAGE);
+    .where(where).orderBy(...order).limit(CAREERS_PAGE).offset((page - 1) * CAREERS_PAGE);
   const [{ n, openings }] = await db.select({ n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
     .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(where);
   // The filters offer only what is actually advertised.
@@ -1379,9 +1469,13 @@ export async function careersSearch(db: DB, f: CareersFilters = {}, now: Date = 
     .groupBy(departments.code, departments.name).orderBy(asc(departments.name));
   const states = await db.select({ state: w.vacancies.state, n: sql<number>`count(*)::int` })
     .from(w.vacancies).where(and(all, sql`${w.vacancies.state} is not null`)).groupBy(w.vacancies.state).orderBy(asc(w.vacancies.state));
+  const levels = await db.select({ level: w.vacancies.level, n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
+    .from(w.vacancies).where(and(all, sql`${w.vacancies.level} is not null`)).groupBy(w.vacancies.level);
   return {
     rows: (rows as any[]).map(publicRow), total: Number(n), openings: Number(openings), page,
     pages: Math.max(1, Math.ceil(Number(n) / CAREERS_PAGE)), depts: depts as any[], states: states as any[],
+    // In the catalogue's order, intern to C-suite, so the quick filters read as a ladder.
+    levels: (levels as any[]).filter((l) => l.level in LEVELS).sort((a, b) => Object.keys(LEVELS).indexOf(a.level) - Object.keys(LEVELS).indexOf(b.level)),
   };
 }
 

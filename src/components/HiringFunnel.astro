@@ -1,0 +1,52 @@
+---
+// The recruitment funnel on the hiring desk: how many applications reached
+// each milestone, how many moved on from the one before, and where the rest
+// stopped. Bars, not a chart library — the same markup on a phone and a
+// laptop, readable as text by a screen reader. Numbers from hiringFunnel()
+// (src/db/recruitment.ts).
+import type { hiringFunnel } from '@/db/recruitment';
+
+interface Props { funnel: ReturnType<typeof hiringFunnel>; label?: string }
+const { funnel, label = 'Recruitment funnel' } = Astro.props;
+const nf = (n: number) => Number(n ?? 0).toLocaleString('en-IN');
+---
+
+<div class="fn">
+  {funnel.total === 0 ? (
+    <p class="fn-none">No applications yet.</p>
+  ) : (
+    <>
+      <ol class="fn-steps" aria-label={label}>
+        {funnel.steps.map((s) => (
+          <li class:list={['fn-step', { 'fn-zero': s.reached === 0 }]}>
+            <span class="fn-top"><span class="fn-label">{s.label}</span><strong class="fn-n">{nf(s.reached)}</strong></span>
+            <span class="fn-track" aria-hidden="true"><span class="fn-fill" style={`width:${s.reached ? Math.max(1.5, s.pct) : 0}%`}></span></span>
+            <span class="fn-sub">
+              {s.pct}% of applicants{s.conv != null && <> · {s.conv}% of the step before</>}{s.lost > 0 && <> · {nf(s.lost)} stopped here</>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p class="fn-out">
+        <span><strong>{nf(funnel.inProgress)}</strong> in progress</span>
+        <span><strong>{nf(funnel.hired)}</strong> hired ({funnel.hireRate}%)</span>
+        <span><strong>{nf(funnel.notTakenForward)}</strong> not taken forward</span>
+        <span><strong>{nf(funnel.withdrawn)}</strong> withdrew</span>
+        {funnel.declined > 0 && <span><strong>{nf(funnel.declined)}</strong> declined an offer</span>}
+      </p>
+    </>
+  )}
+</div>
+
+<style>
+  .fn-none { color: var(--muted, #706a5f); font-size: 0.9rem; }
+  .fn-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.7rem; }
+  .fn-step { display: grid; gap: 0.25rem; }
+  .fn-top { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9rem; }
+  .fn-n { font-variant-numeric: tabular-nums; }
+  .fn-track { height: 10px; border-radius: 999px; background: var(--card-2, #f1eee7); overflow: hidden; }
+  .fn-fill { display: block; height: 100%; border-radius: inherit; background: var(--red, #8e1212); }
+  .fn-sub { font-size: 0.78rem; color: var(--muted, #706a5f); }
+  .fn-zero .fn-label, .fn-zero .fn-n { color: var(--muted, #706a5f); }
+  .fn-out { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.9rem 0 0; padding-top: 0.7rem; border-top: 1px solid var(--border, #e6e2d8); font-size: 0.85rem; }
+</style>

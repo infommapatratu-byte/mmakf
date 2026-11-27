@@ -46,6 +46,7 @@ import EmptyState from '@/components/states/EmptyState.astro';
 import ErrorState from '@/components/states/ErrorState.astro';
 import VacancyFields from '@/components/VacancyFields.astro';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import HiringFunnel from '@/components/HiringFunnel.astro';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { and, desc, eq } from 'drizzle-orm';
@@ -59,7 +60,7 @@ import {
   DEPARTMENT_CATALOGUE, COLUMNS, BULK_LIMIT, IMPORT_BATCH,
   statusLabel, salaryText, salaryFigure, actionsFor, formValuesOf, defaultStages, applicationPath,
   createCatalogueVacancy, updateDraftVacancy, actOnVacancies, approveSalary, setStages,
-  deskVacancies, deskVacancy, deskApplicants, hiringDashboard, deskDepartments, addDepartment,
+  deskVacancies, deskVacancy, deskApplicants, hiringDashboard, hiringFunnel, deskDepartments, addDepartment,
   listImports, importDetail, importRow, correctRow, cancelImport, moveStage, markOfferStage,
   payScales, savePayScale, approvePayScales, removePayScale, applyScalesToOpenPosts, screenInBulk,
   createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INSTRUCTOR_DEFAULTS, PROPOSAL_NOTE,
@@ -436,6 +437,8 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.offers)}</span><span class="hi-tile-l">Offers awaiting an answer</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.accepted)}</span><span class="hi-tile-l">Offers accepted</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.stillToFill)}</span><span class="hi-tile-l">Approved openings still to fill</span></div>
+        <div class="hi-tile"><span class="hi-tile-n">{nf(dash.appliedThisWeek)}</span><span class="hi-tile-l">Applications in the last 7 days ({nf(dash.appliedThisMonth)} in 30)</span></div>
+        <div class="hi-tile"><span class="hi-tile-n">{dash.medianDaysToHire == null ? '—' : nf(dash.medianDaysToHire)}</span><span class="hi-tile-l">{dash.medianDaysToHire == null ? 'Days to hire: no hire yet' : 'Days from application to accepted offer (median)'}</span></div>
       </div>
 
       {dash.approvedOpenings + dash.pendingVacancies + dash.draftVacancies === 0 && (
@@ -447,14 +450,18 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
       )}
 
       <div class="hi-cols">
-        <section class="hi-panel">
-          <h2>Where candidates are</h2>
-          {dash.applications === 0 ? <p class="hi-muted">No applications yet.</p> : (
-            <ul class="hi-bars">
-              {STAGE_ORDER.filter((st) => dash.stages[st]).map((st) => (
-                <li><span>{STAGES[st]}</span><strong>{nf(dash.stages[st])}</strong></li>
-              ))}
-            </ul>
+        <section class="hi-panel hi-panel-wide">
+          <h2>The recruitment funnel</h2>
+          <HiringFunnel funnel={dash.funnel} label="Applications by how far they have got" />
+          {dash.applications > 0 && (
+            <details class="hi-stage-detail">
+              <summary>Where candidates are, stage by stage</summary>
+              <ul class="hi-bars">
+                {STAGE_ORDER.filter((st) => dash.stages[st]).map((st) => (
+                  <li><span>{STAGES[st]}</span><strong>{nf(dash.stages[st])}</strong></li>
+                ))}
+              </ul>
+            </details>
           )}
         </section>
         <section class="hi-panel">
@@ -689,6 +696,10 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
             const closedN = applicants.filter((a: any) => ['rejected', 'withdrawn', 'declined'].includes(a.status)).length;
             return (
               <>
+                <details class="hi-post-funnel" open>
+                  <summary>This post's funnel</summary>
+                  <HiringFunnel funnel={hiringFunnel(applicants as any[], (vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode))} label="This post's applications by how far they have got" />
+                </details>
                 <ol class="hi-board" aria-label="Where applicants are">
                   {board.map((b) => <li class:list={[{ on: b.n > 0 }]}><span>{STAGES[b.st]}</span><strong>{b.n}</strong></li>)}
                   <li><span>Closed</span><strong>{closedN}</strong></li>
@@ -1423,6 +1434,15 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
   .hi-errs { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--c-bad, #a33); }
 
   .hi-board { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0 0 0.75rem; padding: 0; }
+  /* On a phone the stage board scrolls sideways instead of stacking fifteen boxes. */
+  @media (max-width: 40rem) {
+    .hi-board { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 0.4rem; -webkit-overflow-scrolling: touch; }
+    .hi-board li { flex: 0 0 auto; }
+  }
+  .hi-panel-wide { grid-column: 1 / -1; }
+  .hi-stage-detail, .hi-post-funnel { margin-top: 0.9rem; }
+  .hi-stage-detail summary, .hi-post-funnel summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; }
+  .hi-post-funnel { margin: 0 0 1rem; padding: 0.75rem 0.9rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); }
   .hi-board li { display: flex; flex-direction: column; min-width: 7.5rem; padding: 0.45rem 0.6rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); font-size: 0.78rem; color: var(--c-muted, #595959); }
   .hi-board li.on { border-color: currentColor; color: inherit; }
   .hi-board strong { font-size: 1.15rem; }

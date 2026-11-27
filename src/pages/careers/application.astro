@@ -12,6 +12,7 @@ export const prerender = false;
 
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import ApplicationTimeline from '@/components/ApplicationTimeline.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
@@ -105,9 +106,11 @@ const MODES: Record<string, string> = { in_person: 'in person', video: 'by video
               : app.status === 'declined' ? 'You declined the offer.'
               : app.stageLabel}
           </p>
-          <ol class="ap-stages">
-            {app.stages.map((st) => <li class:list={[{ on: st.reached && !app!.closed, now: st.key === app!.stage && !app!.closed }]}>{st.label}</li>)}
-          </ol>
+          <ApplicationTimeline
+            stages={app.stages.map((st) => st.key)}
+            current={app.stage as any}
+            closed={app.status === 'withdrawn' ? 'Withdrawn' : app.status === 'rejected' ? 'Not taken forward' : app.status === 'declined' ? 'Offer declined' : null}
+          />
 
           {app.interviews.length > 0 && (
             <>
@@ -153,10 +156,6 @@ const MODES: Record<string, string> = { in_person: 'in person', video: 'by video
   .ap-grid { display: grid; gap: var(--space-8, 2rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
   .ap-h { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); margin: 0 0 0.5rem; }
   .ap-now { font-size: 1.25rem; font-weight: 600; margin: 0 0 1rem; }
-  .ap-stages { padding-left: 1.3rem; margin: 0 0 1.5rem; }
-  .ap-stages li { padding: 0.2rem 0; color: var(--c-muted, #595959); }
-  .ap-stages li.on { color: inherit; }
-  .ap-stages li.now { font-weight: 700; }
   .ap-list { list-style: none; margin: 0 0 1.5rem; padding: 0; }
   .ap-list li { padding: 0.35rem 0; border-bottom: 1px solid var(--c-border, #eee); }
   .ap-when { color: var(--c-muted, #595959); font-size: 0.85rem; margin-right: 0.4rem; }

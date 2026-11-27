@@ -25,7 +25,7 @@ import {
   createCatalogueVacancy, actOnVacancies, approveSalary, completeApplication, screenInBulk,
   savePayScale, approvePayScales, payScales, applyScalesToOpenPosts,
   createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INDIAN_STATES, PROPOSAL_NOTE,
-  careerVacancy, careersSearch,
+  careerVacancy, careersSearch, hiringFunnel,
 } from '../src/db/recruitment';
 import { applyForVacancy } from '../src/db/workforce';
 import { approvalCentre, approveInSection, approveEverything } from '../src/db/approval-centre';
@@ -373,6 +373,35 @@ describe('karate instructors in every district (migration 0110)', () => {
   });
 });
 
+describe('the recruitment funnel', () => {
+  it('counts how far applications got, how many moved on, and where the rest stopped', () => {
+    const f = hiringFunnel([
+      { stage: 'received', status: 'received', n: 10 },
+      { stage: 'received', status: 'withdrawn', n: 2 },
+      { stage: 'screening', status: 'rejected', n: 3 },
+      { stage: 'practical', status: 'interviewing', n: 4 },
+      { stage: 'offer', status: 'declined', n: 1 },
+      { stage: 'offer', status: 'accepted', n: 2 },
+    ]);
+    expect(f).toMatchObject({ total: 22, hired: 2, inProgress: 14, notTakenForward: 3, withdrawn: 2, declined: 1, hireRate: 9.1 });
+    const at = (k: string) => f.steps.find((s) => s.key === k);
+    expect(at('applied')).toMatchObject({ reached: 22, lost: 2, pct: 100, conv: null });
+    expect(at('screening')).toMatchObject({ reached: 10, lost: 3, pct: 45, conv: 45 });
+    expect(at('documents')).toMatchObject({ reached: 7, lost: 0, conv: 70 });
+    expect(at('interview')).toMatchObject({ reached: 3, conv: 43 });
+    expect(at('offer')).toMatchObject({ reached: 3, lost: 1 });
+    // An accepted offer is a hire even if the record stayed at "offer".
+    expect(at('hired')).toMatchObject({ reached: 2, pct: 9, conv: 67 });
+  });
+
+  it("shows only the milestones a post's own stages use, and nothing divides by zero", () => {
+    const f = hiringFunnel([], ['received', 'screening', 'final', 'offer', 'acceptance', 'onboarding']);
+    expect(f.steps.map((s) => s.key)).toEqual(['applied', 'screening', 'selected', 'offer', 'hired']);
+    expect(f.steps.every((s) => s.reached === 0 && s.pct === 0)).toBe(true);
+    expect(f.hireRate).toBe(0);
+  });
+});
+
 describe('the management structure, intern to C-suite (migration 0111)', () => {
   const statements = (f: string) => readFileSync(f, 'utf8').split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
   const S0109 = statements('drizzle/0109_owner_pay_scales_and_security_posts.sql');
@@ -430,6 +459,14 @@ describe('the management structure, intern to C-suite (migration 0111)', () => {
     expect(audit.filter((a: any) => a.entityType === 'vacancy' && a.action === 'approve')).toHaveLength(rows.length);
     expect(audit.filter((a: any) => a.action === 'update')).toHaveLength(instructors.length);
     expect(audit.filter((a: any) => a.entityType === 'pay_scale')).toHaveLength(10);
+    // The careers page: the level chips run intern to C-suite; the sorts order what they say.
+    const page = await careersSearch(db, { sort: 'openings' });
+    expect(page.levels.map((l: any) => l.level)).toEqual(['internship', 'entry', 'executive', 'specialist', 'team_lead', 'manager', 'director', 'vp', 'c_suite']);
+    expect(page.levels.reduce((t: number, l: any) => t + l.openings, 0)).toBe(page.openings);
+    expect(page.rows.every((r: any, i: number) => i === 0 || page.rows[i - 1].openings >= r.openings)).toBe(true);
+    const newest = await careersSearch(db, { sort: 'newest', level: 'c_suite' });
+    // The seven new chiefs and the Chief Security Officer of 0109.
+    expect(newest.total).toBe(8);
   });
 
   it('then a new post on the desk is paid on the same approved scale for its level', async () => {

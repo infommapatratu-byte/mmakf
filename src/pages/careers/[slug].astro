@@ -43,6 +43,7 @@ export const prerender = false;
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import ShareButton from '@/components/ShareButton.astro';
+import ApplicationTimeline from '@/components/ApplicationTimeline.astro';
 import { isConfigured, db } from '@/db';
 import { rateLimit } from '@/lib/ratelimit';
 import { identify } from '@/lib/session';
@@ -163,6 +164,10 @@ const where = (v: any) => {
 /** Responsibilities as HR wrote them: one per line, or separated by semicolons. */
 const items = (text: string | null | undefined) => String(text ?? '').split(/\n|;\s*/).map((x) => x.trim()).filter(Boolean);
 const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES && st !== 'acceptance' && st !== 'onboarding') as Stage[]) : [];
+/** Every stage, offer to joining included, for the tracker on the receipt. */
+const trackStages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES) as Stage[]) : [];
+const requiredRank = vacancy?.requiredGrade ? (KARATE_GRADES.find((g) => g.label === vacancy.requiredGrade)?.rank ?? null) : null;
+const STEP_NAMES = ['About you', 'Eligibility', 'Experience', 'Review'];
 ---
 
 <Base
@@ -268,17 +273,24 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
 
           <aside class="v-apply" id="apply">
             {submitted ? (
-              <div class="v-done" role="status">
+              <div class="v-done" role="status" data-apply-done={`mmakf-apply:${vacancy.slug}`}>
+                <p class="v-done-badge"><span aria-hidden="true">✓</span> Application sent</p>
                 <h2>Your application is with the federation.</h2>
                 <p>
                   Reference <strong class="v-ref">{submitted.reference}</strong> —
                   for <strong>{submitted.vacancyTitle}</strong>.
                 </p>
-                <p class="v-keep">
-                  <strong>Keep this link.</strong> It is private to you: follow your
-                  application, see an interview when one is arranged, or withdraw.
-                  <br /><a href={submitted.link}>Follow your application</a>
-                </p>
+                <ApplicationTimeline stages={trackStages} current="received" label="What happens next" />
+                <div class="v-keep">
+                  <p>
+                    <strong>Keep this link.</strong> It is private to you: follow your
+                    application, see an interview when one is arranged, or withdraw.
+                  </p>
+                  <div class="v-keep-acts">
+                    <a class="btn btn-primary" href={submitted.link} data-copy-src>Follow your application</a>
+                    <button class="btn" type="button" data-copy hidden>Copy the link</button>
+                  </div>
+                </div>
                 <p class="v-honest">
                   {submitted.mailed
                     ? <>The same link was sent to {submitted.email}.</>
@@ -293,81 +305,309 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
               </div>
             ) : (
               <>
-                <h2>Apply for this post</h2>
+                <h2 class="v-apply-h">Apply for this post</h2>
+                <p class="v-apply-sub">Four short steps. No account and no CV needed.</p>
                 {error && <p class="v-err" role="alert">{error}</p>}
 
 <NoScriptNotice what="your job application" />
-                <form method="post" action={`/careers/${vacancy.slug}#apply`} class="v-form">
-                  <label class="input-label" for="ap-name">Your name</label>
-                  <input class="input" id="ap-name" name="applicantName" maxlength="120" required autocomplete="name" value={sent.applicantName ?? ''} />
+                <form
+                  method="post"
+                  action={`/careers/${vacancy.slug}#apply`}
+                  class="v-form"
+                  data-steps
+                  data-draft={`mmakf-apply:${vacancy.slug}`}
+                  data-error={error ? 'yes' : undefined}
+                  data-min-age={vacancy.minAge ?? 18}
+                  data-max-age={vacancy.maxAge ?? ''}
+                  data-grade={vacancy.requiredGrade ?? ''}
+                  data-grade-rank={requiredRank ?? ''}
+                  data-min-exp={vacancy.minExperienceYears ?? 0}
+                >
+                  <ol class="v-steps" hidden aria-label="Steps of your application">
+                    {STEP_NAMES.map((t, i) => <li data-step-tab={i}><span class="v-step-n" aria-hidden="true">{i + 1}</span><span class="v-step-t">{t}</span></li>)}
+                  </ol>
 
-                  <label class="input-label" for="ap-email">Email</label>
-                  <input class="input" id="ap-email" name="applicantEmail" type="email" maxlength="160" required autocomplete="email" value={sent.applicantEmail ?? ''} />
-                  <p class="v-hint">The federation replies to this address. One application per address per post.</p>
+                  <fieldset class="v-step" data-step="0" tabindex="-1">
+                    <legend>1. About you</legend>
+                    <label class="input-label" for="ap-name">Your name</label>
+                    <input class="input" id="ap-name" name="applicantName" maxlength="120" required autocomplete="name" enterkeyhint="next" value={sent.applicantName ?? ''} />
 
-                  <label class="input-label" for="ap-phone">Mobile number (optional)</label>
-                  <input class="input" id="ap-phone" name="applicantPhone" type="tel" maxlength="40" autocomplete="tel" value={sent.applicantPhone ?? ''} />
+                    <label class="input-label" for="ap-email">Email</label>
+                    <input class="input" id="ap-email" name="applicantEmail" type="email" inputmode="email" maxlength="160" required autocomplete="email" enterkeyhint="next" value={sent.applicantEmail ?? ''} />
+                    <p class="v-hint">The federation replies to this address. One application per address per post.</p>
 
-                  <label class="input-label" for="ap-dob">Date of birth{vacancy.minAge != null || vacancy.maxAge != null ? '' : ' (optional)'}</label>
-                  <input class="input" id="ap-dob" name="dateOfBirth" type="date" autocomplete="bday" required={vacancy.minAge != null || vacancy.maxAge != null} value={sent.dateOfBirth ?? ''} />
-                  <p class="v-hint">Used only to check the post's age requirement.</p>
+                    <label class="input-label" for="ap-phone">Mobile number (optional)</label>
+                    <input class="input" id="ap-phone" name="applicantPhone" type="tel" inputmode="tel" maxlength="40" autocomplete="tel" enterkeyhint="next" value={sent.applicantPhone ?? ''} />
 
-                  <label class="input-label" for="ap-grade">Karate grade{vacancy.requiredGrade ? '' : ' (if any)'}</label>
-                  <select class="input" id="ap-grade" name="karateGrade" required={!!vacancy.requiredGrade}>
-                    <option value="">{vacancy.requiredGrade ? 'Choose your grade' : 'None'}</option>
-                    {KARATE_GRADES.slice().reverse().map((g) => <option value={g.label} selected={sent.karateGrade === g.label}>{g.label}</option>)}
-                  </select>
+                    <label class="input-label" for="ap-city">City or town (optional)</label>
+                    <input class="input" id="ap-city" name="city" maxlength="80" autocomplete="address-level2" enterkeyhint="next" value={sent.city ?? ''} />
 
-                  <label class="input-label" for="ap-city">City or town (optional)</label>
-                  <input class="input" id="ap-city" name="city" maxlength="80" autocomplete="address-level2" value={sent.city ?? ''} />
+                    <label class="input-label" for="ap-state">State (optional)</label>
+                    <input class="input" id="ap-state" name="state" maxlength="80" list="ap-states" autocomplete="address-level1" value={sent.state ?? ''} />
+                    <datalist id="ap-states">{INDIAN_STATES.map((st) => <option value={st} />)}</datalist>
 
-                  <label class="input-label" for="ap-state">State (optional)</label>
-                  <input class="input" id="ap-state" name="state" maxlength="80" list="ap-states" value={sent.state ?? ''} />
-                  <datalist id="ap-states">{INDIAN_STATES.map((st) => <option value={st} />)}</datalist>
+                    <div class="v-nav" hidden><span></span><button class="btn btn-primary" type="button" data-next>Next: eligibility</button></div>
+                  </fieldset>
 
-                  <label class="input-label" for="ap-edu">Education and qualifications (optional)</label>
-                  <textarea class="input" id="ap-edu" name="education" rows="3" maxlength="2000" placeholder="Degrees, karate grade, coaching or refereeing licences">{sent.education ?? ''}</textarea>
+                  <fieldset class="v-step" data-step="1" tabindex="-1">
+                    <legend>2. Eligibility</legend>
+                    <p class="v-elig-ask">This post: age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.requiredGrade ? `; ${vacancy.requiredGrade} or above` : ''}{vacancy.minExperienceYears ? `; ${vacancy.minExperienceYears}+ years' experience` : ''}.</p>
+                    <label class="input-label" for="ap-dob">Date of birth{vacancy.minAge != null || vacancy.maxAge != null ? '' : ' (optional)'}</label>
+                    <input class="input" id="ap-dob" name="dateOfBirth" type="date" autocomplete="bday" required={vacancy.minAge != null || vacancy.maxAge != null} value={sent.dateOfBirth ?? ''} />
+                    <p class="v-hint">Used only to check the post's age requirement.</p>
 
-                  <label class="input-label" for="ap-emp">Current employer (optional)</label>
-                  <input class="input" id="ap-emp" name="currentEmployer" maxlength="160" value={sent.currentEmployer ?? ''} />
+                    <label class="input-label" for="ap-grade">Karate grade{vacancy.requiredGrade ? '' : ' (if any)'}</label>
+                    <select class="input" id="ap-grade" name="karateGrade" required={!!vacancy.requiredGrade}>
+                      <option value="">{vacancy.requiredGrade ? 'Choose your grade' : 'None'}</option>
+                      {KARATE_GRADES.slice().reverse().map((g) => <option value={g.label} data-rank={g.rank} selected={sent.karateGrade === g.label}>{g.label}</option>)}
+                    </select>
 
-                  <label class="input-label" for="ap-yrs">Years of relevant experience (optional)</label>
-                  <input class="input" id="ap-yrs" name="yearsExperience" type="number" min="0" max="80" step="1" value={sent.yearsExperience ?? ''} />
+                    <label class="input-label" for="ap-yrs">Years of relevant experience (optional)</label>
+                    <input class="input" id="ap-yrs" name="yearsExperience" type="number" inputmode="numeric" min="0" max="80" step="1" value={sent.yearsExperience ?? ''} />
 
-                  <label class="input-label" for="ap-exp">Your experience (optional)</label>
-                  <textarea class="input" id="ap-exp" name="experienceSummary" rows="4" maxlength="4000">{sent.experienceSummary ?? ''}</textarea>
+                    <p class="v-elig" data-elig role="status" aria-live="polite" hidden></p>
+                    <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><button class="btn btn-primary" type="button" data-next>Next: experience</button></div>
+                  </fieldset>
 
-                  <label class="input-label" for="ap-note">Why you are applying</label>
-                  <textarea class="input" id="ap-note" name="coverNote" rows="5" maxlength="4000">{sent.coverNote ?? ''}</textarea>
+                  <fieldset class="v-step" data-step="2" tabindex="-1">
+                    <legend>3. Experience</legend>
+                    <label class="input-label" for="ap-edu">Education and qualifications (optional)</label>
+                    <textarea class="input" id="ap-edu" name="education" rows="3" maxlength="2000" placeholder="Degrees, karate grade, coaching or refereeing licences">{sent.education ?? ''}</textarea>
 
-                  {/*
-                    The honeypot. `hidden` keeps it out of the accessibility tree
-                    as well as off the screen, so a screen-reader user is never
-                    asked to fill a field that would refuse their application.
-                  */}
-                  <div hidden aria-hidden="true">
-                    <label for="ap-website">Leave this empty</label>
-                    <input id="ap-website" name="website" tabindex="-1" autocomplete="off" />
-                  </div>
+                    <label class="input-label" for="ap-emp">Current employer (optional)</label>
+                    <input class="input" id="ap-emp" name="currentEmployer" maxlength="160" autocomplete="organization" value={sent.currentEmployer ?? ''} />
 
-                  <button class="btn btn-primary v-go" type="submit">Send application</button>
+                    <label class="input-label" for="ap-exp">Your experience (optional)</label>
+                    <textarea class="input" id="ap-exp" name="experienceSummary" rows="4" maxlength="4000">{sent.experienceSummary ?? ''}</textarea>
 
-                  <p class="v-hint">
-                    {/* §34: no invented turnaround. This says what actually happens. */}
-                    Your application goes to the federation's recruiting office
-                    against a reference shown on the next screen, with a private
-                    link to follow it. No account is needed and there is no CV
-                    upload — write what matters in the boxes above. You can
-                    apply for one post at a time.
-                  </p>
+                    <label class="input-label" for="ap-note">Why you are applying</label>
+                    <textarea class="input" id="ap-note" name="coverNote" rows="5" maxlength="4000">{sent.coverNote ?? ''}</textarea>
+
+                    <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><button class="btn btn-primary" type="button" data-next>Next: review</button></div>
+                  </fieldset>
+
+                  <fieldset class="v-step" data-step="3" tabindex="-1">
+                    <legend>4. Review and send</legend>
+                    <div class="v-review" data-review hidden></div>
+
+                    {/*
+                      The honeypot. `hidden` keeps it out of the accessibility tree
+                      as well as off the screen, so a screen-reader user is never
+                      asked to fill a field that would refuse their application.
+                    */}
+                    <div hidden aria-hidden="true">
+                      <label for="ap-website">Leave this empty</label>
+                      <input id="ap-website" name="website" tabindex="-1" autocomplete="off" />
+                    </div>
+
+                    <button class="btn btn-primary v-go" type="submit">Send application</button>
+                    <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><span></span></div>
+
+                    <p class="v-hint">
+                      {/* §34: no invented turnaround. This says what actually happens. */}
+                      Your application goes to the federation's recruiting office
+                      against a reference shown on the next screen, with a private
+                      link to follow it. No account is needed and there is no CV
+                      upload — write what matters in the boxes above. You can
+                      apply for one post at a time.
+                    </p>
+                  </fieldset>
                 </form>
               </>
             )}
           </aside>
         </div>
       </section>
+
+      {!submitted && intake.open && (
+        <div class="v-mbar" data-mbar>
+          <div class="v-mbar-txt">
+            <span class="v-mbar-pay">{vacancy.salary}</span>
+            <span class="v-mbar-sub">{Number(vacancy.openings).toLocaleString('en-IN')} {Number(vacancy.openings) === 1 ? 'opening' : 'openings'}{vacancy.closesOn ? ` · closes ${vacancy.closesOn}` : ''}</span>
+          </div>
+          <a class="btn btn-primary" href="#apply">Apply now</a>
+        </div>
+      )}
     </>
   )}
+{/*
+  Inline, not bundled: a submission is rendered by src/scripts/form-upgrade.ts
+  writing the response into this document, and only an inline script runs
+  again in the document it writes. Everything here is an enhancement; with
+  scripting off the four steps show as one form and it still sends.
+*/}
+<script is:inline>
+(() => {
+  // The application has gone: forget the draft, offer to copy the private link.
+  const done = document.querySelector('[data-apply-done]');
+  if (done) { try { sessionStorage.removeItem(done.getAttribute('data-apply-done')); } catch (e) { /* storage blocked */ } }
+  const copyBtn = document.querySelector('[data-copy]');
+  const copySrc = document.querySelector('[data-copy-src]');
+  if (copyBtn && copySrc && navigator.clipboard) {
+    copyBtn.hidden = false;
+    copyBtn.addEventListener('click', () => {
+      const url = new URL(copySrc.getAttribute('href'), location.href).href;
+      navigator.clipboard.writeText(url).then(
+        () => { copyBtn.textContent = 'Link copied'; },
+        () => { copyBtn.textContent = 'Could not copy: press and hold the link'; },
+      );
+    });
+  }
+
+  // On a phone the Apply bar steps aside once the form itself is on screen.
+  const bar = document.querySelector('[data-mbar]');
+  const apply = document.getElementById('apply');
+  if (bar && apply && 'IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { bar.classList.toggle('is-away', entries[0].isIntersecting); }, { rootMargin: '0px 0px -25% 0px' }).observe(apply);
+  }
+
+  const form = document.querySelector('form[data-steps]');
+  if (!form) return;
+  const steps = Array.prototype.slice.call(form.querySelectorAll('fieldset[data-step]'));
+  const tabs = Array.prototype.slice.call(form.querySelectorAll('[data-step-tab]'));
+  const fieldsOf = (el) => Array.prototype.slice.call(el.querySelectorAll('input, select, textarea')).filter((f) => f.name && f.name !== 'website');
+  const all = fieldsOf(form);
+  const key = form.getAttribute('data-draft');
+
+  // A draft survives switching apps or a reload — in this tab only, and gone when it closes.
+  if (!form.hasAttribute('data-error')) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (saved && all.every((f) => !f.value)) all.forEach((f) => { if (typeof saved[f.name] === 'string') f.value = saved[f.name]; });
+    } catch (e) { /* storage blocked */ }
+  }
+  let timer = 0;
+  form.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      try { const d = {}; all.forEach((f) => { d[f.name] = f.value; }); sessionStorage.setItem(key, JSON.stringify(d)); } catch (e) { /* storage blocked */ }
+    }, 400);
+  });
+
+  // Eligibility as the applicant answers. Only the age is a bar; the office decides the rest.
+  const elig = form.querySelector('[data-elig]');
+  const num = (a) => { const v = form.getAttribute(a); return v === '' || v == null ? null : Number(v); };
+  const minAge = num('data-min-age'), maxAge = num('data-max-age'), rank = num('data-grade-rank'), minExp = num('data-min-exp');
+  const gradeName = form.getAttribute('data-grade');
+  const checkElig = () => {
+    if (!elig) return;
+    const out = [];
+    let any = false, ok = true;
+    const dob = form.elements.namedItem('dateOfBirth');
+    if (dob && dob.value) {
+      any = true;
+      const b = new Date(dob.value + 'T00:00:00'), t = new Date();
+      let age = t.getFullYear() - b.getFullYear();
+      if (t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) age -= 1;
+      if ((minAge != null && age < minAge) || (maxAge != null && age > maxAge)) {
+        ok = false;
+        out.push('This post is for people aged ' + minAge + (maxAge != null ? '–' + maxAge : ' or over') + '; on the date entered you are ' + age + ', so the application cannot be accepted.');
+      }
+    }
+    const grade = form.elements.namedItem('karateGrade');
+    if (grade && grade.value && rank != null) {
+      any = true;
+      const opt = grade.options[grade.selectedIndex];
+      if (Number(opt && opt.getAttribute('data-rank')) < rank) { ok = false; out.push('The post asks for ' + gradeName + ' or above. You can still apply; the office will see it.'); }
+    }
+    const yrs = form.elements.namedItem('yearsExperience');
+    if (yrs && yrs.value !== '' && minExp) {
+      any = true;
+      if (Number(yrs.value) < minExp) { ok = false; out.push('The post asks for ' + minExp + '+ years of experience. You can still apply; the office will see it.'); }
+    }
+    elig.hidden = !any;
+    elig.classList.toggle('is-ok', any && ok);
+    elig.textContent = !any ? '' : ok ? '✓ On what you have entered, you meet this post’s requirements.' : out.join(' ');
+  };
+  form.addEventListener('change', checkElig);
+  checkElig();
+
+  // One step at a time.
+  if (steps.length < 2) return;
+  form.classList.add('is-stepped');
+  form.querySelectorAll('.v-steps, .v-nav').forEach((el) => { el.hidden = false; });
+  const review = form.querySelector('[data-review]');
+  let at = 0;
+  const labelOf = (f) => {
+    const l = form.querySelector('label[for="' + f.id + '"]');
+    return l ? l.textContent.replace(/\s*\((optional|if any)\)\s*$/i, '').trim() : f.name;
+  };
+  const valueOf = (f) => (f.tagName === 'SELECT' ? (f.value ? f.options[f.selectedIndex].text : '') : f.value.trim());
+  const fillReview = () => {
+    if (!review) return;
+    review.textContent = '';
+    steps.slice(0, -1).forEach((s, i) => {
+      const box = document.createElement('div');
+      box.className = 'v-rev';
+      const head = document.createElement('div');
+      head.className = 'v-rev-h';
+      const h = document.createElement('h3');
+      h.textContent = s.querySelector('legend').textContent.replace(/^\d+\.\s*/, '');
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'v-rev-edit';
+      edit.textContent = 'Edit';
+      edit.setAttribute('aria-label', 'Edit: ' + h.textContent);
+      edit.addEventListener('click', () => show(i));
+      head.append(h, edit);
+      const dl = document.createElement('dl');
+      fieldsOf(s).forEach((f) => {
+        const dt = document.createElement('dt');
+        dt.textContent = labelOf(f);
+        const dd = document.createElement('dd');
+        dd.textContent = valueOf(f) || '—';
+        dl.append(dt, dd);
+      });
+      box.append(head, dl);
+      review.append(box);
+    });
+    review.hidden = false;
+  };
+  const show = (i, focus) => {
+    at = Math.max(0, Math.min(steps.length - 1, i));
+    steps.forEach((s, k) => { s.hidden = k !== at; });
+    tabs.forEach((t, k) => {
+      t.classList.toggle('is-done', k < at);
+      t.classList.toggle('is-now', k === at);
+      if (k === at) t.setAttribute('aria-current', 'step'); else t.removeAttribute('aria-current');
+    });
+    if (at === steps.length - 1) fillReview();
+    if (focus !== false) {
+      steps[at].focus({ preventScroll: true });
+      const top = form.getBoundingClientRect().top + window.scrollY - 90;
+      if (window.scrollY > top) window.scrollTo({ top, behavior: 'smooth' });
+    }
+  };
+  const valid = (i) => {
+    for (const f of fieldsOf(steps[i])) if (!f.checkValidity()) { f.reportValidity(); return false; }
+    return true;
+  };
+  form.addEventListener('click', (e) => {
+    const t = e.target instanceof Element ? e.target.closest('[data-next], [data-back]') : null;
+    if (!t) return;
+    if (t.hasAttribute('data-next')) { if (valid(at)) show(at + 1); } else show(at - 1);
+  });
+  // Enter in a field moves to the next step instead of sending a half-filled form.
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || at === steps.length - 1 || !(e.target instanceof Element) || !e.target.matches('input, select')) return;
+    e.preventDefault();
+    if (valid(at)) show(at + 1);
+  });
+  // A field the browser refuses when sending opens the step it is on.
+  let jumping = false;
+  form.addEventListener('invalid', (e) => {
+    if (jumping) return;
+    const i = steps.findIndex((s) => s.contains(e.target));
+    if (i >= 0 && i !== at) {
+      jumping = true;
+      show(i, false);
+      setTimeout(() => { e.target.reportValidity(); jumping = false; }, 0);
+    }
+  }, true);
+  // Sent back with a message: open on the review, where every answer and its Edit button are.
+  show(form.hasAttribute('data-error') ? steps.length - 1 : 0, false);
+})();
+</script>
 </Base>
 
 <style>
@@ -422,6 +662,71 @@ const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(
   }
 
   .v-done h2 { margin-top: 0; font-size: 1.05rem; }
+  /* ── The four-step form ── */
+  .v-apply-h { margin: 0; font-size: 1.15rem; }
+  .v-apply-sub { margin: 0.25rem 0 0.75rem; font-size: 0.85rem; color: var(--muted, #706a5f); }
+  .v-form [hidden] { display: none !important; }
+  .v-form .input { min-height: 2.75rem; font-size: 1rem; }
+  .v-step { border: 0; margin: 0 0 0.5rem; padding: 0; min-width: 0; }
+  .v-step legend { font-weight: 700; font-size: 0.98rem; padding: 0; margin: 1.1rem 0 0; }
+  .v-step[data-step="0"] legend { margin-top: 0.25rem; }
+  .v-form.is-stepped .v-step legend { margin-top: 0; }
+  .v-steps { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; margin: 0 0 1rem; padding: 0; }
+  .v-steps li { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.72rem; color: var(--muted, #706a5f); min-width: 0; }
+  .v-steps li::before { content: ''; height: 4px; border-radius: 999px; background: var(--card-2, #f1eee7); }
+  .v-steps li.is-done::before, .v-steps li.is-now::before { background: var(--red, #8e1212); }
+  .v-steps li.is-now { color: var(--white, #1a1713); font-weight: 700; }
+  .v-step-n { display: none; }
+  .v-step-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .v-nav { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 1.1rem; }
+  .v-nav .btn { min-height: 2.75rem; padding-inline: 1.25rem; }
+  .v-elig-ask { font-size: 0.85rem; background: var(--card-2, #f1eee7); padding: 0.5rem 0.7rem; border-radius: var(--radius-sm, 6px); margin: 0.4rem 0 0; }
+  .v-elig { margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; border-radius: var(--radius-sm, 6px); font-size: 0.88rem; border: 1px solid var(--c-bad-border, #c66); }
+  .v-elig.is-ok { border-color: #2f6b3a; background: #eef6ef; }
+  /* The review is built by the script, so its elements carry no scope attribute: :global, inside .v-review. */
+  .v-review { margin-top: 0.75rem; }
+  .v-review :global(.v-rev) { border: 1px solid var(--border, #e6e2d8); border-radius: var(--radius-sm, 6px); padding: 0.6rem 0.8rem; margin: 0 0 0.6rem; background: var(--card, #fff); }
+  .v-review :global(.v-rev-h) { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+  .v-review :global(.v-rev-h h3) { margin: 0; font-family: var(--font-body, sans-serif); font-size: 0.92rem; font-weight: 700; letter-spacing: 0; text-transform: none; }
+  .v-review :global(.v-rev-edit) { background: none; border: 0; color: var(--red, #8e1212); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.85rem; min-height: 2.25rem; padding: 0 0.25rem; }
+  .v-review :global(.v-rev dl) { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.3rem 0 0; font-size: 0.85rem; }
+  .v-review :global(.v-rev dt) { color: var(--muted, #706a5f); }
+  .v-review :global(.v-rev dd) { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  @media (max-width: 30rem) {
+    .v-review :global(.v-rev dl) { grid-template-columns: 1fr; gap: 0; }
+    .v-review :global(.v-rev dd) { margin-bottom: 0.45rem; font-weight: 600; }
+  }
+
+  /* ── The receipt ── */
+  .v-done-badge {
+    display: inline-flex; gap: 0.4rem; align-items: center; margin: 0 0 0.6rem;
+    padding: 0.25rem 0.75rem; border-radius: 999px; background: var(--red, #8e1212); color: #fff; font-weight: 700; font-size: 0.8rem;
+  }
+  .v-keep p { margin: 0; }
+  .v-keep-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+  .v-keep-acts .btn { min-height: 2.75rem; }
+
+  /* ── On a phone: pay and Apply always one tap away ── */
+  .v-mbar { display: none; }
+  .v-mbar-txt { display: flex; flex-direction: column; min-width: 0; }
+  .v-mbar-pay { font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .v-mbar-sub { font-size: 0.75rem; color: var(--muted, #706a5f); }
+  @media (max-width: 60rem) {
+    .v-mbar {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+      align-items: center; justify-content: space-between; gap: 0.75rem;
+      padding: 0.6rem var(--gutter-sm, 20px) calc(0.6rem + env(safe-area-inset-bottom, 0px));
+      background: var(--card, #fff); border-top: 1px solid var(--border-2, #d5d0c3);
+      box-shadow: 0 -4px 16px rgba(26, 23, 19, 0.08);
+      transition: transform 0.2s ease;
+    }
+    .v-mbar.is-away { transform: translateY(110%); }
+    .v-mbar .btn { flex: 0 0 auto; min-height: 2.75rem; padding-inline: 1.4rem; }
+    .v-wrap { padding-bottom: 6rem; }
+    /* The site's floating menu would sit on top of Apply now: it steps aside while the bar shows. */
+    :global(html:has(.v-mbar:not(.is-away)) .dock) { visibility: hidden; opacity: 0; pointer-events: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .v-mbar { transition: none; } }
   .v-keep { padding: 0.6rem 0.8rem; background: var(--c-surface-2, #f6f6f6); border-radius: var(--radius, 6px); }
   .v-honest { font-size: 0.85rem; color: var(--c-muted, #595959); }
 </style>

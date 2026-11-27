@@ -265,4 +265,27 @@ describe('the public careers pages', () => {
     expect(flat(detail)).not.toMatch(/(confirmation|receipt) email (has been|was|is) sent|we have emailed|check your (email|inbox)/i);
     expect(flat(detail)).toContain('it is your receipt');
   });
+
+  it('apply in four steps that are still one working form without scripting', () => {
+    // Every step is in the markup and nothing is disabled, so FormData carries
+    // every answer whichever step is showing; the step buttons and the progress
+    // strip start hidden and only a script reveals them.
+    expect(detail.match(/<fieldset class="v-step"/g)).toHaveLength(4);
+    expect(detail).not.toMatch(/<fieldset[^>]*\bdisabled\b/);
+    expect(detail).toMatch(/<ol class="v-steps" hidden/);
+    expect(detail).toMatch(/<div class="v-nav" hidden>/);
+    // The draft lives for the tab only: a shared family phone must not keep
+    // somebody's name and date of birth after the tab is closed.
+    expect(detail).toContain('sessionStorage');
+    expect(detail).not.toContain('localStorage');
+    // The receipt clears the draft and shows the tracker.
+    expect(detail).toContain('data-apply-done');
+    expect(detail).toContain('<ApplicationTimeline');
+  });
+
+  it('search with what and where first, everything else folded away', () => {
+    expect(idx).toMatch(/<details class="c-more"/);
+    expect(idx).toContain('aria-label="Posts by level"');
+    expect(idx).toContain('Remove the filter');
+  });
 });
