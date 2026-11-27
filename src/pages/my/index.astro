@@ -21,6 +21,7 @@
 
 import WhatToBring from '@/components/WhatToBring.astro';
 import LegalNote from '@/components/LegalNote.astro';
+import Icon from '@/components/Icon.astro';
 import Base from '@/layouts/Base.astro';
 import { viewerFor } from '@/lib/viewer';
 import AccountAreas from '@/components/AccountAreas.astro';
@@ -74,6 +75,19 @@ const areas = viewer?.areas ?? [];
 // sent them here (a course's "Sign in to enrol"), and only a path on this site.
 const nextParam = Astro.url.searchParams.get('next') || '';
 const registerHref = /^\/(?!\/)[^\\\s]*$/.test(nextParam) ? `/register?next=${encodeURIComponent(nextParam)}` : '/register';
+
+// WHO ARE YOU? (owner, 27 November 2026: the "Find your way" doors belong on
+// the sign-in page, as cards a child could find, each leading into its own
+// account.) One sign-in for everybody — the card only says where to go after
+// it, and the account still decides what it may open.
+const WHO = [
+  { key: 'new', icon: 'karate-gi', t: 'New to karate', d: 'Start classes for a child or an adult.', next: '', title: '' },
+  { key: 'parent', icon: 'users', t: 'Parent', d: "Your child's grades, fees and receipts.", next: '/my/family', title: 'Sign in to your family' },
+  { key: 'member', icon: 'medal', t: 'Member or athlete', d: 'Your grades, results, certificates and fees.', next: '/my', title: 'Sign in to your member area' },
+  { key: 'official', icon: 'black-belt', t: 'Coach, referee or judge', d: 'Your classes, licences and events.', next: '/portal', title: 'Sign in to your coaching and officiating' },
+  { key: 'club', icon: 'school', t: 'Club, academy or school', d: 'Your affiliation, students and entries.', next: '/portal', title: 'Sign in for your club or school' },
+  { key: 'staff', icon: 'shield', t: 'Federation staff', d: 'Approvals, records and every desk.', next: '/admin', title: 'Sign in to the federation office' },
+];
 
 type Gate = 'no_database' | 'signed_out' | 'shared_credential' | 'no_person' | 'ok';
 
@@ -333,12 +347,37 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
       )}
 
       {gate === 'signed_out' && (
-        <div style="max-width:440px;margin:0 auto">
-          <div style="text-align:center;margin-bottom:28px">
-            <div class="eyebrow center" style="justify-content:center">Member area</div>
+        <div class="si">
+          <div class="si-head">
+            <div class="eyebrow">Your MMAKF account</div>
             <h1 class="display-2" style="margin-top:14px">Sign in.</h1>
+            <p class="si-lead">Choose who you are, then sign in with your own ID and password.</p>
+          </div>
+          <div class="si-grid">
+          <fieldset class="si-who">
+            <legend class="si-legend">Who are you?</legend>
+            <div class="si-cards">
+              {WHO.map((w) => (
+                <label class="si-card">
+                  <input type="radio" name="who" value={w.key} data-next={w.next} data-title={w.title} checked={w.key === 'member'} />
+                  <span class="si-ic" aria-hidden="true"><Icon name={w.icon} size={30} color="currentColor" /></span>
+                  <span class="si-t">{w.t}</span>
+                  <span class="si-d">{w.d}</span>
+                </label>
+              ))}
+            </div>
+            <p class="si-swipe" aria-hidden="true">Swipe for more →</p>
+          </fieldset>
+          <div class="si-panel">
+          <div class="card si-new" data-si-new hidden>
+            <h2 class="si-h">Start here</h2>
+            <p class="text-muted">No account yet? You need one to join a class, pay fees and receive receipts.</p>
+            <a class="btn btn-primary si-btn" href={registerHref}>Create your account</a>
+            <a class="btn btn-ghost si-btn" href="/courses">Choose a course</a>
+            <a class="btn btn-ghost si-btn" href="/clubs">Find a club near you</a>
           </div>
           <form id="signInForm" class="card" style="padding:28px">
+            <h2 class="si-h" data-si-title>Sign in to your member area</h2>
             <label class="input-label" for="member-email">Sign-in ID or email</label>
             <input
               class="input"
@@ -389,6 +428,8 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               record is made with it.
             </p>
           </form>
+          </div>
+          </div>
         </div>
       )}
 
@@ -829,6 +870,41 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
 </Base>
 
 <style>
+  /* ── Sign in: who are you? ── */
+  .si { max-width: 1080px; margin: 0 auto; }
+  .si-head { text-align: center; margin-bottom: 28px; }
+  .si-head .eyebrow { justify-content: center; }
+  .si-lead { margin: 10px auto 0; max-width: 46ch; color: var(--muted, #555); }
+  .si-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+  .si-who { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .si-legend { font-family: var(--font-display); font-size: .8rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted, #555); margin-bottom: 12px; padding: 0; }
+  .si-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .si-card {
+    position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 14px;
+    padding: 18px; border: 2px solid var(--border, #e2ddd3); border-radius: 14px; background: var(--white-card, #fff);
+    cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .si-card:hover { border-color: var(--gold-dim, #b8975a); }
+  .si-card input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .si-card:has(input:checked) { border-color: var(--red, #8b1a1a); box-shadow: 0 6px 18px rgba(139, 26, 26, .12); }
+  .si-card:has(input:focus-visible) { outline: 3px solid var(--red, #8b1a1a); outline-offset: 2px; }
+  .si-ic { grid-row: 1 / span 2; width: 52px; height: 52px; border-radius: 12px; display: grid; place-items: center; background: var(--bg-2, #f4efe6); color: var(--red, #8b1a1a); }
+  .si-t { font-weight: 700; font-size: 1.08rem; line-height: 1.25; align-self: end; }
+  .si-d { font-size: .9rem; color: var(--muted, #555); line-height: 1.4; }
+  .si-swipe { display: none; }
+  .si-panel { position: sticky; top: 96px; }
+  .si-h { font-size: 1.15rem; margin: 0 0 16px; }
+  .si-new { padding: 28px; }
+  .si-btn { display: flex; justify-content: center; width: 100%; margin-top: 12px; min-height: 44px; }
+  @media (max-width: 820px) {
+    .si-grid { grid-template-columns: 1fr; }
+    .si-panel { position: static; }
+    /* On a phone the cards are a row to swipe through, one and a bit at a time. */
+    .si-cards { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 12px; padding: 4px 2px 10px; -webkit-overflow-scrolling: touch; }
+    .si-card { flex: 0 0 78%; scroll-snap-align: start; }
+    .si-swipe { display: block; margin: 4px 0 0; font-size: .8rem; color: var(--muted, #555); }
+  }
+
   .link-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px; margin-top: 22px; }
   .link-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 20px; display: grid; gap: 4px; align-content: start; }
   .link-title { font-size: 1.05rem; margin: 0 0 4px; }
@@ -961,6 +1037,22 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
 
   // Sign-in. Posts JSON so the CSRF middleware accepts it, and repeats exactly
   // what the server said rather than guessing at the reason.
+  // Who are you? The card changes the form's heading and where sign-in leads;
+  // "New to karate" shows how to start instead of a sign-in form.
+  const whoInputs = document.querySelectorAll<HTMLInputElement>('input[name="who"]');
+  const showWho = () => {
+    const chosen = document.querySelector<HTMLInputElement>('input[name="who"]:checked');
+    const isNew = chosen?.value === 'new';
+    const formEl = document.getElementById('signInForm');
+    const startEl = document.querySelector<HTMLElement>('[data-si-new]');
+    if (formEl) formEl.hidden = isNew;
+    if (startEl) startEl.hidden = !isNew;
+    const title = document.querySelector<HTMLElement>('[data-si-title]');
+    if (title && chosen?.dataset.title) title.textContent = chosen.dataset.title;
+  };
+  whoInputs.forEach((i) => i.addEventListener('change', showWho));
+  showWho();
+
   const form = document.getElementById('signInForm') as HTMLFormElement | null;
   if (form) {
     const err = document.getElementById('signInErr') as HTMLElement;
@@ -989,7 +1081,8 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           // ?next= carries the page that sent them here (a course's "Sign in
           // to enrol"). Only a path on this site is followed — never another
           // origin, never a protocol-relative "//host".
-          const next = new URLSearchParams(window.location.search).get('next') || '';
+          const chosen = document.querySelector<HTMLInputElement>('input[name="who"]:checked');
+          const next = new URLSearchParams(window.location.search).get('next') || chosen?.dataset.next || '';
           if (/^\/(?!\/)[^\\\s]*$/.test(next)) { window.location.assign(next); return; }
           window.location.reload();
           return;

@@ -19,13 +19,19 @@ describe('the home page', () => {
     const comp = home.indexOf('id="competition"');
     expect(comp).toBeGreaterThan(0);
     expect(comp).toBeLessThan(home.indexOf('id="news"'));
-    // The redesign of 27 November 2026 (owner: "check Stanford, Harvard ...
-    // implement the design of the homepage"): a one-row "Find your way" for
-    // each kind of visitor sits between the banner and the competition, which
-    // still comes before everything else.
-    const gate = home.indexOf('id="member-services"');
-    expect(gate).toBeGreaterThan(home.indexOf('id="hp-title"'));
-    expect(gate).toBeLessThan(comp);
+    // 27 November 2026 (owner): the "Find your way" doors moved to the
+    // sign-in page as cards, so competition follows the banner directly again;
+    // its heading is the category, "Compete", and the four-figure band
+    // (1983, Shotokan, Patratu, WKF) is gone.
+    expect(comp).toBeGreaterThan(home.indexOf('id="hp-title"'));
+    expect(home).not.toContain('id="member-services"');
+    expect(home).toContain('id="comp-h">Compete</h2>');
+    expect(home).not.toContain('hp-glance"');
+    expect(home).not.toMatch(/WKF international pathway|International Pathway/i);
+    const signIn = readFileSync('src/pages/my/index.astro', 'utf8');
+    for (const who of ['New to karate', 'Parent', 'Member or athlete', 'Coach, referee or judge', 'Club, academy or school', 'Federation staff']) {
+      expect(signIn, `the sign-in page offers "${who}"`).toContain(`t: '${who}'`);
+    }
     for (const id of ['id="courses"', 'id="sport"', 'id="about"', 'id="women"']) expect(comp).toBeLessThan(home.indexOf(id));
     expect(home).toContain('seriesEditions(fedDb())');
     // The brief (22 Nov 2026): proposed dates and venue are published "with

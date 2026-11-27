@@ -153,6 +153,13 @@ const icon = (name: string) => ICONS[name] ?? ICONS.receipt;
           </p>
         </div>
         {superAdmin && (
+          <form method="get" action={h('/admin/records')} class="ac-title" role="search" data-no-upgrade>
+            <label class="input-label" for="ac-find">Open anyone's record</label>
+            <input class="input" id="ac-find" name="q" maxlength="80" placeholder="Name, member ID, email or mobile" />
+            <button class="btn btn-sm" type="submit">Find</button>
+          </form>
+        )}
+        {superAdmin && (
           <form method="post" action={SELF} class="ac-title">
             <input type="hidden" name="act" value="title" />
             <label class="input-label" for="ac-title">Title shown beside your name</label>

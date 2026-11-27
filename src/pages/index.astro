@@ -55,10 +55,10 @@ if (dbConfigured()) {
 const data = await getAll();
 const fed = data.federation;
 // Admin → Homepage Statistics: "Publish only figures the federation can evidence."
-const stats: Array<{ value: string; label: string }> = data.stats ?? [];
 const programs = data.programs; // EnrollCTA's prop, which it ignores
 const news: any[] = data.news ?? [];
-const achievements: any[] = data.achievements ?? [];
+// No vague "WKF pathway" claim on the home page (owner, 27 November 2026).
+const achievements: any[] = (data.achievements ?? []).filter((a: any) => !/wkf/i.test(`${a.title ?? ''} ${a.badge ?? ''}`));
 
 // The courses most people start with, from the fee register.
 const FEATURED = [
@@ -113,14 +113,8 @@ const SPORT_TABS = [
   { href: '/shotokan/competition', t: 'Competition rules' },
 ];
 
-// FIND YOUR WAY: one door for each kind of visitor.
-const GATEWAY = [
-  { href: '/courses', icon: 'karate-gi', t: 'New to karate', d: 'Classes for children and adults, online and at the dojo. Choose a course and start.' },
-  { href: '/register', icon: 'users', t: 'Parents', d: 'Register your child, follow their grades and fees, and receive every receipt.' },
-  { href: '/my', icon: 'shield', t: 'Members', d: 'Your MMAKF record: grades, results, certificates, fees and events.' },
-  { href: '/officials', icon: 'black-belt', t: 'Coaches, referees and judges', d: 'Licences, the officials’ directory, and courses on the calendar.' },
-  { href: '/affiliate-register', icon: 'school', t: 'Clubs, academies and schools', d: 'Affiliate with the federation, or bring a programme to your institution.' },
-];
+// "Find your way" moved to the sign-in page (/my) on 27 November 2026, as
+// cards for each kind of visitor (owner: "this should be in the login").
 
 const HERO = PHOTO_CREDITS['jka-world-cup-2024'];
 const ARENA = PHOTO_CREDITS['jka-budokan-2012'];
@@ -149,7 +143,7 @@ const more = news.slice(1, 3);
 
 <Base
   title="MMAKF — Shotokan Karate Classes, Gradings and Competitions"
-  description="Learn Shotokan karate with the Modern Martial Arts Karate-Do Federation of India — karate, self-defence and martial arts classes for children and adults at affiliated dojos in Patratu, Ramgarh, Hazaribagh, Ranchi and Bokaro, Jharkhand, and online. Graded syllabus, verifiable certificates, WKF international pathway. Established 1983."
+  description="Learn Shotokan karate with the Modern Martial Arts Karate-Do Federation of India — karate, self-defence and martial arts classes for children and adults at affiliated dojos in Patratu, Ramgarh, Hazaribagh, Ranchi and Bokaro, Jharkhand, and online. Graded syllabus and verifiable certificates."
 >
   {/* ═══════ THE BANNER: a photograph, and the headline on a white panel ═══════ */}
   <section class="hp-hero" aria-labelledby="hp-title">
@@ -182,40 +176,15 @@ const more = news.slice(1, 3);
     {creditLine(HERO) && <p class="hp-credit hp-hero-credit">{creditLine(HERO)}</p>}
   </section>
 
-  {/* ═══════ FIND YOUR WAY ═══════ */}
-  <section id="member-services" class="hp-gate" aria-labelledby="gate-h">
-    <div class="container">
-      <h2 class="hp-gate-h" id="gate-h">Find your way</h2>
-      <ul class="hp-gate-list" role="list">
-        {GATEWAY.map((g) => (
-          <li>
-            <a href={g.href} class="hp-gate-a">
-              <span class="hp-gate-i" aria-hidden="true"><Icon name={g.icon} size={22} color="currentColor" /></span>
-              <span class="hp-gate-t">{g.t}</span>
-              <span class="hp-gate-d">{g.d}</span>
-              <span class="hp-gate-go" aria-hidden="true">→</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      <p class="hp-gate-also">
-        <a href="/registration#verify">Verify a member ID</a>
-        <a href="/learn/request">Training for schools and companies</a>
-        <a href="/shop">Federation shop</a>
-        <a href="/contact">Contact</a>
-      </p>
-    </div>
-  </section>
-
   {/* ═══════ COMPETITION AND EVENTS ═══════ */}
   <section id="competition" class="hp-sec hp-comp" aria-labelledby="comp-h">
     <img class="hp-comp-bg" src={ARENA.src} alt="" width="1600" height="1200" loading="lazy" decoding="async" />
     <div class="container hp-comp-in">
       <div class="hp-head hp-head-light">
         <div>
-          <p class="hp-kicker hp-kicker-light">Competition and events</p>
-          <h2 class="hp-h2 hp-h2-light" id="comp-h">Compete, train, <em>officiate</em></h2>
-          <p class="hp-sub hp-sub-light">Kata and kumite to the WKF competition rules, from district to national level; seminars, camps and courses for athletes, coaches, referees and judges. Entries, draws and official results are kept on the federation's register.</p>
+          <p class="hp-kicker hp-kicker-light">Events</p>
+          <h2 class="hp-h2 hp-h2-light" id="comp-h">Compete</h2>
+          <p class="hp-sub hp-sub-light">Kata and kumite championships from district to national level, and seminars and camps for athletes, coaches, referees and judges. Register online; entries, draws and official results are kept on the federation's register.</p>
         </div>
         <a class="hp-more hp-more-light" href="/competitions">All competitions <span aria-hidden="true">→</span></a>
       </div>
@@ -269,17 +238,6 @@ const more = news.slice(1, 3);
     </div>
     {creditLine(ARENA) && <p class="hp-credit hp-comp-credit">{creditLine(ARENA)}</p>}
   </section>
-
-  {/* ═══════ AT A GLANCE ═══════ */}
-  {stats.length > 0 && (
-    <section class="hp-glance" aria-label="The federation at a glance">
-      <div class="container">
-        <dl class="hp-glance-grid">
-          {stats.map((s) => <div><dd>{s.value}</dd><dt>{s.label}</dt></div>)}
-        </dl>
-      </div>
-    </section>
-  )}
 
   {/* ═══════ NEWS: one lead story beside shorter ones ═══════ */}
   <section id="news" class="hp-sec hp-white" aria-labelledby="news-h">
