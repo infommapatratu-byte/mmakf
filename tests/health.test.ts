@@ -48,6 +48,8 @@ vi.mock('../src/db', () => ({
   // dbFault and dbUrlShape were added to the payload.
   lastRegisterFault: () => registerFault,
   connectionShape: () => urlShape,
+  // 27 Nov 2026: which pooler is really used (src/db/index.ts effectiveDatabaseUrl).
+  poolMode: () => 'session',
 }));
 
 const route = await import('../src/pages/api/health');

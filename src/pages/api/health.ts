@@ -23,7 +23,7 @@
 
 import type { APIRoute } from 'astro';
 import { redisHealthy } from '@/lib/storage';
-import { isConfigured, databaseHealthy, lastRegisterFault, connectionShape } from '@/db';
+import { isConfigured, databaseHealthy, lastRegisterFault, connectionShape, poolMode } from '@/db';
 import { probe, overallStatus, type HealthCheck } from '@/lib/observability';
 
 export const prerender = false;
@@ -129,6 +129,8 @@ export const GET: APIRoute = async () => {
       // the same bar dbVars below is held to.
       dbFault: registerFault(database),
       dbUrlShape: connectionShape(),
+      // session | transaction | direct — which pooler the app really uses (see effectiveDatabaseUrl).
+      dbPool: poolMode(),
       dbVars: {
         DATABASE_URL: Boolean(process.env.DATABASE_URL),
         POSTGRES_URL: Boolean(process.env.POSTGRES_URL),

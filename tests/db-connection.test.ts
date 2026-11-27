@@ -140,6 +140,21 @@ describe('TLS is requested in code, not left to a query parameter', () => {
     expect(opts.connect_timeout).toBe(10);
     expect(opts.idle_timeout).toBe(20);
   });
+
+  it('a Supabase transaction-pooler URL is connected through the session pooler (27 Nov 2026 timeouts)', () => {
+    const tx = 'postgresql://postgres.abcdefghijklmnop:p%40ss%2Fword@aws-0-ap-south-1.pooler.supabase.com:6543/postgres';
+    const out = dbm.effectiveDatabaseUrl(tx, {});
+    expect(out).toBe('postgresql://postgres.abcdefghijklmnop:p%40ss%2Fword@aws-0-ap-south-1.pooler.supabase.com:5432/postgres');
+    // Anything else is left exactly as written.
+    expect(dbm.effectiveDatabaseUrl(tx.replace(':6543', ':5432'), {})).toBe(tx.replace(':6543', ':5432'));
+    expect(dbm.effectiveDatabaseUrl('postgresql://u:p@db.example.com:6543/app', {})).toBe('postgresql://u:p@db.example.com:6543/app');
+    expect(dbm.effectiveDatabaseUrl('postgresql://postgres:postgres@127.0.0.1:5439/postgres', {})).toBe('postgresql://postgres:postgres@127.0.0.1:5439/postgres');
+    expect(dbm.effectiveDatabaseUrl('not-a-url', {})).toBe('not-a-url');
+    // An operator who wants the transaction pooler can still say so.
+    expect(dbm.effectiveDatabaseUrl(tx, { DATABASE_POOL_MODE: 'transaction' })).toBe(tx);
+    // And the client really is built from the rewritten URL.
+    expect(readFileSync('src/db/index.ts', 'utf8')).toMatch(/const url = effectiveDatabaseUrl\(configuredUrl\);\s*client = postgres\(url, connectionOptions\(url\)/);
+  });
 });
 
 // ─── One variable names the database ────────────────────────────────────────

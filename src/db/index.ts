@@ -175,18 +175,56 @@ export function connectionOptions(url: string): Record<string, unknown> {
 }
 
 /**
+ * THE SESSION POOLER, NOT THE TRANSACTION POOLER — enforced here, not left to
+ * whoever last edited the Vercel variable.
+ *
+ * On 27 November 2026 production answered 504 after 60 seconds on /clubs,
+ * /officials, /careers and the home page in bursts, and /clubs reproduced it
+ * one request in three. DATABASE_URL pointed at Supabase's transaction pooler
+ * (:6543). `max_pipeline: 1` (below) does not stop pipelining: postgres.js
+ * still writes a second query while the first is active (it counts the queries
+ * waiting BEHIND the active one), and /clubs opens with a two-query
+ * Promise.all. The transaction pooler can hand those two queries to different
+ * server connections and leave one waiting for ever; with one connection per
+ * instance, every request that instance serves then waits with it. (0 would
+ * stop it, but postgres.js only reserves a connection for a transaction from
+ * inside the same check, so 0 breaks every transaction.)
+ *
+ * The session pooler (:5432, same host, same credentials) gives each client
+ * connection one server connection, so pipelined queries cannot be split. It
+ * was measured on 7 November (30 of 30 good on :5432; hangs on the first try on
+ * :6543) and production then ran four hours without a 5xx — until the variable
+ * drifted back to :6543. So a Supabase pooler URL on :6543 is connected on
+ * :5432. DATABASE_POOL_MODE=transaction keeps :6543 for anyone who has a reason.
+ */
+export function effectiveDatabaseUrl(url: string, env: Record<string, string | undefined> = process.env): string {
+  if ((env.DATABASE_POOL_MODE ?? '').trim().toLowerCase() === 'transaction') return url;
+  try {
+    const u = new URL(url);
+    if (/\.pooler\.supabase\.com$/i.test(u.hostname) && u.port === '6543') {
+      u.port = '5432';
+      return u.toString();
+    }
+  } catch {
+    /* an unparseable URL is left exactly as given; connectionOptions fails it closed */
+  }
+  return url;
+}
+
+/**
  * The Drizzle client. Throws when unconfigured — callers should branch on
  * isConfigured() and render the configuration-required state instead.
  */
 export function db() {
-  const url = databaseUrl();
-  if (!url) {
+  const configuredUrl = databaseUrl();
+  if (!configuredUrl) {
     throw new Error(
       'Federation database not configured: set DATABASE_URL. ' +
       'Surfaces must check isConfigured() before querying.'
     );
   }
   if (!cached) {
+    const url = effectiveDatabaseUrl(configuredUrl);
     client = postgres(url, connectionOptions(url) as any);
     cached = drizzle(client, { schema });
   }
@@ -273,6 +311,22 @@ export function connectionShape(url: string = databaseUrl()): RegisterUrlShape {
   if (!user) return 'no_user';
   if (/(^|\.)pooler\./i.test(u.hostname) && !user.includes('.')) return 'pooled_host_bare_user';
   return 'ok';
+}
+
+/**
+ * Which pooler the app actually connects through, for /api/health: `session`,
+ * `transaction`, or `direct` for anything that is not a Supabase pooler. A
+ * fixed word — never the host, the port or any part of the credential.
+ */
+export function poolMode(url: string = databaseUrl()): 'not_configured' | 'session' | 'transaction' | 'direct' {
+  if (!url) return 'not_configured';
+  try {
+    const u = new URL(effectiveDatabaseUrl(url));
+    if (!/\.pooler\.supabase\.com$/i.test(u.hostname)) return 'direct';
+    return u.port === '6543' ? 'transaction' : 'session';
+  } catch {
+    return 'direct';
+  }
 }
 
 /** * Health probe for /api/health. Never throws.
