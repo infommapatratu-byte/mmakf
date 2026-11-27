@@ -19,7 +19,14 @@ describe('the home page', () => {
     const comp = home.indexOf('id="competition"');
     expect(comp).toBeGreaterThan(0);
     expect(comp).toBeLessThan(home.indexOf('id="news"'));
-    expect(comp).toBeLessThan(home.indexOf('id="member-services"'));
+    // The redesign of 27 November 2026 (owner: "check Stanford, Harvard ...
+    // implement the design of the homepage"): a one-row "Find your way" for
+    // each kind of visitor sits between the banner and the competition, which
+    // still comes before everything else.
+    const gate = home.indexOf('id="member-services"');
+    expect(gate).toBeGreaterThan(home.indexOf('id="hp-title"'));
+    expect(gate).toBeLessThan(comp);
+    for (const id of ['id="courses"', 'id="sport"', 'id="about"', 'id="women"']) expect(comp).toBeLessThan(home.indexOf(id));
     expect(home).toContain('seriesEditions(fedDb())');
     // The brief (22 Nov 2026): proposed dates and venue are published "with
     // appropriate status indicators", never as confirmed.
