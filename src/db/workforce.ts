@@ -1210,11 +1210,16 @@ export async function createVacancy(
   return row;
 }
 
+/**
+ * Opening a vacancy is APPROVING it (src/db/recruitment.ts: 'open' is shown as
+ * "Approved"), so since 0105 it takes `hiring:decide`, as approval there does —
+ * otherwise a recruiter could step round the approval queue through this door.
+ */
 export async function openVacancy(db: DB, ctx: AuditContext, vacancyId: number) {
-  assertCanAnywhere(ctx.principal, 'hiring:write');
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
   const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
   if (!v) throw new WorkforceError('no_such_vacancy', `No vacancy ${vacancyId}.`);
-  const [row] = await db.update(w.vacancies).set({ status: 'open', updatedAt: new Date() })
+  const [row] = await db.update(w.vacancies).set({ status: 'open', approvedByUserId: ctx.principal.userId ?? null, approvedAt: new Date(), updatedAt: new Date() })
     .where(eq(w.vacancies.id, vacancyId)).returning();
   await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { status: v.status }, newValue: { status: 'open' } });
   return row;
@@ -1330,7 +1335,7 @@ export async function applyForVacancy(
     throw new WorkforceError('bad_input', 'Years of experience must be a whole number.');
   }
 
-  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, closesOn: w.vacancies.closesOn, title: w.vacancies.title })
+  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title })
     .from(w.vacancies)
     .where(eq(w.vacancies.slug, String(input.slug || '').toLowerCase()))
     .limit(1);
@@ -1340,6 +1345,9 @@ export async function applyForVacancy(
   }
   if (vacancy.closesOn && vacancy.closesOn < todayIso()) {
     throw new WorkforceError('vacancy_not_open', `Applications for that post closed on ${vacancy.closesOn}.`);
+  }
+  if (vacancy.opensOn && vacancy.opensOn > todayIso()) {
+    throw new WorkforceError('vacancy_not_open', `Applications for that post open on ${vacancy.opensOn}.`);
   }
 
   // ONE APPLICATION PER EMAIL PER VACANCY. Checked here for the message, and

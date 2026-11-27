@@ -90,6 +90,8 @@ let pendingClaims = 0;
 let teaches = false;
 // Offers the office has switched on for this account, its state or everyone (src/db/activations.ts).
 let offers: { affiliation: boolean; executive: boolean } = { affiliation: false, executive: false };
+// Their own job applications, linked when they applied while signed in (src/db/recruitment.ts).
+let applications: Array<{ reference: string; title: string; stageLabel: string }> = [];
 let loadError: string | null = null;
 
 let passport: AthletePassport | null = null;
@@ -117,6 +119,10 @@ if (!configured) {
       const who = { userId: identity.userId, stateUnitId: person?.stateUnitId ?? null };
       offers = { affiliation: await isActive(db(), 'affiliation_offer', who), executive: await isActive(db(), 'executive_programme', who) };
     } catch { /* no offers shown */ }
+    try {
+      const { myApplications } = await import('@/db/recruitment');
+      applications = await myApplications(db(), identity.userId);
+    } catch { /* no applications shown */ }
     if (!person) {
       gate = 'no_person';
     } else {
@@ -502,6 +508,20 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
                   </a>
                 )}
               </div>
+            </section>
+          )}
+
+          {applications.length > 0 && (
+            <section class="my-offers" aria-labelledby="ma-h">
+              <h2 id="ma-h" class="fd-title">Your job applications</h2>
+              <ul style="list-style:none;margin:0 0 28px;padding:0">
+                {applications.map((a) => (
+                  <li style="padding:10px 0;border-bottom:1px solid var(--c-border, #e5e5e5)">
+                    <a href={`/careers/application?ref=${encodeURIComponent(a.reference)}`}><strong>{a.title}</strong></a>
+                    <span style="display:block;font-size:.85rem;color:var(--c-muted, #595959)">{a.reference} · {a.stageLabel}</span>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
 

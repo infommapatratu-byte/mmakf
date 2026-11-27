@@ -53,7 +53,8 @@ export interface AuditContext {
   authority?: string | null;
 }
 
-function hashIp(ip?: string | null): string | null {
+/** Exported for modules that write many audit rows in one statement (src/db/recruitment.ts). */
+export function hashIp(ip?: string | null): string | null {
   if (!ip) return null;
   return crypto.createHash('sha256').update(ip).digest('base64url').slice(0, 22);
 }

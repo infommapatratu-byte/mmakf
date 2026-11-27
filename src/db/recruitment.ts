@@ -1,0 +1,1301 @@
+// The recruitment catalogue: capacity for 100,000 openings across India and
+// abroad, entered by HR — never invented — and approved before anyone sees it.
+//
+// Owner's brief, 27 November 2026: "100,000 is the system's capacity and
+// recruitment target, not permission to invent vacancies. Never fabricate job
+// titles, departments, opening counts, locations, salaries, reporting
+// structures or hiring approvals ... Unapproved salaries must display as 'To be
+// confirmed'." And: "do not cause anything which suddenly spikes the compute".
+//
+// Built ON the recruitment model of migration 0058 (src/db/workforce.ts):
+// vacancies, job applications, interviews and offers stay the one model. This
+// module adds the catalogue fields, the approval workflow, spreadsheet imports,
+// configurable candidate stages, the public search, the applicant's own link
+// to their application, and the dashboard.
+//
+// THE WORKFLOW
+//   Draft → Submitted → Under review → Approved → Published → Closed / Filled /
+//   Cancelled. In the table: draft, submitted, under_review, open (approved),
+//   open + published, closed, filled, withdrawn (cancelled). hiring:write
+//   drafts, corrects and submits; hiring:decide reviews, approves, publishes,
+//   closes and approves salaries. Nothing is published by an upload. An
+//   approved vacancy is changed by returning it to draft, which takes it off
+//   the careers page until it is approved again.
+//
+// SALARY is approved separately (approveSalary). Until it is, the public sees
+// "To be confirmed" — whatever figure HR typed. Changing the figure undoes the
+// approval.
+//
+// COMPUTE. Spreadsheets are parsed in the browser (src/lib/spreadsheet.ts) and
+// arrive in chunks of at most 300 rows; an import turns at most 200 rows into
+// vacancies per request, in a handful of statements, inside one transaction
+// that a second click waits behind. Every list is paged. No cron.
+
+import crypto from 'node:crypto';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import * as s from './schema';
+import * as w from './workforce.schema';
+import { departments } from './team.schema';
+import { writeAudit, hashIp, type AuditContext } from './federation';
+import { assertCanAnywhere, canAnywhere, type Principal } from '@/lib/rbac';
+import { reference } from '@/lib/refs';
+import { formatMinor } from '@/lib/inr';
+import { excelSerialToIso, toCsv } from '@/lib/spreadsheet';
+
+type DB = any;
+
+export class RecruitmentError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'RecruitmentError';
+    this.code = code;
+  }
+}
+export const isRecruitmentError = (e: unknown): e is RecruitmentError => e instanceof RecruitmentError;
+
+// ─── Catalogues ─────────────────────────────────────────────────────────────
+
+export const LEVELS = {
+  internship: 'Internship or trainee',
+  entry: 'Entry level or associate',
+  executive: 'Executive (junior or senior)',
+  specialist: 'Specialist or professional',
+  team_lead: 'Team leader or supervisor',
+  manager: 'Manager or senior manager',
+  director: 'Director or department head',
+  vp: 'Vice president or executive leadership',
+  c_suite: 'C-suite or institutional leadership',
+  consultant: 'Consultant, adviser or contractual',
+  volunteer: 'Volunteer or event workforce',
+} as const;
+export type Level = keyof typeof LEVELS;
+
+export const EMPLOYMENT_TYPES = {
+  permanent: 'Permanent', fixed_term: 'Fixed term', contract: 'Contract', consultant: 'Consultant',
+  intern: 'Internship', apprentice: 'Apprenticeship', volunteer: 'Volunteer', secondment: 'Secondment',
+} as const;
+
+export const WORK_ARRANGEMENTS = { on_site: 'On site', hybrid: 'Hybrid', remote: 'Remote' } as const;
+
+export const SALARY_PERIODS = { month: 'a month', year: 'a year', hour: 'an hour', session: 'a session', engagement: 'for the engagement' } as const;
+export const PERIOD_WORDS = { month: 'month', year: 'year', hour: 'hour', session: 'session', engagement: 'engagement' } as const;
+
+/** The departments the brief names. HR can add others at the desk; an import may use these by name or code. */
+export const DEPARTMENT_CATALOGUE: Array<{ code: string; name: string }> = [
+  { code: 'ADMIN', name: 'Administration and operations' },
+  { code: 'HR', name: 'Human resources and recruitment' },
+  { code: 'FINANCE', name: 'Finance and accounts' },
+  { code: 'LEGAL', name: 'Legal and compliance' },
+  { code: 'ANALYTICS', name: 'Business intelligence and analytics' },
+  { code: 'IT', name: 'Information technology and cybersecurity' },
+  { code: 'AI', name: 'Artificial intelligence and research' },
+  { code: 'EDUCATION', name: 'Education, training and development' },
+  { code: 'SPORTSCI', name: 'Sports science and athlete development' },
+  { code: 'INSTRUCTION', name: 'Karate instruction and coaching' },
+  { code: 'OFFICIALS', name: 'Refereeing, judging and technical officials' },
+  { code: 'EVENTS', name: 'Events and tournament management' },
+  { code: 'INTERNATIONAL', name: 'International relations' },
+  { code: 'COMMS', name: 'Marketing, communications and public relations' },
+  { code: 'PARTNERSHIPS', name: 'Partnerships, sponsorships and fundraising' },
+  { code: 'PROCUREMENT', name: 'Procurement and supply chain' },
+  { code: 'FACILITIES', name: 'Infrastructure and facilities' },
+  { code: 'MEDICAL', name: 'Medical and athlete welfare' },
+  { code: 'REGIONAL', name: 'Regional, state and district administration' },
+];
+
+/** Every stage a recruitment may use; each vacancy uses its own selection, in this order. */
+export const STAGES = {
+  received: 'Application received',
+  screening: 'Eligibility screening',
+  documents: 'Document verification',
+  written: 'Written examination',
+  domain: 'Domain-specific assessment',
+  practical: 'Practical examination',
+  group: 'Group discussion',
+  technical: 'Technical interview',
+  hr: 'HR interview',
+  leadership: 'Leadership assessment',
+  background: 'Background verification',
+  final: 'Final selection',
+  offer: 'Offer',
+  acceptance: 'Offer accepted',
+  onboarding: 'Onboarding',
+} as const;
+export type Stage = keyof typeof STAGES;
+export const STAGE_ORDER = Object.keys(STAGES) as Stage[];
+/** Stages every vacancy keeps: where an application starts, and the offer at the end. */
+export const FIXED_STAGES: Stage[] = ['received', 'final', 'offer', 'acceptance', 'onboarding'];
+
+const TAIL: Stage[] = ['final', 'offer', 'acceptance', 'onboarding'];
+/** The stages a new vacancy starts with, by level (and for teaching and officiating, by department). HR can change them. */
+export function defaultStages(level: string | null, departmentCode?: string | null): Stage[] {
+  if (departmentCode === 'INSTRUCTION' || departmentCode === 'OFFICIALS') {
+    // A teaching or officiating demonstration, and a background check before working with children.
+    return ['received', 'screening', 'documents', 'practical', 'technical', 'background', ...TAIL];
+  }
+  switch (level) {
+    case 'internship': case 'volunteer': return ['received', 'screening', 'documents', 'hr', ...TAIL];
+    case 'entry': case 'executive': return ['received', 'screening', 'documents', 'written', 'hr', ...TAIL];
+    case 'manager': case 'director':
+      return ['received', 'screening', 'documents', 'written', 'domain', 'group', 'technical', 'hr', 'leadership', 'background', ...TAIL];
+    case 'vp': case 'c_suite': return [...STAGE_ORDER];
+    default: return ['received', 'screening', 'documents', 'written', 'domain', 'practical', 'technical', 'hr', ...TAIL];
+  }
+}
+
+/** A candidate's stage, as the application's broad status the rest of the system reads. */
+const STATUS_OF_STAGE: Record<Stage, string> = {
+  received: 'received', screening: 'screening', documents: 'screening',
+  written: 'shortlisted', domain: 'shortlisted', practical: 'shortlisted', group: 'shortlisted',
+  technical: 'interviewing', hr: 'interviewing', leadership: 'interviewing', background: 'interviewing', final: 'interviewing',
+  offer: 'offered', acceptance: 'accepted', onboarding: 'accepted',
+};
+
+const STATUS_LABEL: Record<string, string> = { draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', closed: 'Closed', filled: 'Filled', withdrawn: 'Cancelled' };
+/** What the office and the public call each state of a vacancy. */
+export function statusLabel(v: { status: string; published?: boolean | null }): string {
+  if (v.status === 'open') return v.published ? 'Published' : 'Approved';
+  return STATUS_LABEL[v.status] ?? v.status;
+}
+
+/** The desk's status filter. */
+export const STATUS_FILTERS = {
+  all: 'All', pending: 'Awaiting approval', draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', approved: 'Approved, not published',
+  published: 'Published', closed: 'Closed', filled: 'Filled', cancelled: 'Cancelled',
+} as const;
+
+const ENDED = ['withdrawn', 'closed', 'filled'] as const;
+const CLOSED_APPLICATION = ['accepted', 'declined', 'rejected', 'withdrawn'];
+
+// ─── Values in, values out ──────────────────────────────────────────────────
+
+const clean = (v: unknown, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const cleanText = (v: unknown, max = 8000) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').trim().slice(0, max);
+const key = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** A search term for ILIKE, with its own wildcards taken literally. */
+const likeAny = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+const istToday = (now: Date = new Date()) => new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+
+/** An option by its key, its label, or a label that starts with the value ("Specialist" → specialist). */
+export function pick<T extends Record<string, string>>(value: unknown, options: T): keyof T | null {
+  const k = key(value);
+  if (!k) return null;
+  for (const [o, label] of Object.entries(options)) {
+    if (key(o) === k || key(label) === k) return o as keyof T;
+  }
+  for (const [o, label] of Object.entries(options)) {
+    if (key(label).startsWith(k)) return o as keyof T;
+  }
+  return null;
+}
+
+/** "50,000" or "50000.50" in rupees (or any currency's major unit) → minor units, without arithmetic on the amount. */
+export function majorToMinor(text: unknown): number | null {
+  const original = String(text ?? '').trim();
+  if (!original) return null;
+  // A leading symbol or currency code is allowed (₹, Rs., INR, USD); words are not.
+  const t = original.replace(/[,\s]/g, '').replace(/^(?:[A-Za-z]{2,3}\.?)?[^\w.]*/, '');
+  const m = /^(\d{1,11})(?:\.(\d{1,2}))?$/.exec(t);
+  if (!m) return NaN;
+  return Number(`${m[1]}${(m[2] ?? '').padEnd(2, '0')}`);
+}
+
+/** The reverse, for a form: 5000000 → "50000"; 5000050 → "50000.50". */
+export function minorToMajorText(minor: number | null | undefined): string {
+  if (minor == null || !Number.isFinite(Number(minor))) return '';
+  const digits = String(Math.trunc(Number(minor))).padStart(3, '0');
+  const frac = digits.slice(-2);
+  return `${digits.slice(0, -2)}${frac === '00' ? '' : `.${frac}`}`;
+}
+
+/** A date as HR may type it (2027-01-31, 31/01/2027, 31-01-2027) or as Excel stores it. */
+export function parseDate(text: unknown): string | null | 'bad' {
+  const t = clean(text, 40);
+  if (!t) return null;
+  const valid = (iso: string) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
+  };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return valid(t) ? t : 'bad';
+  const dmy = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(t);
+  if (dmy) {
+    const iso = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    return valid(iso) ? iso : 'bad';
+  }
+  if (/^\d{5}(\.0+)?$/.test(t)) return excelSerialToIso(Number(t)) ?? 'bad';
+  return 'bad';
+}
+
+/** An amount in any currency, from its minor units, grouped and without arithmetic on it. */
+export function money(minor: number, currency: string): string {
+  if (currency === 'INR') return formatMinor(minor).replace(/\.00$/, '');
+  const digits = String(Math.trunc(minor)).padStart(3, '0');
+  const int = digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const frac = digits.slice(-2);
+  return `${currency} ${int}${frac === '00' ? '' : `.${frac}`}`;
+}
+
+/** What the public sees for pay: only an APPROVED salary, otherwise "To be confirmed". */
+export function salaryText(v: { salaryStatus?: string | null; salaryMinMinor?: number | null; salaryMaxMinor?: number | null; salaryCurrency?: string | null; salaryPeriod?: string | null }): string {
+  if (v.salaryStatus !== 'approved' || (v.salaryMinMinor == null && v.salaryMaxMinor == null)) return 'To be confirmed';
+  return salaryFigure(v);
+}
+
+/** The figure itself, approved or not — for the desk, never for the public. */
+export function salaryFigure(v: { salaryMinMinor?: number | null; salaryMaxMinor?: number | null; salaryCurrency?: string | null; salaryPeriod?: string | null }): string {
+  if (v.salaryMinMinor == null && v.salaryMaxMinor == null) return 'None entered';
+  const cur = v.salaryCurrency || 'INR';
+  const per = v.salaryPeriod && v.salaryPeriod in SALARY_PERIODS ? ` ${SALARY_PERIODS[v.salaryPeriod as keyof typeof SALARY_PERIODS]}` : '';
+  const lo = v.salaryMinMinor != null ? money(Number(v.salaryMinMinor), cur) : null;
+  const hi = v.salaryMaxMinor != null ? money(Number(v.salaryMaxMinor), cur) : null;
+  if (lo && hi && lo !== hi) return `${lo} – ${hi}${per}`;
+  return `${lo ?? hi}${per}`;
+}
+
+const slugify = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+export function dedupeKey(v: { title: string; departmentCode: string; country: string; state: string | null; city: string | null; level: string; employmentType: string }): string {
+  return [key(v.title), v.departmentCode, key(v.country), key(v.state), key(v.city), v.level, v.employmentType].join('|');
+}
+
+// ─── The template ───────────────────────────────────────────────────────────
+
+export interface Column { key: string; label: string; required: boolean; help: string; long?: boolean }
+
+/** The spreadsheet's columns, in order. A heading may be the label (with or without the *) or the key. */
+export const COLUMNS: Column[] = [
+  { key: 'title', label: 'Job title', required: true, help: 'As the post will be advertised.' },
+  { key: 'department', label: 'Department', required: true, help: 'A department on the desk, by name or code.' },
+  { key: 'level', label: 'Employment level', required: true, help: Object.values(LEVELS).join('; ') },
+  { key: 'employment_type', label: 'Employment type', required: true, help: Object.values(EMPLOYMENT_TYPES).join('; ') },
+  { key: 'openings', label: 'Number of openings', required: true, help: 'A whole number from 1 to 100,000. One row may be many openings.' },
+  { key: 'country', label: 'Country', required: true, help: 'India, or another country for an international post.' },
+  { key: 'state', label: 'State', required: false, help: 'Required for a post in India that is not remote.' },
+  { key: 'city', label: 'City', required: false, help: 'Optional.' },
+  { key: 'work_arrangement', label: 'Work arrangement', required: true, help: 'On site; Hybrid; Remote' },
+  { key: 'international', label: 'International', required: false, help: 'Yes or No. A country other than India is international.' },
+  { key: 'description', label: 'Job description', required: true, help: 'What the post is.', long: true },
+  { key: 'responsibilities', label: 'Responsibilities', required: true, help: 'One per line, or separated by semicolons.', long: true },
+  { key: 'qualifications', label: 'Required qualifications', required: true, help: 'Including grades or licences where they are required.', long: true },
+  { key: 'experience', label: 'Required experience', required: true, help: 'For example: 3 years teaching children.', long: true },
+  { key: 'skills', label: 'Skills and competencies', required: false, help: 'Optional.', long: true },
+  { key: 'reports_to', label: 'Reports to', required: true, help: 'The post or position the holder reports to.' },
+  { key: 'salary_currency', label: 'Salary currency', required: false, help: 'INR unless stated; a three-letter code such as USD for an international post.' },
+  { key: 'salary_min', label: 'Salary from', required: false, help: 'In rupees (or the currency named). Shown only once approved.' },
+  { key: 'salary_max', label: 'Salary to', required: false, help: 'Optional; at least the "from" figure.' },
+  { key: 'salary_period', label: 'Salary period', required: false, help: 'month; year; hour; session; engagement' },
+  { key: 'opens_on', label: 'Applications open', required: false, help: 'A date, for example 2026-12-01.' },
+  { key: 'closes_on', label: 'Applications close', required: false, help: 'A date on or after the opening date.' },
+  { key: 'authorization_ref', label: 'Hiring authorization reference', required: false, help: 'The resolution or approval this hiring rests on.' },
+];
+export const headerLabel = (c: Column) => `${c.label}${c.required ? ' *' : ''}`;
+
+/** The blank template: the headings only, so nothing in it can be imported by mistake. */
+export function templateCsv(): string {
+  return toCsv([COLUMNS.map(headerLabel)]);
+}
+
+export const INDIAN_STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh',
+  'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha',
+  'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+  'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
+  'Ladakh', 'Lakshadweep', 'Puducherry',
+];
+
+/**
+ * Karate instructors in every state and union territory (owner, 27 November
+ * 2026: "we need thousands of karate instructors in all regions of India").
+ * A STARTING SHEET, not vacancies: one row per state and union territory with
+ * the post described, and the decisions left blank for HR — how many openings
+ * in each place, the employment type, the qualifications and experience
+ * required, the reporting line and the pay. A row with a blank required field
+ * is refused on upload, so nothing can be imported until HR has decided it.
+ * The description and responsibilities are a draft for HR to edit; the
+ * approval step records who approved the final wording.
+ */
+export function karateInstructorSheetCsv(): string {
+  const rows = INDIAN_STATES.map((state) => {
+    const row: Record<string, string> = {
+      title: 'Karate Instructor',
+      department: 'Karate instruction and coaching',
+      level: LEVELS.specialist,
+      country: 'India',
+      state,
+      work_arrangement: WORK_ARRANGEMENTS.on_site,
+      international: 'No',
+      description: `Teach Shotokan Karate-Do to children and adults in ${state}, to the federation's syllabus, at MMAKF and affiliated classes.`,
+      responsibilities: 'Teach classes to the federation syllabus; prepare students for gradings; keep attendance and fees in the MMAKF system; follow the federation safeguarding rules when teaching children; take part in federation events.',
+      salary_currency: 'INR',
+    };
+    return COLUMNS.map((c) => row[c.key] ?? '');
+  });
+  return toCsv([COLUMNS.map(headerLabel), ...rows]);
+}
+
+/** Which column each heading is. Unknown headings are ignored and reported. */
+export function mapHeader(header: string[]): { index: Record<string, number>; unknown: string[]; missing: string[] } {
+  const index: Record<string, number> = {};
+  const unknown: string[] = [];
+  header.forEach((h, i) => {
+    const k = key(String(h).replace(/\*/g, ''));
+    const col = COLUMNS.find((c) => key(c.key) === k || key(c.label) === k);
+    if (col && index[col.key] == null) index[col.key] = i;
+    else if (k) unknown.push(String(h).slice(0, 60));
+  });
+  const missing = COLUMNS.filter((c) => c.required && index[c.key] == null).map((c) => c.label);
+  return { index, unknown, missing };
+}
+
+// ─── Validation: one row ────────────────────────────────────────────────────
+
+export interface DepartmentRef { id: number | null; code: string; name: string; active?: boolean }
+
+export interface VacancyFields {
+  title: string; departmentCode: string; departmentName: string; level: Level; employmentType: string; openings: number;
+  country: string; state: string | null; city: string | null; workArrangement: string; international: boolean;
+  description: string; responsibilities: string; qualifications: string; experience: string; skills: string | null;
+  reportsTo: string; salaryCurrency: string; salaryMinMinor: number | null; salaryMaxMinor: number | null; salaryPeriod: string | null;
+  opensOn: string | null; closesOn: string | null; authorizationRef: string | null;
+}
+
+/** Find a department by code or name: on the desk first (active or not), then in the brief's catalogue. */
+export function findDepartment(value: unknown, onDesk: DepartmentRef[]): DepartmentRef | null {
+  const k = key(value);
+  if (!k) return null;
+  const hit = onDesk.find((d) => key(d.code) === k || key(d.name) === k);
+  if (hit) return hit;
+  const cat = DEPARTMENT_CATALOGUE.find((d) => key(d.code) === k || key(d.name) === k);
+  if (!cat) return null;
+  // The catalogue's code may already be on the desk under another name.
+  return onDesk.find((d) => d.code === cat.code) ?? { id: null, code: cat.code, name: cat.name, active: true };
+}
+
+export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentRef[]): { fields: VacancyFields | null; errors: string[] } {
+  const errors: string[] = [];
+  const need = (k: string, label: string, max = 200, text = false) => {
+    const v = text ? cleanText(raw[k], max) : clean(raw[k], max);
+    if (!v) errors.push(`${label} is required.`);
+    return v;
+  };
+  const title = need('title', 'Job title', 160);
+  const dept = findDepartment(raw.department, onDesk);
+  if (!clean(raw.department)) errors.push('Department is required.');
+  else if (!dept) errors.push(`Department "${clean(raw.department, 80)}" is not on the desk. Add it under Recruitment → Departments, or use one of the listed departments.`);
+  else if (dept.active === false) errors.push(`Department "${dept.name}" is switched off on the desk.`);
+  const level = pick(raw.level, LEVELS);
+  if (!clean(raw.level)) errors.push('Employment level is required.');
+  else if (!level) errors.push(`Employment level "${clean(raw.level, 60)}" is not one of: ${Object.values(LEVELS).join('; ')}.`);
+  const type = pick(raw.employment_type, EMPLOYMENT_TYPES);
+  if (!clean(raw.employment_type)) errors.push('Employment type is required.');
+  else if (!type) errors.push(`Employment type "${clean(raw.employment_type, 60)}" is not one of: ${Object.values(EMPLOYMENT_TYPES).join('; ')}.`);
+  const openingsText = clean(raw.openings, 20).replace(/,/g, '').replace(/\.0+$/, '');
+  const openings = Number(openingsText);
+  if (!openingsText) errors.push('Number of openings is required.');
+  else if (!/^\d+$/.test(openingsText) || openings < 1 || openings > 100_000) errors.push(`Number of openings must be a whole number from 1 to 100,000 (it says "${clean(raw.openings, 20)}").`);
+  const country = need('country', 'Country', 80);
+  const arrangement = pick(raw.work_arrangement, WORK_ARRANGEMENTS);
+  if (!clean(raw.work_arrangement)) errors.push('Work arrangement is required.');
+  else if (!arrangement) errors.push('Work arrangement must be On site, Hybrid or Remote.');
+  const inIndia = key(country) === 'india';
+  let state = clean(raw.state, 80) || null;
+  if (inIndia && arrangement !== 'remote' && !state) errors.push('State is required for a post in India that is not remote.');
+  if (state && inIndia) {
+    const known = INDIAN_STATES.find((x) => key(x) === key(state));
+    if (!known) errors.push(`State "${state}" is not an Indian state or union territory.`);
+    else state = known;
+  }
+  const intlText = key(raw.international);
+  if (intlText && !['yes', 'y', 'true', '1', 'no', 'n', 'false', '0'].includes(intlText)) errors.push('International must be Yes or No.');
+  const international = !inIndia || ['yes', 'y', 'true', '1'].includes(intlText);
+  const description = need('description', 'Job description', 8000, true);
+  const responsibilities = need('responsibilities', 'Responsibilities', 8000, true);
+  const qualifications = need('qualifications', 'Required qualifications', 8000, true);
+  const experience = need('experience', 'Required experience', 2000, true);
+  const reportsTo = need('reports_to', 'Reports to', 160);
+  const currency = (clean(raw.salary_currency, 3) || (inIndia ? 'INR' : '')).toUpperCase();
+  const minMinor = majorToMinor(raw.salary_min);
+  const maxMinor = majorToMinor(raw.salary_max);
+  if (Number.isNaN(minMinor)) errors.push(`Salary from must be a number (it says "${clean(raw.salary_min, 30)}").`);
+  if (Number.isNaN(maxMinor)) errors.push(`Salary to must be a number (it says "${clean(raw.salary_max, 30)}").`);
+  const lo = minMinor != null && !Number.isNaN(minMinor) ? minMinor : null;
+  const hi = maxMinor != null && !Number.isNaN(maxMinor) ? maxMinor : null;
+  const anySalary = lo != null || hi != null;
+  if (anySalary && !/^[A-Z]{3}$/.test(currency)) errors.push('Salary currency must be a three-letter code such as INR or USD.');
+  if (lo != null && hi != null && hi < lo) errors.push('Salary to cannot be less than salary from.');
+  const period = pick(raw.salary_period, PERIOD_WORDS);
+  if (clean(raw.salary_period) && !period) errors.push('Salary period must be month, year, hour, session or engagement.');
+  if (anySalary && !period && !clean(raw.salary_period)) errors.push('Salary period is required when a salary is given.');
+  const opensOn = parseDate(raw.opens_on);
+  const closesOn = parseDate(raw.closes_on);
+  if (opensOn === 'bad') errors.push(`Applications open is not a date (it says "${clean(raw.opens_on, 30)}").`);
+  if (closesOn === 'bad') errors.push(`Applications close is not a date (it says "${clean(raw.closes_on, 30)}").`);
+  if (opensOn && closesOn && opensOn !== 'bad' && closesOn !== 'bad' && closesOn < opensOn) errors.push('Applications cannot close before they open.');
+  if (errors.length || !dept) return { fields: null, errors };
+  return {
+    errors,
+    fields: {
+      title, departmentCode: dept.code, departmentName: dept.name, level: level as Level, employmentType: String(type), openings,
+      country: inIndia ? 'India' : country, state, city: clean(raw.city, 80) || null, workArrangement: String(arrangement), international,
+      description, responsibilities, qualifications, experience, skills: cleanText(raw.skills, 4000) || null, reportsTo,
+      salaryCurrency: currency || 'INR', salaryMinMinor: lo, salaryMaxMinor: hi,
+      salaryPeriod: period ? String(period) : null, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
+      authorizationRef: clean(raw.authorization_ref, 160) || null,
+    },
+  };
+}
+
+/** A vacancy as the form's values, to correct a draft. */
+export function formValuesOf(v: any, departmentName?: string | null): Record<string, string> {
+  return {
+    title: v.title ?? '', department: departmentName ?? '', level: LEVELS[v.level as Level] ?? v.level ?? '',
+    employment_type: EMPLOYMENT_TYPES[v.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? v.employmentType ?? '',
+    openings: String(v.openings ?? ''), country: v.country ?? 'India', state: v.state ?? '', city: v.city ?? '',
+    work_arrangement: WORK_ARRANGEMENTS[v.workArrangement as keyof typeof WORK_ARRANGEMENTS] ?? '',
+    international: v.international ? 'Yes' : 'No', description: v.description ?? '', responsibilities: v.responsibilities ?? '',
+    qualifications: v.qualifications ?? '', experience: v.experience ?? '', skills: v.skills ?? '', reports_to: v.reportsTo ?? '',
+    salary_currency: v.salaryCurrency ?? 'INR', salary_min: minorToMajorText(v.salaryMinMinor), salary_max: minorToMajorText(v.salaryMaxMinor),
+    salary_period: v.salaryPeriod ?? '', opens_on: v.opensOn ?? '', closes_on: v.closesOn ?? '', authorization_ref: v.authorizationRef ?? '',
+  };
+}
+
+// ─── Departments ────────────────────────────────────────────────────────────
+
+export async function deskDepartments(db: DB): Promise<DepartmentRef[]> {
+  return db.select({ id: departments.id, code: departments.code, name: departments.name, active: departments.active })
+    .from(departments).orderBy(asc(departments.name));
+}
+
+/** Department ids for these catalogue codes, creating any the desk does not have yet (audited). */
+async function departmentIds(db: DB, ctx: AuditContext, wanted: Array<{ code: string; name: string }>): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const codes = [...new Set(wanted.map((d) => d.code))];
+  if (!codes.length) return out;
+  const had = await db.select({ id: departments.id, code: departments.code }).from(departments).where(inArray(departments.code, codes));
+  for (const d of had as any[]) out.set(d.code, d.id);
+  for (const code of codes) {
+    if (out.has(code)) continue;
+    const name = wanted.find((d) => d.code === code)!.name;
+    const [row] = await db.insert(departments).values({ code, name }).onConflictDoNothing().returning({ id: departments.id });
+    if (row) {
+      await writeAudit(db, ctx, { entityType: 'department', entityId: row.id, action: 'create', newValue: { code, name, via: 'recruitment catalogue' } });
+      out.set(code, row.id);
+    } else {
+      const [again] = await db.select({ id: departments.id }).from(departments).where(eq(departments.code, code)).limit(1);
+      out.set(code, again.id);
+    }
+  }
+  return out;
+}
+
+/** A department the brief did not list, added by an approver. */
+export async function addDepartment(db: DB, ctx: AuditContext, input: { code: string; name: string }) {
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
+  const code = clean(input.code, 30).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  const name = clean(input.name, 120);
+  if (code.length < 2 || name.length < 3) throw new RecruitmentError('bad_department', 'A department needs a code (letters and digits) and a name.');
+  const [row] = await db.insert(departments).values({ code, name }).onConflictDoNothing().returning();
+  if (!row) throw new RecruitmentError('department_exists', `A department with the code ${code} already exists.`);
+  await writeAudit(db, ctx, { entityType: 'department', entityId: row.id, action: 'create', newValue: { code, name, via: 'recruitment' } });
+  return row;
+}
+
+// ─── Creating and correcting vacancies ──────────────────────────────────────
+
+function fieldColumns(f: VacancyFields) {
+  return {
+    title: f.title,
+    summary: f.description.slice(0, 280),
+    description: f.description,
+    requirements: f.qualifications,
+    responsibilities: f.responsibilities,
+    qualifications: f.qualifications,
+    experience: f.experience,
+    skills: f.skills,
+    level: f.level,
+    employmentType: f.employmentType as any,
+    location: [f.city, f.state, f.workArrangement === 'remote' ? 'Remote' : null, f.country].filter(Boolean).join(', '),
+    country: f.country,
+    state: f.state,
+    city: f.city,
+    workArrangement: f.workArrangement,
+    international: f.international,
+    openings: f.openings,
+    salaryCurrency: f.salaryCurrency,
+    salaryMinMinor: f.salaryMinMinor,
+    salaryMaxMinor: f.salaryMaxMinor,
+    salaryPeriod: f.salaryPeriod,
+    reportsTo: f.reportsTo,
+    authorizationRef: f.authorizationRef,
+    opensOn: f.opensOn,
+    closesOn: f.closesOn,
+    dedupeKey: dedupeKey(f),
+  };
+}
+
+/**
+ * A new vacancy's row. The public address is made once, here, from the title,
+ * the place and the reference's random part, and never changes afterwards —
+ * correcting a title must not move a link a candidate has already shared.
+ */
+function vacancyValues(f: VacancyFields, deptId: number, ctx: AuditContext, extra: Record<string, unknown> = {}) {
+  const ref = reference('VAC');
+  const place = f.city || f.state || (f.workArrangement === 'remote' ? 'remote' : f.country);
+  return {
+    reference: ref,
+    departmentId: deptId,
+    slug: `${slugify(f.title)}-${slugify(place)}-${ref.slice(-8).toLowerCase()}`,
+    ...fieldColumns(f),
+    salaryStatus: f.salaryMinMinor != null || f.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed',
+    stages: defaultStages(f.level, f.departmentCode),
+    status: 'draft' as any,
+    published: false,
+    createdByUserId: ctx.principal.userId ?? null,
+    ...extra,
+  };
+}
+
+async function liveDuplicate(db: DB, keyValue: string, exceptId?: number) {
+  const conds: any[] = [eq(w.vacancies.dedupeKey, keyValue), notInArray(w.vacancies.status, [...ENDED] as any)];
+  if (exceptId) conds.push(ne(w.vacancies.id, exceptId));
+  const [dupe] = await db.select({ reference: w.vacancies.reference }).from(w.vacancies).where(and(...conds)).limit(1);
+  return dupe ?? null;
+}
+
+/** One vacancy from the desk's form: a draft, never advertised. */
+export async function createCatalogueVacancy(db: DB, ctx: AuditContext, raw: Record<string, unknown>) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const { fields, errors } = validateFields(raw, await deskDepartments(db));
+  if (!fields) throw new RecruitmentError('invalid', errors.join(' '));
+  const dupe = await liveDuplicate(db, dedupeKey(fields));
+  if (dupe) throw new RecruitmentError('duplicate', `The same post already exists as ${dupe.reference}. Change its openings instead of adding another.`);
+  const ids = await departmentIds(db, ctx, [{ code: fields.departmentCode, name: fields.departmentName }]);
+  const [row] = await db.insert(w.vacancies).values(vacancyValues(fields, ids.get(fields.departmentCode)!, ctx)).returning();
+  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: row.id, action: 'create', newValue: { reference: row.reference, title: row.title, openings: row.openings, status: 'draft' } });
+  return row;
+}
+
+/** Correct a DRAFT. An approved vacancy is returned to draft first, so a change is never published unapproved. */
+export async function updateDraftVacancy(db: DB, ctx: AuditContext, vacancyId: number, raw: Record<string, unknown>) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+  if (v.status !== 'draft') throw new RecruitmentError('stage', 'Only a draft can be corrected. An approver can return this vacancy to draft first.');
+  const { fields, errors } = validateFields(raw, await deskDepartments(db));
+  if (!fields) throw new RecruitmentError('invalid', errors.join(' '));
+  const dupe = await liveDuplicate(db, dedupeKey(fields), vacancyId);
+  if (dupe) throw new RecruitmentError('duplicate', `The same post already exists as ${dupe.reference}.`);
+  const ids = await departmentIds(db, ctx, [{ code: fields.departmentCode, name: fields.departmentName }]);
+  const salaryChanged = Number(v.salaryMinMinor ?? -1) !== Number(fields.salaryMinMinor ?? -1)
+    || Number(v.salaryMaxMinor ?? -1) !== Number(fields.salaryMaxMinor ?? -1)
+    || (v.salaryCurrency ?? 'INR') !== fields.salaryCurrency || (v.salaryPeriod ?? null) !== fields.salaryPeriod;
+  const set: Record<string, unknown> = { ...fieldColumns(fields), departmentId: ids.get(fields.departmentCode)!, updatedAt: new Date() };
+  if (salaryChanged) {
+    set.salaryStatus = fields.salaryMinMinor != null || fields.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed';
+    set.salaryApprovedByUserId = null;
+    set.salaryApprovedAt = null;
+  }
+  const [row] = await db.update(w.vacancies).set(set).where(eq(w.vacancies.id, vacancyId)).returning();
+  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { title: v.title, openings: v.openings }, newValue: { title: row.title, openings: row.openings, salaryReset: salaryChanged } });
+  return row;
+}
+
+// ─── Spreadsheet imports ────────────────────────────────────────────────────
+
+export const STAGE_CHUNK = 300;
+export const IMPORT_BATCH = 200;
+
+function importRef(): string {
+  const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  let r = '';
+  for (const b of crypto.randomBytes(8)) r += A[b % 32];
+  return `MMAKF-IMP-${new Date().getUTCFullYear()}-${r}`;
+}
+
+export async function startImport(db: DB, ctx: AuditContext, input: { filename: string; totalRows: number; header: string[] }) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const total = Number(input.totalRows);
+  if (!Number.isInteger(total) || total < 1) throw new RecruitmentError('empty', 'The file has no rows under its headings.');
+  if (total > 20_000) throw new RecruitmentError('too_many', 'At most 20,000 rows in one file: split it into smaller files.');
+  const map = mapHeader(Array.isArray(input.header) ? input.header.map(String) : []);
+  if (map.missing.length) throw new RecruitmentError('missing_columns', `The file is missing these columns: ${map.missing.join(', ')}. Download the template for the headings.`);
+  const [row] = await db.insert(w.vacancyImports).values({
+    ref: importRef(), filename: clean(input.filename, 160) || 'upload', status: 'staging', totalRows: total,
+    uploadedByUserId: ctx.principal.userId ?? null, uploadedByLabel: ctx.principal.label ?? null,
+  }).returning();
+  await writeAudit(db, ctx, { entityType: 'vacancy_import', entityId: row.id, action: 'create', newValue: { ref: row.ref, filename: row.filename, totalRows: total } });
+  return { id: row.id as number, ref: row.ref as string, unknownColumns: map.unknown };
+}
+
+/** The raw cells of a row as the template's fields. */
+function rawOf(cells: string[], index: Record<string, number>): Record<string, string> {
+  const raw: Record<string, string> = {};
+  for (const c of COLUMNS) raw[c.key] = index[c.key] != null ? String(cells[index[c.key]] ?? '').slice(0, 8000) : '';
+  return raw;
+}
+
+/**
+ * Validate one chunk of rows and keep each with its errors. Each row carries
+ * the number it has in the sheet (the heading is row 1). A chunk sent twice —
+ * a retry after a dropped connection — is not counted twice.
+ */
+export async function stageRows(db: DB, ctx: AuditContext, importId: number, input: { header: string[]; rows: Array<{ n: number; c: string[] }> }) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [imp] = await db.select().from(w.vacancyImports).where(eq(w.vacancyImports.id, importId)).limit(1);
+  if (!imp) throw new RecruitmentError('not_found', 'No such import.');
+  if (imp.status !== 'staging') throw new RecruitmentError('stage', 'This import has already been checked.');
+  const sent = Array.isArray(input.rows) ? input.rows : [];
+  if (sent.length > STAGE_CHUNK) throw new RecruitmentError('chunk', `At most ${STAGE_CHUNK} rows at a time.`);
+  const byNo = new Map<number, string[]>();
+  for (const r of sent) {
+    const n = Number(r?.n);
+    if (Number.isInteger(n) && n >= 2 && n <= 2_000_000 && Array.isArray(r?.c) && !byNo.has(n)) byNo.set(n, r.c.slice(0, 60).map((x) => String(x ?? '')));
+  }
+  const nos = [...byNo.keys()];
+  const had = nos.length ? new Set((await db.select({ n: w.vacancyImportRows.rowNo }).from(w.vacancyImportRows)
+    .where(and(eq(w.vacancyImportRows.importId, importId), inArray(w.vacancyImportRows.rowNo, nos))) as any[]).map((r) => Number(r.n))) : new Set<number>();
+  const fresh = nos.filter((n) => !had.has(n));
+  if (imp.stagedRows + fresh.length > imp.totalRows) throw new RecruitmentError('chunk', 'More rows arrived than the file declared. Cancel this import and upload the file again.');
+  const { index } = mapHeader((Array.isArray(input.header) ? input.header : []).map(String));
+  const onDesk = await deskDepartments(db);
+  const checked = fresh.map((n) => {
+    const raw = rawOf(byNo.get(n)!, index);
+    const { fields, errors } = validateFields(raw, onDesk);
+    return { n, raw, fields, errors: [...errors], key: fields ? dedupeKey(fields) : null };
+  });
+  // Duplicates: within this chunk, earlier in this file, or already a live vacancy.
+  const keys = [...new Set(checked.map((c) => c.key).filter(Boolean) as string[])];
+  const live = keys.length ? new Set((await db.select({ k: w.vacancies.dedupeKey }).from(w.vacancies)
+    .where(and(inArray(w.vacancies.dedupeKey, keys), notInArray(w.vacancies.status, [...ENDED] as any))) as any[]).map((r) => r.k)) : new Set<string>();
+  const earlier = keys.length ? new Set((await db.select({ k: w.vacancyImportRows.dedupeKey }).from(w.vacancyImportRows)
+    .where(and(eq(w.vacancyImportRows.importId, importId), inArray(w.vacancyImportRows.dedupeKey, keys), inArray(w.vacancyImportRows.status, ['valid', 'imported']))) as any[]).map((r) => r.k)) : new Set<string>();
+  const seen = new Set<string>();
+  const values = checked.map((c) => {
+    let status = c.errors.length ? 'invalid' : 'valid';
+    if (status === 'valid' && c.key) {
+      if (live.has(c.key)) { status = 'duplicate'; c.errors.push('The same post is already on the desk (same title, department, place, level and type). Change its openings there instead.'); }
+      else if (earlier.has(c.key) || seen.has(c.key)) { status = 'duplicate'; c.errors.push('The same post appears earlier in this file. Put all its openings in one row.'); }
+      seen.add(c.key);
+    }
+    return { importId, rowNo: c.n, data: c.raw, errors: c.errors, status, dedupeKey: c.key, openings: c.fields?.openings ?? null };
+  });
+  if (!values.length) return { staged: 0, valid: 0, invalid: 0, alreadyStaged: had.size };
+  // The rows and the counts together, or neither.
+  const inserted: any[] = await db.transaction(async (tx: DB) => {
+    const made: any[] = await tx.insert(w.vacancyImportRows).values(values).onConflictDoNothing().returning({ status: w.vacancyImportRows.status });
+    if (made.length) {
+      const ok = made.filter((v) => v.status === 'valid').length;
+      await tx.update(w.vacancyImports).set({
+        stagedRows: sql`${w.vacancyImports.stagedRows} + ${made.length}`,
+        validRows: sql`${w.vacancyImports.validRows} + ${ok}`,
+        invalidRows: sql`${w.vacancyImports.invalidRows} + ${made.length - ok}`,
+        updatedAt: new Date(),
+      }).where(eq(w.vacancyImports.id, importId));
+    }
+    return made;
+  });
+  const valid = inserted.filter((v) => v.status === 'valid').length;
+  return { staged: inserted.length, valid, invalid: inserted.length - valid, alreadyStaged: had.size };
+}
+
+/** Every row has arrived: the import waits for HR to look at it. */
+export async function finishImport(db: DB, ctx: AuditContext, importId: number) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [imp] = await db.select().from(w.vacancyImports).where(eq(w.vacancyImports.id, importId)).limit(1);
+  if (!imp) throw new RecruitmentError('not_found', 'No such import.');
+  if (imp.status !== 'staging') throw new RecruitmentError('stage', 'This import is not waiting to be checked.');
+  if (imp.stagedRows < imp.totalRows) {
+    throw new RecruitmentError('incomplete', `Only ${imp.stagedRows} of ${imp.totalRows} rows arrived. Cancel this import and upload the file again.`);
+  }
+  const [u] = await db.update(w.vacancyImports).set({ status: 'validated', updatedAt: new Date() })
+    .where(and(eq(w.vacancyImports.id, importId), eq(w.vacancyImports.status, 'staging'))).returning();
+  if (!u) throw new RecruitmentError('stage', 'This import is not waiting to be checked.');
+  await writeAudit(db, ctx, { entityType: 'vacancy_import', entityId: importId, action: 'update', newValue: { status: 'validated', valid: u.validRows, invalid: u.invalidRows } });
+  return u;
+}
+
+/**
+ * Turn the next batch of valid rows into vacancies — drafts, or submitted for
+ * approval if the uploader asked. Never published. Call again until done; an
+ * interrupted import continues from where it stopped, and a second request at
+ * the same time waits for the first and then finds its rows already imported.
+ */
+export async function importBatch(db: DB, ctx: AuditContext, importId: number, opts: { submit?: boolean } = {}) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  return db.transaction(async (tx: DB) => {
+    const [imp] = await tx.select().from(w.vacancyImports).where(eq(w.vacancyImports.id, importId)).limit(1).for('update');
+    if (!imp) throw new RecruitmentError('not_found', 'No such import.');
+    if (!['validated', 'importing'].includes(imp.status)) {
+      throw new RecruitmentError('stage', imp.status === 'imported' ? 'This import is complete.' : imp.status === 'cancelled' ? 'This import was cancelled.' : 'Check the file before importing it.');
+    }
+    const submit = imp.status === 'importing' ? Boolean(imp.submitOnImport) : Boolean(opts.submit);
+    const now = new Date();
+    const batch: any[] = await tx.select().from(w.vacancyImportRows)
+      .where(and(eq(w.vacancyImportRows.importId, importId), eq(w.vacancyImportRows.status, 'valid')))
+      .orderBy(asc(w.vacancyImportRows.rowNo)).limit(IMPORT_BATCH);
+
+    // Validate again — a department may have been switched off since the check.
+    const onDesk = await deskDepartments(tx);
+    const ready: Array<{ rowId: number; fields: VacancyFields }> = [];
+    const nowInvalid: Array<{ rowId: number; errors: string[] }> = [];
+    for (const r of batch) {
+      const { fields, errors } = validateFields(r.data ?? {}, onDesk);
+      if (fields) ready.push({ rowId: r.id, fields });
+      else nowInvalid.push({ rowId: r.id, errors });
+    }
+    // Duplicates of live vacancies, or of another row in this batch.
+    const keys = [...new Set(ready.map((x) => dedupeKey(x.fields)))];
+    const live = keys.length ? new Set((await tx.select({ k: w.vacancies.dedupeKey }).from(w.vacancies)
+      .where(and(inArray(w.vacancies.dedupeKey, keys), notInArray(w.vacancies.status, [...ENDED] as any))) as any[]).map((r) => r.k)) : new Set<string>();
+    const seen = new Set<string>();
+    const toCreate: typeof ready = [];
+    const dupes: number[] = [];
+    for (const x of ready) {
+      const k = dedupeKey(x.fields);
+      if (live.has(k) || seen.has(k)) dupes.push(x.rowId);
+      else { seen.add(k); toCreate.push(x); }
+    }
+
+    let created = 0;
+    let openings = 0;
+    if (toCreate.length) {
+      const ids = await departmentIds(tx, ctx, toCreate.map((x) => ({ code: x.fields.departmentCode, name: x.fields.departmentName })));
+      const values = toCreate.map((x) => vacancyValues(x.fields, ids.get(x.fields.departmentCode)!, ctx, {
+        importId, ...(submit ? { status: 'submitted', submittedAt: now } : {}),
+      }));
+      const made: any[] = await tx.insert(w.vacancies).values(values).returning({ id: w.vacancies.id, dedupeKey: w.vacancies.dedupeKey });
+      const idByKey = new Map(made.map((m) => [m.dedupeKey, m.id]));
+      const pairs = toCreate.map((x) => [x.rowId, idByKey.get(dedupeKey(x.fields))] as [number, number]).filter((p) => p[1] != null);
+      if (pairs.length) {
+        await tx.update(w.vacancyImportRows).set({
+          status: 'imported',
+          vacancyId: sql`(case ${w.vacancyImportRows.id} ${sql.join(pairs.map(([rid, vid]) => sql`when ${rid}::int then ${vid}::int`), sql` `)} end)`,
+        }).where(inArray(w.vacancyImportRows.id, pairs.map((p) => p[0])));
+      }
+      created = made.length;
+      for (const x of toCreate) openings += x.fields.openings;
+    }
+    if (dupes.length) {
+      await tx.update(w.vacancyImportRows).set({ status: 'duplicate', errors: ['The same post was added to the desk before this row was imported.'] })
+        .where(inArray(w.vacancyImportRows.id, dupes));
+    }
+    for (const x of nowInvalid) {
+      await tx.update(w.vacancyImportRows).set({ status: 'invalid', errors: x.errors }).where(eq(w.vacancyImportRows.id, x.rowId));
+    }
+    const moved = dupes.length + nowInvalid.length;
+    const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(w.vacancyImportRows)
+      .where(and(eq(w.vacancyImportRows.importId, importId), eq(w.vacancyImportRows.status, 'valid')));
+    const remaining = Number(left?.n ?? 0);
+    const done = remaining === 0;
+    const [u] = await tx.update(w.vacancyImports).set({
+      status: done ? 'imported' : 'importing',
+      submitOnImport: submit,
+      importedRows: sql`${w.vacancyImports.importedRows} + ${created}`,
+      importedOpenings: sql`${w.vacancyImports.importedOpenings} + ${openings}`,
+      validRows: sql`${w.vacancyImports.validRows} - ${moved}`,
+      invalidRows: sql`${w.vacancyImports.invalidRows} + ${moved}`,
+      finishedAt: done ? now : null,
+      updatedAt: now,
+    }).where(eq(w.vacancyImports.id, importId)).returning();
+    if (created || moved) {
+      await writeAudit(tx, ctx, { entityType: 'vacancy_import', entityId: importId, action: 'update', newValue: { imported: created, openings, refused: moved, as: submit ? 'submitted' : 'draft', done } });
+    }
+    return { created, openings, refused: moved, remaining, done, importedRows: Number(u.importedRows), importedOpenings: Number(u.importedOpenings) };
+  });
+}
+
+export async function cancelImport(db: DB, ctx: AuditContext, importId: number) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [u] = await db.update(w.vacancyImports).set({ status: 'cancelled', updatedAt: new Date() })
+    .where(and(eq(w.vacancyImports.id, importId), inArray(w.vacancyImports.status, ['staging', 'validated']))).returning();
+  if (!u) throw new RecruitmentError('stage', 'Only an import that has not started importing can be cancelled.');
+  await writeAudit(db, ctx, { entityType: 'vacancy_import', entityId: importId, action: 'update', newValue: { status: 'cancelled' } });
+  return u;
+}
+
+export async function listImports(db: DB, principal: Principal, limit = 20) {
+  assertCanAnywhere(principal, 'hiring:read');
+  return db.select().from(w.vacancyImports).orderBy(desc(w.vacancyImports.id)).limit(Math.min(50, limit));
+}
+
+export type ImportShow = 'problems' | 'valid' | 'imported';
+
+export async function importDetail(db: DB, principal: Principal, importId: number, opts: { show?: ImportShow; page?: number } = {}) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const [imp] = await db.select().from(w.vacancyImports).where(eq(w.vacancyImports.id, importId)).limit(1);
+  if (!imp) return null;
+  const show: ImportShow = opts.show ?? 'problems';
+  const statuses = show === 'problems' ? ['invalid', 'duplicate'] : show === 'valid' ? ['valid'] : ['imported'];
+  const page = Math.max(1, Math.trunc(Number(opts.page) || 1));
+  const rows = await db.select().from(w.vacancyImportRows)
+    .where(and(eq(w.vacancyImportRows.importId, importId), inArray(w.vacancyImportRows.status, statuses)))
+    .orderBy(asc(w.vacancyImportRows.rowNo)).limit(50).offset((page - 1) * 50);
+  const counts = await db.select({ status: w.vacancyImportRows.status, n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancyImportRows.openings}), 0)::int` })
+    .from(w.vacancyImportRows).where(eq(w.vacancyImportRows.importId, importId)).groupBy(w.vacancyImportRows.status);
+  const by: Record<string, { n: number; openings: number }> = {};
+  for (const c of counts as any[]) by[c.status] = { n: Number(c.n), openings: Number(c.openings) };
+  return { imp, rows: rows as any[], counts: by, show, page };
+}
+
+export async function importRow(db: DB, principal: Principal, importId: number, rowId: number) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const [row] = await db.select().from(w.vacancyImportRows)
+    .where(and(eq(w.vacancyImportRows.importId, importId), eq(w.vacancyImportRows.id, rowId))).limit(1);
+  return row ?? null;
+}
+
+/** Correct a refused row in place. A corrected row joins the import; if the import had finished, it can be resumed. */
+export async function correctRow(db: DB, ctx: AuditContext, importId: number, rowId: number, raw: Record<string, unknown>) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [imp] = await db.select().from(w.vacancyImports).where(eq(w.vacancyImports.id, importId)).limit(1);
+  if (!imp) throw new RecruitmentError('not_found', 'No such import.');
+  if (!['validated', 'importing', 'imported'].includes(imp.status)) throw new RecruitmentError('stage', 'Rows can be corrected once the file has been checked.');
+  const [row] = await db.select().from(w.vacancyImportRows).where(and(eq(w.vacancyImportRows.importId, importId), eq(w.vacancyImportRows.id, rowId))).limit(1);
+  if (!row) throw new RecruitmentError('not_found', 'No such row.');
+  if (!['invalid', 'duplicate'].includes(row.status)) throw new RecruitmentError('stage', 'Only a refused row can be corrected here.');
+  const data: Record<string, string> = {};
+  for (const c of COLUMNS) data[c.key] = String(raw[c.key] ?? '').slice(0, 8000);
+  const { fields, errors } = validateFields(data, await deskDepartments(db));
+  let status = fields ? 'valid' : 'invalid';
+  const k = fields ? dedupeKey(fields) : null;
+  if (fields && k) {
+    if (await liveDuplicate(db, k)) { status = 'duplicate'; errors.push('The same post is already on the desk. Change its openings there instead.'); }
+    else {
+      const [other] = await db.select({ id: w.vacancyImportRows.id }).from(w.vacancyImportRows)
+        .where(and(eq(w.vacancyImportRows.importId, importId), eq(w.vacancyImportRows.dedupeKey, k), ne(w.vacancyImportRows.id, rowId), inArray(w.vacancyImportRows.status, ['valid', 'imported']))).limit(1);
+      if (other) { status = 'duplicate'; errors.push('The same post appears in another row of this file.'); }
+    }
+  }
+  await db.update(w.vacancyImportRows).set({ data, errors, status, dedupeKey: k, openings: fields?.openings ?? null }).where(eq(w.vacancyImportRows.id, rowId));
+  if (status === 'valid') {
+    await db.update(w.vacancyImports).set({
+      validRows: sql`${w.vacancyImports.validRows} + 1`, invalidRows: sql`${w.vacancyImports.invalidRows} - 1`,
+      ...(imp.status === 'imported' ? { status: 'importing', finishedAt: null } : {}), updatedAt: new Date(),
+    }).where(eq(w.vacancyImports.id, importId));
+  }
+  await writeAudit(db, ctx, { entityType: 'vacancy_import', entityId: importId, action: 'update', newValue: { correctedRow: row.rowNo, status } });
+  return { status, errors };
+}
+
+/** The rows that were refused, with the reasons, to correct in the spreadsheet and upload again. */
+export async function rejectedRowsCsv(db: DB, principal: Principal, importId: number): Promise<string> {
+  assertCanAnywhere(principal, 'hiring:read');
+  const rows = await db.select().from(w.vacancyImportRows)
+    .where(and(eq(w.vacancyImportRows.importId, importId), inArray(w.vacancyImportRows.status, ['invalid', 'duplicate'])))
+    .orderBy(asc(w.vacancyImportRows.rowNo)).limit(20_000);
+  return toCsv([
+    ['Row in your file', 'Why it was refused', ...COLUMNS.map(headerLabel)],
+    ...(rows as any[]).map((r) => [r.rowNo, ((r.errors as string[]) ?? []).join(' '), ...COLUMNS.map((c) => (r.data as any)?.[c.key] ?? '')]),
+  ]);
+}
+
+// ─── The approval workflow ──────────────────────────────────────────────────
+
+export const ACTIONS = {
+  submit: { from: ['draft'], to: 'submitted', needs: 'hiring:write', label: 'Submit for approval' },
+  review: { from: ['submitted'], to: 'under_review', needs: 'hiring:decide', label: 'Take under review' },
+  approve: { from: ['submitted', 'under_review'], to: 'open', needs: 'hiring:decide', label: 'Approve' },
+  return: { from: ['submitted', 'under_review', 'open'], to: 'draft', needs: 'hiring:decide', label: 'Return to draft' },
+  publish: { from: ['open'], to: 'open', needs: 'hiring:decide', label: 'Publish on the careers page' },
+  unpublish: { from: ['open'], to: 'open', needs: 'hiring:decide', label: 'Take off the careers page' },
+  close: { from: ['open'], to: 'closed', needs: 'hiring:decide', label: 'Close' },
+  fill: { from: ['open'], to: 'filled', needs: 'hiring:decide', label: 'Mark filled' },
+  cancel: { from: ['draft', 'submitted', 'under_review', 'open'], to: 'withdrawn', needs: 'hiring:decide', label: 'Cancel' },
+} as const;
+export type Action = keyof typeof ACTIONS;
+export const BULK_LIMIT = 200;
+
+/** Which actions a vacancy in this state offers to this principal. */
+export function actionsFor(v: { status: string; published?: boolean | null }, principal: Principal | null | undefined): Action[] {
+  if (!principal) return [];
+  return (Object.keys(ACTIONS) as Action[]).filter((a) => {
+    const spec = ACTIONS[a];
+    if (!(spec.from as readonly string[]).includes(v.status)) return false;
+    if (a === 'publish' && v.published) return false;
+    if (a === 'unpublish' && !v.published) return false;
+    return canAnywhere(principal, spec.needs as any);
+  });
+}
+
+/**
+ * Apply an action to one vacancy or many (at most 200 at a time). Each vacancy
+ * moves only from the states the action allows; the rest are left as they
+ * are and counted. Every change is audited, vacancy by vacancy, in one
+ * statement; publishing also tells the federation's feed, as one publication
+ * by publishVacancy() does.
+ */
+export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], action: Action, note?: string | null) {
+  const a = ACTIONS[action];
+  if (!a) throw new RecruitmentError('action', 'Unknown action.');
+  assertCanAnywhere(ctx.principal, a.needs as any);
+  const list = [...new Set((ids ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!list.length) throw new RecruitmentError('none', 'Choose at least one vacancy.');
+  if (list.length > BULK_LIMIT) throw new RecruitmentError('too_many', `At most ${BULK_LIMIT} vacancies at a time.`);
+  const reason = clean(note, 300);
+  if ((action === 'return' || action === 'cancel') && !reason) throw new RecruitmentError('note', 'Say why: the person who drafted it reads the reason.');
+  const now = new Date();
+  const set: Record<string, unknown> = { status: a.to, updatedAt: now };
+  const where: any[] = [inArray(w.vacancies.id, list), inArray(w.vacancies.status, a.from as any)];
+  if (action === 'submit') set.submittedAt = now;
+  if (action === 'approve') { set.approvedByUserId = ctx.principal.userId ?? null; set.approvedAt = now; }
+  if (action === 'publish') { delete set.status; set.published = true; set.publishedAt = now; where.push(eq(w.vacancies.published, false), sql`${w.vacancies.slug} is not null`); }
+  if (action === 'unpublish') { delete set.status; set.published = false; where.push(eq(w.vacancies.published, true)); }
+  if (['close', 'fill', 'cancel', 'return'].includes(action)) set.published = false;
+  if (action === 'return') { set.approvedByUserId = null; set.approvedAt = null; }
+  const moved: any[] = await db.update(w.vacancies).set(set).where(and(...where))
+    .returning({ id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title });
+  if (moved.length) {
+    const ipHash = hashIp(ctx.ip);
+    await db.insert(s.auditEvents).values(moved.map((v) => ({
+      actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label, actorRole: ctx.principal.bindings[0]?.role ?? null,
+      actorIpHash: ipHash, entityType: 'vacancy', entityId: String(v.id),
+      action: (action === 'approve' || action === 'publish' ? 'approve' : 'update') as any,
+      newValue: { action, status: a.to, reference: v.reference, ...(action === 'publish' ? { published: true } : {}) },
+      reason: reason || ctx.reason || null, authority: ctx.authority ?? null, requestId: ctx.requestId ?? null,
+    })));
+    if (action === 'publish') {
+      await db.insert(s.domainEvents).values(moved.map((v) => ({
+        eventType: 'VACANCY_PUBLISHED', entityType: 'vacancy', entityId: String(v.id),
+        payload: { reference: v.reference, title: v.title }, classification: 'official' as any,
+        actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label, occurredAt: now, publishedAt: now,
+      })));
+    }
+  }
+  return { moved: moved.length, skipped: list.length - moved.length };
+}
+
+/** Approve a vacancy's salary — a separate act from approving the vacancy. */
+export async function approveSalary(db: DB, ctx: AuditContext, vacancyId: number) {
+  assertCanAnywhere(ctx.principal, 'hiring:decide');
+  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+  if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
+  if (v.salaryMinMinor == null && v.salaryMaxMinor == null) throw new RecruitmentError('no_salary', 'There is no salary figure to approve: until there is, the careers page says "To be confirmed".');
+  if (v.salaryStatus === 'approved') return;
+  await db.update(w.vacancies).set({ salaryStatus: 'approved', salaryApprovedByUserId: ctx.principal.userId ?? null, salaryApprovedAt: new Date(), updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
+  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'approve', newValue: { salaryApproved: true, currency: v.salaryCurrency, minMinor: v.salaryMinMinor, maxMinor: v.salaryMaxMinor, period: v.salaryPeriod } });
+}
+
+/** Set a vacancy's own stages (kept in the catalogue's order; the first and last stages always stay). */
+export async function setStages(db: DB, ctx: AuditContext, vacancyId: number, stages: string[]) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const chosen = STAGE_ORDER.filter((st) => stages.includes(st) || FIXED_STAGES.includes(st));
+  const [row] = await db.update(w.vacancies).set({ stages: chosen, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId)).returning({ id: w.vacancies.id });
+  if (!row) throw new RecruitmentError('not_found', 'No such vacancy.');
+  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', newValue: { stages: chosen } });
+  return chosen;
+}
+
+// ─── The desk's lists and dashboard ─────────────────────────────────────────
+
+export const DESK_PAGE = 50;
+
+export async function deskVacancies(db: DB, principal: Principal, opts: { status?: string; q?: string; importId?: number; page?: number } = {}) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const conds: any[] = [];
+  if (opts.status === 'published') conds.push(eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true));
+  else if (opts.status === 'approved') conds.push(eq(w.vacancies.status, 'open'), eq(w.vacancies.published, false));
+  else if (opts.status === 'cancelled') conds.push(eq(w.vacancies.status, 'withdrawn'));
+  else if (opts.status === 'pending') conds.push(inArray(w.vacancies.status, ['submitted', 'under_review'] as any));
+  else if (opts.status && opts.status in STATUS_FILTERS && opts.status !== 'all') conds.push(eq(w.vacancies.status, opts.status as any));
+  if (opts.importId) conds.push(eq(w.vacancies.importId, opts.importId));
+  const q = clean(opts.q, 80);
+  if (q) conds.push(or(sql`${w.vacancies.title} ilike ${likeAny(q)}`, sql`${w.vacancies.reference} ilike ${likeAny(q)}`, sql`${w.vacancies.state} ilike ${likeAny(q)}`, sql`${w.vacancies.city} ilike ${likeAny(q)}`));
+  const page = Math.max(1, Math.trunc(Number(opts.page) || 1));
+  const where = conds.length ? and(...conds) : undefined;
+  const base = db.select({
+    id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title, slug: w.vacancies.slug, status: w.vacancies.status,
+    published: w.vacancies.published, openings: w.vacancies.openings, closesOn: w.vacancies.closesOn, level: w.vacancies.level,
+    state: w.vacancies.state, city: w.vacancies.city, country: w.vacancies.country, salaryStatus: w.vacancies.salaryStatus,
+    salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor, salaryCurrency: w.vacancies.salaryCurrency,
+    salaryPeriod: w.vacancies.salaryPeriod, departmentName: departments.name,
+    applications: sql<number>`(select count(*)::int from job_applications ja where ja.vacancy_id = ${w.vacancies.id})`,
+  }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId));
+  const rows = await (where ? base.where(where) : base).orderBy(desc(w.vacancies.id)).limit(DESK_PAGE).offset((page - 1) * DESK_PAGE);
+  const countQ = db.select({ n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` }).from(w.vacancies);
+  const [{ n, openings }] = await (where ? countQ.where(where) : countQ);
+  return { rows: rows as any[], total: Number(n), openings: Number(openings), page, pages: Math.max(1, Math.ceil(Number(n) / DESK_PAGE)) };
+}
+
+/** One vacancy with everything the desk shows about it. */
+export async function deskVacancy(db: DB, principal: Principal, vacancyId: number) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const [r] = await db.select({ v: w.vacancies, departmentName: departments.name, departmentCode: departments.code })
+    .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+    .where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!r) return null;
+  const people = new Set([r.v.createdByUserId, r.v.approvedByUserId, r.v.salaryApprovedByUserId].filter((x): x is number => x != null));
+  const names = people.size
+    ? new Map(((await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(inArray(s.users.id, [...people]))) as any[]).map((u) => [u.id, u.email]))
+    : new Map();
+  return {
+    ...r.v, departmentName: r.departmentName, departmentCode: r.departmentCode,
+    createdBy: names.get(r.v.createdByUserId) ?? null, approvedBy: names.get(r.v.approvedByUserId) ?? null, salaryApprovedBy: names.get(r.v.salaryApprovedByUserId) ?? null,
+  };
+}
+
+/** The applicants for a vacancy, with their stage and interviews, for the desk. */
+export async function deskApplicants(db: DB, principal: Principal, vacancyId: number) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const apps: any[] = await db.select({
+    id: w.jobApplications.id, reference: w.jobApplications.reference, applicantName: w.jobApplications.applicantName,
+    applicantEmail: w.jobApplications.applicantEmail, applicantPhone: w.jobApplications.applicantPhone,
+    yearsExperience: w.jobApplications.yearsExperience, currentEmployer: w.jobApplications.currentEmployer,
+    city: w.jobApplications.city, state: w.jobApplications.state, education: w.jobApplications.education,
+    experienceSummary: w.jobApplications.experienceSummary, coverNote: w.jobApplications.coverNote,
+    status: w.jobApplications.status, stage: w.jobApplications.stage, createdAt: w.jobApplications.createdAt,
+  }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId)).orderBy(desc(w.jobApplications.id)).limit(500);
+  const ids = apps.map((a) => a.id);
+  const interviews: any[] = ids.length ? await db.select().from(w.interviews).where(inArray(w.interviews.applicationId, ids)).orderBy(asc(w.interviews.round)) : [];
+  const offers: any[] = ids.length ? await db.select().from(w.jobOffers).where(inArray(w.jobOffers.applicationId, ids)) : [];
+  return apps.map((a) => ({
+    ...a,
+    interviews: interviews.filter((i) => i.applicationId === a.id),
+    offer: offers.find((o) => o.applicationId === a.id && ['draft', 'issued', 'accepted'].includes(o.status)) ?? null,
+  }));
+}
+
+export async function hiringDashboard(db: DB, principal: Principal) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const byStatus: any[] = await db.select({ status: w.vacancies.status, published: w.vacancies.published, n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
+    .from(w.vacancies).groupBy(w.vacancies.status, w.vacancies.published);
+  const sum = (pred: (r: any) => boolean, f: 'n' | 'openings') => byStatus.filter(pred).reduce((t, r) => t + Number(r[f]), 0);
+  const apps: any[] = await db.select({ status: w.jobApplications.status, stage: w.jobApplications.stage, n: sql<number>`count(*)::int` })
+    .from(w.jobApplications).groupBy(w.jobApplications.status, w.jobApplications.stage);
+  const byDept: any[] = await db.select({ name: departments.name, n: sql<number>`count(${w.jobApplications.id})::int` })
+    .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
+    .leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+    .groupBy(departments.name).orderBy(desc(sql`count(${w.jobApplications.id})`)).limit(8);
+  const byState: any[] = await db.select({ state: w.vacancies.state, n: sql<number>`count(${w.jobApplications.id})::int` })
+    .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
+    .groupBy(w.vacancies.state).orderBy(desc(sql`count(${w.jobApplications.id})`)).limit(8);
+  const today = istToday();
+  const soon = istToday(new Date(Date.now() + 14 * 86_400_000));
+  const closing: any[] = await db.select({ id: w.vacancies.id, title: w.vacancies.title, reference: w.vacancies.reference, closesOn: w.vacancies.closesOn, openings: w.vacancies.openings })
+    .from(w.vacancies).where(and(eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true), gte(w.vacancies.closesOn, today), lte(w.vacancies.closesOn, soon)))
+    .orderBy(asc(w.vacancies.closesOn)).limit(6);
+  const imports: any[] = await db.select().from(w.vacancyImports).where(inArray(w.vacancyImports.status, ['staging', 'validated', 'importing'])).orderBy(desc(w.vacancyImports.id)).limit(5);
+  const count = (pred: (a: any) => boolean) => apps.filter(pred).reduce((t, a) => t + Number(a.n), 0);
+  const approved = sum((r) => r.status === 'open' || r.status === 'filled', 'openings');
+  const accepted = count((a) => a.status === 'accepted');
+  const stages: Record<string, number> = {};
+  for (const a of apps) stages[a.stage] = (stages[a.stage] ?? 0) + Number(a.n);
+  return {
+    approvedOpenings: approved,
+    publishedOpenings: sum((r) => r.status === 'open' && r.published, 'openings'),
+    publishedVacancies: sum((r) => r.status === 'open' && r.published, 'n'),
+    draftVacancies: sum((r) => r.status === 'draft', 'n'),
+    draftOpenings: sum((r) => r.status === 'draft', 'openings'),
+    pendingVacancies: sum((r) => r.status === 'submitted' || r.status === 'under_review', 'n'),
+    pendingOpenings: sum((r) => r.status === 'submitted' || r.status === 'under_review', 'openings'),
+    applications: count(() => true),
+    openApplications: count((a) => !CLOSED_APPLICATION.includes(a.status)),
+    offers: count((a) => a.status === 'offered'),
+    accepted,
+    stillToFill: Math.max(0, approved - accepted),
+    stages, byDept, byState, closing, imports,
+  };
+}
+
+// ─── The public careers portal ──────────────────────────────────────────────
+
+export interface CareersFilters { q?: string; dept?: string; state?: string; level?: string; type?: string; arrangement?: string; international?: string; page?: number | string }
+export const CAREERS_PAGE = 20;
+
+function publicWhere(f: CareersFilters, today: string) {
+  const conds: any[] = [eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true), or(isNull(w.vacancies.closesOn), gte(w.vacancies.closesOn, today))];
+  const q = clean(f.q, 80);
+  // Short columns only: a search must not read every description of 100,000 posts.
+  if (q) conds.push(or(sql`${w.vacancies.title} ilike ${likeAny(q)}`, sql`${w.vacancies.city} ilike ${likeAny(q)}`, sql`${w.vacancies.state} ilike ${likeAny(q)}`, sql`${departments.name} ilike ${likeAny(q)}`));
+  if (f.dept) conds.push(eq(departments.code, clean(f.dept, 30).toUpperCase()));
+  if (f.state) conds.push(eq(w.vacancies.state, clean(f.state, 80)));
+  if (f.level && f.level in LEVELS) conds.push(eq(w.vacancies.level, f.level));
+  if (f.type && f.type in EMPLOYMENT_TYPES) conds.push(eq(w.vacancies.employmentType, f.type as any));
+  if (f.arrangement && f.arrangement in WORK_ARRANGEMENTS) conds.push(eq(w.vacancies.workArrangement, f.arrangement));
+  if (f.international === 'yes') conds.push(eq(w.vacancies.international, true));
+  return and(...conds);
+}
+
+const PUBLIC_COLUMNS = {
+  reference: w.vacancies.reference, title: w.vacancies.title, slug: w.vacancies.slug, summary: w.vacancies.summary,
+  openings: w.vacancies.openings, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, level: w.vacancies.level,
+  employmentType: w.vacancies.employmentType, location: w.vacancies.location, state: w.vacancies.state, city: w.vacancies.city,
+  country: w.vacancies.country, workArrangement: w.vacancies.workArrangement, international: w.vacancies.international,
+  salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
+  salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+  departmentName: departments.name, departmentCode: departments.code,
+};
+
+/** A public row: the pay as the public may see it, and never the raw figures. */
+function publicRow(r: any) {
+  const { salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod, ...rest } = r;
+  return { ...rest, salary: salaryText({ salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod }) };
+}
+
+/** The careers page's search: published, open, not past their closing date; twenty to a page. */
+export async function careersSearch(db: DB, f: CareersFilters = {}, now: Date = new Date()) {
+  const today = istToday(now);
+  const where = publicWhere(f, today);
+  const page = Math.max(1, Math.min(5000, Math.trunc(Number(f.page) || 1)));
+  const rows = await db.select(PUBLIC_COLUMNS).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+    .where(where).orderBy(sql`${w.vacancies.closesOn} asc nulls last`, asc(w.vacancies.title), asc(w.vacancies.id)).limit(CAREERS_PAGE).offset((page - 1) * CAREERS_PAGE);
+  const [{ n, openings }] = await db.select({ n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
+    .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(where);
+  // The filters offer only what is actually advertised.
+  const all = publicWhere({}, today);
+  const depts = await db.select({ code: departments.code, name: departments.name, n: sql<number>`count(*)::int` })
+    .from(w.vacancies).innerJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(all)
+    .groupBy(departments.code, departments.name).orderBy(asc(departments.name));
+  const states = await db.select({ state: w.vacancies.state, n: sql<number>`count(*)::int` })
+    .from(w.vacancies).where(and(all, sql`${w.vacancies.state} is not null`)).groupBy(w.vacancies.state).orderBy(asc(w.vacancies.state));
+  return {
+    rows: (rows as any[]).map(publicRow), total: Number(n), openings: Number(openings), page,
+    pages: Math.max(1, Math.ceil(Number(n) / CAREERS_PAGE)), depts: depts as any[], states: states as any[],
+  };
+}
+
+/**
+ * One advertised vacancy with everything the job page shows. The same two
+ * conditions as publicVacancy() and the sitemap — published and open — so a
+ * post leaves the sitemap in the query that stops its page rendering.
+ */
+export async function careerVacancy(db: DB, slug: string) {
+  const [r] = await db.select({
+    ...PUBLIC_COLUMNS,
+    description: w.vacancies.description, requirements: w.vacancies.requirements, responsibilities: w.vacancies.responsibilities,
+    qualifications: w.vacancies.qualifications, experience: w.vacancies.experience, skills: w.vacancies.skills, reportsTo: w.vacancies.reportsTo,
+    stages: w.vacancies.stages,
+  }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+    .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), eq(w.vacancies.published, true), eq(w.vacancies.status, 'open'))).limit(1);
+  return r ? publicRow(r) : null;
+}
+
+/** Whether the job page takes applications today, and if not, why. */
+export function applicationWindow(v: { opensOn?: string | null; closesOn?: string | null }, now: Date = new Date()): { open: boolean; reason: string | null } {
+  const today = istToday(now);
+  if (v.opensOn && v.opensOn > today) return { open: false, reason: `Applications open on ${v.opensOn}.` };
+  if (v.closesOn && v.closesOn < today) return { open: false, reason: `Applications closed on ${v.closesOn}.` };
+  return { open: true, reason: null };
+}
+
+// ─── Applicants ─────────────────────────────────────────────────────────────
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const sha256 = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
+const normCode = (c: unknown) => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export function applicationPath(ref: string, code?: string | null): string {
+  return `/careers/application?ref=${encodeURIComponent(ref)}${code ? `&code=${encodeURIComponent(code)}` : ''}`;
+}
+
+/** After applyForVacancy(): the extra details, the candidate's private code, and their account if they were signed in. */
+export async function completeApplication(db: DB, referenceValue: string, extra: { userId?: number | null; city?: unknown; state?: unknown; education?: unknown; experienceSummary?: unknown }) {
+  let code = '';
+  for (const b of crypto.randomBytes(12)) code += CODE_ALPHABET[b % 32];
+  code = `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
+  await db.update(w.jobApplications).set({
+    accessCodeHash: sha256(normCode(code)), applicantUserId: extra.userId ?? null, stage: 'received',
+    city: clean(extra.city, 80) || null, state: clean(extra.state, 80) || null,
+    education: cleanText(extra.education, 2000) || null, experienceSummary: cleanText(extra.experienceSummary, 4000) || null,
+  }).where(eq(w.jobApplications.reference, referenceValue));
+  return code;
+}
+
+export function acknowledgementEmail(a: { reference: string; applicantName: string }, vacancyTitle: string, code: string, origin = 'https://www.mmakf.in') {
+  return {
+    subject: `Your application to MMAKF: ${vacancyTitle} (${a.reference})`,
+    text: [
+      `Dear ${a.applicantName},`,
+      '',
+      `Thank you for applying for ${vacancyTitle}. Your application reference is ${a.reference}.`,
+      '',
+      'Follow your application, see any interview arranged, or withdraw it, here:',
+      `${origin}${applicationPath(a.reference, code)}`,
+      '',
+      'Keep this email: the link carries your private access code.',
+      '',
+      'MMAKF, Modern Martial Arts Karate-Do Federation of India',
+    ].join('\n'),
+  };
+}
+
+/** The application, if the code matches — or if it is the signed-in person's own. */
+async function ownApplication(db: DB, ref: unknown, who: { code?: unknown; userId?: number | null }) {
+  const r = clean(ref, 40).toUpperCase();
+  if (!r) return null;
+  const [a] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.reference, r)).limit(1);
+  if (!a) return null;
+  if (who.userId != null && a.applicantUserId != null && Number(a.applicantUserId) === Number(who.userId)) return a;
+  const c = normCode(who.code);
+  if (c.length !== 12 || !a.accessCodeHash) return null;
+  const x = Buffer.from(String(a.accessCodeHash), 'hex');
+  const y = Buffer.from(sha256(c), 'hex');
+  return x.length === y.length && crypto.timingSafeEqual(x, y) ? a : null;
+}
+
+/** What a candidate sees about their own application. */
+export async function applicationForCandidate(db: DB, ref: unknown, who: { code?: unknown; userId?: number | null }) {
+  const a = await ownApplication(db, ref, who);
+  if (!a) return null;
+  const [v] = await db.select({ title: w.vacancies.title, slug: w.vacancies.slug, stages: w.vacancies.stages, level: w.vacancies.level, published: w.vacancies.published, status: w.vacancies.status })
+    .from(w.vacancies).where(eq(w.vacancies.id, a.vacancyId)).limit(1);
+  const events = await db.select({ kind: w.jobApplicationEvents.kind, createdAt: w.jobApplicationEvents.createdAt })
+    .from(w.jobApplicationEvents).where(eq(w.jobApplicationEvents.applicationId, a.id)).orderBy(asc(w.jobApplicationEvents.id)).limit(100);
+  const interviews = await db.select({ round: w.interviews.round, scheduledAt: w.interviews.scheduledAt, mode: w.interviews.mode, location: w.interviews.location, status: w.interviews.status })
+    .from(w.interviews).where(eq(w.interviews.applicationId, a.id)).orderBy(asc(w.interviews.round));
+  const KIND: Record<string, string> = {
+    ...STAGES, rejected: 'Not taken forward', withdrawn: 'Withdrawn', shortlisted: 'Shortlisted', interviewing: 'Interviewing',
+    offered: 'Offer made', accepted: 'Offer accepted', declined: 'Offer declined', interview_scheduled: 'Interview arranged',
+  };
+  const stages = ((v?.stages as string[] | null) ?? defaultStages(v?.level ?? null)).filter((st) => st in STAGES) as Stage[];
+  const at = STAGE_ORDER.indexOf(a.stage as Stage);
+  return {
+    reference: a.reference, vacancyTitle: v?.title ?? '', vacancySlug: v?.published && v.status === 'open' ? v.slug : null,
+    status: a.status, stage: a.stage, stageLabel: STAGES[a.stage as Stage] ?? a.stage,
+    stages: stages.map((st) => ({ key: st, label: STAGES[st], reached: STAGE_ORDER.indexOf(st) <= at })),
+    history: (events as any[]).map((e) => ({ at: e.createdAt, label: KIND[e.kind] ?? e.kind })),
+    interviews: interviews as any[],
+    closed: CLOSED_APPLICATION.includes(a.status),
+    canWithdraw: !CLOSED_APPLICATION.includes(a.status),
+  };
+}
+
+export async function withdrawApplication(db: DB, ref: unknown, who: { code?: unknown; userId?: number | null }) {
+  const a = await ownApplication(db, ref, who);
+  if (!a) throw new RecruitmentError('not_found', 'No application matches that link.');
+  if (CLOSED_APPLICATION.includes(a.status)) throw new RecruitmentError('closed', 'This application is already closed.');
+  await db.update(w.jobApplications).set({ status: 'withdrawn', updatedAt: new Date() }).where(eq(w.jobApplications.id, a.id));
+  await db.insert(w.jobApplicationEvents).values({ applicationId: a.id, kind: 'withdrawn', actorLabel: 'applicant' });
+}
+
+/** Move a candidate to another of the vacancy's stages. Offers and acceptances keep their own acts (makeOffer, acceptOffer). */
+export async function moveStage(db: DB, ctx: AuditContext, applicationId: number, stage: string, note?: string | null) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [a] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, applicationId)).limit(1);
+  if (!a) throw new RecruitmentError('not_found', 'No such application.');
+  if (['rejected', 'withdrawn', 'declined'].includes(a.status)) throw new RecruitmentError('closed', 'This application is closed.');
+  const [v] = await db.select({ stages: w.vacancies.stages, level: w.vacancies.level }).from(w.vacancies).where(eq(w.vacancies.id, a.vacancyId)).limit(1);
+  const allowed = ((v?.stages as string[] | null) ?? defaultStages(v?.level ?? null));
+  if (!(stage in STAGES) || !allowed.includes(stage)) throw new RecruitmentError('stage', `${STAGES[stage as Stage] ?? 'That'} is not one of this vacancy's stages.`);
+  if (stage === 'offer' || stage === 'acceptance') throw new RecruitmentError('stage', 'An offer is issued, and an acceptance recorded, with their own buttons.');
+  if (stage === 'onboarding' && a.status !== 'accepted') throw new RecruitmentError('stage', 'Onboarding follows an accepted offer.');
+  if (a.status === 'accepted' && stage !== 'onboarding') throw new RecruitmentError('stage', 'This candidate has accepted an offer.');
+  const status = stage === 'onboarding' ? 'accepted' : STATUS_OF_STAGE[stage as Stage];
+  await db.update(w.jobApplications).set({ stage, status: status as any, updatedAt: new Date() }).where(eq(w.jobApplications.id, applicationId));
+  await db.insert(w.jobApplicationEvents).values({ applicationId, kind: stage, note: clean(note, 300) || null, actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label });
+  await writeAudit(db, ctx, { entityType: 'job_application', entityId: applicationId, action: 'update', oldValue: { stage: a.stage }, newValue: { stage } });
+  return { stage, status };
+}
+
+/** Record the stage an offer or an acceptance reached (called after makeOffer / acceptOffer succeed). */
+export async function markOfferStage(db: DB, applicationId: number, stage: 'offer' | 'acceptance') {
+  await db.update(w.jobApplications).set({ stage }).where(eq(w.jobApplications.id, applicationId));
+}
+
+/** A signed-in person's own applications, for /my. */
+export async function myApplications(db: DB, userId: number) {
+  const rows: any[] = await db.select({ reference: w.jobApplications.reference, status: w.jobApplications.status, stage: w.jobApplications.stage, createdAt: w.jobApplications.createdAt, title: w.vacancies.title })
+    .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
+    .where(eq(w.jobApplications.applicantUserId, userId)).orderBy(desc(w.jobApplications.id)).limit(50);
+  return rows.map((r) => ({ ...r, stageLabel: r.status === 'withdrawn' ? 'Withdrawn' : r.status === 'rejected' ? 'Not taken forward' : STAGES[r.stage as Stage] ?? r.stage }));
+}

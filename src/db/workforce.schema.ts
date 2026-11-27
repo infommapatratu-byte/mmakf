@@ -32,7 +32,7 @@
 
 import {
   pgTable, pgEnum, serial, text, integer, boolean, date, jsonb,
-  timestamp, index, uniqueIndex,
+  timestamp, index, uniqueIndex, bigint,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { persons, stateUnits, scopeType } from './schema';
@@ -69,6 +69,10 @@ export const expenseClaimStatus = pgEnum('expense_claim_status', [
 
 export const vacancyStatus = pgEnum('vacancy_status', [
   'draft', 'open', 'closed', 'filled', 'withdrawn',
+  // 0105: the approval workflow — Draft → Submitted → Under review → Approved
+  // ('open') → Published ('open' and published) → Closed / Filled / Cancelled
+  // ('withdrawn'). See src/db/recruitment.ts.
+  'submitted', 'under_review',
 ]);
 
 export const jobApplicationStatus = pgEnum('job_application_status', [
@@ -316,6 +320,34 @@ export const vacancies = pgTable('vacancies', {
   publishedAt: timestamp('published_at', { withTimezone: true }),
   opensOn: date('opens_on'),
   closesOn: date('closes_on'),
+  // ── 0105: the recruitment catalogue (src/db/recruitment.ts) ──
+  responsibilities: text('responsibilities'),
+  qualifications: text('qualifications'),
+  experience: text('experience'),
+  skills: text('skills'),
+  level: text('level'),
+  country: text('country').notNull().default('India'),
+  state: text('state'),
+  city: text('city'),
+  workArrangement: text('work_arrangement').notNull().default('on_site'),
+  international: boolean('international').notNull().default(false),
+  salaryCurrency: text('salary_currency').notNull().default('INR'),
+  salaryMinMinor: bigint('salary_min_minor', { mode: 'number' }),
+  salaryMaxMinor: bigint('salary_max_minor', { mode: 'number' }),
+  salaryPeriod: text('salary_period'),
+  /** 'to_be_confirmed' | 'proposed' | 'approved' — only 'approved' is ever shown to the public. */
+  salaryStatus: text('salary_status').notNull().default('to_be_confirmed'),
+  salaryApprovedByUserId: integer('salary_approved_by_user_id'),
+  salaryApprovedAt: timestamp('salary_approved_at', { withTimezone: true }),
+  reportsTo: text('reports_to'),
+  authorizationRef: text('authorization_ref'),
+  stages: jsonb('stages'),
+  createdByUserId: integer('created_by_user_id'),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }),
+  approvedByUserId: integer('approved_by_user_id'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  importId: integer('import_id'),
+  dedupeKey: text('dedupe_key'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -340,6 +372,16 @@ export const jobApplications = pgTable('job_applications', {
   personId: integer('person_id').references(() => persons.id),
   status: jobApplicationStatus('status').notNull().default('received'),
   rejectedReason: text('rejected_reason'),
+  // ── 0105 ──
+  /** Where the candidate is in the vacancy's own stages (src/db/recruitment.ts STAGES). */
+  stage: text('stage').notNull().default('received'),
+  applicantUserId: integer('applicant_user_id'),
+  /** Hash of the code in the candidate's emailed link to their application. */
+  accessCodeHash: text('access_code_hash'),
+  city: text('city'),
+  state: text('state'),
+  education: text('education'),
+  experienceSummary: text('experience_summary'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -431,3 +473,41 @@ export const jobOffers = pgTable('job_offers', {
   oneLive: uniqueIndex('job_offers_one_live_uk').on(t.applicationId)
     .where(sql`status in ('draft', 'issued', 'accepted')`),
 }));
+
+// ─── 0105: spreadsheet imports of vacancies ─────────────────────────────────
+
+/** One upload by HR: rows staged and validated, then imported in small batches. */
+export const vacancyImports = pgTable('vacancy_imports', {
+  id: serial('id').primaryKey(),
+  ref: text('ref').notNull().unique(),
+  filename: text('filename').notNull(),
+  /** staging → validated → importing → imported | cancelled */
+  status: text('status').notNull().default('staging'),
+  totalRows: integer('total_rows').notNull().default(0),
+  stagedRows: integer('staged_rows').notNull().default(0),
+  validRows: integer('valid_rows').notNull().default(0),
+  invalidRows: integer('invalid_rows').notNull().default(0),
+  importedRows: integer('imported_rows').notNull().default(0),
+  importedOpenings: integer('imported_openings').notNull().default(0),
+  submitOnImport: boolean('submit_on_import').notNull().default(false),
+  uploadedByUserId: integer('uploaded_by_user_id'),
+  uploadedByLabel: text('uploaded_by_label'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+});
+
+/** Each row as it arrived, with its errors, and the vacancy it became. */
+export const vacancyImportRows = pgTable('vacancy_import_rows', {
+  id: serial('id').primaryKey(),
+  importId: integer('import_id').notNull(),
+  rowNo: integer('row_no').notNull(),
+  data: jsonb('data').notNull(),
+  errors: jsonb('errors').notNull().default([]),
+  /** valid | invalid | duplicate | imported */
+  status: text('status').notNull(),
+  dedupeKey: text('dedupe_key'),
+  openings: integer('openings'),
+  vacancyId: integer('vacancy_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

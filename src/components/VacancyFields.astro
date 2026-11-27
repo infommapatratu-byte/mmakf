@@ -1,0 +1,127 @@
+---
+// The fields of a vacancy, named as the spreadsheet's columns (COLUMNS in
+// src/db/recruitment.ts), so one validator reads a typed form, a corrected
+// import row and an uploaded sheet alike. Used to create a vacancy, correct a
+// draft and correct a refused row.
+import {
+  COLUMNS, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, PERIOD_WORDS, DEPARTMENT_CATALOGUE,
+  INDIAN_STATES, pick, parseDate, findDepartment, type DepartmentRef,
+} from '@/db/recruitment';
+
+interface Props {
+  values?: Record<string, string>;
+  departments: DepartmentRef[];
+  idPrefix: string;
+}
+const { values = {}, departments, idPrefix } = Astro.props;
+const val = (k: string) => String(values[k] ?? '');
+
+const deptHit = findDepartment(val('department'), departments);
+const deptOptions = [
+  ...departments.filter((d) => d.active !== false).map((d) => ({ value: d.name, label: d.name })),
+  ...DEPARTMENT_CATALOGUE.filter((c) => !departments.some((d) => d.code === c.code)).map((c) => ({ value: c.name, label: `${c.name} (added on first use)` })),
+];
+const SELECTS: Record<string, Record<string, string>> = {
+  level: LEVELS, employment_type: EMPLOYMENT_TYPES, work_arrangement: WORK_ARRANGEMENTS, salary_period: PERIOD_WORDS,
+};
+const selected = (k: string) => {
+  const opts = SELECTS[k];
+  return opts ? (pick(val(k), opts) as string | null) : null;
+};
+const countryValue = val('country') || 'India';
+---
+
+<div class="vf">
+  {COLUMNS.map((c) => {
+    const id = `${idPrefix}-${c.key}`;
+    const label = `${c.label}${c.required ? '' : ' (optional)'}`;
+    if (c.key === 'department') {
+      return (
+        <div class="vf-f">
+          <label class="input-label" for={id}>{label}</label>
+          <select class="input" id={id} name="department" required>
+            <option value="">Choose…</option>
+            {deptOptions.map((o) => <option value={o.value} selected={!!deptHit && (deptHit.name === o.value || DEPARTMENT_CATALOGUE.some((d) => d.code === deptHit.code && d.name === o.value))}>{o.label}</option>)}
+          </select>
+          {val('department') && !deptHit && <p class="vf-was">The sheet said “{val('department')}”, which is not a department on the desk.</p>}
+        </div>
+      );
+    }
+    if (SELECTS[c.key]) {
+      const pickedKey = selected(c.key);
+      return (
+        <div class="vf-f">
+          <label class="input-label" for={id}>{label}</label>
+          <select class="input" id={id} name={c.key} required={c.required}>
+            <option value="">{c.required ? 'Choose…' : 'None'}</option>
+            {Object.entries(SELECTS[c.key]).map(([k, l]) => <option value={k} selected={pickedKey === k}>{l}</option>)}
+          </select>
+          {val(c.key) && !pickedKey && <p class="vf-was">The sheet said “{val(c.key)}”.</p>}
+        </div>
+      );
+    }
+    if (c.key === 'international') {
+      const yes = /^(yes|y|true|1)$/i.test(val('international').trim());
+      return (
+        <div class="vf-f">
+          <label class="input-label" for={id}>{label}</label>
+          <select class="input" id={id} name="international">
+            <option value="No" selected={!yes}>No</option>
+            <option value="Yes" selected={yes}>Yes</option>
+          </select>
+        </div>
+      );
+    }
+    if (c.key === 'state') {
+      return (
+        <div class="vf-f">
+          <label class="input-label" for={id}>{label}</label>
+          <input class="input" id={id} name="state" list={`${idPrefix}-states`} maxlength="80" value={val('state')} />
+          <datalist id={`${idPrefix}-states`}>{INDIAN_STATES.map((st) => <option value={st} />)}</datalist>
+          <p class="vf-hint">{c.help}</p>
+        </div>
+      );
+    }
+    if (c.key === 'opens_on' || c.key === 'closes_on') {
+      const d = parseDate(val(c.key));
+      return (
+        <div class="vf-f">
+          <label class="input-label" for={id}>{label}</label>
+          {d === 'bad'
+            ? <input class="input" id={id} name={c.key} value={val(c.key)} placeholder="YYYY-MM-DD" maxlength="20" />
+            : <input class="input" id={id} name={c.key} type="date" value={d ?? ''} />}
+        </div>
+      );
+    }
+    if (c.long) {
+      return (
+        <div class="vf-f vf-wide">
+          <label class="input-label" for={id}>{label}</label>
+          <textarea class="input" id={id} name={c.key} rows={c.key === 'description' ? 5 : 4} maxlength="8000" required={c.required}>{val(c.key)}</textarea>
+          <p class="vf-hint">{c.help}</p>
+        </div>
+      );
+    }
+    return (
+      <div class="vf-f">
+        <label class="input-label" for={id}>{label}</label>
+        <input
+          class="input" id={id} name={c.key} required={c.required}
+          value={c.key === 'country' ? countryValue : val(c.key)}
+          maxlength={c.key === 'salary_currency' ? 3 : 160}
+          inputmode={c.key === 'openings' || c.key.startsWith('salary_m') ? 'decimal' : undefined}
+        />
+        {c.key !== 'title' && c.key !== 'country' && c.key !== 'city' && <p class="vf-hint">{c.help}</p>}
+      </div>
+    );
+  })}
+</div>
+
+<style>
+  .vf { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.2rem 1rem; }
+  .vf-wide { grid-column: 1 / -1; }
+  .vf .input, .vf textarea, .vf select { width: 100%; }
+  .vf-f { margin-bottom: 0.5rem; }
+  .vf-hint { font-size: 0.78rem; color: var(--c-muted, #595959); margin: 0.15rem 0 0; }
+  .vf-was { font-size: 0.8rem; color: var(--c-bad, #a33); margin: 0.15rem 0 0; }
+</style>

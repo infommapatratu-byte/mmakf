@@ -1,0 +1,165 @@
+---
+// /careers/application — one candidate's own application: where it stands,
+// any interview arranged, and a way to withdraw it.
+//
+// Reached by the private link shown when they applied (and emailed when the
+// mailbox is connected): ?ref=<reference>&code=<access code>. The code is kept
+// only as a hash. A signed-in applicant whose application is linked to their
+// account needs no code. Without either, the page answers 404 and says
+// nothing about whether the reference exists. noindex, never cached.
+
+export const prerender = false;
+
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { applicationForCandidate, withdrawApplication, isRecruitmentError } from '@/db/recruitment';
+
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const configured = isConfigured();
+let ref = (Astro.url.searchParams.get('ref') ?? '').slice(0, 40);
+let code = (Astro.url.searchParams.get('code') ?? '').slice(0, 20);
+let notice: string | null = null;
+let error: string | null = null;
+
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const userId = identity && !identity.shared ? identity.principal.userId : null;
+
+if (Astro.request.method === 'POST') {
+  const form = await readSubmission(Astro.request);
+  ref = String(form.get('ref') ?? ref).slice(0, 40);
+  code = String(form.get('code') ?? code).slice(0, 20);
+  const rl = await rateLimit(Astro.request, 'job-application-self', 10, 3600);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many attempts. Try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minutes.`;
+  } else if (!configured) {
+    Astro.response.status = 503;
+    error = 'The federation register is not available on this server.';
+  } else if (form.get('act') === 'withdraw') {
+    if (form.get('confirm') !== 'yes') {
+      Astro.response.status = 400;
+      error = 'Tick the box to confirm that you want to withdraw.';
+    } else {
+      try {
+        await withdrawApplication(db(), ref, { code, userId });
+        notice = 'Your application is withdrawn. The federation will not consider it further.';
+      } catch (err) {
+        Astro.response.status = isRecruitmentError(err) ? 400 : 500;
+        error = isRecruitmentError(err) ? err.message : 'The application could not be withdrawn just now. Nothing was changed.';
+      }
+    }
+  }
+}
+
+let app: Awaited<ReturnType<typeof applicationForCandidate>> = null;
+let failed = false;
+if (configured && ref && (code || userId)) {
+  try {
+    app = await applicationForCandidate(db(), ref, { code, userId });
+  } catch (err) {
+    console.error('[careers/application] read failed', err);
+    failed = true;
+  }
+}
+if (!app && !failed && configured && (ref || code)) Astro.response.status = 404;
+
+const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+const MODES: Record<string, string> = { in_person: 'in person', video: 'by video call', telephone: 'by telephone' };
+---
+
+<Base title="Your application — Careers — MMAKF" description="Where your application to the federation stands." noindex>
+  <PageHero eyebrow="Careers at MMAKF" title="Your application" lead={app ? `${app.vacancyTitle} · ${app.reference}` : 'Follow an application you made on the careers page.'} />
+
+  <section class="container ap-wrap">
+    {notice && <p class="ap-ok" role="status">{notice}</p>}
+    {error && <p class="ap-bad" role="alert">{error}</p>}
+
+    {!configured ? (
+      <p class="ap-note">The federation register is not available on this server.</p>
+    ) : failed ? (
+      <p class="ap-note">Your application could not be read just now. Please try again shortly.</p>
+    ) : !app ? (
+      <div class="ap-find">
+        {(ref || code) && <p class="ap-note">No application matches that link. Check that you copied all of it.</p>}
+        <form method="get" action="/careers/application" class="ap-form">
+          <label class="input-label" for="ap-ref">Application reference</label>
+          <input class="input" id="ap-ref" name="ref" required maxlength="40" value={ref} placeholder="MMAKF-JOB-…" />
+          <label class="input-label" for="ap-code">Access code</label>
+          <input class="input" id="ap-code" name="code" required maxlength="20" value={code} placeholder="XXXX-XXXX-XXXX" autocomplete="off" />
+          <button class="btn btn-primary" type="submit">Show my application</button>
+        </form>
+        <p class="ap-hint">Both are in the link you were given when you applied. Signed in with the account you applied from? Your applications are on <a href="/my">your page</a>.</p>
+      </div>
+    ) : (
+      <div class="ap-grid">
+        <div>
+          <h2 class="ap-h">Where it stands</h2>
+          <p class="ap-now">
+            {app.status === 'withdrawn' ? 'Withdrawn.'
+              : app.status === 'rejected' ? 'Not taken forward. Thank you for applying.'
+              : app.status === 'declined' ? 'You declined the offer.'
+              : app.stageLabel}
+          </p>
+          <ol class="ap-stages">
+            {app.stages.map((st) => <li class:list={[{ on: st.reached && !app!.closed, now: st.key === app!.stage && !app!.closed }]}>{st.label}</li>)}
+          </ol>
+
+          {app.interviews.length > 0 && (
+            <>
+              <h2 class="ap-h">Interviews</h2>
+              <ul class="ap-list">
+                {app.interviews.map((i: any) => (
+                  <li>Interview {i.round}: {i.scheduledAt ? when(i.scheduledAt) : 'the time is still to be set'}{i.mode && ` · ${MODES[i.mode] ?? i.mode}`}{i.location && ` · ${i.location}`}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+        <div>
+          <h2 class="ap-h">History</h2>
+          <ul class="ap-list">
+            {app.history.map((e) => <li><span class="ap-when">{when(e.at)}</span> {e.label}</li>)}
+          </ul>
+          {app.vacancySlug && <p><a href={`/careers/${app.vacancySlug}`}>The post you applied for</a></p>}
+
+          {app.canWithdraw && (
+            <form method="post" action={`/careers/application?ref=${encodeURIComponent(app.reference)}${code ? `&code=${encodeURIComponent(code)}` : ''}`} class="ap-withdraw">
+              <h2 class="ap-h">Withdraw</h2>
+              <input type="hidden" name="act" value="withdraw" />
+              <input type="hidden" name="ref" value={app.reference} />
+              {code && <input type="hidden" name="code" value={code} />}
+              <label class="ap-check"><input type="checkbox" name="confirm" value="yes" required /> I want to withdraw this application. This cannot be undone.</label>
+              <button class="btn" type="submit">Withdraw my application</button>
+            </form>
+          )}
+        </div>
+      </div>
+    )}
+  </section>
+</Base>
+
+<style>
+  .ap-wrap { padding-block: var(--space-8, 2rem) var(--space-12, 3rem); }
+  .ap-ok, .ap-bad, .ap-note { padding: 0.75rem 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); max-width: 65ch; }
+  .ap-bad { border-color: var(--c-bad-border, #c66); }
+  .ap-form { display: grid; gap: 0.3rem; max-width: 24rem; margin-top: 1rem; }
+  .ap-form .btn { margin-top: 0.7rem; }
+  .ap-hint { font-size: 0.85rem; color: var(--c-muted, #595959); max-width: 60ch; }
+  .ap-grid { display: grid; gap: var(--space-8, 2rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+  .ap-h { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); margin: 0 0 0.5rem; }
+  .ap-now { font-size: 1.25rem; font-weight: 600; margin: 0 0 1rem; }
+  .ap-stages { padding-left: 1.3rem; margin: 0 0 1.5rem; }
+  .ap-stages li { padding: 0.2rem 0; color: var(--c-muted, #595959); }
+  .ap-stages li.on { color: inherit; }
+  .ap-stages li.now { font-weight: 700; }
+  .ap-list { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+  .ap-list li { padding: 0.35rem 0; border-bottom: 1px solid var(--c-border, #eee); }
+  .ap-when { color: var(--c-muted, #595959); font-size: 0.85rem; margin-right: 0.4rem; }
+  .ap-withdraw { margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); }
+  .ap-check { display: flex; gap: 0.5rem; align-items: flex-start; margin-bottom: 0.75rem; }
+</style>

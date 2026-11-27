@@ -217,11 +217,16 @@ describe('the public careers pages', () => {
   const detail = readFileSync('src/pages/careers/[slug].astro', 'utf8');
 
   it('read only the public vacancy functions', () => {
-    expect(idx).toContain('publicVacancies');
-    expect(detail).toContain('publicVacancy');
+    // Since the recruitment catalogue (0105) the pages read careersSearch() and
+    // careerVacancy() in src/db/recruitment.ts: published and open only, a
+    // fixed public column list, and pay only once approved.
+    expect(idx).toContain('careersSearch');
+    expect(detail).toContain('careerVacancy');
     // Never the admin register, which carries the internal id and the counts.
-    expect(idx).not.toContain('vacancyRegister');
-    expect(detail).not.toContain('vacancyRegister');
+    for (const src of [idx, detail]) {
+      expect(src).not.toContain('vacancyRegister');
+      expect(src).not.toContain('deskVacanc');
+    }
   });
 
   it('never cache an application page', () => {
@@ -246,9 +251,11 @@ describe('the public careers pages', () => {
   });
 
   it('do not claim a confirmation email that nothing sends', () => {
-    // There is no email transport wired in this repository. Promising one would
-    // be exactly the fake automation the directive forbids — so the page says
-    // the opposite, and this pins it.
+    // An acknowledgement IS emailed now, when the federation mailbox is
+    // connected — and only then may the page say so. The sentence is chosen by
+    // the result of the send (`submitted.mailed`), never assumed, and the
+    // private link is always on screen whatever happened to the email.
+    expect(flat(detail)).toContain('submitted.mailed');
     //
     // Matched against whitespace-normalised source, because the sentence is
     // prose inside JSX and a maintainer re-wrapping the paragraph must not fail

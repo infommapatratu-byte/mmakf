@@ -51,6 +51,11 @@ export const ROLES = [
   'HR_OFFICER',
   'MEDICAL_OFFICER',
   'AUDITOR',
+  // The recruitment catalogue (src/db/recruitment.ts): three roles narrower
+  // than HR_OFFICER, none of which reads the employment register.
+  'RECRUITER',
+  'HIRING_APPROVER',
+  'HIRING_AUDITOR',
 
   // ── Institution-side roles ────────────────────────────────────────────────
   // Held by people at a client school, corporate or university — never by
@@ -931,6 +936,22 @@ const GRANTS: Record<Role, Action[]> = {
     'source:read', 'policy:read',
   ],
 
+  // ── Recruitment (owner's brief, 27 November 2026) ─────────────────────────
+  // HR_OFFICER runs recruitment end to end. These split it, so the person who
+  // drafts a vacancy and the person who approves it can be different people,
+  // and none of them reads the employment register ('hr:*'). All three are in
+  // RESTRICTED_ROLES: applicants' details are HR data.
+  //
+  // Drafts, uploads, corrects and submits vacancies; moves candidates through
+  // their stages and arranges interviews. Cannot approve, publish, approve a
+  // salary or issue an offer.
+  RECRUITER: ['hiring:read', 'hiring:write'],
+  // Approves, publishes, closes and cancels vacancies, approves salaries and
+  // issues offers. Does not draft.
+  HIRING_APPROVER: ['hiring:read', 'hiring:decide'],
+  // Reads every vacancy, import, applicant and decision. Changes nothing.
+  HIRING_AUDITOR: ['hiring:read'],
+
   // ── Institution side ──────────────────────────────────────────────────────
   // Bound at 'institution' scope. Note what is missing from all three:
   // 'feeframework:*' (PART AC — a client must never see the pricing rules),
@@ -1148,6 +1169,10 @@ const RESTRICTED_ROLES: Role[] = [
   // work, this line is what still refuses.
   'HR_OFFICER',
   'MEDICAL_OFFICER',
+  // Applicants' names, contact details and histories are HR data too.
+  'RECRUITER',
+  'HIRING_APPROVER',
+  'HIRING_AUDITOR',
 ];
 
 /** Does a binding's scope contain the scope a new binding is being made in? */

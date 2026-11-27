@@ -65,6 +65,7 @@ export const EXCLUSIONS: Record<string, string> = {
   '/404': 'The error page. Indexing it puts a "page not found" result in search for the federation.',
   '/privacy': 'A permanent redirect to /privacy-policy, the address given to Meta and Razorpay. The sitemap lists the destination, never the redirect.',
   '/data-deletion/status': 'One person’s data request, reached only by the private link emailed to them. It carries noindex and answers 404 without the access code.',
+  '/careers/application': 'One candidate’s own job application, reached only by the private link given when they applied (or from their own account). It carries noindex and answers 404 without the access code.',
   '/offline': 'What the installed app shows when there is no connection and the page asked for was never stored. It carries noindex and means nothing to a search engine.',
   '/scoreboard': 'The live scoreboard for a competition in progress. Between events it is nearly empty (48 words in the crawl of 11 November 2026), and during one its scores change by the second, so an indexed copy is always wrong. Results are published on /competitions and /rankings.',
   '/seller/apply':
@@ -192,7 +193,7 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
     + 'a karate or self-defence course should find.',
   '/careers/[slug]':
     'Expanded from publicVacancies() in src/db/workforce.ts, and ONLY through the same two '
-    + 'conditions the page itself resolves through — published = true AND status = \'open\'. That '
+    + 'conditions the page itself resolves through (careerVacancy() in src/db/recruitment.ts) — published = true AND status = \'open\'. That '
     + 'reuse is the safety property, on the identical reasoning to /shop/product/[ref]: one '
     + 'predicate decides both, so a draft, withdrawn, filled or closed post cannot be advertised '
     + 'into a page that then tells the reader it is not open. Expanding is the right answer here '
