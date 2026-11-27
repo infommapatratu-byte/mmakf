@@ -39,6 +39,7 @@ import { publicEvents } from '@/pages/api/competition/[...action]';
 import { isProposed } from '@/lib/event-facts';
 import { EVENT_KIND_LABEL, openRegistrationCodes } from '@/db/event-registrations';
 import { PHOTO_CREDITS, creditLine } from '@/data/photo-credits';
+import { withPress } from '@/data/press-news';
 
 export const prerender = false;
 
@@ -56,7 +57,8 @@ const data = await getAll();
 const fed = data.federation;
 // Admin → Homepage Statistics: "Publish only figures the federation can evidence."
 const programs = data.programs; // EnrollCTA's prop, which it ignores
-const news: any[] = data.news ?? [];
+// The office's news with the press coverage of the federation's athletes (src/data/press-news.ts), newest first.
+const news: any[] = withPress(data.news ?? []);
 // No vague "WKF pathway" claim on the home page (owner, 27 November 2026).
 const achievements: any[] = (data.achievements ?? []).filter((a: any) => !/wkf/i.test(`${a.title ?? ''} ${a.badge ?? ''}`));
 

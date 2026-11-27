@@ -25,7 +25,7 @@ import {
   createCatalogueVacancy, actOnVacancies, approveSalary, completeApplication, screenInBulk,
   savePayScale, approvePayScales, payScales, applyScalesToOpenPosts,
   createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INDIAN_STATES, PROPOSAL_NOTE,
-  careerVacancy,
+  careerVacancy, careersSearch,
 } from '../src/db/recruitment';
 import { applyForVacancy } from '../src/db/workforce';
 import { approvalCentre, approveInSection, approveEverything } from '../src/db/approval-centre';
@@ -190,7 +190,8 @@ describe('pay scales', () => {
 
     const abroad = { level: 'Director', department: 'International relations', country: 'United Arab Emirates', state: '', city: 'Dubai', title: 'Director, International Relations' };
     const filled = await createCatalogueVacancy(db, ctx(), fields(abroad));
-    expect(filled).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 12_000_000, salaryMaxMinor: 18_000_000, salaryPeriod: 'year', salaryStatus: 'proposed' });
+    // The scale was approved by the Chief Executive, so pay taken from it is approved with it.
+    expect(filled).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 12_000_000, salaryMaxMinor: 18_000_000, salaryPeriod: 'year', salaryStatus: 'approved', salaryApprovedByUserId: 40 });
     await expect(createCatalogueVacancy(db, ctx(), fields({ ...abroad, city: 'Doha', salary_currency: 'USD', salary_min: '90000', salary_period: 'year' })))
       .rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/below the approved pay scale/) });
     const home = await createCatalogueVacancy(db, ctx(), fields({ level: 'Director', title: 'Director of Operations', department: 'Administration and operations' }));
@@ -204,7 +205,7 @@ describe('pay scales', () => {
     await approvePayScales(db, ctx(chief), [x.id]);
     expect(await applyScalesToOpenPosts(db, ctx(hr))).toEqual({ updated: 1 });
     const [row] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, v.id));
-    expect(row).toMatchObject({ salaryMinMinor: 6_000_000, salaryStatus: 'proposed' });
+    expect(row).toMatchObject({ salaryMinMinor: 6_000_000, salaryStatus: 'approved', salaryApprovedByUserId: 40 });
   });
 });
 
@@ -282,5 +283,55 @@ describe('who decided', () => {
     expect((await describeDeciders(db, [40])).get(40)).toMatchObject({ label: 'u40@example.test, Chief Executive Officer' });
     await expect(setMyTitle(db, ctx(hr), 'CEO')).rejects.toThrow();
     expect(b.id).toBeTruthy();
+  });
+});
+
+describe("the owner's pay scales and security posts (migration 0109)", () => {
+  const STATEMENTS = readFileSync('drizzle/0109_owner_pay_scales_and_security_posts.sql', 'utf8')
+    .split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
+  const run = async () => { for (const st of STATEMENTS) await db.execute(st); };
+
+  it('loads nothing where no super administrator exists to record the approval against', async () => {
+    await run();
+    expect(await db.select().from(w.vacancies)).toEqual([]);
+    expect(await payScales(db)).toEqual([]);
+  });
+
+  it("publishes the eleven posts with India's best pay approved, approves the scales, and does it once", async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    await run();
+    await run();
+    const rows = await db.select().from(w.vacancies);
+    expect(rows).toHaveLength(11);
+    expect(rows.reduce((t: number, r: any) => t + r.openings, 0)).toBe(200);
+    for (const r of rows) {
+      expect(r).toMatchObject({ status: 'open', published: true, salaryStatus: 'approved', approvedByUserId: 40, salaryApprovedByUserId: 40, salaryCurrency: 'INR' });
+      expect(r.minAge).toBeGreaterThanOrEqual(18);
+      expect(r.stages).toEqual(expect.arrayContaining(['practical', 'background']));
+    }
+    expect(rows.find((r: any) => r.title === 'Chief Security Officer')).toMatchObject({ salaryMinMinor: 800_000_000, salaryMaxMinor: 1_200_000_000, salaryPeriod: 'year' });
+    const scales = await payScales(db);
+    expect(scales).toHaveLength(18);
+    expect(scales.every((x: any) => x.status === 'approved' && x.approvedByUserId === 40)).toBe(true);
+    const search = await careersSearch(db, { dept: 'SECURITY' });
+    expect(search.total).toBe(11);
+    expect(search.rows.every((r: any) => r.salary !== 'To be confirmed')).toBe(true);
+    expect(search.rows.find((r: any) => r.title === 'Close Protection Officer').salary).toBe('₹90,000 – ₹1,40,000 a month');
+    const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction'));
+    expect(audit).toHaveLength(11);
+    const feed = await db.select().from(s.domainEvents).where(eq(s.domainEvents.eventType, 'VACANCY_PUBLISHED'));
+    expect(feed).toHaveLength(11);
+  });
+
+  it("then a new international post takes the world's best scale and a karate instructor India's, both approved", async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    await run();
+    const abroad = await createCatalogueVacancy(db, ctx(), fields({ level: 'Director', title: 'Director, International Relations', department: 'International relations', country: 'United Arab Emirates', state: '', city: 'Dubai' }));
+    expect(abroad).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 19_000_000, salaryMaxMinor: 28_000_000, salaryStatus: 'approved' });
+    const coach = await createCatalogueVacancy(db, ctx(), fields({ state: 'Odisha', city: '' }));
+    expect(coach).toMatchObject({ salaryCurrency: 'INR', salaryMinMinor: 4_000_000, salaryMaxMinor: 7_000_000, salaryPeriod: 'month', salaryStatus: 'approved' });
+    // A security post abroad is paid on the international scale, not India's.
+    const guard = await createCatalogueVacancy(db, ctx(), fields({ title: 'Security Officer — Dubai Open', department: 'Security, protection and risk', level: 'Entry level', country: 'United Arab Emirates', state: '', city: 'Dubai', min_age: '21' }));
+    expect(guard).toMatchObject({ salaryCurrency: 'USD', salaryMinMinor: 5_500_000 });
   });
 });

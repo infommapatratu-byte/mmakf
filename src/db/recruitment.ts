@@ -158,6 +158,10 @@ export const FIXED_STAGES: Stage[] = ['received', 'final', 'offer', 'acceptance'
 const TAIL: Stage[] = ['final', 'offer', 'acceptance', 'onboarding'];
 /** The stages a new vacancy starts with, by level (and for teaching and officiating, by department). HR can change them. */
 export function defaultStages(level: string | null, departmentCode?: string | null): Stage[] {
+  if (departmentCode === 'SECURITY') {
+    // A practical test, and a background check before anyone guards people or children.
+    return ['received', 'screening', 'documents', 'practical', 'technical', 'background', 'hr', ...TAIL];
+  }
   if (departmentCode === 'INSTRUCTION' || departmentCode === 'OFFICIALS') {
     // A teaching or officiating demonstration, and a background check before working with children.
     return ['received', 'screening', 'documents', 'practical', 'technical', 'background', ...TAIL];
@@ -393,6 +397,9 @@ export interface VacancyFields {
   minAge: number; maxAge: number | null; minExperienceYears: number | null; requiredGrade: string | null;
   /** True when the pay came from an approved pay scale rather than from the sheet. */
   salaryFromScale?: boolean;
+  /** Who approved that scale, and when — the salary's approval, since the scale is the approval. */
+  scaleApprovedBy?: number | null;
+  scaleApprovedAt?: Date | string | null;
 }
 
 /** Find a department by code or name: on the desk first (active or not), then in the brief's catalogue. */
@@ -497,6 +504,8 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   // A pay scale the Chief Executive approved covers this post: blank pay takes
   // the scale; pay below the scale's floor is refused.
   let salaryFromScale = false;
+  let scaleApprovedBy: number | null = null;
+  let scaleApprovedAt: Date | string | null = null;
   let payLo = lo;
   let payHi = hi;
   let payCurrency = currency || 'INR';
@@ -510,6 +519,8 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
         payCurrency = scale.currency;
         payPeriod = scale.period;
         salaryFromScale = true;
+        scaleApprovedBy = scale.approvedByUserId ?? null;
+        scaleApprovedAt = scale.approvedAt ?? null;
       } else if (payCurrency === scale.currency && payPeriod === scale.period) {
         const offered = payLo ?? payHi;
         if (offered != null && offered < Number(scale.minMinor)) {
@@ -529,7 +540,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
       salaryCurrency: payCurrency, salaryMinMinor: payLo, salaryMaxMinor: payHi,
       salaryPeriod: payPeriod, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
       authorizationRef: clean(raw.authorization_ref, 160) || null,
-      minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale,
+      minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale, scaleApprovedBy, scaleApprovedAt,
     },
   };
 }
@@ -568,10 +579,11 @@ export interface PayScale {
 /** The approved scale that covers a post: one for its department first, then one for its level. */
 export function scaleFor(post: { level: string; departmentCode: string; international: boolean }, scales: PayScale[]): PayScale | null {
   const approved = scales.filter((x) => x.status === 'approved' && x.level === post.level);
-  const covers = (x: PayScale) => x.appliesTo === 'all' || post.international;
-  return approved.find((x) => x.departmentCode === post.departmentCode && covers(x))
-    ?? approved.find((x) => !x.departmentCode && covers(x))
-    ?? null;
+  const pick = (dept: boolean, appliesTo: string) => approved.find((x) => (dept ? x.departmentCode === post.departmentCode : !x.departmentCode) && x.appliesTo === appliesTo);
+  // An international post is paid on the international scale (the owner's "global
+  // best") before any scale written for posts in India; a post in India never is.
+  if (post.international) return pick(true, 'international') ?? pick(false, 'international') ?? pick(true, 'all') ?? pick(false, 'all') ?? null;
+  return pick(true, 'all') ?? pick(false, 'all') ?? null;
 }
 
 export async function payScales(db: DB): Promise<PayScale[]> {
@@ -635,7 +647,7 @@ export async function removePayScale(db: DB, ctx: AuditContext, id: number) {
 
 /**
  * Give every live post an approved scale covers, and that has no pay yet, the
- * scale's range as its proposed pay — to be approved like any other salary.
+ * scale's range as its pay — approved, because the scale is.
  */
 export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
   assertCanAnywhere(ctx.principal, 'hiring:decide');
@@ -651,7 +663,10 @@ export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
     if (!scale) continue;
     await db.update(w.vacancies).set({
       salaryMinMinor: Number(scale.minMinor), salaryMaxMinor: scale.maxMinor != null ? Number(scale.maxMinor) : null,
-      salaryCurrency: scale.currency, salaryPeriod: scale.period, salaryStatus: 'proposed', updatedAt: new Date(),
+      salaryCurrency: scale.currency, salaryPeriod: scale.period,
+      // The scale was approved, so the salary is: no second approval of the same figure.
+      salaryStatus: 'approved', salaryApprovedByUserId: scale.approvedByUserId ?? null, salaryApprovedAt: scale.approvedAt ? new Date(scale.approvedAt as any) : new Date(),
+      updatedAt: new Date(),
     }).where(and(eq(w.vacancies.id, p.id), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)));
     updated++;
   }
@@ -750,13 +765,25 @@ function vacancyValues(f: VacancyFields, deptId: number, ctx: AuditContext, extr
     departmentId: deptId,
     slug: `${slugify(f.title)}-${slugify(place)}-${ref.slice(-8).toLowerCase()}`,
     ...fieldColumns(f),
-    salaryStatus: f.salaryMinMinor != null || f.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed',
+    ...salaryApproval(f),
     stages: defaultStages(f.level, f.departmentCode),
     status: 'draft' as any,
     published: false,
     createdByUserId: ctx.principal.userId ?? null,
     ...extra,
   };
+}
+
+/**
+ * The salary's status on a new or corrected post: approved when it IS an
+ * approved pay scale (the Chief Executive approved that scale), proposed when
+ * HR typed a figure, and "to be confirmed" when there is none.
+ */
+function salaryApproval(f: VacancyFields): Record<string, unknown> {
+  if (f.salaryFromScale) {
+    return { salaryStatus: 'approved', salaryApprovedByUserId: f.scaleApprovedBy ?? null, salaryApprovedAt: f.scaleApprovedAt ? new Date(f.scaleApprovedAt as any) : new Date() };
+  }
+  return { salaryStatus: f.salaryMinMinor != null || f.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed', salaryApprovedByUserId: null, salaryApprovedAt: null };
 }
 
 async function liveDuplicate(db: DB, keyValue: string, exceptId?: number) {
@@ -794,11 +821,7 @@ export async function updateDraftVacancy(db: DB, ctx: AuditContext, vacancyId: n
     || Number(v.salaryMaxMinor ?? -1) !== Number(fields.salaryMaxMinor ?? -1)
     || (v.salaryCurrency ?? 'INR') !== fields.salaryCurrency || (v.salaryPeriod ?? null) !== fields.salaryPeriod;
   const set: Record<string, unknown> = { ...fieldColumns(fields), departmentId: ids.get(fields.departmentCode)!, updatedAt: new Date() };
-  if (salaryChanged) {
-    set.salaryStatus = fields.salaryMinMinor != null || fields.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed';
-    set.salaryApprovedByUserId = null;
-    set.salaryApprovedAt = null;
-  }
+  if (salaryChanged || fields.salaryFromScale) Object.assign(set, salaryApproval(fields));
   const [row] = await db.update(w.vacancies).set(set).where(eq(w.vacancies.id, vacancyId)).returning();
   await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { title: v.title, openings: v.openings }, newValue: { title: row.title, openings: row.openings, salaryReset: salaryChanged } });
   return row;
