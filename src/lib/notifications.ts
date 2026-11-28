@@ -144,6 +144,12 @@ export const NOTIFIABLE = {
   MARKETPLACE_SELLER_VERIFICATION_DECIDED: { audience: 'seller', essential: true, title: 'A verification decision on your seller account' },
   MARKETPLACE_PAYOUT_PAID:                 { audience: 'seller', essential: true, title: 'A payout to you has been paid' },
 
+  // Job applications (src/db/applicant-desk.ts). Queued straight onto the applicant's account, so the
+  // audience resolves to nobody here; NOT essential, so they go by web push and never by email —
+  // recruitment emails only the offer letter (owner, 28 November 2026).
+  JOB_APPLICATION_UPDATED: { audience: 'applicant', essential: false, title: 'An update on your job application' },
+  JOB_APPLICATION_MESSAGE: { audience: 'applicant', essential: false, title: 'A message about your job application' },
+
 } as const;
 
 export type NotifiableEvent = keyof typeof NOTIFIABLE;

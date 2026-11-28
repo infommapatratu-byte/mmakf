@@ -49,10 +49,14 @@ import { rateLimit } from '@/lib/ratelimit';
 import { identify } from '@/lib/session';
 import { applyForVacancy, isWorkforceError } from '@/db/workforce';
 import {
-  careerVacancy, applicationWindow, completeApplication, acknowledgementEmail, applicationPath,
+  careerVacancy, applicationWindow, completeApplication,
   LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
-import { sendEmailNow } from '@/lib/notifications';
+import { registerAccount, isOnboardingError } from '@/db/onboarding';
+import { turnOnApplicationNotices } from '@/db/applicant-desk';
+import { createUserSessionCookie } from '@/lib/auth';
+import * as dbs from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import { SITE_ORIGIN, CREST_ABSOLUTE } from '@/lib/brand';
 import { firstFitting } from '@/lib/seo';
 import { readSubmission } from '@/lib/form-intake';
@@ -76,7 +80,20 @@ if (configured && slug) {
 }
 
 let error: string | null = null;
-let submitted: { reference: string; vacancyTitle: string; link: string; mailed: boolean; email: string } | null = null;
+let submitted: { reference: string; vacancyTitle: string } | null = null;
+// WHO IS APPLYING (owner, 28 November 2026). An application belongs to an
+// account: the applicant follows it, reads and sends messages, and gets push
+// notices on /my/applications — no reference and access code to keep. A person
+// signed in applies as themselves; anyone else makes their account with the
+// application (email and password), which also signs them in. The account is a
+// login only: no member record is made for a candidate (that happens on hire).
+const viewer = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+let viewerId: number | null = viewer && !viewer.shared ? viewer.principal.userId ?? null : null;
+let viewerEmail: string | null = null;
+if (viewerId) {
+  const [u] = await db().select({ email: dbs.users.email }).from(dbs.users).where(eq(dbs.users.id, viewerId)).limit(1).catch(() => []);
+  viewerEmail = u?.email ?? null;
+}
 // Kept so a refused submission does not empty the form the applicant filled in.
 let sent: Record<string, string> = {};
 
@@ -121,11 +138,39 @@ if (Astro.request.method === 'POST') {
     error = 'That post is no longer open for applications. Nothing was sent.';
   } else {
     try {
+      // The account first: the one-job rule and the page that follows the
+      // application both belong to it.
+      let userId = viewerId;
+      let email = viewerEmail ?? sent.applicantEmail;
+      if (!userId) {
+        const password = String(form.get('password') ?? '');
+        try {
+          const made = await registerAccount(db(), { email: sent.applicantEmail, password, displayName: sent.applicantName || null });
+          userId = made.userId;
+          email = sent.applicantEmail.trim().toLowerCase();
+          // Signed in from here on, so a refusal below re-shows the form as theirs.
+          viewerId = made.userId;
+          viewerEmail = email;
+          const [u] = await db().select({ epoch: dbs.users.sessionEpoch }).from(dbs.users).where(eq(dbs.users.id, made.userId)).limit(1);
+          Astro.response.headers.append('Set-Cookie', createUserSessionCookie({ userId: made.userId, epoch: Number(u?.epoch ?? 0) }));
+        } catch (err: any) {
+          if (isOnboardingError(err) && err.code === 'email_taken') {
+            Astro.response.status = 409;
+            throw Object.assign(new Error(`An account already exists for ${sent.applicantEmail}. Sign in first (My MMAKF), then apply — your application then joins that account.`), { shown: true });
+          }
+          if (isOnboardingError(err)) {
+            Astro.response.status = 400;
+            throw Object.assign(new Error(err.message), { shown: true });
+          }
+          throw err;
+        }
+      }
       const years = sent.yearsExperience === '' ? null : Number(sent.yearsExperience);
       const applied = await applyForVacancy(db(), {
         slug: slug!,
+        applicantUserId: userId,
         applicantName: sent.applicantName,
-        applicantEmail: sent.applicantEmail,
+        applicantEmail: email,
         applicantPhone: sent.applicantPhone || null,
         currentEmployer: sent.currentEmployer || null,
         // Number('') is 0 and passes Number.isInteger — parsed to null explicitly
@@ -134,17 +179,19 @@ if (Astro.request.method === 'POST') {
         coverNote: sent.coverNote || null,
         dateOfBirth: sent.dateOfBirth || null,
       });
-      const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
-      const code = await completeApplication(db(), applied.reference, {
-        userId: identity && !identity.shared ? identity.principal.userId : null,
+      await completeApplication(db(), applied.reference, {
+        userId,
         city: sent.city, state: sent.state, education: sent.education, experienceSummary: sent.experienceSummary,
         dateOfBirth: sent.dateOfBirth, karateGrade: sent.karateGrade,
       });
-      const mail = acknowledgementEmail({ reference: applied.reference, applicantName: sent.applicantName }, applied.vacancyTitle, code);
-      const result = await sendEmailNow(sent.applicantEmail, mail.subject, mail.text, { db: db(), priority: 'high', label: 'Job application' }).catch(() => ({ sent: false }));
-      submitted = { ...applied, link: applicationPath(applied.reference, code), mailed: Boolean(result?.sent), email: sent.applicantEmail };
+      // Notices go by web push to the devices the applicant allows; no email
+      // (recruitment emails only the offer letter).
+      if (userId) await turnOnApplicationNotices(db(), userId);
+      submitted = { reference: applied.reference, vacancyTitle: applied.vacancyTitle };
     } catch (err: any) {
-      if (isWorkforceError(err)) {
+      if (err?.shown) {
+        error = err.message;
+      } else if (isWorkforceError(err)) {
         Astro.response.status = err.code === 'duplicate_application' || err.code === 'one_application' ? 409 : 400;
         error = err.message;
       } else {
@@ -350,19 +397,19 @@ const jobPosting = vacancy && intake.open ? (() => {
                 <ApplicationTimeline stages={trackStages} current="received" label="What happens next" />
                 <div class="v-keep">
                   <p>
-                    <strong>Keep this link.</strong> It is private to you: follow your
-                    application, see an interview when one is arranged, or withdraw.
+                    <strong>Follow it on your applications page.</strong> Every stage,
+                    any interview arranged, and messages with the recruiting team are
+                    there, signed in with this account.
                   </p>
                   <div class="v-keep-acts">
-                    <a class="btn btn-primary" href={submitted.link} data-copy-src>Follow your application</a>
-                    <button class="btn" type="button" data-copy hidden>Copy the link</button>
+                    <a class="btn btn-primary" href="/my/applications">My applications</a>
+                    <a class="btn" href="/my/devices">Turn on notifications</a>
                   </div>
                 </div>
                 <p class="v-honest">
-                  {submitted.mailed
-                    ? <>The same link was sent to {submitted.email}.</>
-                    : <>The link could not be sent by email just now, so copy or bookmark it before you leave this page.</>}
-                  {' '}The federation office reads every application. Keep this page: it is your receipt.
+                  Updates come as notifications on the devices you turn on. Email is
+                  used only for an offer letter. The federation office reads every
+                  application. Keep this page: it is your receipt.
                 </p>
               </div>
             ) : !intake.open ? (
@@ -399,9 +446,18 @@ const jobPosting = vacancy && intake.open ? (() => {
                     <label class="input-label" for="ap-name">Your name</label>
                     <input class="input" id="ap-name" name="applicantName" maxlength="120" required autocomplete="name" enterkeyhint="next" value={sent.applicantName ?? ''} />
 
-                    <label class="input-label" for="ap-email">Email</label>
-                    <input class="input" id="ap-email" name="applicantEmail" type="email" inputmode="email" maxlength="160" required autocomplete="email" enterkeyhint="next" value={sent.applicantEmail ?? ''} />
-                    <p class="v-hint">The federation replies to this address. One application per address per post.</p>
+                    {viewerEmail ? (
+                      <p class="v-as">Applying as <strong>{viewerEmail}</strong>. You will follow this application on your applications page. <a href="/api/auth/logout">Not you?</a></p>
+                    ) : (
+                      <>
+                        <label class="input-label" for="ap-email">Email</label>
+                        <input class="input" id="ap-email" name="applicantEmail" type="email" inputmode="email" maxlength="160" required autocomplete="email" enterkeyhint="next" value={sent.applicantEmail ?? ''} />
+                        <label class="input-label" for="ap-password">Choose a password</label>
+                        <input class="input" id="ap-password" name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" aria-describedby="ap-password-hint" enterkeyhint="next" />
+                        <p class="v-hint" id="ap-password-hint">At least 12 characters. This makes your MMAKF account: you follow the application, read messages and get notifications there. Already have an account? <a href={`/my?next=${encodeURIComponent(`/careers/${vacancy.slug}#apply`)}`}>Sign in first</a>.</p>
+                      </>
+                    )}
+                    <p class="v-hint">One application at a time, across every post.</p>
 
                     <label class="input-label" for="ap-phone">Mobile number (optional)</label>
                     <input class="input" id="ap-phone" name="applicantPhone" type="tel" inputmode="tel" maxlength="40" autocomplete="tel" enterkeyhint="next" value={sent.applicantPhone ?? ''} />
@@ -473,10 +529,10 @@ const jobPosting = vacancy && intake.open ? (() => {
                     <p class="v-hint">
                       {/* §34: no invented turnaround. This says what actually happens. */}
                       Your application goes to the federation's recruiting office
-                      against a reference shown on the next screen, with a private
-                      link to follow it. No account is needed and there is no CV
-                      upload — write what matters in the boxes above. You can
-                      apply for one post at a time.
+                      against a reference shown on the next screen. You follow it —
+                      every stage, interviews and messages — on your applications
+                      page. There is no CV upload: write what matters in the boxes
+                      above. You can apply for one post at a time.
                     </p>
                   </fieldset>
                 </form>
@@ -532,7 +588,7 @@ const jobPosting = vacancy && intake.open ? (() => {
   if (!form) return;
   const steps = Array.prototype.slice.call(form.querySelectorAll('fieldset[data-step]'));
   const tabs = Array.prototype.slice.call(form.querySelectorAll('[data-step-tab]'));
-  const fieldsOf = (el) => Array.prototype.slice.call(el.querySelectorAll('input, select, textarea')).filter((f) => f.name && f.name !== 'website');
+  const fieldsOf = (el) => Array.prototype.slice.call(el.querySelectorAll('input, select, textarea')).filter((f) => f.name && f.name !== 'website' && f.type !== 'password');
   const all = fieldsOf(form);
   const key = form.getAttribute('data-draft');
 
@@ -765,6 +821,7 @@ const jobPosting = vacancy && intake.open ? (() => {
   }
 
   /* ── The receipt ── */
+  .v-as { margin: 0.4rem 0 0.2rem; font-size: 0.9rem; padding: 0.55rem 0.7rem; background: var(--card-2, #f1eee7); border-radius: var(--radius-sm, 6px); overflow-wrap: anywhere; }
   .v-done-badge {
     display: inline-flex; gap: 0.4rem; align-items: center; margin: 0 0 0.6rem;
     padding: 0.25rem 0.75rem; border-radius: 999px; background: var(--red, #8e1212); color: #fff; font-weight: 700; font-size: 0.8rem;

@@ -1434,6 +1434,25 @@ export const EVENT_TYPES = {
     means: 'MMAKF advertised a post. Names nobody; carries the reference and the title.',
   },
   /**
+   * A change to one applicant's own application, or a message to them from the
+   * recruiting team (src/db/applicant-desk.ts, 28 November 2026). 'confidential':
+   * it concerns a named private individual, and only their own account is told —
+   * the notification is queued straight onto that account, so the consumer's
+   * audience resolves to nobody else. Carries the reference only.
+   */
+  JOB_APPLICATION_UPDATED: {
+    floor: 'confidential', publicFields: [],
+    payload: ['reference'],
+    consumers: ['notifications'],
+    means: "A job application moved: a stage, an interview, an offer or a close. Told to the applicant's own account only.",
+  },
+  JOB_APPLICATION_MESSAGE: {
+    floor: 'confidential', publicFields: [],
+    payload: ['reference'],
+    consumers: ['notifications'],
+    means: "The recruiting team wrote to an applicant about their application. Told to the applicant's own account only.",
+  },
+  /**
    * NOT 'official', unlike the vacancy above, and the difference is the point.
    *
    * A vacancy is about a job; an application is about a named private

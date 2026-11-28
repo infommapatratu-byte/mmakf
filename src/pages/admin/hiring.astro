@@ -47,6 +47,7 @@ import ErrorState from '@/components/states/ErrorState.astro';
 import VacancyFields from '@/components/VacancyFields.astro';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
 import HiringFunnel from '@/components/HiringFunnel.astro';
+import { noticeForChange, notifyApplicant, sendStaffMessage, deskThread, deskUnread, offerLetterEmail, MESSAGE_MAX } from '@/db/applicant-desk';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { and, desc, eq } from 'drizzle-orm';
@@ -100,7 +101,7 @@ const link = (params: Record<string, string | number | null | undefined>) => {
 
 // ?v= is the address the old desk used for one vacancy; it still works.
 const legacyV = intParam('v');
-const VIEWS = ['overview', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals'] as const;
+const VIEWS = ['overview', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals', 'thread'] as const;
 type View = (typeof VIEWS)[number];
 const askedView = legacyV ? 'vacancy' : (qs.get('view') ?? 'overview');
 const view: View = (VIEWS as readonly string[]).includes(askedView) ? askedView as View : 'overview';
@@ -139,6 +140,7 @@ const NEEDS: Record<string, 'hiring:write' | 'hiring:decide'> = {
   interview: 'hiring:write', correct: 'hiring:write', 'cancel-import': 'hiring:write',
   screen: 'hiring:write', 'proposal-security': 'hiring:write', 'proposal-instructors': 'hiring:write',
   'scale-save': 'hiring:decide', 'scale-remove': 'hiring:decide', 'scale-apply': 'hiring:decide', 'scale-approve': 'hiring:decide',
+  message: 'hiring:write',
   salary: 'hiring:decide', offer: 'hiring:decide', accept: 'hiring:decide', decline: 'hiring:decide', department: 'hiring:decide',
 };
 
@@ -206,9 +208,11 @@ if (Astro.request.method === 'POST') {
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'stages' }), 303);
       } else if (act === 'stage') {
         await moveStage(db(), ctx, num('applicationId')!, get('stage'), get('note') || null);
+        await noticeForChange(db(), num('applicationId')!, 'stage').catch(() => null);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'stage' }) + '#applicants', 303);
       } else if (act === 'reject') {
         await moveApplication(db(), ctx, { applicationId: num('applicationId')!, status: 'rejected', note: get('note') || null });
+        await noticeForChange(db(), num('applicationId')!, 'rejected').catch(() => null);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'rejected' }) + '#applicants', 303);
       } else if (act === 'interview') {
         const when = get('scheduledAt');
@@ -219,23 +223,12 @@ if (Astro.request.method === 'POST') {
           scheduledAt: scheduledAt && !Number.isNaN(scheduledAt.getTime()) ? scheduledAt : undefined,
           mode, location: get('location').slice(0, 200) || undefined,
         });
-        // Tell the candidate, when there is a time to tell them. The result is not
-        // promised to anyone: the page says only "arranged".
+        // Tell the candidate in-house, by push (owner, 28 November 2026: email is
+        // for the offer letter only). The result is not promised: only "arranged".
         if (interview.scheduledAt) {
-          const w = await import('@/db/workforce.schema');
-          const [a] = await db().select({ email: w.jobApplications.applicantEmail, name: w.jobApplications.applicantName, reference: w.jobApplications.reference, title: w.vacancies.title })
-            .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
-            .where(eq(w.jobApplications.id, num('applicationId')!)).limit(1);
-          if (a) {
-            const at = new Date(interview.scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });
-            const how = mode === 'video' ? 'by video call' : mode === 'telephone' ? 'by telephone' : 'in person';
-            await sendEmailNow(a.email, `Interview for ${a.title} (${a.reference})`, [
-              `Dear ${a.name},`, '',
-              `An interview is arranged for your application for ${a.title}: ${at} (India time), ${how}${interview.location ? `, at ${interview.location}` : ''}.`, '',
-              'You can follow your application with the link in the first email the federation sent you.', '',
-              'MMAKF, Modern Martial Arts Karate-Do Federation of India',
-            ].join('\n'), { db: db(), priority: 'high', label: 'Interview arranged' }).catch(() => null);
-          }
+          const at = new Date(interview.scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });
+          const how = mode === 'video' ? 'by video call' : mode === 'telephone' ? 'by telephone' : 'in person';
+          await noticeForChange(db(), num('applicationId')!, 'interview', `${at} (India time), ${how}${interview.location ? `, at ${interview.location}` : ''}.`).catch(() => null);
         }
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'interview' }) + '#applicants', 303);
       } else if (act === 'offer') {
@@ -244,14 +237,41 @@ if (Astro.request.method === 'POST') {
           proposedStartOn: get('proposedStartOn'), expiresOn: get('expiresOn') || null, payBandCode: get('payBandCode') || null,
         });
         await markOfferStage(db(), num('applicationId')!, 'offer');
+        // THE OFFER LETTER is the one thing recruitment emails. Sent from the
+        // federation mailbox when it is connected; the push notice and the
+        // applicant's page carry the offer either way.
+        {
+          const w = await import('@/db/workforce.schema');
+          const [a] = await db().select({
+            email: w.jobApplications.applicantEmail, name: w.jobApplications.applicantName, reference: w.jobApplications.reference,
+            title: w.vacancies.title, location: w.vacancies.location, salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor,
+            salaryMaxMinor: w.vacancies.salaryMaxMinor, salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+          }).from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
+            .where(eq(w.jobApplications.id, num('applicationId')!)).limit(1);
+          if (a) {
+            const letter = offerLetterEmail({
+              applicantName: a.name, reference: a.reference, title: a.title, employmentType: get('employmentType') || 'permanent',
+              proposedStartOn: get('proposedStartOn'), expiresOn: get('expiresOn') || null, location: a.location, pay: salaryText(a),
+            });
+            await sendEmailNow(a.email, letter.subject, letter.text, { db: db(), priority: 'high', label: 'Offer letter' }).catch(() => null);
+          }
+          await noticeForChange(db(), num('applicationId')!, 'offer').catch(() => null);
+        }
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'offered' }) + '#applicants', 303);
       } else if (act === 'accept') {
         await acceptOffer(db(), ctx, num('offerId')!);
-        if (num('applicationId')) await markOfferStage(db(), num('applicationId')!, 'acceptance');
+        if (num('applicationId')) {
+          await markOfferStage(db(), num('applicationId')!, 'acceptance');
+          await noticeForChange(db(), num('applicationId')!, 'accepted').catch(() => null);
+        }
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'accepted' }) + '#applicants', 303);
       } else if (act === 'decline') {
         await declineOffer(db(), ctx, num('offerId')!, get('note') || null);
+        if (num('applicationId')) await noticeForChange(db(), num('applicationId')!, 'declined').catch(() => null);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'declined' }) + '#applicants', 303);
+      } else if (act === 'message') {
+        await sendStaffMessage(db(), ctx, num('applicationId')!, get('body'));
+        return Astro.redirect(link({ view: 'thread', id: num('applicationId'), done: 'message' }), 303);
       } else if (act === 'correct') {
         typed = rawFields();
         const r = await correctRow(db(), ctx, num('importId')!, num('rowId')!, typed);
@@ -266,6 +286,7 @@ if (Astro.request.method === 'POST') {
         return Astro.redirect(link({ view: 'import', id: num('importId'), done: 'cancelled' }), 303);
       } else if (act === 'screen') {
         const r = await screenInBulk(db(), ctx, num('vacancyId')!, get('how') === 'decline' ? 'decline' : 'advance');
+        for (const appId of r.ids) await noticeForChange(db(), appId, get('how') === 'decline' ? 'rejected' : 'stage').catch(() => null);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'screened', moved: r.moved }) + '#applicants', 303);
       } else if (act === 'proposal-security') {
         const openings: Record<number, string> = {};
@@ -319,6 +340,7 @@ if (Astro.request.method === 'POST') {
 const done = qs.get('done');
 let doneMessage = done && DONE[done] ? DONE[done] : null;
 const movedN = Number(qs.get('moved') ?? 0);
+if (done === 'message') doneMessage = 'Sent. The applicant is told by notification on their devices.';
 if (done === 'screened') doneMessage = `${movedN} ${movedN === 1 ? 'application' : 'applications'} moved.`;
 if (done === 'proposed') doneMessage = `${qs.get('created') ?? 0} vacancies (${Number(qs.get('openings') ?? 0).toLocaleString('en-IN')} openings) created and submitted for approval. Nothing is published until they are approved and published — in the Approval centre, in one press.${Number(qs.get('refusedN') ?? 0) ? ` ${qs.get('refusedN')} were not created (already on the desk, or incomplete).` : ''}`;
 if (done === 'scale') doneMessage = 'The pay scale is saved as proposed. It applies once the Chief Executive approves it.';
@@ -343,6 +365,8 @@ let imports: any[] = [];
 let detail: any = null;
 let fixRow: any = null;
 let scales: any[] = [];
+let thread: any = null;
+let unread = new Map<number, number>();
 
 if (configured && mayRead) {
   try {
@@ -362,6 +386,8 @@ if (configured && mayRead) {
     }
     if (view === 'new' || view === 'departments' || view === 'pay') depts = await deskDepartments(db());
     if (view === 'pay') scales = await payScales(db());
+    if (view === 'thread' && id) thread = await deskThread(db(), principal!, id).catch(() => null);
+    if (view === 'vacancy' && applicants.length) unread = await deskUnread(db(), applicants.map((a: any) => a.id));
     if (view === 'upload') imports = await listImports(db(), principal!);
     if (view === 'import' && id) {
       detail = await importDetail(db(), principal!, id, { show, page });
@@ -740,6 +766,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       <strong>{a.applicantName}</strong>
                       <span class="hi-ref">{a.reference}</span>
                       <span class={`hi-st hi-st-${a.status}`}>{closed ? (CLOSED_LABEL[a.status] ?? a.status) : (STAGES[a.stage as Stage] ?? a.stage)}</span>
+                      <a class="hi-msg" href={link({ view: 'thread', id: a.id })}>Messages{unread.get(a.id) ? <strong> · {unread.get(a.id)} new</strong> : ''}</a>
                     </div>
                     {a.fitScore != null && (
                       <div class="hi-fit">
@@ -1115,6 +1142,35 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         </section>
       )}
     </>
+  ) : view === 'thread' ? (
+    thread ? (
+      <section class="hi-panel hi-thread">
+        <p><a href={link({ view: 'vacancy', id: thread.application.vacancyId }) + '#applicants'}>← {thread.application.title}</a></p>
+        <h2>{thread.application.applicantName} <span class="hi-ref">{thread.application.reference}</span></h2>
+        {!thread.application.hasAccount && <p class="hi-gate">This application was made before applicants had accounts, so they cannot see messages here. Use the details in their application to reach them.</p>}
+        {thread.messages.length === 0 ? <p class="hi-muted">No messages yet.</p> : (
+          <ol class="hi-thread-list">
+            {thread.messages.map((m: any) => (
+              <li class:list={[m.author === 'staff' ? 'staff' : 'cand']}>
+                <span class="hi-muted">{m.author === 'staff' ? (m.authorLabel ?? 'MMAKF recruitment') : thread.application.applicantName} · {new Date(m.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}</span>
+                <span class="hi-thread-body">{m.body}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {mayWrite && thread.application.hasAccount && (
+          <form method="post" action={HERE} class="hi-thread-form">
+            <input type="hidden" name="act" value="message" />
+            <input type="hidden" name="applicationId" value={thread.application.id} />
+            <label class="input-label" for="hi-thread-body">Reply</label>
+            <textarea class="input" id="hi-thread-body" name="body" rows="4" maxlength={MESSAGE_MAX} required></textarea>
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+        )}
+      </section>
+    ) : (
+      <p class="hi-muted">No such application.</p>
+    )
   ) : view === 'proposals' ? (
     !mayWrite ? <p class="hi-gate">Loading a proposal needs hiring:write.</p> : (
     <>
@@ -1440,6 +1496,13 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
     .hi-board li { flex: 0 0 auto; }
   }
   .hi-panel-wide { grid-column: 1 / -1; }
+  .hi-msg { margin-left: auto; font-size: 0.85rem; }
+  .hi-thread-list { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.5rem; }
+  .hi-thread-list li { display: grid; gap: 0.2rem; padding: 0.55rem 0.75rem; border-radius: 10px; max-width: 80%; border: 1px solid var(--c-border, #e5e5e5); }
+  .hi-thread-list li.staff { justify-self: end; background: var(--c-surface-2, #f6f6f6); }
+  .hi-thread-body { white-space: pre-line; overflow-wrap: anywhere; }
+  .hi-thread-form { display: grid; gap: 0.4rem; max-width: 40rem; }
+  .hi-thread-form .btn { justify-self: start; }
   .hi-stage-detail, .hi-post-funnel { margin-top: 0.9rem; }
   .hi-stage-detail summary, .hi-post-funnel summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; }
   .hi-post-funnel { margin: 0 0 1rem; padding: 0.75rem 0.9rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); }

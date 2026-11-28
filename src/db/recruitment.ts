@@ -1816,7 +1816,9 @@ export async function screenInBulk(db: DB, ctx: AuditContext, vacancyId: number,
       eq(w.jobApplications.meetsRequirements, action === 'advance')))
     .orderBy(desc(w.jobApplications.fitScore)).limit(BULK_LIMIT);
   let moved = 0;
+  const ids: number[] = [];
   for (const r of rows) {
+    ids.push(r.id);
     if (action === 'advance') {
       if (!next || next === 'offer') break;
       await moveStage(db, ctx, r.id, next, 'Meets the post\'s requirements (bulk screening)');
@@ -1826,7 +1828,7 @@ export async function screenInBulk(db: DB, ctx: AuditContext, vacancyId: number,
     }
     moved++;
   }
-  return { moved, next: next ? STAGES[next as Stage] : null };
+  return { moved, next: next ? STAGES[next as Stage] : null, ids: ids.slice(0, moved) };
 }
 
 /** After applyForVacancy(): the extra details, the candidate's private code, and their account if they were signed in. */

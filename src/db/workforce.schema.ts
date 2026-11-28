@@ -416,6 +416,22 @@ export const jobApplicationEvents = pgTable('job_application_events', {
   appIdx: index('job_application_events_app_idx').on(t.applicationId, t.id),
 }));
 
+/** Messages between an applicant and the recruiting team, in-house (0113). */
+export const jobApplicationMessages = pgTable('job_application_messages', {
+  id: serial('id').primaryKey(),
+  applicationId: integer('application_id').notNull().references(() => jobApplications.id),
+  /** 'applicant' | 'staff' */
+  author: text('author').notNull(),
+  authorUserId: integer('author_user_id'),
+  authorLabel: text('author_label'),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  /** When the other side read it. */
+  readAt: timestamp('read_at', { withTimezone: true }),
+}, (t) => ({
+  appIdx: index('job_application_messages_app_idx').on(t.applicationId, t.id),
+}));
+
 export const interviews = pgTable('interviews', {
   id: serial('id').primaryKey(),
   applicationId: integer('application_id').notNull().references(() => jobApplications.id),

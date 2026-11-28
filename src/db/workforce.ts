@@ -1330,6 +1330,8 @@ export async function applyForVacancy(
     cvRef?: string | null; currentEmployer?: string | null; yearsExperience?: number | null;
     /** YYYY-MM-DD. Required when the post sets an age limit (0107). */
     dateOfBirth?: string | null;
+    /** The applicant's account (owner, 28 November 2026: applications are followed in-house, signed in). */
+    applicantUserId?: number | null;
   }
 ) {
   const name = input.applicantName?.trim();
@@ -1375,18 +1377,35 @@ export async function applyForVacancy(
     }
   }
 
-  // ONE APPLICATION AT A TIME, ACROSS EVERY POST (owner, 27 November 2026). A
-  // person applies again once their application is withdrawn, not taken
-  // forward, declined or accepted. Also enforced by a partial unique index
-  // (0107), so two posts applied for at the same moment cannot both get in.
-  const [open] = await db.select({ reference: w.jobApplications.reference, vacancyId: w.jobApplications.vacancyId, title: w.vacancies.title })
+  // ONE JOB AT A TIME, ACROSS EVERY POST (owner, 27 and 28 November 2026).
+  // The same person is the same email, the same account or the same mobile
+  // number: changing one of them does not make a second applicant. A person
+  // applies again only once their application is withdrawn, not taken forward
+  // or declined — never while one is open, and not at all once hired (a move
+  // inside the federation goes through HR). Also enforced by partial unique
+  // indexes on the email (0107) and the account (0113), so two posts applied
+  // for at the same moment cannot both get in.
+  const phone = String(input.applicantPhone ?? '').replace(/\D/g, '').slice(-10);
+  const samePerson = [sql`lower(${w.jobApplications.applicantEmail}) = ${email}`];
+  if (input.applicantUserId) samePerson.push(eq(w.jobApplications.applicantUserId, input.applicantUserId));
+  if (phone.length === 10) {
+    samePerson.push(sql`right(regexp_replace(coalesce(${w.jobApplications.applicantPhone}, ''), '[^0-9]', '', 'g'), 10) = ${phone}`);
+  }
+  const [open] = await db.select({ reference: w.jobApplications.reference, vacancyId: w.jobApplications.vacancyId, title: w.vacancies.title, status: w.jobApplications.status })
     .from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
-    .where(and(sql`lower(${w.jobApplications.applicantEmail}) = ${email}`, inArray(w.jobApplications.status, OPEN_APPLICATION as any)))
+    .where(and(or(...samePerson), inArray(w.jobApplications.status, [...OPEN_APPLICATION, 'accepted'] as any)))
+    .orderBy(desc(w.jobApplications.id))
     .limit(1);
+  if (open && open.status === 'accepted') {
+    throw new WorkforceError(
+      'one_application',
+      `You were appointed through application ${open.reference}, for ${open.title}. A move to another post goes through the federation's HR team, not a new application.`
+    );
+  }
   if (open && open.vacancyId !== vacancy.id) {
     throw new WorkforceError(
       'one_application',
-      `You already have an application in progress: ${open.reference}, for ${open.title}. You can apply for one post at a time — withdraw that application first (with the link you were given) to apply for this one.`
+      `You already have an application in progress: ${open.reference}, for ${open.title}. You can apply for one post at a time — withdraw that application on your applications page to apply for this one.`
     );
   }
 
@@ -1412,6 +1431,7 @@ export async function applyForVacancy(
       applicantName: name,
       applicantEmail: email,
       applicantPhone: input.applicantPhone?.trim() || null,
+      applicantUserId: input.applicantUserId ?? null,
       coverNote: input.coverNote?.trim() || null,
       cvRef: input.cvRef?.trim() || null,
       currentEmployer: input.currentEmployer?.trim() || null,

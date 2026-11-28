@@ -29,6 +29,11 @@ let error: string | null = null;
 
 const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
 const userId = identity && !identity.shared ? identity.principal.userId : null;
+// In-house since 28 November 2026: applications are followed signed in, on
+// /my/applications, with messages and push notices. A signed-in visitor goes
+// straight there; the reference-and-code form stays only for links given out
+// before then.
+if (userId && Astro.request.method === 'GET') return Astro.redirect(ref ? `/my/applications#${encodeURIComponent(ref)}` : '/my/applications', 303);
 
 if (Astro.request.method === 'POST') {
   const form = await readSubmission(Astro.request);
@@ -86,7 +91,14 @@ const MODES: Record<string, string> = { in_person: 'in person', video: 'by video
       <p class="ap-note">Your application could not be read just now. Please try again shortly.</p>
     ) : !app ? (
       <div class="ap-find">
+        <div class="ap-signin">
+          <h2 class="ap-h">Follow your application</h2>
+          <p>Sign in with the account you applied with. Your applications page shows where each one stands, any interview arranged and messages with the recruiting team.</p>
+          <a class="btn btn-primary" href={`/my?next=${encodeURIComponent('/my/applications')}`}>Sign in to my applications</a>
+        </div>
         {(ref || code) && <p class="ap-note">No application matches that link. Check that you copied all of it.</p>}
+        <details class="ap-legacy" open={Boolean(ref || code)}>
+        <summary>Applied before 28 November 2026, with a reference and access code?</summary>
         <form method="get" action="/careers/application" class="ap-form">
           <label class="input-label" for="ap-ref">Application reference</label>
           <input class="input" id="ap-ref" name="ref" required maxlength="40" value={ref} placeholder="MMAKF-JOB-…" />
@@ -94,7 +106,8 @@ const MODES: Record<string, string> = { in_person: 'in person', video: 'by video
           <input class="input" id="ap-code" name="code" required maxlength="20" value={code} placeholder="XXXX-XXXX-XXXX" autocomplete="off" />
           <button class="btn btn-primary" type="submit">Show my application</button>
         </form>
-        <p class="ap-hint">Both are in the link you were given when you applied. Signed in with the account you applied from? Your applications are on <a href="/my">your page</a>.</p>
+        <p class="ap-hint">Both are in the link you were given when you applied.</p>
+        </details>
       </div>
     ) : (
       <div class="ap-grid">
@@ -151,6 +164,9 @@ const MODES: Record<string, string> = { in_person: 'in person', video: 'by video
   .ap-ok, .ap-bad, .ap-note { padding: 0.75rem 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); max-width: 65ch; }
   .ap-bad { border-color: var(--c-bad-border, #c66); }
   .ap-form { display: grid; gap: 0.3rem; max-width: 24rem; margin-top: 1rem; }
+  .ap-signin { max-width: 40rem; padding: 1rem 1.1rem; border: 1px solid var(--border, #e6e2d8); border-radius: var(--radius-md, 12px); background: var(--card, #fff); margin-bottom: 1.25rem; }
+  .ap-signin p { margin: 0 0 0.8rem; }
+  .ap-legacy summary { cursor: pointer; font-weight: 600; min-height: 2.25rem; display: flex; align-items: center; }
   .ap-form .btn { margin-top: 0.7rem; }
   .ap-hint { font-size: 0.85rem; color: var(--c-muted, #595959); max-width: 60ch; }
   .ap-grid { display: grid; gap: var(--space-8, 2rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }

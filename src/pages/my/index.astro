@@ -558,7 +558,7 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               <ul style="list-style:none;margin:0 0 28px;padding:0">
                 {applications.map((a) => (
                   <li style="padding:10px 0;border-bottom:1px solid var(--c-border, #e5e5e5)">
-                    <a href={`/careers/application?ref=${encodeURIComponent(a.reference)}`}><strong>{a.title}</strong></a>
+                    <a href={`/my/applications#${encodeURIComponent(a.reference)}`}><strong>{a.title}</strong></a>
                     <span style="display:block;font-size:.85rem;color:var(--c-muted, #595959)">{a.reference} · {a.stageLabel}</span>
                   </li>
                 ))}

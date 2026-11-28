@@ -250,12 +250,14 @@ describe('the public careers pages', () => {
     }
   });
 
-  it('do not claim a confirmation email that nothing sends', () => {
-    // An acknowledgement IS emailed now, when the federation mailbox is
-    // connected — and only then may the page say so. The sentence is chosen by
-    // the result of the send (`submitted.mailed`), never assumed, and the
-    // private link is always on screen whatever happened to the email.
-    expect(flat(detail)).toContain('submitted.mailed');
+  it('send no acknowledgement email and claim none: updates are in-house, by push', () => {
+    // Owner, 28 November 2026: notices go by web push to the applicant's
+    // account; email is for the offer letter only. The job page sends nothing
+    // and the receipt points to /my/applications.
+    expect(detail).not.toContain('sendEmailNow');
+    expect(detail).not.toContain('acknowledgementEmail');
+    expect(detail).toContain('/my/applications');
+    expect(detail).toContain('turnOnApplicationNotices');
     //
     // Matched against whitespace-normalised source, because the sentence is
     // prose inside JSX and a maintainer re-wrapping the paragraph must not fail
