@@ -54,7 +54,7 @@ export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'
  * Directories under src/pages whose contents are public. Declaring these is
  * what makes an undeclared directory an error rather than a silent publication.
  */
-export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge', '/styles', '/national-karate-league', '/compete', '/partners'] as const;
+export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge', '/styles', '/national-karate-league', '/compete', '/partners', '/specialists'] as const;
 
 /**
  * Public URLs that exist and are deliberately NOT advertised, with the reason.
@@ -151,6 +151,7 @@ export const EXCLUSIONS: Record<string, string> = {
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
   '/events/[code]': 'One page per event on the register from publication onwards (src/db/event-registrations.ts): what, when, where and registration. Expanded from the events the public can see; a draft is a 404 and is never listed.',
+  '/support/c/[token]': 'NOT expanded: one guest’s support conversation, opened only with its secret link. Private by nature, served with noindex and no-store.',
   '/accreditation/[token]': 'NOT expanded: one person’s event credential, opened only with the unguessable token in its QR code (src/db/event-ops.ts). It names a person, so it is never listed and is served with noindex.',
   '/receipt/[no]': 'NOT expanded: the official receipt of one payment, opened only with the token issued with it (the link in the receipt email and WhatsApp message). Private by nature and served with noindex.',
   '/shop/order/[no]': 'NOT expanded: one buyer\'s order, opened only with the signed link from their checkout (src/lib/order-token.ts). It is private by nature and carries noindex.',

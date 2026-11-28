@@ -24,6 +24,8 @@ import {
   PROVIDER_KINDS, PROVIDER_KIND_KEYS, PROVIDER_STATUS_WORDS, ACCREDITATION_CATEGORIES, TRAVEL_KINDS, INCIDENT_KINDS, SEVERITIES,
   type ProviderKind,
 } from '@/db/event-ops';
+import { planTrips, tripManifests, statementTotals, mealPlan } from '@/db/event-logistics';
+import { formatMinor } from '@/lib/inr';
 
 export const prerender = false;
 
@@ -58,6 +60,7 @@ if (Astro.request.method === 'POST' && allowed && configured && principal) {
     else if (act === 'revoke') await revokeAccreditation(db(), ctx, id, form.get('reason'));
     else if (act === 'incident') await reportIncident(db(), ctx, { eventCode, kind: form.get('kind'), severity: form.get('severity'), summary: form.get('summary'), location: form.get('location') });
     else if (act === 'close') await closeIncident(db(), ctx, id, form.get('note'));
+    else if (act === 'trips') { const p = await planTrips(db(), ctx, eventCode, String(form.get('date') ?? '')); message = `${p.trips.length} vehicle trip${p.trips.length === 1 ? '' : 's'} planned${p.unplaced.length ? `; ${p.unplaced.reduce((t, u) => t + u.people, 0)} people still need a seat — add vehicles` : ''}.`; }
     else throw Object.assign(new Error('Unknown action. Nothing was changed.'), { shown: true });
     return Astro.redirect(`${here.replace(/[?&]done=[^&]*/, '')}${here.includes('?') ? '&' : '?'}done=1&msg=${encodeURIComponent(message)}`, 303);
   } catch (err: any) {
@@ -72,12 +75,18 @@ let events: any[] = [];
 let providers: any[] = [];
 let dash: Awaited<ReturnType<typeof eventOpsDashboard>> | null = null;
 let queues: Awaited<ReturnType<typeof eventDeskQueues>> | null = null;
+let manifests: any[] = [];
+let money: Awaited<ReturnType<typeof statementTotals>> | null = null;
+let meals: Awaited<ReturnType<typeof mealPlan>> | null = null;
 let failure: string | null = null;
 if (allowed && configured && principal) {
   try {
     if (eventCode) {
       dash = await eventOpsDashboard(db(), principal, eventCode);
       queues = await eventDeskQueues(db(), principal, eventCode);
+      manifests = await tripManifests(db(), principal, dash.event.id);
+      money = await statementTotals(db(), dash.event.id);
+      meals = await mealPlan(db(), dash.event.id);
     } else if (view === 'providers') {
       providers = await providerDesk(db(), principal, { kind: kindFilter || undefined, status: statusFilter || undefined });
     } else {
@@ -186,6 +195,11 @@ const title = dash ? dash.event.title : view === 'providers' ? 'Service provider
           <div><span>Meals</span><strong>{dash.meals ? dash.meals.estimate.toLocaleString('en-IN') : '—'}</strong><em>{dash.meals ? `estimate: ${dash.meals.people} people × ${dash.meals.days} days × 3` : 'needs dates and people'}</em></div>
           <div><span>Waiting for a decision</span><strong>{dash.outstanding.assignments + dash.outstanding.reservations + dash.outstanding.travel + dash.outstanding.delegations}</strong><em>{dash.outstanding.providersToVerify} providers to verify overall</em></div>
         </div>
+        <div class="eo-tiles eo-tiles-2">
+          <div><span>Meals declared (a day)</span><strong>{meals ? meals.declared.vegetarian + meals.declared.nonVegetarian + meals.declared.jain + meals.declared.vegan : 0}</strong><em>{meals ? `${meals.declared.vegetarian} veg · ${meals.declared.nonVegetarian} non-veg · ${meals.declared.jain} Jain · ${meals.declared.vegan} vegan${meals.undeclaredDelegations ? ` · ${meals.undeclaredDelegations} delegations (${meals.undeclaredPeople} people) not declared` : ''}` : ''}</em></div>
+          <div><span>Hotel statements</span><strong>{money ? formatMinor(money.totalMinor) : '—'}</strong><em>{money ? `${formatMinor(money.paidMinor)} paid · ${formatMinor(money.outstandingMinor)} outstanding · kept apart from athlete fees` : ''}</em></div>
+        </div>
+        {meals && meals.notes.length > 0 && <p class="eo-muted">Dietary notes: {meals.notes.join(' · ')}</p>}
         <h3 class="eo-h3">Providers for this event</h3>
         <ul class="eo-list" role="list">
           {dash.providers.map((p) => <li>{p.label}: <strong>{p.approved}</strong> approved{p.requested ? ` · ${p.requested} asking` : ''}</li>)}
@@ -260,6 +274,27 @@ const title = dash ? dash.event.title : view === 'providers' ? 'Service provider
                     <button class="btn btn-ghost" name="decision" value="cancel">Cancel</button>
                   </form>
                 )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="eo-trips">
+        <h2 class="eo-h" id="eo-trips">Vehicles and trips</h2>
+        <form method="post" class="eo-inline">
+          <input type="hidden" name="act" value="trips" />
+          <label for="eo-tdate">Plan the trips of</label>
+          <input class="input" id="eo-tdate" name="date" type="date" required value={dash.event.startsOn ?? ''} />
+          <button class="btn btn-primary" type="submit">Pack into vehicles</button>
+        </form>
+        <p class="eo-muted">Every travel request of that day goes into the vehicles transport providers registered for this event, largest groups first, by time and route. Running it again replaces that day's plan.</p>
+        {manifests.length === 0 ? <p class="eo-note">No vehicles registered for this event yet.</p> : (
+          <ul class="eo-cards" role="list">
+            {manifests.map((v: any) => (
+              <li class="eo-card">
+                <p><strong>{v.label}</strong> · {v.seats} seats{v.driverName ? ` · ${v.driverName}` : ''}{v.driverPhone ? ` · ${v.driverPhone}` : ''}</p>
+                {v.loads.length === 0 ? <p class="eo-muted">No trips.</p> : <ul class="eo-list" role="list">{v.loads.map((l: any) => <li>{l.slot} · {l.delegation} · {l.seats} seats · {l.ref}</li>)}</ul>}
               </li>
             ))}
           </ul>
@@ -369,6 +404,7 @@ const title = dash ? dash.event.title : view === 'providers' ? 'Service provider
   .eo-tiles strong.warn { color: var(--red); }
   .eo-tiles em { font-style: normal; font-size: .8rem; color: var(--muted); }
   .eo-inline { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+  .eo-tiles-2 { margin-top: 10px; }
   .eo-inline .input { flex: 1 1 220px; min-width: 0; }
   .eo-inline-sm { display: inline-flex; margin: 4px 0 0 8px; }
   .eo-forms { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin-bottom: 14px; }

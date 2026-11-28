@@ -16,6 +16,9 @@ import {
   myDelegations, reserveRooms, decideReservation, requestTravel, decideTravel, isEventOpsError,
   ROOM_TYPES, TRAVEL_KINDS, ACCREDITATION_CATEGORIES,
 } from '@/db/event-ops';
+import { saveMealChoices, generateRooming, roomingList } from '@/db/event-logistics';
+import { delegationMealChoices } from '@/db/extras.schema';
+import { eq } from 'drizzle-orm';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
@@ -30,6 +33,8 @@ const NOTICE: Record<string, string> = {
   reserved: 'Your rooms are requested. They are held for you while the hotel confirms.',
   travel: 'Your travel request is with the event desk.',
   cancelled: 'Cancelled.',
+  meals: 'Your meal choices are saved.',
+  rooming: 'The rooming list is made from your confirmed rooms.',
 };
 const done = Astro.url.searchParams.get('done');
 let error: string | null = null;
@@ -48,6 +53,12 @@ if (Astro.request.method === 'POST' && principal) {
       if (act === 'reserve') { await reserveRooms(db(), principal, input); return Astro.redirect('/my/event-travel?done=reserved', 303); }
       if (act === 'cancel-room') { await decideReservation(db(), ctx, Number(form.get('reservationId')), 'cancel'); return Astro.redirect('/my/event-travel?done=cancelled', 303); }
       if (act === 'travel') { await requestTravel(db(), principal, input); return Astro.redirect('/my/event-travel?done=travel', 303); }
+      if (act === 'meals') { await saveMealChoices(db(), principal, Number(form.get('delegationId')), input); return Astro.redirect('/my/event-travel?done=meals', 303); }
+      if (act === 'rooming') {
+        const plan = await generateRooming(db(), principal, Number(form.get('delegationId')));
+        const left = plan.unplaced.length;
+        return Astro.redirect(`/my/event-travel?done=rooming${left ? `&unplaced=${left}` : ''}`, 303);
+      }
       if (act === 'cancel-travel') { await decideTravel(db(), ctx, Number(form.get('requestId')), 'cancel'); return Astro.redirect('/my/event-travel?done=cancelled', 303); }
       Astro.response.status = 400;
       error = 'Unknown action. Nothing was changed.';
@@ -61,7 +72,14 @@ if (Astro.request.method === 'POST' && principal) {
 let list: Awaited<ReturnType<typeof myDelegations>> = [];
 let failed = false;
 if (configured && userId) {
-  try { list = await myDelegations(db(), userId); } catch (err) { console.error('[my/event-travel] read failed', err); failed = true; }
+  try {
+    list = await myDelegations(db(), userId);
+    for (const d of list as any[]) {
+      d.rooming = await roomingList(db(), d.id);
+      d.meals = (await db().select().from(delegationMealChoices).where(eq(delegationMealChoices.delegationId, d.id)).limit(1))[0] ?? null;
+    }
+  } catch (err) { console.error('[my/event-travel] read failed', err); failed = true; }
+const unplaced = Number(Astro.url.searchParams.get('unplaced') ?? 0);
 }
 const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 const RES: Record<string, string> = { requested: 'Requested — the hotel has not confirmed yet', confirmed: 'Confirmed by the hotel', declined: 'Declined by the hotel', cancelled: 'Cancelled' };
@@ -72,7 +90,7 @@ const TRV: Record<string, string> = { requested: 'With the event desk', arranged
   <PageHero eyebrow="Delegations" title="Rooms, travel and credentials" lead="For each event your delegation is entered in: ask for rooms, request transfers and open your members' credentials." />
 
   <section class="container et-wrap">
-    {done && NOTICE[done] && <p class="et-ok" role="status">{NOTICE[done]}</p>}
+    {done && NOTICE[done] && <p class="et-ok" role="status">{NOTICE[done]}{unplaced > 0 ? ` ${unplaced} member${unplaced === 1 ? '' : 's'} could not be placed — ask the hotel for more rooms, or place them by hand with the hotel.` : ''}</p>}
     {error && <p class="et-bad" role="alert">{error}</p>}
     {!configured ? (
       <p class="et-note">This is not available on this server.</p>
@@ -133,6 +151,37 @@ const TRV: Record<string, string> = { requested: 'With the event desk', arranged
               </form>
             </details>
           )}
+
+          {d.reservations.some((r: any) => r.status === 'confirmed') && (
+            <div class="et-rooming">
+              <form method="post" class="et-inline">
+                <input type="hidden" name="act" value="rooming" />
+                <input type="hidden" name="delegationId" value={d.id} />
+                <button class="btn" type="submit">{d.rooming.length ? 'Make the rooming list again' : 'Make the rooming list'}</button>
+              </form>
+              <p class="et-note">Fills your confirmed rooms: girls and boys apart, under-18s never with adults, as few beds left empty as possible.</p>
+              {d.rooming.length > 0 && (
+                <ol class="et-rooms" role="list">
+                  {d.rooming.map((r: any) => <li><strong>{r.label}</strong>: {r.names.join(', ')}</li>)}
+                </ol>
+              )}
+            </div>
+          )}
+
+          <h3 class="et-h">Meals</h3>
+          <form method="post" class="et-form et-meals">
+            <input type="hidden" name="act" value="meals" />
+            <input type="hidden" name="delegationId" value={d.id} />
+            <div class="et-four">
+              <div><label for={`mv-${d.id}`}>Vegetarian</label><input class="input" id={`mv-${d.id}`} name="vegetarian" type="number" min="0" value={d.meals?.vegetarian ?? ''} /></div>
+              <div><label for={`mn-${d.id}`}>Non-vegetarian</label><input class="input" id={`mn-${d.id}`} name="nonVegetarian" type="number" min="0" value={d.meals?.nonVegetarian ?? ''} /></div>
+              <div><label for={`mj-${d.id}`}>Jain</label><input class="input" id={`mj-${d.id}`} name="jain" type="number" min="0" value={d.meals?.jain ?? ''} /></div>
+              <div><label for={`mg-${d.id}`}>Vegan</label><input class="input" id={`mg-${d.id}`} name="vegan" type="number" min="0" value={d.meals?.vegan ?? ''} /></div>
+            </div>
+            <label for={`mx-${d.id}`}>Allergies and other needs (optional)</label>
+            <input class="input" id={`mx-${d.id}`} name="notes" maxlength="1000" value={d.meals?.notes ?? ''} />
+            <button class="btn" type="submit">Save meal choices</button>
+          </form>
 
           <h3 class="et-h">Travel</h3>
           {d.travel.length > 0 && (
@@ -213,5 +262,10 @@ const TRV: Record<string, string> = { requested: 'With the event desk', arranged
   .et-two { display: grid; gap: 0 1rem; }
   .et-two > div { display: grid; gap: 0.35rem; min-width: 0; }
   @media (min-width: 560px) { .et-two { grid-template-columns: 1fr 1fr; } }
+  .et-rooming { margin: 0.6rem 0; }
+  .et-rooms { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
+  .et-four { display: grid; gap: 0 0.8rem; grid-template-columns: repeat(2, 1fr); }
+  .et-four > div { display: grid; gap: 0.3rem; min-width: 0; }
+  @media (min-width: 640px) { .et-four { grid-template-columns: repeat(4, 1fr); } }
   .et-creds { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
 </style>

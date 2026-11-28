@@ -15,6 +15,8 @@
 
 export interface PhotoCredit {
   src: string;
+  /** Smaller copies of the same file, for phones (QA, 28 November 2026: the 1600-pixel hero took 9 s to paint on a slow phone connection). */
+  srcset?: string;
   /** What the picture shows (for the record; not printed). */
   caption: string;
   author: string;
@@ -26,6 +28,7 @@ export interface PhotoCredit {
 export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
   'jka-world-cup-2024': {
     src: '/media/commons/jka-world-cup-2024-kumite-final.jpg',
+    srcset: '/media/commons/jka-world-cup-2024-kumite-final-640.jpg 640w, /media/commons/jka-world-cup-2024-kumite-final-960.jpg 960w, /media/commons/jka-world-cup-2024-kumite-final.jpg 1600w',
     caption: "Men's kumite final, 2024 JKA World Cup",
     author: 'AndreDad Images',
     licence: 'CC0 1.0',

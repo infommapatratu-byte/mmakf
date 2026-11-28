@@ -54,6 +54,8 @@ export const hotelRoomBlocks = pgTable('hotel_room_blocks', {
   roomsTotal: integer('rooms_total').notNull(),
   roomsHeld: integer('rooms_held').notNull().default(0),
   rateText: text('rate_text'),
+  /** The hotel's own rate per room per night, in paise, for itemised statements (0119). */
+  rateMinor: integer('rate_minor'),
   meals: text('meals'),
   policies: text('policies'),
   status: text('status').notNull().default('open'),

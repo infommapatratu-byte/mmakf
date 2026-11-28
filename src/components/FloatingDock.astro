@@ -58,7 +58,7 @@ const DOTS = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ r, c })));
       <div class="dock-talk-row">
         {/* In-house support first (owner's brief, 28 November 2026): a
             conversation on the site, answered here, before any outside channel. */}
-        <a class="dock-pill" href="/my/support" data-dock-link>
+        <a class="dock-pill" href={signedIn ? '/my/support' : '/support'} data-dock-link>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z" /></svg>
           Support chat
         </a>

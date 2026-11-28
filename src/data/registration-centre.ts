@@ -38,6 +38,7 @@ export const REGISTRATION_CATEGORIES: readonly RegistrationCategory[] = [
       { label: 'Referee', detail: 'Apply for the referee role on your account.', href: '/join?role=REFEREE#apply' },
       { label: 'Judge', detail: 'Apply for the judge role on your account.', href: '/join?role=JUDGE#apply' },
       { label: 'Examiner', detail: 'Apply for the examiner role on your account.', href: '/join?role=EXAMINER#apply' },
+      { label: 'Specialist', detail: 'Coaches, referees, sports scientists, physiotherapists, nutritionists and psychologists who give consultations.', href: '/specialists/apply' },
       { label: 'Check a member ID', detail: 'Verify any MMAKF member ID against the national register.', href: '/registration#verify' },
     ],
   },

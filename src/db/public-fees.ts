@@ -48,6 +48,7 @@ import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
 import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES, isRetiredFee } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 import { isOfferedTier, tierOf, FAMILIES } from '@/lib/course-tiers';
+import { hasConfirmedPremiumPlace, PREMIUM_FEE_PREFIX } from '@/db/womens-premium';
 
 type DB = any;
 
@@ -573,6 +574,13 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
       const fam = FAMILIES[tierOf(code)?.family ?? ''];
       throw new FeePaymentError('not_offered', 'Premium batches are taught online. In person, choose the batch or one-to-one. Nothing has been charged.', fam ? `/courses/programmes/${fam.slug}` : '/courses');
     }
+  }
+
+  // ── The Women's Self-Defence premium small batch (owner, 28 November 2026) ──
+  // Never enrolled automatically: it is paid only with a place the office has
+  // confirmed in a batch it approved (src/db/womens-premium.ts).
+  if (code.startsWith(PREMIUM_FEE_PREFIX) && !(await hasConfirmedPremiumPlace(db, personId))) {
+    throw new FeePaymentError('premium_needs_place', 'The premium small batch is paid once the federation office has confirmed your place in an approved batch. Enquire first. Nothing has been charged.', '/courses/programmes/womens-self-defence/premium');
   }
 
   // ── The one-time admission ──

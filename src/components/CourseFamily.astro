@@ -5,7 +5,7 @@
 // here borrows another fee's figure. (src/lib/course-tiers.ts)
 import { payLink, isPayableNow, priceText, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
-import { MODE_LABEL, MODE_NOTE, TIER_LABEL, OFFERED, type FamilyOffer, type TierOption, type Tier } from '@/lib/course-tiers';
+import { MODE_LABEL, MODE_NOTE, TIER_LABEL, offeredFor, tierLabel, type FamilyOffer, type TierOption, type Tier } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import WhatToBring from '@/components/WhatToBring.astro';
@@ -17,6 +17,7 @@ const outcomes = [...new Set(offer.fees.flatMap((f) => programmesForFee(f.code).
 const schoolOf = offer.fees.map((f) => programmesForFee(f.code).programmes[0]?.school).find(Boolean) ?? null;
 
 function action(o: TierOption): { href: string; label: string; note: string | null } {
+  if (o.enquiry) return { href: o.enquiry.href, label: o.enquiry.label, note: o.enquiry.note };
   if (!o.fee) return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask for a price', note: o.quoteNote };
   const f: PublicFee = o.fee;
   if (isPayableNow(f)) {
@@ -33,7 +34,7 @@ const tiers: Tier[] = (['batch', 'premium', 'one-to-one'] as Tier[]).filter((t) 
 const cell = (mode: string, tier: Tier) => {
   const m = offer.modes.find((x) => x.mode === mode);
   const o = m?.options.find((x) => x.tier === tier) ?? null;
-  if (!m || !OFFERED[m.mode].includes(tier)) return { text: 'Not offered', o: null };
+  if (!m || !offeredFor(fam.key, m.mode).includes(tier)) return { text: 'Not offered', o: null };
   if (!o) return { text: 'Not offered', o: null };
   return { text: o.fee ? priceText(o.fee) : 'Fee on request', o };
 };
@@ -73,7 +74,7 @@ const cell = (mode: string, tier: Tier) => {
           <tbody>
             {tiers.map((t) => (
               <tr>
-                <th scope="row">{TIER_LABEL[t]}</th>
+                <th scope="row">{tierLabel(fam, t)}</th>
                 {offer.modes.map((m) => {
                   const c = cell(m.mode, t);
                   return (
@@ -97,13 +98,13 @@ const cell = (mode: string, tier: Tier) => {
             const a = action(o);
             return (
               <article class="cf-tier" id={o.anchor}>
-                <h4 class="cf-tier-name">{TIER_LABEL[o.tier]}</h4>
+                <h4 class="cf-tier-name">{tierLabel(fam, o.tier)}</h4>
                 <p class="cf-price">{o.fee ? priceText(o.fee) : 'Fee on request'}</p>
                 {o.more.map((x) => <p class="cf-alt">or {priceText(x)}</p>)}
                 <ul class="cf-inc">{o.includes.map((x) => <li>{x}</li>)}</ul>
                 {a.note && <p class="cf-note">{a.note}</p>}
-                <a class={`btn ${o.fee && isPayableNow(o.fee) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
-                {o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href}>Pay for one session</a>)}
+                <a class={`btn ${o.enquiry || (o.fee && isPayableNow(o.fee)) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
+                {!o.enquiry && o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href}>Pay for one session</a>)}
               </article>
             );
           })}
@@ -125,7 +126,10 @@ const cell = (mode: string, tier: Tier) => {
 </div>
 
 <style>
-  .cf { display: grid; gap: 8px; }
+  /* minmax(0, 1fr), not the implicit auto track: an auto track grows to the
+     comparison table's 420px minimum and pushed every course page sideways on
+     a phone (QA, 28 November 2026). The table scrolls inside its own wrapper. */
+  .cf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .cf-h1 { font-family: var(--font-display); font-size: clamp(1.9rem, 5vw, 2.8rem); line-height: 1.12; margin: 6px 0 10px; color: var(--white); }
   .cf-lead { color: var(--off-white); font-size: 1.06rem; line-height: 1.65; margin: 0 0 16px; max-width: 70ch; }
   .cf-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 10px; margin: 0; }

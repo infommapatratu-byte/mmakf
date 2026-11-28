@@ -199,7 +199,9 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
   .cm-warn { margin: 0; padding: 8px 12px; border-left: 4px solid #b26b00; background: #fff7e6; color: #4a3100; border-radius: 6px; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
   .cm-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; }
   .cm-dl dt { font-weight: 600; }
-  .cm-dl dd { margin: 0; }
+  /* Setting names such as EMAIL_DAILY_QUOTA are one long word; let them break
+     rather than push a phone screen sideways (QA, 28 November 2026). */
+  .cm-dl dd { margin: 0; overflow-wrap: anywhere; }
   .cm-list { margin: 0; padding-left: 1.1em; columns: 2; font-size: .88rem; }
   .cm-wrap { overflow-x: auto; }
   .cm-t { width: 100%; border-collapse: collapse; font-size: .88rem; }

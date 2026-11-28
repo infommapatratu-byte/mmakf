@@ -15,6 +15,10 @@ import {
   myProviders, upcomingEvents, requestToServe, addRoomBlock, decideReservation, isEventOpsError,
   PROVIDER_KINDS, ROOM_TYPES, type ProviderKind,
 } from '@/db/event-ops';
+import UploadField from '@/components/UploadField.astro';
+import { setBlockRate, issueStatement, recordStatementPayment, statementsForProvider, addVehicle, tripManifests } from '@/db/event-logistics';
+import { storeFile, listFiles, isFileError } from '@/db/private-files';
+import { formatMinor } from '@/lib/inr';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
@@ -30,6 +34,11 @@ const NOTICE: Record<string, string> = {
   serve: 'Your request to serve the event is with the event desk.',
   block: 'Your rooms are published for this event. Delegations can now ask for them.',
   decided: 'The reservation is updated.',
+  rate: 'Your rate is saved.',
+  statement: 'The statement is issued.',
+  paid: 'The payment is recorded.',
+  vehicle: 'The vehicle is added.',
+  file: 'Your document is attached. Only you and the event desk can open it.',
 };
 const done = Astro.url.searchParams.get('done');
 let error: string | null = null;
@@ -52,6 +61,16 @@ if (Astro.request.method === 'POST' && principal) {
         await addRoomBlock(db(), principal, Number(form.get('providerId')), form.get('eventCode'), Object.fromEntries(form.entries()));
         return Astro.redirect('/my/partner?done=block', 303);
       }
+      if (act === 'rate') { await setBlockRate(db(), principal, Number(form.get('blockId')), form.get('rate')); return Astro.redirect('/my/partner?done=rate', 303); }
+      if (act === 'statement') { await issueStatement(db(), principal, Number(form.get('reservationId'))); return Astro.redirect('/my/partner?done=statement', 303); }
+      if (act === 'paid') { await recordStatementPayment(db(), ctx, Number(form.get('statementId')), form.get('reference')); return Astro.redirect('/my/partner?done=paid', 303); }
+      if (act === 'vehicle') { await addVehicle(db(), principal, Number(form.get('providerId')), String(form.get('eventCode') ?? ''), Object.fromEntries(form.entries())); return Astro.redirect('/my/partner?done=vehicle', 303); }
+      if (act === 'file') {
+        const file = form.get('file');
+        if (!(file instanceof File) || file.size === 0) throw Object.assign(new Error('Choose a file to attach.'), { shown: true });
+        await storeFile(db(), principal, { ownerKind: 'service_provider', ownerId: Number(form.get('providerId')), filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type });
+        return Astro.redirect('/my/partner?done=file', 303);
+      }
       if (act === 'confirm' || act === 'decline') {
         await decideReservation(db(), ctx, Number(form.get('reservationId')), act);
         return Astro.redirect('/my/partner?done=decided', 303);
@@ -59,7 +78,7 @@ if (Astro.request.method === 'POST' && principal) {
       Astro.response.status = 400;
       error = 'Unknown action. Nothing was changed.';
     } catch (err: any) {
-      if (isEventOpsError(err)) { Astro.response.status = 400; error = err.message; }
+      if (isEventOpsError(err) || isFileError(err) || err?.shown) { Astro.response.status = 400; error = err.message; }
       else { console.error('[my/partner] failed', err); Astro.response.status = 500; error = 'That could not be saved just now. Nothing was changed.'; }
     }
   }
@@ -71,6 +90,13 @@ let failed = false;
 if (configured && userId) {
   try {
     providers = await myProviders(db(), userId);
+    const statements = await statementsForProvider(db(), providers.map((p: any) => p.id));
+    for (const p of providers as any[]) {
+      p.files = await listFiles(db(), principal, 'service_provider', p.id);
+      p.statements = statements.filter((st: any) => st.providerId === p.id);
+      p.manifests = [];
+      if (p.kind === 'transport') for (const a of p.assignments.filter((x: any) => x.status === 'approved')) p.manifests.push({ eventCode: a.eventCode, eventTitle: a.eventTitle, vehicles: await tripManifests(db(), principal, a.eventId, p.id) });
+    }
     if (providers.some((p: any) => p.status === 'approved')) events = await upcomingEvents(db());
   } catch (err) {
     console.error('[my/partner] read failed', err);
@@ -168,18 +194,91 @@ const RES: Record<string, string> = { requested: 'Waiting for you', confirmed: '
               </details>
             )}
 
+            <details class="mp-more">
+              <summary>Documents ({(p.files ?? []).length})</summary>
+              {(p.files ?? []).length > 0 && <ul class="mp-plain" role="list">{p.files.map((x: any) => <li><a href={`/api/files/${x.id}`} rel="noopener">{x.filename}</a></li>)}</ul>}
+              <form method="post" class="mp-form" enctype="multipart/form-data">
+                <input type="hidden" name="act" value="file" />
+                <input type="hidden" name="providerId" value={p.id} />
+                <UploadField id={`pf-${p.id}`} label="Licence, registration or insurance" />
+                <button class="btn" type="submit">Attach</button>
+              </form>
+            </details>
+
+            {p.kind === 'transport' && p.assignments.filter((a: any) => a.status === 'approved').map((a: any) => (
+              <details class="mp-more">
+                <summary>Vehicles for {a.eventTitle}</summary>
+                {(p.manifests.find((m: any) => m.eventCode === a.eventCode)?.vehicles ?? []).map((v: any) => (
+                  <div class="mp-block">
+                    <p><strong>{v.label}</strong> · {v.seats} seats{v.driverName ? ` · ${v.driverName}` : ''}</p>
+                    {v.loads.length > 0 ? <ul class="mp-plain" role="list">{v.loads.map((l: any) => <li>{l.slot} · {l.delegation} · {l.seats} seats · {l.ref}</li>)}</ul> : <p class="mp-meta">No trips yet.</p>}
+                  </div>
+                ))}
+                <form method="post" class="mp-form">
+                  <input type="hidden" name="act" value="vehicle" />
+                  <input type="hidden" name="providerId" value={p.id} />
+                  <input type="hidden" name="eventCode" value={a.eventCode} />
+                  <label for={`vl-${a.id}`}>Vehicle</label>
+                  <input class="input" id={`vl-${a.id}`} name="label" maxlength="120" required placeholder="Bus 1, JH01AB1234" />
+                  <label for={`vs-${a.id}`}>Seats</label>
+                  <input class="input" id={`vs-${a.id}`} name="seats" type="number" min="1" max="100" required />
+                  <label for={`vd-${a.id}`}>Driver (optional)</label>
+                  <input class="input" id={`vd-${a.id}`} name="driverName" maxlength="120" />
+                  <label for={`vp-${a.id}`}>Driver's phone (optional)</label>
+                  <input class="input" id={`vp-${a.id}`} name="driverPhone" type="tel" maxlength="40" />
+                  <button class="btn" type="submit">Add the vehicle</button>
+                </form>
+              </details>
+            ))}
+
+            {(p.statements ?? []).length > 0 && (
+              <>
+                <h3 class="mp-h">Statements</h3>
+                <ul class="mp-plain" role="list">
+                  {p.statements.map((st: any) => (
+                    <li>
+                      <span class="mp-ref">{st.ref}</span> · {st.description} · {st.quantity} × {formatMinor(st.unitMinor)} = <strong>{formatMinor(st.amountMinor)}</strong> · {st.status === 'paid' ? `paid (${st.paidReference})` : 'waiting for payment'}
+                      {st.status === 'issued' && (
+                        <form method="post" class="mp-inline">
+                          <input type="hidden" name="act" value="paid" />
+                          <input type="hidden" name="statementId" value={st.id} />
+                          <label class="sr-only" for={`pr-${st.id}`}>Payment reference</label>
+                          <input class="input" id={`pr-${st.id}`} name="reference" maxlength="120" placeholder="Payment reference" required />
+                          <button class="btn" type="submit">Record payment</button>
+                        </form>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
             {p.blocks.length > 0 && (
               <>
                 <h3 class="mp-h">Your rooms</h3>
                 {p.blocks.map((b: any) => (
                   <div class="mp-block">
-                    <p><strong>{ROOM_TYPES[b.roomType as keyof typeof ROOM_TYPES] ?? b.roomType}</strong>, {b.bedsPerRoom} bed{b.bedsPerRoom === 1 ? '' : 's'} · {b.roomsHeld} of {b.roomsTotal} rooms requested{b.rateText ? ` · ${b.rateText}` : ''}</p>
+                    <p><strong>{ROOM_TYPES[b.roomType as keyof typeof ROOM_TYPES] ?? b.roomType}</strong>, {b.bedsPerRoom} bed{b.bedsPerRoom === 1 ? '' : 's'} · {b.roomsHeld} of {b.roomsTotal} rooms requested{b.rateText ? ` · ${b.rateText}` : ''}{b.rateMinor != null ? ` · ${formatMinor(b.rateMinor)} a room a night` : ''}</p>
+                    <form method="post" class="mp-inline">
+                      <input type="hidden" name="act" value="rate" />
+                      <input type="hidden" name="blockId" value={b.id} />
+                      <label class="sr-only" for={`br-${b.id}`}>Rate per room per night, in rupees</label>
+                      <input class="input" id={`br-${b.id}`} name="rate" inputmode="decimal" maxlength="12" placeholder="Rate per room per night (₹)" required />
+                      <button class="btn" type="submit">{b.rateMinor != null ? 'Change the rate' : 'Set the rate'}</button>
+                    </form>
                     {b.reservations.length > 0 && (
                       <ul class="mp-plain" role="list">
                         {b.reservations.map((r: any) => (
                           <li>
                             <span class="mp-ref">{r.ref}</span> · {r.delegation ?? 'Event desk'} · {r.rooms} room{r.rooms === 1 ? '' : 's'}, {r.guests} guest{r.guests === 1 ? '' : 's'} · {day(r.checkIn)} – {day(r.checkOut)} · <strong>{RES[r.status] ?? r.status}</strong>
                             {r.note && <><br /><span class="mp-meta">{r.note}</span></>}
+                            {r.status === 'confirmed' && b.rateMinor != null && !(p.statements ?? []).some((st: any) => st.reservationId === r.id && st.status !== 'void') && (
+                              <form method="post" class="mp-inline">
+                                <input type="hidden" name="act" value="statement" />
+                                <input type="hidden" name="reservationId" value={r.id} />
+                                <button class="btn" type="submit">Issue the statement</button>
+                              </form>
+                            )}
                             {r.status === 'requested' && (
                               <form method="post" class="mp-inline">
                                 <input type="hidden" name="reservationId" value={r.id} />

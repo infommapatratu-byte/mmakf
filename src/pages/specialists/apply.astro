@@ -1,0 +1,80 @@
+---
+// /specialists/apply — a specialist applies on their own account. Listed only
+// after verification (marketplace:verify) and an approved rate (finance:write).
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { applyAsSpecialist, isSpecialistError, DISCIPLINES, MODES } from '@/db/specialists';
+
+export const prerender = false;
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+let error: string | null = null;
+let v: Record<string, string> = {};
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  v = Object.fromEntries([...form.entries()].map(([k, x]) => [k, String(x)]));
+  const rl = await rateLimit(Astro.request, 'specialist-apply', 5, 3600);
+  if (!rl.ok) { Astro.response.status = 429; error = 'Too many applications in a short time.'; }
+  else {
+    try { await applyAsSpecialist(db(), principal, v); return Astro.redirect('/my/specialist?done=applied', 303); }
+    catch (err: any) {
+      if (isSpecialistError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[specialists/apply] failed', err); Astro.response.status = 500; error = 'The application could not be saved just now.'; }
+    }
+  }
+}
+---
+
+<Base title="Apply as a specialist — MMAKF" description="Coaches, referees, sports scientists, physiotherapists, nutritionists and sport psychologists apply to give consultations through MMAKF.">
+  <PageHero eyebrow="Specialists" title="Apply to be listed" lead="The federation verifies your credentials and approves your rate before you appear in the directory." />
+  <section class="container sa-wrap">
+    {!configured ? <p>This is not available on this server.</p> : !principal ? (
+      <p>Applications are made from an MMAKF account. <a class="btn btn-primary" href={`/my?next=${encodeURIComponent('/specialists/apply')}`}>Sign in</a> <a class="btn btn-ghost" href="/register">Create an account</a></p>
+    ) : (
+      <form method="post" class="sa-form">
+        {error && <p class="sa-bad" role="alert">{error}</p>}
+        <label for="sa-name">Name as it should appear</label>
+        <input class="input" id="sa-name" name="displayName" maxlength="120" required value={v.displayName ?? ''} />
+        <label for="sa-field">Field</label>
+        <select class="input" id="sa-field" name="discipline" required>
+          <option value="">Choose one</option>
+          {Object.entries(DISCIPLINES).map(([k, label]) => <option value={k} selected={v.discipline === k}>{label}</option>)}
+        </select>
+        <label for="sa-cred">Registrations and qualifications</label>
+        <textarea class="input" id="sa-cred" name="credentials" rows="3" maxlength="2000" required aria-describedby="sa-cred-help">{v.credentials ?? ''}</textarea>
+        <p class="sa-help" id="sa-cred-help">Council or body, registration number, qualification and year. The federation checks each one. You can attach documents on your specialist page after applying.</p>
+        <label for="sa-bio">About you (optional)</label>
+        <textarea class="input" id="sa-bio" name="bio" rows="3" maxlength="2000">{v.bio ?? ''}</textarea>
+        <label for="sa-modes">How you consult</label>
+        <select class="input" id="sa-modes" name="modes" required>
+          {Object.entries(MODES).map(([k, label]) => <option value={k} selected={v.modes === k}>{label}</option>)}
+        </select>
+        <label for="sa-rate">Your proposed rate per consultation, in rupees</label>
+        <input class="input" id="sa-rate" name="rate" inputmode="decimal" maxlength="12" value={v.rate ?? ''} aria-describedby="sa-rate-help" />
+        <p class="sa-help" id="sa-rate-help">The federation's finance office approves it before it is shown or charged.</p>
+        <label for="sa-lang">Languages (optional)</label>
+        <input class="input" id="sa-lang" name="languages" maxlength="200" value={v.languages ?? ''} />
+        <label for="sa-city">City (optional)</label>
+        <input class="input" id="sa-city" name="city" maxlength="120" value={v.city ?? ''} />
+        <label for="sa-state">State (optional)</label>
+        <input class="input" id="sa-state" name="state" maxlength="80" value={v.state ?? ''} />
+        <button class="btn btn-primary" type="submit">Send the application</button>
+      </form>
+    )}
+  </section>
+</Base>
+
+<style>
+  .sa-wrap { padding-block: 2rem 4rem; max-width: 680px; }
+  .sa-form { display: grid; gap: 0.35rem; }
+  .sa-form label { font-size: 0.86rem; font-weight: 600; margin-top: 0.4rem; }
+  .sa-form .btn { justify-self: start; margin-top: 0.6rem; }
+  .sa-help { font-size: 0.82rem; color: var(--muted); margin: 0; }
+  .sa-bad { padding: 0.8rem 1rem; border-radius: 8px; background: rgba(196, 48, 43, 0.08); }
+</style>

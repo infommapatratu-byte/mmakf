@@ -299,6 +299,7 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/training', label: 'Training and engagement' },
       // WHO teaches: every rank shown is read from the examination register.
       { href: '/teachers', label: 'Teaching faculty', note: 'Instructors who teach through MMAKF, with their verified grades' },
+      { href: '/specialists', label: 'Specialists', note: 'Consultations with verified experts' },
       { href: '/academy', label: 'Education and courses' },
     ],
   },
@@ -323,6 +324,7 @@ export const PUBLIC_NAV: NavItem[] = [
       // Karate is more than Shotokan: every major style, each profile published
       // only after a named reviewer approves it (src/db/styles.ts).
       { href: '/styles', label: 'Karate styles', note: 'Gōjū-ryū, Shitō-ryū, Wadō-ryū, Kyokushin and more' },
+      { href: '/encyclopaedia', label: 'Encyclopaedia', note: 'Every technique, kata, kumite principle and term, A to Z' },
       { href: '/shotokan/kihon', label: 'Kihon library', note: 'Stances, punches, blocks, strikes and kicks' },
       // FOUR PAGES THAT WERE BUILT AND LINKED FROM NOWHERE.
       //
@@ -484,12 +486,16 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/command', label: 'Command centre', action: 'content:read' },
       { href: '/admin/queue', label: 'Approval queue', action: 'content:read' },
       { href: '/admin/report', label: 'Reports', action: 'report:read' },
+      // Where people ask for karate, the trend ahead (Holt), and the states short of clubs (src/db/demand.ts).
+      { href: '/admin/demand', label: 'Demand', action: 'report:read' },
     ],
   },
   {
     label: 'Training and engagement',
     modules: [
       { href: '/admin/applications', label: 'Applications', action: 'engagement:read' },
+      // Women's Self-Defence Premium Small-Batch: enquiries, batches, places (src/db/womens-premium.ts).
+      { href: '/admin/womens-premium', label: "Women's premium batches", action: 'program:write' },
       // The chain the registers either side of this entry cannot show, because
       // the answer spans five tables and the most important part of it is a
       // NEGATIVE join: the applications that reached no quotation at all. Gated
@@ -653,6 +659,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
     modules: [
       { href: '/admin/tasks', label: 'Tasks', action: 'task:read' },
       { href: '/admin/support', label: 'Support desk', action: 'support:read' },
+      // Verify specialists, approve their rates, record consultation payments (src/db/specialists.ts).
+      { href: '/admin/specialists', label: 'Specialists', action: 'marketplace:verify', anyOf: ['marketplace:verify', 'finance:write'] },
       // Members' WhatsApp messages, the automatic answers, and office replies.
       { href: '/admin/whatsapp', label: 'WhatsApp desk', action: 'support:read' },
       // The WhatsApp Cloud API keys, entered from the portal and kept encrypted

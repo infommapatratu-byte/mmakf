@@ -1,0 +1,93 @@
+---
+// Demand intelligence (src/db/demand.ts): where people are asking for karate,
+// the trend and its four-week forecast (Holt's linear exponential smoothing),
+// and the states with the most requests for each active club.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { demandIntelligence } from '@/db/demand';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => surfaceHref(surface, p);
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+let data: Awaited<ReturnType<typeof demandIntelligence>> | null = null;
+let failure: string | null = null;
+if (principal && canAnywhere(principal, 'report:read') && isConfigured()) {
+  try { data = await demandIntelligence(db(), principal); } catch (err) { console.error('[admin/demand] failed', err); failure = 'The figures could not be read just now.'; }
+}
+const max = data ? Math.max(1, ...data.national) : 1;
+const spark = (series: number[]) => {
+  const m = Math.max(1, ...series);
+  return series.map((v, i) => `${i === 0 ? 'M' : 'L'}${(i / (series.length - 1)) * 100} ${30 - (v / m) * 28}`).join(' ');
+};
+const AUDIENCE: Record<string, string> = { school: 'Schools', college: 'Colleges', university: 'Universities', corporate: 'Companies', government: 'Government', community: 'Communities', individual: 'Individuals' };
+---
+<AdminShell
+  title="Demand"
+  requires="report:read"
+  intro="Enquiries and institutions' applications by state and week, the trend ahead, and where there are too few clubs for the people asking."
+  header={{ breadcrumbs: [{ name: 'Command', url: h('/admin') }, { name: 'Demand', url: h('/admin/demand') }] }}
+>
+  {failure && <p class="dm-bad" role="alert">{failure}</p>}
+  {data && (
+    <>
+      <dl class="dm-stats">
+        <div><dt>Enquiries, last 12 weeks</dt><dd>{data.totals.enquiries}</dd></div>
+        <div><dt>Institution applications</dt><dd>{data.totals.applications}</dd></div>
+        <div><dt>Participants they named</dt><dd>{data.totals.participants.toLocaleString('en-IN')}</dd></div>
+        <div><dt>Forecast, next 4 weeks</dt><dd>{Math.round(data.nationalForecast.reduce((a, b) => a + b, 0))}</dd></div>
+      </dl>
+      <figure class="dm-chart">
+        <svg viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={`Requests per week for 26 weeks, highest ${max}`}>
+          {data.national.map((v, i) => <rect x={(i * 100) / data!.national.length} y={30 - (v / max) * 28} width={100 / data!.national.length - 0.6} height={(v / max) * 28} fill="currentColor" opacity="0.75" />)}
+        </svg>
+        <figcaption class="dm-muted">Requests each week, last 26 weeks. Forecast for the next four: {data.nationalForecast.join(', ')}{data.nationalError != null ? ` (typical error ±${data.nationalError.toFixed(1)} a week)` : ' (too little history for a trend; shown flat)'}.</figcaption>
+      </figure>
+
+      <h2 class="dm-h">States, by requests per club</h2>
+      {data.states.length === 0 ? <p class="dm-muted">No enquiries or applications in the last 26 weeks.</p> : (
+        <div class="tbl-scroll">
+          <table class="dm-table">
+            <thead><tr><th scope="col">State</th><th scope="col">Enquiries</th><th scope="col">Applications</th><th scope="col">Active clubs</th><th scope="col">Requests per club</th><th scope="col">Next 4 weeks</th><th scope="col">Trend</th></tr></thead>
+            <tbody>
+              {data.states.map((r) => (
+                <tr>
+                  <th scope="row">{r.state}</th>
+                  <td>{r.enquiries}</td><td>{r.applications}</td><td>{r.clubs}</td>
+                  <td><strong>{r.demandPerClub.toFixed(1)}</strong></td>
+                  <td>{r.forecastNext4}</td>
+                  <td><svg viewBox="0 0 100 32" width="100" height="24" aria-hidden="true"><path d={spark(r.series)} fill="none" stroke="currentColor" stroke-width="2" /></svg></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p class="dm-muted">Requests per club counts enquiries and applications in the last 12 weeks against active affiliated clubs in the state; a state with no club counts as one. The forecast is Holt's linear exponential smoothing, fitted to each state's own 26 weeks.</p>
+
+      {data.audiences.length > 0 && (
+        <>
+          <h2 class="dm-h">What people ask for</h2>
+          <ul class="dm-list" role="list">{data.audiences.map((a) => <li>{AUDIENCE[a.audience] ?? a.audience}: <strong>{a.n}</strong></li>)}</ul>
+        </>
+      )}
+    </>
+  )}
+</AdminShell>
+<style>
+  .dm-bad { padding: 10px 14px; border-radius: 8px; background: rgba(196, 48, 43, .1); }
+  .dm-stats { display: flex; flex-wrap: wrap; gap: 8px 36px; margin: 0 0 18px; }
+  .dm-stats dt { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .dm-stats dd { margin: 4px 0 0; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+  .dm-chart { margin: 0 0 18px; max-width: 760px; }
+  .dm-chart svg { width: 100%; height: 120px; color: var(--gold-2, #8a6d1f); }
+  .dm-muted { color: var(--muted); font-size: .86rem; max-width: 72ch; }
+  .dm-h { font-size: 1.1rem; margin: 22px 0 10px; }
+  .dm-table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: .9rem; }
+  .dm-table th, .dm-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .dm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+</style>

@@ -1,0 +1,88 @@
+---
+// /my/consultations — the consultations a member asked for: status, the fee
+// (the specialist's approved rate, fixed when accepted), the invoice, and the
+// rating only the person who had the consultation can give.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { myConsultations, cancelConsultation, rateConsultation, isSpecialistError, DISCIPLINES, REQUEST_WORDS, type Discipline } from '@/db/specialists';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+const userId = principal?.userId ?? null;
+if (configured && !userId) return Astro.redirect(`/my?next=${encodeURIComponent('/my/consultations')}`, 303);
+
+const NOTICE: Record<string, string> = { requested: 'Your request is with the specialist.', updated: 'Saved.' };
+const done = Astro.url.searchParams.get('done');
+let error: string | null = null;
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  try {
+    if (form.get('act') === 'cancel') await cancelConsultation(db(), principal, Number(form.get('id')));
+    else await rateConsultation(db(), principal, Number(form.get('id')), form.get('rating'), form.get('review'));
+    return Astro.redirect('/my/consultations?done=updated', 303);
+  } catch (err: any) {
+    if (isSpecialistError(err)) { Astro.response.status = 400; error = err.message; }
+    else { console.error('[my/consultations] failed', err); Astro.response.status = 500; error = 'That could not be saved just now.'; }
+  }
+}
+const list = configured && userId ? await myConsultations(db(), userId) : [];
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : '');
+---
+
+<Base title="My consultations — MMAKF" description="Your consultations with MMAKF specialists." noindex>
+  <PageHero eyebrow="Specialists" title="My consultations" lead="Where each request stands, its fee and invoice, and your rating once it is held." />
+  <section class="container mc-wrap">
+    {done && NOTICE[done] && <p class="mc-ok" role="status">{NOTICE[done]}</p>}
+    {error && <p class="mc-bad" role="alert">{error}</p>}
+    {list.length === 0 ? <p>You have not asked for a consultation. <a href="/specialists">Find a specialist</a></p> : (
+      <ul class="mc-list" role="list">
+        {list.map((c: any) => (
+          <li class="mc-card">
+            <p><strong>{c.topic}</strong> · {c.specialistName} ({DISCIPLINES[c.discipline as Discipline]}) · {c.ref} · <strong>{REQUEST_WORDS[c.status]}</strong></p>
+            {c.scheduledAt && <p class="mc-meta">Scheduled: {when(c.scheduledAt)}{c.meetingNote ? ` · ${c.meetingNote}` : ''}</p>}
+            {c.status === 'declined' && c.meetingNote && <p class="mc-meta">{c.meetingNote}</p>}
+            {c.amountMinor != null && <p class="mc-meta">Fee: {formatMinor(c.amountMinor)} · {c.billingStatus === 'paid' ? `paid (${c.paidReference})` : c.billingStatus === 'invoiced' ? `invoice ${c.invoiceRef}: the federation office will collect it` : 'invoiced when the consultation is held'}</p>}
+            {['requested', 'accepted'].includes(c.status) && (
+              <form method="post"><input type="hidden" name="id" value={c.id} /><button class="btn btn-ghost" name="act" value="cancel">Cancel</button></form>
+            )}
+            {c.status === 'completed' && c.rating == null && (
+              <form method="post" class="mc-form">
+                <input type="hidden" name="id" value={c.id} />
+                <label for={`r-${c.id}`}>Your rating</label>
+                <select class="input" id={`r-${c.id}`} name="rating" required>
+                  <option value="">Choose</option>
+                  {[5, 4, 3, 2, 1].map((n) => <option value={n}>{n} of 5</option>)}
+                </select>
+                <label for={`v-${c.id}`}>A few words (optional)</label>
+                <input class="input" id={`v-${c.id}`} name="review" maxlength="1000" />
+                <button class="btn" type="submit">Rate</button>
+              </form>
+            )}
+            {c.rating != null && <p class="mc-meta">You rated it {c.rating} of 5.</p>}
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+</Base>
+
+<style>
+  .mc-wrap { padding-block: 2rem 4rem; max-width: 820px; display: grid; gap: 1rem; }
+  .mc-ok, .mc-bad { padding: 0.8rem 1rem; border-radius: 8px; margin: 0; }
+  .mc-ok { background: rgba(46, 125, 50, 0.1); }
+  .mc-bad { background: rgba(196, 48, 43, 0.08); }
+  .mc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; }
+  .mc-card { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: 0.35rem; }
+  .mc-card p { margin: 0; overflow-wrap: anywhere; }
+  .mc-meta { color: var(--muted); font-size: 0.88rem; }
+  .mc-form { display: grid; gap: 0.35rem; max-width: 420px; }
+  .mc-form label { font-size: 0.85rem; font-weight: 600; }
+  .mc-form .btn { justify-self: start; }
+</style>

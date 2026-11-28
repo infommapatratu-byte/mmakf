@@ -390,6 +390,8 @@ export const supportTickets = pgTable('support_tickets', {
   raisedByPersonId: integer('raised_by_person_id').references(() => persons.id),
   /** The account that started the conversation (0116). Many accounts have no member record. */
   raisedByUserId: integer('raised_by_user_id').references(() => users.id),
+  /** SHA-256 of the secret link a guest was given (0119). The link itself is never stored. */
+  guestTokenHash: text('guest_token_hash'),
   contactEmail: text('contact_email'),
   contactPhone: text('contact_phone'),
   confidential: boolean('confidential').notNull().default(false),

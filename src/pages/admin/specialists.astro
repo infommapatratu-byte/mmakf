@@ -1,0 +1,123 @@
+---
+// The specialist desk (src/db/specialists.ts): verify specialists
+// (marketplace:verify), approve proposed rates and record consultation
+// payments (finance:write). Two separate decisions, two separate permissions.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { specialistDesk, decideSpecialist, approveRate, recordConsultationPayment, isSpecialistError, DISCIPLINES, STATUS_WORDS, type Discipline } from '@/db/specialists';
+import { listFiles } from '@/db/private-files';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => surfaceHref(surface, p);
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const canVerify = canAnywhere(principal, 'marketplace:verify');
+const canFinance = canAnywhere(principal, 'finance:write');
+let flash = Astro.url.searchParams.get('done') ? 'Saved.' : null;
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && principal && isConfigured()) {
+  const form = await readSubmission(Astro.request);
+  const ctx = { principal, reason: null, authority: 'specialist-desk' };
+  const id = Number(form.get('id'));
+  try {
+    const act = String(form.get('act') ?? '');
+    if (act === 'decide') await decideSpecialist(db(), ctx, id, String(form.get('decision')) as any, form.get('note'));
+    else if (act === 'rate') await approveRate(db(), ctx, id);
+    else if (act === 'paid') await recordConsultationPayment(db(), ctx, id, form.get('reference'));
+    return Astro.redirect(`${h('/admin/specialists')}?done=1`, 303);
+  } catch (err: any) {
+    if (isSpecialistError(err)) { Astro.response.status = 400; error = err.message; }
+    else if (err?.name === 'ForbiddenError') { Astro.response.status = 403; error = 'Your role cannot do that.'; }
+    else { console.error('[admin/specialists] failed', err); Astro.response.status = 500; error = 'That could not be saved just now.'; }
+  }
+}
+
+let desk: Awaited<ReturnType<typeof specialistDesk>> | null = null;
+if (principal && (canVerify || canFinance) && isConfigured()) {
+  desk = await specialistDesk(db(), principal);
+  for (const sp of desk.specialists as any[]) sp.files = await listFiles(db(), principal, 'specialist', sp.id);
+}
+---
+<AdminShell
+  title="Specialists"
+  requiresAny={['marketplace:verify', 'finance:write']}
+  requires="marketplace:verify"
+  intro="Verify specialists' credentials, approve the rates they propose, and record the payment of consultation invoices."
+  header={{ breadcrumbs: [{ name: 'Operations', url: h('/admin') }, { name: 'Specialists', url: h('/admin/specialists') }] }}
+>
+  {flash && <p class="sd-ok" role="status">{flash}</p>}
+  {error && <p class="sd-bad" role="alert">{error}</p>}
+  {desk && (
+    <>
+      <h2 class="sd-h">Specialists</h2>
+      {desk.specialists.length === 0 ? <p class="sd-muted">No applications yet.</p> : (
+        <ul class="sd-cards" role="list">
+          {desk.specialists.map((sp: any) => (
+            <li class="sd-card">
+              <p><strong>{sp.displayName}</strong> · {DISCIPLINES[sp.discipline as Discipline]} · {sp.ref} · {STATUS_WORDS[sp.status]}</p>
+              <p class="sd-muted">{sp.credentials}</p>
+              <p class="sd-muted">Rate: {sp.rateMinor != null ? formatMinor(sp.rateMinor) : 'none proposed'} · {sp.rateStatus}{sp.city ? ` · ${sp.city}` : ''}</p>
+              {sp.files.length > 0 && <p class="sd-muted">Documents: {sp.files.map((x: any, i: number) => <>{i > 0 && ' · '}<a href={`/api/files/${x.id}`} rel="noopener">{x.filename}</a></>)}</p>}
+              {canVerify && (
+                <form method="post" class="sd-inline">
+                  <input type="hidden" name="act" value="decide" />
+                  <input type="hidden" name="id" value={sp.id} />
+                  <label class="sr-only" for={`n-${sp.id}`}>Note</label>
+                  <input class="input" id={`n-${sp.id}`} name="note" maxlength="1000" placeholder="Note (needed to reject or suspend)" />
+                  {sp.status === 'applied' && <><button class="btn btn-primary" name="decision" value="verify">Verify</button><button class="btn" name="decision" value="reject">Reject</button></>}
+                  {sp.status === 'verified' && <button class="btn" name="decision" value="suspend">Suspend</button>}
+                  {sp.status === 'suspended' && <button class="btn" name="decision" value="reinstate">Reinstate</button>}
+                </form>
+              )}
+              {canFinance && sp.rateMinor != null && sp.rateStatus === 'proposed' && (
+                <form method="post" class="sd-inline">
+                  <input type="hidden" name="act" value="rate" />
+                  <input type="hidden" name="id" value={sp.id} />
+                  <button class="btn" type="submit">Approve the rate of {formatMinor(sp.rateMinor)}</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <h2 class="sd-h">Invoices to collect</h2>
+      {desk.toCollect.length === 0 ? <p class="sd-muted">Nothing waiting for payment.</p> : (
+        <ul class="sd-cards" role="list">
+          {desk.toCollect.map((c: any) => (
+            <li class="sd-card">
+              <p>{c.invoiceRef} · {c.specialistName} · {c.topic} · <strong>{formatMinor(c.amountMinor)}</strong></p>
+              {canFinance && (
+                <form method="post" class="sd-inline">
+                  <input type="hidden" name="act" value="paid" />
+                  <input type="hidden" name="id" value={c.id} />
+                  <label class="sr-only" for={`p-${c.id}`}>Payment reference</label>
+                  <input class="input" id={`p-${c.id}`} name="reference" maxlength="120" placeholder="Payment reference" required />
+                  <button class="btn" type="submit">Record payment</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )}
+</AdminShell>
+<style>
+  .sd-ok, .sd-bad { padding: 10px 14px; border-radius: 8px; margin: 0 0 14px; }
+  .sd-ok { background: rgba(46, 125, 50, .1); }
+  .sd-bad { background: rgba(196, 48, 43, .1); }
+  .sd-h { font-size: 1.1rem; margin: 22px 0 10px; }
+  .sd-muted { color: var(--muted); font-size: .87rem; }
+  .sd-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .sd-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+  .sd-card p { margin: 0; overflow-wrap: anywhere; }
+  .sd-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+  .sd-inline .input { flex: 1 1 220px; min-width: 0; }
+</style>

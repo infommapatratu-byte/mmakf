@@ -150,7 +150,7 @@ const more = news.slice(1, 3);
   {/* ═══════ THE BANNER: a photograph, and the headline on a white panel ═══════ */}
   <section class="hp-hero" aria-labelledby="hp-title">
     <div class="hp-hero-media">
-      <img class="hp-hero-img" src={HERO.src} alt="" width="1600" height="1020" fetchpriority="high" decoding="async" />
+      <img class="hp-hero-img" src={HERO.src} srcset={HERO.srcset} sizes="100vw" alt="" width="1600" height="1020" fetchpriority="high" decoding="async" />
     </div>
     <div class="container hp-hero-wrap">
       <div class="hp-hero-panel">

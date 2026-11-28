@@ -24,6 +24,7 @@
 // Nothing here polls. A page shows the conversation when it is opened, and a
 // reply arrives as a notification: no compute is spent while nobody is looking.
 
+import { createHash, randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import * as s from './schema';
 import * as o from './operations.schema';
@@ -278,4 +279,65 @@ export async function deskResolve(db: DB, ctx: AuditContext, ticketId: number, r
   await resolveTicket(db, ctx, { ticketId: t.id, resolution: text });
   await postTicketMessage(db, ctx, { ticketId: t.id, authorKind: 'staff', body: `Resolved: ${text}`, authorName: 'MMAKF support' });
   await notifyRequester(db, t);
+}
+
+// ─── Guests: support without an account ────────────────────────────────────
+//
+// The brief asks for "guest support where appropriate". A guest gets a secret
+// link to their conversation; only its SHA-256 is stored, so a leaked database
+// row does not open anyone's conversation. Replies cannot be pushed to a guest
+// (there is no device to push to), so the link is the way back — and creating
+// an account gives notifications.
+
+const GUEST: Principal = { userId: null, label: 'guest', bindings: [] } as unknown as Principal;
+const hashToken = (token: string) => createHash('sha256').update(String(token)).digest('hex');
+
+export async function startGuestConversation(db: DB, input: { name: unknown; email: unknown; category: unknown; subject: unknown; body: unknown }) {
+  const category = String(input.category ?? '');
+  if (!isSupportCategory(category)) throw new ConversationError('bad_input', 'Choose what the conversation is about.');
+  const name = clean(input.name, 120, 'your name');
+  const email = clean(input.email, 254, 'your email');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ConversationError('bad_input', 'That email address does not look right.');
+  const subject = clean(input.subject, SUBJECT_MAX, 'a subject');
+  const body = clean(input.body, MESSAGE_MAX, 'a message');
+  const t = triage({ category, subject, body });
+  const token = randomBytes(24).toString('base64url');
+  const { ticket } = await raiseTicket(db, { principal: { ...GUEST, label: `guest: ${name}` } as Principal, reason: null, authority: 'guest' }, {
+    category, subject, body: `${body}\n\n— ${name}`, priority: t.priority, contactEmail: email,
+    department: departmentFor(category), confidential: t.redirectToSafeguarding,
+  });
+  await db.update(s.supportTickets).set({ guestTokenHash: hashToken(token), lastActivityAt: new Date() }).where(eq(s.supportTickets.id, ticket.id));
+  return { ticketNo: ticket.ticketNo, token, ticketId: ticket.id, safeguarding: t.redirectToSafeguarding ? t.note : null };
+}
+
+/** The ticket a guest link opens, or null. */
+export async function guestTicketId(db: DB, token: string): Promise<number | null> {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(String(token ?? ''))) return null;
+  const [t] = await db.select({ id: s.supportTickets.id }).from(s.supportTickets).where(eq(s.supportTickets.guestTokenHash, hashToken(token))).limit(1);
+  return t?.id ?? null;
+}
+
+export async function guestConversation(db: DB, token: string) {
+  const id = await guestTicketId(db, token);
+  if (!id) return null;
+  const [t] = await db.select().from(s.supportTickets).where(eq(s.supportTickets.id, id)).limit(1);
+  const messages = await db.select({ id: o.ticketMessages.id, at: o.ticketMessages.at, authorKind: o.ticketMessages.authorKind, body: o.ticketMessages.body })
+    .from(o.ticketMessages).where(and(eq(o.ticketMessages.ticketId, id), eq(o.ticketMessages.internal, false))).orderBy(o.ticketMessages.at, o.ticketMessages.id);
+  await db.update(o.ticketMessages).set({ readAt: new Date() })
+    .where(and(eq(o.ticketMessages.ticketId, id), eq(o.ticketMessages.authorKind, 'staff'), eq(o.ticketMessages.internal, false), isNull(o.ticketMessages.readAt)));
+  return {
+    ticket: { id: t.id, ticketNo: t.ticketNo, subject: t.subject, category: t.category, status: t.status, createdAt: t.createdAt, body: t.body },
+    statusWords: STATUS_WORDS[t.status] ?? t.status, closed: CLOSED.has(t.status), messages: messages as any[],
+  };
+}
+
+export async function replyAsGuest(db: DB, token: string, body: unknown) {
+  const id = await guestTicketId(db, token);
+  if (!id) throw new ConversationError('not_found', 'That conversation link is not valid.');
+  const text = clean(body, MESSAGE_MAX, 'a message');
+  const [t] = await db.select({ status: s.supportTickets.status }).from(s.supportTickets).where(eq(s.supportTickets.id, id)).limit(1);
+  if (CLOSED.has(t.status)) {
+    await db.update(s.supportTickets).set({ status: 'in_progress', resolvedAt: null, reopenedCount: sql`${s.supportTickets.reopenedCount} + 1`, lastActivityAt: new Date() }).where(eq(s.supportTickets.id, id));
+  }
+  return postTicketMessage(db, { principal: GUEST, reason: null, authority: 'guest' }, { ticketId: id, authorKind: 'requester', body: text, authorName: 'Guest' });
 }

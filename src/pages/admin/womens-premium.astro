@@ -1,0 +1,155 @@
+---
+// The Premium Small-Batch desk (src/db/womens-premium.ts): enquiries by city,
+// batches formed with a female instructor from the register, approved before
+// any place is confirmed, never more than six. Nothing here charges anyone.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { premiumDesk, femaleInstructors, createPremiumBatch, updatePremiumBatch, approvePremiumBatch, placeEnquiry, confirmEnquiry, declineEnquiry, isPremiumError } from '@/db/womens-premium';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => surfaceHref(surface, p);
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const allowed = Boolean(principal && canAnywhere(principal, 'program:write'));
+let flash = Astro.url.searchParams.get('done') ? 'Saved.' : null;
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && allowed && isConfigured()) {
+  const form = await readSubmission(Astro.request);
+  const ctx = { principal: principal!, reason: null, authority: 'womens-premium-desk' };
+  const act = String(form.get('act') ?? '');
+  const input = Object.fromEntries(form.entries());
+  try {
+    if (act === 'create') await createPremiumBatch(db(), ctx, input);
+    else if (act === 'update') await updatePremiumBatch(db(), ctx, Number(form.get('id')), input);
+    else if (act === 'approve') await approvePremiumBatch(db(), ctx, Number(form.get('id')));
+    else if (act === 'place') await placeEnquiry(db(), ctx, Number(form.get('id')), Number(form.get('batchId')));
+    else if (act === 'confirm') await confirmEnquiry(db(), ctx, Number(form.get('id')));
+    else if (act === 'decline') await declineEnquiry(db(), ctx, Number(form.get('id')), form.get('note'));
+    else throw Object.assign(new Error('Unknown action.'), { shown: true });
+    return Astro.redirect(`${h('/admin/womens-premium')}?done=1`, 303);
+  } catch (err: any) {
+    if (isPremiumError(err) || err?.shown) { Astro.response.status = 400; error = err.message; }
+    else if (err?.name === 'ForbiddenError') { Astro.response.status = 403; error = 'Your role cannot do that.'; }
+    else { console.error('[admin/womens-premium] failed', err); Astro.response.status = 500; error = 'That could not be saved just now.'; }
+  }
+}
+const desk = allowed && isConfigured() ? await premiumDesk(db(), principal!) : null;
+const instructors = allowed && isConfigured() ? await femaleInstructors(db()) : [];
+const open = desk ? desk.batches.filter((b: any) => ['proposed', 'approved'].includes(b.status)) : [];
+const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+---
+<AdminShell
+  title="Women's premium batches"
+  requires="program:write"
+  intro="Enquiries for the Premium Small-Batch option, the batches formed from them, and the places confirmed. At most six in a batch, a female instructor from the register, and the batch approved before any place is confirmed."
+  header={{ breadcrumbs: [{ name: 'Training and engagement', url: h('/admin') }, { name: "Women's premium batches", url: h('/admin/womens-premium') }] }}
+>
+  {flash && <p class="wb-ok" role="status">{flash}</p>}
+  {error && <p class="wb-bad" role="alert">{error}</p>}
+  {desk && (
+    <>
+      <h2 class="wb-h">Where women are asking</h2>
+      {desk.demand.length === 0 ? <p class="wb-muted">No new enquiries.</p> : (
+        <ul class="wb-list" role="list">{desk.demand.map((d) => <li><strong>{d.city}</strong>: {d.enquiries} enquir{d.enquiries === 1 ? 'y' : 'ies'}, {d.women} wom{d.women === 1 ? 'an' : 'en'}</li>)}</ul>
+      )}
+
+      <h2 class="wb-h">Form a batch</h2>
+      {instructors.length === 0 && <p class="wb-muted">No female instructor is on the instructor register yet. A batch can be drafted, but it cannot be approved until one is assigned.</p>}
+      <form method="post" class="wb-form">
+        <input type="hidden" name="act" value="create" />
+        <div class="wb-grid">
+          <div><label for="wb-city">City or town</label><input class="input" id="wb-city" name="city" required maxlength="120" /></div>
+          <div><label for="wb-venue">Venue (once confirmed)</label><input class="input" id="wb-venue" name="venue" maxlength="200" /></div>
+          <div><label for="wb-sched">Schedule (once confirmed)</label><input class="input" id="wb-sched" name="schedule" maxlength="200" placeholder="Mon, Wed, Fri · 7–8 am" /></div>
+          <div><label for="wb-start">Start date</label><input class="input" id="wb-start" name="startsOn" type="date" /></div>
+          <div><label for="wb-inst">Female instructor</label>
+            <select class="input" id="wb-inst" name="instructorPersonId"><option value="">To be assigned</option>{instructors.map((p: any) => <option value={p.id}>{p.name}</option>)}</select></div>
+        </div>
+        <label for="wb-notes">Notes</label>
+        <input class="input" id="wb-notes" name="notes" maxlength="1000" />
+        <button class="btn btn-primary" type="submit">Draft the batch</button>
+      </form>
+
+      <h2 class="wb-h">Batches</h2>
+      {desk.batches.length === 0 ? <p class="wb-muted">No batch yet.</p> : (
+        <ul class="wb-cards" role="list">
+          {desk.batches.map((b: any) => (
+            <li class="wb-card">
+              <p><strong>{b.city}</strong> · {b.ref} · <strong>{b.status}</strong> · {b.seatsTaken} of {b.capacity} places</p>
+              <p class="wb-muted">{b.venue ?? 'Venue to be confirmed'} · {b.schedule ?? 'Schedule to be confirmed'}{b.startsOn ? ` · from ${day(b.startsOn)}` : ''} · {b.instructor ?? 'Instructor to be assigned'}</p>
+              {b.status === 'proposed' && (
+                <>
+                  <form method="post" class="wb-inline">
+                    <input type="hidden" name="act" value="update" />
+                    <input type="hidden" name="id" value={b.id} />
+                    <label class="sr-only" for={`v-${b.id}`}>Venue</label><input class="input" id={`v-${b.id}`} name="venue" maxlength="200" value={b.venue ?? ''} placeholder="Venue" />
+                    <label class="sr-only" for={`s-${b.id}`}>Schedule</label><input class="input" id={`s-${b.id}`} name="schedule" maxlength="200" value={b.schedule ?? ''} placeholder="Schedule" />
+                    <label class="sr-only" for={`i-${b.id}`}>Female instructor</label>
+                    <select class="input" id={`i-${b.id}`} name="instructorPersonId"><option value="">Instructor</option>{instructors.map((p: any) => <option value={p.id} selected={p.id === b.instructorPersonId}>{p.name}</option>)}</select>
+                    <button class="btn" type="submit">Save</button>
+                  </form>
+                  <form method="post" class="wb-inline"><input type="hidden" name="act" value="approve" /><input type="hidden" name="id" value={b.id} /><button class="btn btn-primary" type="submit">Approve the batch</button></form>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h2 class="wb-h">Enquiries</h2>
+      {desk.enquiries.length === 0 ? <p class="wb-muted">No enquiries yet.</p> : (
+        <ul class="wb-cards" role="list">
+          {desk.enquiries.map((e: any) => (
+            <li class="wb-card">
+              <p><strong>{e.name}</strong> · {e.city}{e.area ? `, ${e.area}` : ''} · {e.participants} wom{e.participants === 1 ? 'an' : 'en'} · {e.ref} · <strong>{e.status}</strong></p>
+              <p class="wb-muted">{e.phone}{e.email ? ` · ${e.email}` : ''}{e.preferredDays ? ` · ${e.preferredDays}` : ''}{e.preferredTimes ? ` · ${e.preferredTimes}` : ''}{e.notes ? ` · ${e.notes}` : ''}</p>
+              {e.status === 'new' && open.length > 0 && (
+                <form method="post" class="wb-inline">
+                  <input type="hidden" name="act" value="place" />
+                  <input type="hidden" name="id" value={e.id} />
+                  <label class="sr-only" for={`b-${e.id}`}>Batch</label>
+                  <select class="input" id={`b-${e.id}`} name="batchId">{open.map((b: any) => <option value={b.id}>{b.city} · {b.ref} · {b.capacity - b.seatsTaken} left</option>)}</select>
+                  <button class="btn" type="submit">Place in batch</button>
+                </form>
+              )}
+              {e.status === 'placed' && <form method="post" class="wb-inline"><input type="hidden" name="act" value="confirm" /><input type="hidden" name="id" value={e.id} /><button class="btn btn-primary" type="submit">Confirm the place</button></form>}
+              {['new', 'placed'].includes(e.status) && (
+                <form method="post" class="wb-inline">
+                  <input type="hidden" name="act" value="decline" />
+                  <input type="hidden" name="id" value={e.id} />
+                  <label class="sr-only" for={`d-${e.id}`}>Note for the enquirer</label>
+                  <input class="input" id={`d-${e.id}`} name="note" maxlength="500" placeholder="Why, for the enquirer" required />
+                  <button class="btn btn-ghost" type="submit">Decline</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )}
+</AdminShell>
+<style>
+  .wb-ok, .wb-bad { padding: 10px 14px; border-radius: 8px; margin: 0 0 14px; }
+  .wb-ok { background: rgba(46, 125, 50, .1); }
+  .wb-bad { background: rgba(196, 48, 43, .1); }
+  .wb-h { font-size: 1.1rem; margin: 22px 0 10px; }
+  .wb-muted { color: var(--muted); font-size: .87rem; }
+  .wb-list { margin: 0; padding-left: 1.1rem; display: grid; gap: 4px; }
+  .wb-form { display: grid; gap: 6px; max-width: 900px; }
+  .wb-form label { font-size: .85rem; font-weight: 600; }
+  .wb-form .btn { justify-self: start; margin-top: 6px; }
+  .wb-grid { display: grid; gap: 8px 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+  .wb-grid > div { display: grid; gap: 4px; }
+  .wb-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .wb-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+  .wb-card p { margin: 0; overflow-wrap: anywhere; }
+  .wb-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+  .wb-inline .input { flex: 1 1 180px; min-width: 0; }
+</style>

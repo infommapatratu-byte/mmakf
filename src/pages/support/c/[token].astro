@@ -1,0 +1,110 @@
+---
+// /support/c/<token> — a guest's own support conversation, opened only with
+// its secret link. Not indexed, never cached, never listed anywhere.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import UploadField from '@/components/UploadField.astro';
+import { isConfigured, db } from '@/db';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { guestConversation, guestTicketId, replyAsGuest, isConversationError, categoryLabel, MESSAGE_MAX } from '@/db/support-conversations';
+import { storeFile, listFiles, isFileError } from '@/db/private-files';
+import { suggestPages } from '@/lib/library-search';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+Astro.response.headers.set('X-Robots-Tag', 'noindex');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+
+const token = String(Astro.params.token ?? '');
+if (!isConfigured()) return new Response(null, { status: 404 });
+const ticketId = await guestTicketId(db(), token);
+if (!ticketId) return new Response(null, { status: 404 });
+
+let error: string | null = null;
+let notice: string | null = Astro.url.searchParams.get('done') === 'started'
+  ? 'Your conversation is with the support team. Keep this page’s address: it is the only way back to this conversation.'
+  : null;
+if (Astro.request.method === 'POST') {
+  const rl = await rateLimit(Astro.request, 'support-guest-reply', 30, 3600);
+  if (!rl.ok) { Astro.response.status = 429; error = 'Too many messages in a short time.'; }
+  else {
+    const form = await readSubmission(Astro.request);
+    try {
+      if (form.get('act') === 'file') {
+        const file = form.get('file');
+        if (!(file instanceof File) || file.size === 0) throw Object.assign(new Error('Choose a file to attach.'), { shown: true });
+        await storeFile(db(), null, { ownerKind: 'support_ticket', ownerId: ticketId, filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type, guestTicketId: ticketId });
+        notice = 'Your file is attached.';
+      } else {
+        await replyAsGuest(db(), token, form.get('body'));
+        notice = 'Your message is with the support team.';
+      }
+    } catch (err: any) {
+      if (isConversationError(err) || isFileError(err) || err?.shown) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[support/c] failed', err); Astro.response.status = 500; error = 'That could not be sent just now.'; }
+    }
+  }
+}
+
+const view = await guestConversation(db(), token);
+if (!view) return new Response(null, { status: 404 });
+const files = await listFiles(db(), null, 'support_ticket', ticketId, ticketId);
+const suggestions = suggestPages(view.ticket.subject, view.ticket.body);
+const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+---
+
+<Base title="Your support conversation — MMAKF" description="Your conversation with MMAKF support." noindex>
+  <PageHero eyebrow="MMAKF support" title={view.ticket.subject} lead={`${view.ticket.ticketNo} · ${categoryLabel(view.ticket.category)} · ${view.statusWords}`} />
+  <section class="container gc-wrap">
+    {notice && <p class="gc-ok" role="status">{notice}</p>}
+    {error && <p class="gc-bad" role="alert">{error}</p>}
+    {suggestions.length > 0 && (
+      <aside class="gc-lib" aria-label="From the MMAKF library">
+        <p><strong>From the MMAKF library</strong> — published pages that may help while you wait:</p>
+        <ul>{suggestions.map((h) => <li><a href={h.href}>{h.title}</a> — {h.snippet}</li>)}</ul>
+      </aside>
+    )}
+    <ol class="gc-msgs" role="list">
+      <li class="gc-msg mine"><p class="gc-who">You · {when(view.ticket.createdAt)}</p><p class="gc-body">{view.ticket.body}</p></li>
+      {view.messages.map((m: any) => (
+        <li class:list={['gc-msg', { mine: m.authorKind === 'requester', theirs: m.authorKind === 'staff' }]}>
+          <p class="gc-who">{m.authorKind === 'staff' ? 'MMAKF support' : 'You'} · {when(m.at)}</p>
+          <p class="gc-body">{m.body}</p>
+        </li>
+      ))}
+    </ol>
+    {files.length > 0 && (
+      <ul class="gc-files" role="list">{files.map((f: any) => <li><a href={`/api/files/${f.id}?t=${encodeURIComponent(token)}`} rel="noopener">{f.filename}</a></li>)}</ul>
+    )}
+    <form method="post" class="gc-form">
+      <label for="gc-body">{view.closed ? 'Write back to open it again' : 'Reply'}</label>
+      <textarea class="input" id="gc-body" name="body" rows="4" required maxlength={MESSAGE_MAX}></textarea>
+      <button class="btn btn-primary" type="submit">Send</button>
+    </form>
+    <form method="post" class="gc-form" enctype="multipart/form-data">
+      <input type="hidden" name="act" value="file" />
+      <UploadField id="gc-file" label="Attach a screenshot or document" />
+      <button class="btn" type="submit">Attach</button>
+    </form>
+  </section>
+</Base>
+
+<style>
+  .gc-wrap { padding-block: 2rem 4rem; max-width: 760px; display: grid; gap: 1rem; }
+  .gc-ok, .gc-bad { padding: 0.8rem 1rem; border-radius: 8px; margin: 0; }
+  .gc-ok { background: rgba(46, 125, 50, 0.1); border: 1px solid rgba(46, 125, 50, 0.35); }
+  .gc-bad { background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .gc-lib { padding: 0.8rem 1rem; border-radius: 8px; border: 1px solid var(--gold, #c9a227); }
+  .gc-lib ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+  .gc-msgs { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+  .gc-msg { padding: 0.75rem 0.9rem; border-radius: 10px; border: 1px solid var(--border, rgba(0, 0, 0, 0.1)); max-width: 46rem; }
+  .gc-msg.mine { justify-self: end; background: var(--bg2, rgba(0, 0, 0, 0.04)); }
+  .gc-msg.theirs { justify-self: start; border-color: var(--gold, #c9a227); }
+  .gc-who { margin: 0 0 0.25rem; font-size: 0.78rem; color: var(--muted); }
+  .gc-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .gc-files { margin: 0; padding-left: 1.2rem; }
+  .gc-form { display: grid; gap: 0.4rem; }
+  .gc-form label { font-size: 0.86rem; font-weight: 600; }
+  .gc-form .btn { justify-self: start; }
+</style>

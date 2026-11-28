@@ -1,0 +1,121 @@
+---
+// /encyclopaedia — the Shotokan library as one A–Z, with ranked search.
+//
+// Owner's brief (Karate and martial arts encyclopaedia): one professional
+// interface, advanced search and related-topic discovery. Every entry is a page
+// the library already publishes; this page adds the index and the search (BM25,
+// src/lib/library-search.ts) and invents no content. No database is read.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { searchLibrary, libraryEntries, KIND_LABEL, type LibraryKind } from '@/lib/library-search';
+import { MIN_QUERY_LENGTH, MAX_QUERY_LENGTH } from '@/lib/search';
+
+export const prerender = false;
+
+const q = String(Astro.url.searchParams.get('q') ?? '').trim().slice(0, MAX_QUERY_LENGTH);
+const kindParam = Astro.url.searchParams.get('kind') ?? '';
+const kinds = Object.keys(KIND_LABEL) as LibraryKind[];
+const kind = kinds.includes(kindParam as LibraryKind) ? (kindParam as LibraryKind) : null;
+const hits = q.length >= MIN_QUERY_LENGTH ? searchLibrary(q, 40).filter((h) => !kind || h.kind === kind) : [];
+const entries = libraryEntries().filter((e) => !kind || e.kind === kind);
+const letters = [...new Set(entries.map((e) => e.letter))].sort();
+const counts = Object.fromEntries(kinds.map((k) => [k, libraryEntries().filter((e) => e.kind === k).length]));
+const link = (over: Record<string, string>) => {
+  const p = new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}), ...over });
+  for (const [k, v] of [...p.entries()]) if (!v) p.delete(k);
+  const s = p.toString();
+  return `/encyclopaedia${s ? `?${s}` : ''}`;
+};
+---
+
+<Base
+  title={q ? `“${q}” — MMAKF Karate encyclopaedia` : 'Karate encyclopaedia: techniques, kata, kumite and terms — MMAKF'}
+  description="The MMAKF Shotokan library as one encyclopaedia: every technique, kata, kumite principle and Japanese term, A to Z, with search."
+>
+  <PageHero
+    eyebrow="Encyclopaedia"
+    title={`Karate, <em class="r">A to Z</em>.`}
+    lead="Every technique, kata, kumite principle and Japanese term in the MMAKF library, in one place."
+  />
+
+  <section class="container en-wrap">
+    <form class="en-search" method="get" action="/encyclopaedia" role="search">
+      <label class="sr-only" for="en-q">Search the encyclopaedia</label>
+      <input class="input" id="en-q" name="q" type="search" value={q} minlength={MIN_QUERY_LENGTH} maxlength={MAX_QUERY_LENGTH} placeholder="Reverse punch, front stance, Heian Shodan, kime…" autocomplete="off" />
+      {kind && <input type="hidden" name="kind" value={kind} />}
+      <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+
+    <nav class="en-kinds" aria-label="Kinds of entry">
+      <a href={link({ kind: '' })} aria-current={!kind ? 'page' : undefined}>Everything</a>
+      {kinds.map((k) => <a href={link({ kind: k })} aria-current={kind === k ? 'page' : undefined}>{KIND_LABEL[k]} <span>{counts[k]}</span></a>)}
+    </nav>
+
+    {q ? (
+      <section aria-labelledby="en-results">
+        <h2 class="en-h" id="en-results">{hits.length ? `${hits.length} entr${hits.length === 1 ? 'y' : 'ies'} for “${q}”` : `Nothing in the library matches “${q}”`}</h2>
+        {hits.length === 0 ? (
+          <p class="en-muted">Try the Japanese or the English name, or ask the support team at <a href="/my/support">MMAKF support</a>.</p>
+        ) : (
+          <ol class="en-results" role="list">
+            {hits.map((h) => (
+              <li>
+                <a class="en-hit" href={h.href}>
+                  <span class="en-kind">{KIND_LABEL[h.kind]}</span>
+                  <span class="en-title">{h.title}</span>
+                  <span class="en-sub">{h.subtitle}</span>
+                  {h.snippet && <span class="en-snip">{h.snippet}</span>}
+                </a>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    ) : (
+      <section aria-labelledby="en-az">
+        <h2 class="en-h" id="en-az">A to Z</h2>
+        <nav class="en-letters" aria-label="Letters">
+          {letters.map((l) => <a href={`#letter-${l}`}>{l}</a>)}
+        </nav>
+        {letters.map((l) => (
+          <div class="en-letter" id={`letter-${l}`}>
+            <h3 class="en-l">{l}</h3>
+            <ul class="en-list" role="list">
+              {entries.filter((e) => e.letter === l).map((e) => (
+                <li><a href={e.href}>{e.title}</a> <span class="en-muted">{e.subtitle} · {KIND_LABEL[e.kind]}</span></li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </section>
+    )}
+
+    <p class="en-more">More: <a href="/styles">Karate styles</a> · <a href="/knowledge">Knowledge Centre</a> · <a href="/shotokan/videos">Videos</a></p>
+  </section>
+</Base>
+
+<style>
+  .en-wrap { padding-block: 2rem 4rem; }
+  .en-search { display: flex; gap: 0.5rem; max-width: 640px; }
+  .en-search .input { flex: 1; min-width: 0; }
+  .en-kinds { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1.2rem 0 1.6rem; }
+  .en-kinds a { padding: 0.35rem 0.8rem; border-radius: 999px; border: 1px solid var(--border, rgba(0, 0, 0, 0.15)); text-decoration: none; font-size: 0.88rem; }
+  .en-kinds a[aria-current='page'] { border-color: var(--gold, #c9a227); font-weight: 700; }
+  .en-kinds span { color: var(--muted); font-size: 0.8rem; }
+  .en-h { font-size: 1.1rem; margin: 0 0 0.8rem; }
+  .en-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; max-width: 820px; }
+  .en-hit { display: grid; gap: 0.15rem; padding: 0.85rem 1rem; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 10px; text-decoration: none; }
+  .en-hit:hover, .en-hit:focus-visible { border-color: var(--gold, #c9a227); }
+  .en-kind { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .en-title { font-weight: 700; color: var(--white); }
+  .en-sub { font-size: 0.88rem; color: var(--muted); }
+  .en-snip { font-size: 0.88rem; line-height: 1.5; }
+  .en-letters { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 1rem; }
+  .en-letters a { min-width: 2.2rem; min-height: 2.2rem; display: inline-grid; place-items: center; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 6px; text-decoration: none; font-weight: 600; }
+  .en-letter { margin-bottom: 1.2rem; }
+  .en-l { font-size: 1.3rem; margin: 0 0 0.4rem; color: var(--gold-2, #8a6d1f); }
+  .en-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem 1.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+  .en-list li { overflow-wrap: anywhere; }
+  .en-muted { color: var(--muted); font-size: 0.85rem; }
+  .en-more { margin-top: 2rem; font-size: 0.9rem; }
+</style>

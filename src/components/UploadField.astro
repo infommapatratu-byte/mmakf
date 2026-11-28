@@ -1,0 +1,44 @@
+---
+// A file field that shrinks a large photo in the visitor's own browser before
+// it is sent — up to 1600 px on the long side, as JPEG — so a phone photo of a
+// licence or a screenshot travels as a few hundred kilobytes, not ten
+// megabytes. The visitor's device does the visitor's own work, openly; nothing
+// runs in the background and nothing is computed for anyone else (owner's
+// brief on distributed computing). PDFs and small images are sent untouched;
+// without scripting the file is sent as chosen.
+interface Props { id: string; name?: string; label: string; accept?: string; help?: string }
+const { id, name = 'file', label, accept = 'application/pdf,image/jpeg,image/png,image/webp', help = 'PDF, JPEG, PNG or WebP, up to 2 MB.' } = Astro.props;
+---
+<div class="uf">
+  <label class="uf-label" for={id}>{label}</label>
+  <input class="input uf-input" id={id} name={name} type="file" accept={accept} required data-shrink aria-describedby={`${id}-help`} />
+  <p class="uf-help" id={`${id}-help`}>{help}</p>
+</div>
+
+<script>
+  const MAX_SIDE = 1600;
+  const shrink = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 400 * 1024) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+      if (!blob || blob.size >= file.size) return;
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }));
+      input.files = dt.files;
+    } catch { /* keep the original */ }
+  };
+  document.querySelectorAll<HTMLInputElement>('input[data-shrink]').forEach((el) => el.addEventListener('change', () => shrink(el)));
+</script>
+
+<style>
+  .uf { display: grid; gap: 0.3rem; }
+  .uf-label { font-size: 0.85rem; font-weight: 600; }
+  .uf-help { font-size: 0.8rem; color: var(--muted); margin: 0; }
+</style>

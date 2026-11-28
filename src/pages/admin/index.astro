@@ -1,5 +1,9 @@
 ---
 import Base from '@/layouts/Base.astro';
+// The console's content store reaches its script as JSON escaped for a script element
+// (src/lib/script-json.ts), not through define:vars, whose end-of-script sanitising is
+// incomplete in Astro 5 (GHSA-j687-52p2-xcff; QA, 28 November 2026).
+import { scriptJson } from '@/lib/script-json';
 import ListPanel from '@/components/ListPanel.astro';
 import OperationsBar from '@/components/OperationsBar.astro';
 import { getAll } from '@/lib/storage';
@@ -907,7 +911,10 @@ const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon'
     .lp-form .full { grid-column: 1 / -1; }
   </style>
 
-  <script is:inline define:vars={{ data: { ...data, unitAccess: unitAccessList } }}>
+  <script type="application/json" id="admin-data" set:html={scriptJson({ ...data, unitAccess: unitAccessList })} />
+  <script is:inline>
+  (function () {
+    const data = JSON.parse(document.getElementById('admin-data').textContent || 'null');
     // Toast
     function toast(msg, ms) {
       const t = document.getElementById('toast');
@@ -1509,5 +1516,6 @@ const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon'
     function esc(s) {
       return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
+    })();
   </script>
 )}

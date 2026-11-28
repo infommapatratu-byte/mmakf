@@ -16,7 +16,7 @@
 
 import { payLink, isPayableNow, feeAnchor, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
-import { foldTiers, MODE_LABEL, TIER_LABEL } from '@/lib/course-tiers';
+import { foldTiers, MODE_LABEL, TIER_LABEL, tierLabel } from '@/lib/course-tiers';
 import { courseFacts, levelYearsOf, type LevelYears } from '@/lib/course-facts';
 import { academyFacts } from '@/lib/academy';
 
@@ -82,7 +82,7 @@ const shown = only
               <p class="crs-note">{o.family.summary}</p>
               <dl class="crs-facts">
                 <div><dt>For</dt><dd>{o.family.forWhom}</dd></div>
-                {o.modes.map((m) => <div><dt>{MODE_LABEL[m.mode]}</dt><dd>{m.options.map((x) => TIER_LABEL[x.tier]).join(' · ')}</dd></div>)}
+                {o.modes.map((m) => <div><dt>{MODE_LABEL[m.mode]}</dt><dd>{m.options.map((x) => tierLabel(o.family, x.tier)).join(' · ')}</dd></div>)}
                 <div><dt>Payment</dt><dd>{o.family.billing ?? 'Monthly: pay 1 to 12 months at a time'}</dd></div>
               </dl>
               <ul class="crs-learn" aria-label="What the course covers">{o.family.covers.slice(0, 3).map((x) => <li>{x}</li>)}</ul>

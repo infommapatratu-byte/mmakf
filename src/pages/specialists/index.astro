@@ -1,0 +1,105 @@
+---
+// /specialists — verified specialists with an approved rate (src/db/specialists.ts),
+// best rated first by the Bayesian average of ratings from people who had a
+// consultation. A signed-in member asks for a consultation here. No profile,
+// rate or review is ever invented: an empty directory says so.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { directory, requestConsultation, isSpecialistError, DISCIPLINES, MODES, type Discipline } from '@/db/specialists';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+if (principal) Astro.response.headers.set('Cache-Control', 'private, no-store');
+const discipline = Astro.url.searchParams.get('field') ?? '';
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  const rl = await rateLimit(Astro.request, 'consultation-request', 10, 3600);
+  if (!rl.ok) { Astro.response.status = 429; error = 'Too many requests in a short time.'; }
+  else {
+    try {
+      await requestConsultation(db(), principal, Number(form.get('specialistId')), Object.fromEntries(form.entries()));
+      return Astro.redirect('/my/consultations?done=requested', 303);
+    } catch (err: any) {
+      if (isSpecialistError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[specialists] request failed', err); Astro.response.status = 500; error = 'That could not be sent just now.'; }
+    }
+  }
+}
+
+let list: Awaited<ReturnType<typeof directory>> = [];
+if (configured) { try { list = await directory(db(), { discipline }); } catch (err) { console.error('[specialists] read failed', err); } }
+---
+
+<Base title="Specialists — consultations with verified experts — MMAKF" description="Book a consultation with a specialist verified by MMAKF: coaching, kata, kumite, refereeing, sports science, physiotherapy, nutrition and sport psychology.">
+  <PageHero eyebrow="Specialists" title={`Ask an <em class="r">expert</em>.`} lead="Consultations with specialists the federation has verified, at the rate the federation approved." />
+  <section class="container sx-wrap">
+    {error && <p class="sx-bad" role="alert">{error}</p>}
+    <nav class="sx-fields" aria-label="Fields">
+      <a href="/specialists" aria-current={!discipline ? 'page' : undefined}>Every field</a>
+      {Object.entries(DISCIPLINES).map(([k, label]) => <a href={`/specialists?field=${k}`} aria-current={discipline === k ? 'page' : undefined}>{label}</a>)}
+    </nav>
+    {list.length === 0 ? (
+      <p class="sx-note">No specialist {discipline ? 'in this field ' : ''}is listed yet. Specialists appear here once the federation has verified them and approved their rate.</p>
+    ) : (
+      <ul class="sx-list" role="list">
+        {list.map((sp: any) => (
+          <li class="sx-card">
+            <h2 class="sx-name">{sp.displayName}</h2>
+            <p class="sx-meta">{DISCIPLINES[sp.discipline as Discipline]} · {MODES[sp.modes as keyof typeof MODES]}{sp.city ? ` · ${sp.city}` : ''}{sp.languages ? ` · ${sp.languages}` : ''}</p>
+            <p class="sx-cred">{sp.credentials}</p>
+            {sp.bio && <p>{sp.bio}</p>}
+            <p class="sx-meta"><strong>{formatMinor(sp.rateMinor)}</strong> a consultation · {sp.ratingCount ? `${sp.ratingMean.toFixed(1)} from ${sp.ratingCount} rating${sp.ratingCount === 1 ? '' : 's'}` : 'No ratings yet'}</p>
+            {principal ? (
+              <details class="sx-more">
+                <summary>Ask for a consultation</summary>
+                <form method="post" class="sx-form">
+                  <input type="hidden" name="specialistId" value={sp.id} />
+                  <label for={`t-${sp.id}`}>What it is about</label>
+                  <input class="input" id={`t-${sp.id}`} name="topic" maxlength="200" required />
+                  <label for={`d-${sp.id}`}>Details (optional)</label>
+                  <textarea class="input" id={`d-${sp.id}`} name="details" rows="3" maxlength="2000"></textarea>
+                  <label for={`m-${sp.id}`}>How</label>
+                  <select class="input" id={`m-${sp.id}`} name="mode">
+                    {(sp.modes === 'both' ? ['online', 'in_person'] : [sp.modes]).map((m: string) => <option value={m}>{m === 'online' ? 'Online' : 'In person'}</option>)}
+                  </select>
+                  <label for={`p-${sp.id}`}>Times that suit you (optional)</label>
+                  <input class="input" id={`p-${sp.id}`} name="preferredTimes" maxlength="300" />
+                  <button class="btn btn-primary" type="submit">Send the request</button>
+                </form>
+              </details>
+            ) : <a class="btn btn-ghost" href={`/my?next=${encodeURIComponent('/specialists')}`}>Sign in to ask</a>}
+          </li>
+        ))}
+      </ul>
+    )}
+    <p class="sx-foot">Are you a specialist? <a href="/specialists/apply">Apply to be listed</a>.</p>
+  </section>
+</Base>
+
+<style>
+  .sx-wrap { padding-block: 2rem 4rem; }
+  .sx-bad { padding: 0.8rem 1rem; border-radius: 8px; background: rgba(196, 48, 43, 0.08); }
+  .sx-fields { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.4rem; }
+  .sx-fields a { padding: 0.3rem 0.75rem; border-radius: 999px; border: 1px solid var(--border, rgba(0, 0, 0, 0.15)); text-decoration: none; font-size: 0.86rem; }
+  .sx-fields a[aria-current='page'] { border-color: var(--gold, #c9a227); font-weight: 700; }
+  .sx-note, .sx-meta { color: var(--muted); }
+  .sx-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+  .sx-card { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: 0.35rem; align-content: start; }
+  .sx-name { font-size: 1.15rem; margin: 0; }
+  .sx-cred { font-size: 0.88rem; }
+  .sx-more > summary { cursor: pointer; font-weight: 600; }
+  .sx-form { display: grid; gap: 0.35rem; margin-top: 0.5rem; }
+  .sx-form label { font-size: 0.85rem; font-weight: 600; }
+  .sx-form .btn { justify-self: start; }
+  .sx-foot { margin-top: 2rem; }
+</style>

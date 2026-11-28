@@ -91,6 +91,12 @@ const OK_ROUTES = [
   '/registration-centre',
   '/partners/apply',
   '/partners/apply?kind=hotel',
+  '/encyclopaedia',
+  '/encyclopaedia?q=reverse+punch',
+  '/support',
+  '/specialists',
+  '/specialists/apply',
+  '/courses/programmes/womens-self-defence/premium',
 
   // ── Public pages added or rebuilt ──
   '/shotokan',

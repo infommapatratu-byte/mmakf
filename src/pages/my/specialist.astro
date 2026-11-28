@@ -1,0 +1,135 @@
+---
+// /my/specialist — a specialist's own page: verification, rate, documents, and
+// the consultation requests to accept, decline or mark held.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import UploadField from '@/components/UploadField.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { mySpecialist, respondToRequest, completeConsultation, cancelConsultation, proposeRate, isSpecialistError, DISCIPLINES, STATUS_WORDS, REQUEST_WORDS, type Discipline } from '@/db/specialists';
+import { storeFile, listFiles, isFileError } from '@/db/private-files';
+import { formatMinor } from '@/lib/inr';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+const userId = principal?.userId ?? null;
+if (configured && !userId) return Astro.redirect(`/my?next=${encodeURIComponent('/my/specialist')}`, 303);
+
+const NOTICE: Record<string, string> = { applied: 'Your application is with the federation.', updated: 'Saved.', file: 'Your document is attached. Only you and the federation can open it.' };
+const done = Astro.url.searchParams.get('done');
+let error: string | null = null;
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const id = Number(form.get('id'));
+  try {
+    if (act === 'accept' || act === 'decline') await respondToRequest(db(), principal, id, act, Object.fromEntries(form.entries()));
+    else if (act === 'complete') await completeConsultation(db(), principal, id);
+    else if (act === 'cancel') await cancelConsultation(db(), principal, id);
+    else if (act === 'rate') await proposeRate(db(), principal, form.get('rate'));
+    else if (act === 'file') {
+      const mine = await mySpecialist(db(), userId!);
+      const file = form.get('file');
+      if (!mine || !(file instanceof File) || file.size === 0) throw Object.assign(new Error('Choose a file to attach.'), { shown: true });
+      await storeFile(db(), principal, { ownerKind: 'specialist', ownerId: mine.specialist.id, filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type });
+      return Astro.redirect('/my/specialist?done=file', 303);
+    } else throw Object.assign(new Error('Unknown action.'), { shown: true });
+    return Astro.redirect('/my/specialist?done=updated', 303);
+  } catch (err: any) {
+    if (isSpecialistError(err) || isFileError(err) || err?.shown) { Astro.response.status = 400; error = err.message; }
+    else { console.error('[my/specialist] failed', err); Astro.response.status = 500; error = 'That could not be saved just now.'; }
+  }
+}
+const mine = configured && userId ? await mySpecialist(db(), userId) : null;
+const files = mine ? await listFiles(db(), principal, 'specialist', mine.specialist.id) : [];
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : '');
+---
+
+<Base title="My specialist page — MMAKF" description="Your consultations as an MMAKF specialist." noindex>
+  <PageHero eyebrow="Specialists" title="My specialist page" lead="Your verification, your rate, and the people asking for a consultation." />
+  <section class="container ms-wrap">
+    {done && NOTICE[done] && <p class="ms-ok" role="status">{NOTICE[done]}</p>}
+    {error && <p class="ms-bad" role="alert">{error}</p>}
+    {!mine ? (
+      <p>You are not registered as a specialist. <a class="btn btn-primary" href="/specialists/apply">Apply</a></p>
+    ) : (
+      <>
+        <div class="ms-card">
+          <h2 class="ms-h">{mine.specialist.displayName}</h2>
+          <p class="ms-meta">{DISCIPLINES[mine.specialist.discipline as Discipline]} · {mine.specialist.ref} · <strong>{STATUS_WORDS[mine.specialist.status]}</strong>{mine.specialist.decisionNote ? ` — ${mine.specialist.decisionNote}` : ''}</p>
+          <p class="ms-meta">Rate: {mine.specialist.rateMinor != null ? formatMinor(mine.specialist.rateMinor) : 'not set'} · {mine.specialist.rateStatus === 'approved' ? 'approved by the federation' : 'waiting for approval'}</p>
+          <form method="post" class="ms-inline">
+            <input type="hidden" name="act" value="rate" />
+            <label class="sr-only" for="ms-rate">New rate in rupees</label>
+            <input class="input" id="ms-rate" name="rate" inputmode="decimal" maxlength="12" placeholder="New rate (₹)" required />
+            <button class="btn" type="submit">Propose a new rate</button>
+          </form>
+          <details class="ms-more">
+            <summary>Documents ({files.length})</summary>
+            {files.length > 0 && <ul>{files.map((x: any) => <li><a href={`/api/files/${x.id}`} rel="noopener">{x.filename}</a></li>)}</ul>}
+            <form method="post" class="ms-form" enctype="multipart/form-data">
+              <input type="hidden" name="act" value="file" />
+              <UploadField id="ms-file" label="Registration or qualification certificate" />
+              <button class="btn" type="submit">Attach</button>
+            </form>
+          </details>
+        </div>
+        <h2 class="ms-h">Consultations</h2>
+        {mine.requests.length === 0 ? <p class="ms-meta">No requests yet.</p> : (
+          <ul class="ms-list" role="list">
+            {mine.requests.map((r: any) => (
+              <li class="ms-card">
+                <p><strong>{r.topic}</strong> · {r.mode === 'online' ? 'Online' : 'In person'} · {r.ref} · <strong>{REQUEST_WORDS[r.status]}</strong></p>
+                {r.details && <p class="ms-meta">{r.details}</p>}
+                {r.preferredTimes && <p class="ms-meta">Suits them: {r.preferredTimes}</p>}
+                {r.scheduledAt && <p class="ms-meta">Scheduled: {when(r.scheduledAt)}{r.meetingNote ? ` · ${r.meetingNote}` : ''}</p>}
+                {r.amountMinor != null && <p class="ms-meta">Fee: {formatMinor(r.amountMinor)} · {r.billingStatus === 'paid' ? 'paid' : r.billingStatus === 'invoiced' ? `invoiced (${r.invoiceRef})` : 'billed when held'}</p>}
+                {r.rating && <p class="ms-meta">Rated {r.rating}/5{r.review ? ` — “${r.review}”` : ''}</p>}
+                {r.status === 'requested' && (
+                  <form method="post" class="ms-form">
+                    <input type="hidden" name="id" value={r.id} />
+                    <label for={`sa-${r.id}`}>Date and time</label>
+                    <input class="input" id={`sa-${r.id}`} name="scheduledAt" type="datetime-local" />
+                    <label for={`sn-${r.id}`}>How you will meet, or why you decline</label>
+                    <input class="input" id={`sn-${r.id}`} name="meetingNote" maxlength="500" />
+                    <div class="ms-inline">
+                      <button class="btn btn-primary" name="act" value="accept">Accept</button>
+                      <button class="btn" name="act" value="decline">Decline</button>
+                    </div>
+                  </form>
+                )}
+                {r.status === 'accepted' && (
+                  <form method="post" class="ms-inline">
+                    <input type="hidden" name="id" value={r.id} />
+                    <button class="btn btn-primary" name="act" value="complete">Mark as held</button>
+                    <button class="btn btn-ghost" name="act" value="cancel">Cancel</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </>
+    )}
+  </section>
+</Base>
+
+<style>
+  .ms-wrap { padding-block: 2rem 4rem; display: grid; gap: 1rem; max-width: 820px; }
+  .ms-ok, .ms-bad { padding: 0.8rem 1rem; border-radius: 8px; margin: 0; }
+  .ms-ok { background: rgba(46, 125, 50, 0.1); }
+  .ms-bad { background: rgba(196, 48, 43, 0.08); }
+  .ms-card { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: 0.35rem; }
+  .ms-card p { margin: 0; overflow-wrap: anywhere; }
+  .ms-h { font-size: 1.15rem; margin: 0.4rem 0 0; }
+  .ms-meta { color: var(--muted); font-size: 0.88rem; }
+  .ms-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; }
+  .ms-form { display: grid; gap: 0.35rem; }
+  .ms-form label { font-size: 0.85rem; font-weight: 600; }
+  .ms-inline { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .ms-more > summary { cursor: pointer; font-weight: 600; }
+</style>

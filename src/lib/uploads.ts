@@ -52,7 +52,11 @@ export type UploadPurpose =
   // (src/db/profile-photos.ts), and deleted when that consent is withdrawn.
   // Its own purpose, and public, unlike 'person_photograph': that one is an
   // identity photo held for the office, and must never reach the public store.
-  | 'profile_photograph';
+  | 'profile_photograph'
+  // Kept in the database, never in the public store (src/db/private-files.ts, 0119).
+  | 'provider_document'      // an event service provider's licence, insurance or registration
+  | 'support_attachment'     // a screenshot or document attached to a support conversation
+  | 'specialist_credential'; // a specialist's registration or qualification
 
 interface PurposeRule {
   /** Accepted types, by SNIFFED type — never by the declared header. */
@@ -78,6 +82,9 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
   governance_document:  { accept: ['application/pdf'],                            maxBytes: 25 * 1024 * 1024, classification: 'public' },
   media_photograph:     { accept: ['image/jpeg', 'image/png', 'image/webp'],      maxBytes: 15 * 1024 * 1024, classification: 'public' },
   profile_photograph:   { accept: ['image/jpeg', 'image/png', 'image/webp'],      maxBytes: 3 * 1024 * 1024,  classification: 'public' },
+  provider_document:     { accept: ['application/pdf', 'image/jpeg', 'image/png'], maxBytes: 2 * 1024 * 1024, classification: 'confidential' },
+  support_attachment:    { accept: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], maxBytes: 2 * 1024 * 1024, classification: 'confidential' },
+  specialist_credential: { accept: ['application/pdf', 'image/jpeg', 'image/png'], maxBytes: 2 * 1024 * 1024, classification: 'confidential' },
 };
 
 // ─── Content sniffing ───────────────────────────────────────────────────────

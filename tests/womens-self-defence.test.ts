@@ -28,10 +28,13 @@ describe("Women's Self-Defence fees", () => {
     expect(rows[0].notes).toMatch(/12 self-defence sessions and 4 full karate training sessions on Sundays \(4 hours, with a break\)/);
   });
 
-  it('one course page, in person only, batch and one-to-one, each by the month or the session', () => {
+  it('one course page, in person only: batch and one-to-one by the month or the session, and the premium small batch by enquiry', () => {
     const offer = familyOffer(FAMILIES['womens-self-defence'], rows.map(asFee));
     expect(offer.modes.map((m) => m.mode)).toEqual(['onsite']);
-    const [batch, one] = offer.modes[0].options;
+    // Owner, 28 November 2026: the Premium Small-Batch option sits between them, by enquiry only.
+    expect(offer.modes[0].options.map((o) => o.tier)).toEqual(['batch', 'premium', 'one-to-one']);
+    expect(offer.modes[0].options[1].enquiry?.href).toBe('/courses/programmes/womens-self-defence/premium');
+    const [batch, , one] = offer.modes[0].options;
     expect([batch.tier, batch.fee!.code, batch.more.map((x) => x.code)]).toEqual(['batch', 'womens-self-defence.onsite.batch.month', ['womens-self-defence.onsite.batch.session']]);
     expect([one.tier, one.fee!.code, one.more.map((x) => x.code)]).toEqual(['one-to-one', 'womens-self-defence.onsite.one-to-one.month', ['womens-self-defence.onsite.one-to-one.session']]);
     expect(priceText(batch.fee!)).toBe('₹18,000 a month');

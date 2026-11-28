@@ -1,0 +1,99 @@
+---
+// /support — talk to MMAKF without an account (owner's brief: "guest support
+// where appropriate"). A signed-in person is sent to /my/support. A guest gets
+// a secret link to their conversation (only its hash is stored). Spam: a rate
+// limit per address, a hidden field people never fill, and a minimum time.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { SUPPORT_CATEGORIES } from '@/db/support';
+import { startGuestConversation, isConversationError, SUBJECT_MAX, MESSAGE_MAX } from '@/db/support-conversations';
+import { suggestPages } from '@/lib/library-search';
+
+export const prerender = false;
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+if (identity && !identity.shared && identity.principal?.userId != null) return Astro.redirect('/my/support', 303);
+
+let error: string | null = null;
+let safeguarding: string | null = null;
+let draft: Record<string, string> = { category: Astro.url.searchParams.get('about') ?? '' };
+const startedAt = Date.now();
+
+if (Astro.request.method === 'POST' && configured) {
+  const form = await readSubmission(Astro.request);
+  draft = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
+  const tooFast = Date.now() - Number(form.get('t0') ?? 0) < 3000;
+  const rl = await rateLimit(Astro.request, 'support-guest', 5, 3600);
+  if (String(form.get('website') ?? '') !== '' || tooFast) {
+    Astro.response.status = 400;
+    error = 'That could not be sent. Please try again.';
+  } else if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many conversations from this connection. Try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minutes.`;
+  } else {
+    try {
+      const r = await startGuestConversation(db(), draft as any);
+      if (r.safeguarding) safeguarding = r.safeguarding;
+      return Astro.redirect(`/support/c/${r.token}?done=started${r.safeguarding ? '&sg=1' : ''}`, 303);
+    } catch (err: any) {
+      if (isConversationError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[support] guest start failed', err); Astro.response.status = 500; error = 'That could not be sent just now. Please try again.'; }
+    }
+  }
+}
+const suggestions = draft.subject ? suggestPages(draft.subject, draft.body ?? '') : [];
+---
+
+<Base title="Support — MMAKF" description="Ask MMAKF about training, gradings, membership, competitions, payments or the website.">
+  <PageHero eyebrow="MMAKF support" title="Talk to us" lead="Ask anything. The support team answers on this site. With an account you also get the reply as a notification." />
+  <section class="container gs-wrap">
+    <p class="gs-acct">Have an account? <a href="/my?next=%2Fmy%2Fsupport">Sign in</a> to keep all your conversations in one place.</p>
+    {error && <p class="gs-bad" role="alert">{error}</p>}
+    {safeguarding && <p class="gs-bad" role="alert">{safeguarding}</p>}
+    {suggestions.length > 0 && (
+      <aside class="gs-lib" aria-label="From the MMAKF library">
+        <p><strong>These library pages may already answer it:</strong></p>
+        <ul>{suggestions.map((h) => <li><a href={h.href}>{h.title}</a> — {h.snippet}</li>)}</ul>
+      </aside>
+    )}
+    {!configured ? <p>Support is not available on this server.</p> : (
+      <form method="post" class="gs-form">
+        <input type="hidden" name="t0" value={startedAt} />
+        <div class="gs-hp" aria-hidden="true"><label for="gs-web">Leave this empty</label><input id="gs-web" name="website" tabindex="-1" autocomplete="off" /></div>
+        <label for="gs-name">Your name</label>
+        <input class="input" id="gs-name" name="name" required maxlength="120" value={draft.name ?? ''} autocomplete="name" />
+        <label for="gs-email">Your email</label>
+        <input class="input" id="gs-email" name="email" type="email" required maxlength="254" value={draft.email ?? ''} autocomplete="email" aria-describedby="gs-email-help" />
+        <p class="gs-help" id="gs-email-help">So the team can reach you if needed. You will get a private link to this conversation.</p>
+        <label for="gs-cat">What is it about?</label>
+        <select class="input" id="gs-cat" name="category" required>
+          <option value="">Choose one</option>
+          {SUPPORT_CATEGORIES.map((c) => <option value={c.value} selected={draft.category === c.value}>{c.label}</option>)}
+        </select>
+        <label for="gs-subject">Subject</label>
+        <input class="input" id="gs-subject" name="subject" required maxlength={SUBJECT_MAX} value={draft.subject ?? ''} />
+        <label for="gs-body">Your message</label>
+        <textarea class="input" id="gs-body" name="body" required maxlength={MESSAGE_MAX} rows="5">{draft.body ?? ''}</textarea>
+        <button class="btn btn-primary" type="submit">Send</button>
+      </form>
+    )}
+  </section>
+</Base>
+
+<style>
+  .gs-wrap { padding-block: 2rem 4rem; max-width: 720px; }
+  .gs-acct { color: var(--muted); }
+  .gs-form { display: grid; gap: 0.4rem; }
+  .gs-form label { font-size: 0.86rem; font-weight: 600; margin-top: 0.4rem; }
+  .gs-form .btn { justify-self: start; margin-top: 0.6rem; }
+  .gs-help { font-size: 0.82rem; color: var(--muted); margin: 0; }
+  .gs-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .gs-bad { padding: 0.8rem 1rem; border-radius: 8px; background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .gs-lib { padding: 0.8rem 1rem; border-radius: 8px; border: 1px solid var(--gold, #c9a227); margin-bottom: 1rem; }
+  .gs-lib ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+</style>

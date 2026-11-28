@@ -57,7 +57,7 @@ const tplStatus = (name: string, lang: string) => templates.find((t) => t.name =
   {groups.map((g) => (
     <section class="wu-card">
       <h2>{g}</h2>
-      <table class="wu-table">
+      <div class="wu-wrap"><table class="wu-table">
         <thead><tr><th scope="col">When</th><th scope="col">Template</th><th scope="col">Delay</th><th scope="col">On</th></tr></thead>
         <tbody>
           {rules.filter((r) => r.group === g).map((r) => (
@@ -71,7 +71,7 @@ const tplStatus = (name: string, lang: string) => templates.find((t) => t.name =
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </section>
   ))}
 </AdminShell>
@@ -90,7 +90,10 @@ const tplStatus = (name: string, lang: string) => templates.find((t) => t.name =
 </script>
 
 <style>
-  .wu-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; gap: 10px; }
+  /* minmax(0, 1fr) and a scrolling wrapper: the rules table is wider than a
+     phone and used to push the whole page sideways (QA, 28 November 2026). */
+  .wu-card { border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 16px 18px; margin: 0 0 16px; background: var(--card, #fff); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .wu-wrap { overflow-x: auto; }
   .wu-card h2 { font-size: 1.05rem; margin: 0; }
   .wu-sub { font-size: .8rem; opacity: .75; }
   .wu-table { width: 100%; border-collapse: collapse; font-size: .86rem; }

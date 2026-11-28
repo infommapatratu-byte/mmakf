@@ -20,6 +20,9 @@ import {
   categoryLabel, SUBJECT_MAX, MESSAGE_MAX,
 } from '@/db/support-conversations';
 import { SUPPORT_CATEGORIES } from '@/db/support';
+import UploadField from '@/components/UploadField.astro';
+import { storeFile, listFiles, isFileError } from '@/db/private-files';
+import { suggestPages } from '@/lib/library-search';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
@@ -35,6 +38,7 @@ const done = Astro.url.searchParams.get('done');
 const NOTICE: Record<string, string> = {
   started: 'Your conversation is with the support team. You will be told here, and on your devices, when they reply.',
   sent: 'Your message is with the support team.',
+  file: 'Your file is attached.',
 };
 let error: string | null = null;
 let safeguarding: string | null = null;
@@ -58,6 +62,14 @@ if (Astro.request.method === 'POST' && principal && userId) {
         } else {
           return Astro.redirect(`/my/support?t=${encodeURIComponent(r.ticketNo)}&done=started#thread`, 303);
         }
+      } else if (act === 'file') {
+        const ref = String(form.get('t') ?? '').slice(0, 40);
+        const mine = await myConversation(db(), userId, ref);
+        if (!mine) throw new Error('not yours');
+        const file = form.get('file');
+        if (!(file instanceof File) || file.size === 0) throw Object.assign(new Error('Choose a file to attach.'), { shown: true });
+        await storeFile(db(), principal, { ownerKind: 'support_ticket', ownerId: mine.ticket.id, filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()), declaredType: file.type });
+        return Astro.redirect(`/my/support?t=${encodeURIComponent(ref)}&done=file#thread`, 303);
       } else if (act === 'reply') {
         const ref = String(form.get('t') ?? '').slice(0, 40);
         await replyToConversation(db(), principal, ref, form.get('body'));
@@ -67,7 +79,7 @@ if (Astro.request.method === 'POST' && principal && userId) {
         error = 'Unknown action. Nothing was sent.';
       }
     } catch (err: any) {
-      if (isConversationError(err)) {
+      if (isConversationError(err) || isFileError(err) || err?.shown) {
         Astro.response.status = 400;
         error = err.message;
       } else {
@@ -82,10 +94,16 @@ if (Astro.request.method === 'POST' && principal && userId) {
 let list: Awaited<ReturnType<typeof myConversations>> = [];
 let open: Awaited<ReturnType<typeof myConversation>> = null;
 let failed = false;
+let files: any[] = [];
+let suggestions: ReturnType<typeof suggestPages> = [];
 if (configured && userId) {
   try {
     list = await myConversations(db(), userId);
     if (wanted) open = await myConversation(db(), userId, wanted);
+    if (open) {
+      files = await listFiles(db(), principal, 'support_ticket', open.ticket.id);
+      suggestions = suggestPages(open.ticket.subject, open.ticket.body);
+    }
   } catch (err) {
     console.error('[my/support] read failed', err);
     failed = true;
@@ -172,12 +190,27 @@ const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/K
                   </li>
                 ))}
               </ol>
+              {files.length > 0 && (
+                <ul class="sp-files" role="list">{files.map((x: any) => <li><a href={`/api/files/${x.id}`} rel="noopener">{x.filename}</a></li>)}</ul>
+              )}
+              {suggestions.length > 0 && (
+                <aside class="sp-lib" aria-label="From the MMAKF library">
+                  <p><strong>From the MMAKF library</strong> — published pages that may help:</p>
+                  <ul>{suggestions.map((h) => <li><a href={h.href}>{h.title}</a> — {h.snippet}</li>)}</ul>
+                </aside>
+              )}
               <form method="post" class="sp-form sp-reply">
                 <input type="hidden" name="act" value="reply" />
                 <input type="hidden" name="t" value={open.ticket.ticketNo} />
                 <label class="sp-label" for="sp-reply">{open.closed ? 'Write back to open it again' : 'Reply'}</label>
                 <textarea class="input" id="sp-reply" name="body" required maxlength={MESSAGE_MAX} rows="4"></textarea>
                 <button class="btn btn-primary" type="submit">Send</button>
+              </form>
+              <form method="post" class="sp-form" enctype="multipart/form-data">
+                <input type="hidden" name="act" value="file" />
+                <input type="hidden" name="t" value={open.ticket.ticketNo} />
+                <UploadField id="sp-file" label="Attach a screenshot or document" />
+                <button class="btn" type="submit">Attach</button>
               </form>
             </article>
           ) : list.length > 0 ? (
@@ -228,4 +261,7 @@ const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/K
   .sp-msg.sys { justify-self: center; font-size: 0.85rem; color: var(--muted); }
   .sp-who { margin: 0 0 0.25rem; font-size: 0.78rem; color: var(--muted); }
   .sp-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+  .sp-files { margin: 0 0 1rem; padding-left: 1.2rem; }
+  .sp-lib { padding: 0.8rem 1rem; border-radius: 8px; border: 1px solid var(--gold, #c9a227); margin: 0 0 1rem; }
+  .sp-lib ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 </style>

@@ -34,11 +34,16 @@ export const OFFERED: Record<DeliveryMode, Tier[]> = {
   onsite: ['batch', 'one-to-one'],
 };
 
+/** The tiers a course offers in a mode: the general rule, unless the course has its own (owner's later decision). */
+export function offeredFor(familyKey: string, mode: DeliveryMode): Tier[] {
+  return FAMILIES[familyKey]?.tiers?.[mode] ?? OFFERED[mode];
+}
+
 /** False for a tier the federation no longer sells to new students (an on-site premium batch). */
 export function isOfferedTier(code: string): boolean {
   const t = tierOf(code);
   if (!t || !FAMILIES[t.family]) return true;
-  return OFFERED[t.mode].includes(t.tier);
+  return offeredFor(t.family, t.mode).includes(t.tier);
 }
 
 export const MODE_LABEL: Record<DeliveryMode, string> = { online: 'Online', onsite: 'In person' };
@@ -47,6 +52,8 @@ export const MODE_NOTE: Record<DeliveryMode, string> = {
   onsite: 'An MMAKF instructor teaches you in person.',
 };
 export const TIER_LABEL: Record<Tier, string> = { batch: 'Batch', premium: 'Premium batch', 'one-to-one': 'One-to-one' };
+/** A tier's name on one course, where the course names its options itself. */
+export const tierLabel = (family: CourseFamily, tier: Tier) => family.labels?.[tier] ?? TIER_LABEL[tier];
 
 export interface CourseFamily {
   /** The fee-code prefix. */
@@ -66,6 +73,12 @@ export interface CourseFamily {
   quoted?: Partial<Record<Tier, string>>;
   /** How it is billed, when not month by month only. */
   billing?: string;
+  /** This course's own tiers per mode, where the owner set them apart from the general rule. */
+  tiers?: Partial<Record<DeliveryMode, Tier[]>>;
+  /** This course's own names for its tiers. */
+  labels?: Partial<Record<Tier, string>>;
+  /** A tier taken only after an enquiry and a batch the office approves: never paid directly from the page. */
+  enquiryOnly?: Partial<Record<Tier, { href: string; label: string; note: string }>>;
 }
 
 // The minimum group size for an in-person batch is the federation's own
@@ -133,10 +146,29 @@ export const FAMILIES: Record<string, CourseFamily> = {
       online: {},
       onsite: {
         batch: ['A women-only batch, at an MMAKF dojo or at your school, college or workplace', 'Each month: 12 self-defence sessions and 4 Sunday karate sessions', 'Or come by the session'],
+        // Owner, 28 November 2026: the Premium Small-Batch option, as the owner described it.
+        premium: [
+          'At most 6 participants in a batch',
+          'Women-only, with a female instructor',
+          'Greater individual attention and personalised technique correction',
+          'Practical self-defence drills: escape and release techniques, scenario-based defensive training',
+          'Individual progress monitoring',
+          'The federation’s 12-week Women’s Self-Defence curriculum',
+        ],
         'one-to-one': ['Private sessions with one instructor, at a place and times agreed with you', 'The same month of 12 self-defence sessions and 4 Sunday karate sessions', 'Or book by the session'],
       },
     },
     billing: 'Monthly (pay one to twelve months at a time), or by the session',
+    // Owner, 28 November 2026: in person this course offers three options.
+    tiers: { onsite: ['batch', 'premium', 'one-to-one'] },
+    labels: { batch: 'Standard batch', premium: 'Premium small batch', 'one-to-one': 'Personal training (one-to-one)' },
+    enquiryOnly: {
+      premium: {
+        href: '/courses/programmes/womens-self-defence/premium',
+        label: 'Enquire',
+        note: 'A new option. Batches are formed where women ask for them: the federation office confirms a female instructor, a venue and a schedule, approves the batch, and then confirms your place.',
+      },
+    },
   },
 };
 
@@ -153,6 +185,8 @@ export interface TierOption {
   more: PublicFee[];
   includes: string[];
   quoteNote: string | null;
+  /** Set when this tier is taken by enquiry only (see CourseFamily.enquiryOnly). */
+  enquiry: { href: string; label: string; note: string } | null;
 }
 
 export interface FamilyOffer {
@@ -169,14 +203,16 @@ export function familyOffer(family: CourseFamily, fees: PublicFee[]): FamilyOffe
   const mine = fees.filter((f) => tierOf(f.code)?.family === family.key && isOfferedTier(f.code));
   const modes = (['online', 'onsite'] as DeliveryMode[]).map((mode) => ({
     mode,
-    options: OFFERED[mode].map((tier): TierOption | null => {
+    options: offeredFor(family.key, mode).map((tier): TierOption | null => {
       // The month first, then the session, when a tier is sold both ways.
       const all = mine.filter((f) => { const t = tierOf(f.code)!; return t.mode === mode && t.tier === tier; })
         .sort((a, b) => Number(/\.session$/.test(a.code)) - Number(/\.session$/.test(b.code)));
       const fee = all[0] ?? null;
+      // An enquiry-only tier exists only where the course describes it for this mode.
+      const enquiry = family.includes[mode]?.[tier] ? family.enquiryOnly?.[tier] ?? null : null;
       const quoteNote = fee ? null : family.quoted?.[tier] ?? null;
-      if (!fee && !quoteNote) return null;
-      return { mode, tier, anchor: tierAnchor(mode, tier), fee, more: all.slice(1), includes: family.includes[mode]?.[tier] ?? [], quoteNote };
+      if (!fee && !quoteNote && !enquiry) return null;
+      return { mode, tier, anchor: tierAnchor(mode, tier), fee, more: all.slice(1), includes: family.includes[mode]?.[tier] ?? [], quoteNote, enquiry };
     }).filter((o): o is TierOption => !!o),
   })).filter((m) => m.options.length > 0);
   return { family, modes, fees: mine };

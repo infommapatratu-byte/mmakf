@@ -63,6 +63,12 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
     notes: 'Owner, 14 November 2026: one-to-one is five times the batch fee. The same monthly programme, taught privately on-site.' },
   { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.one-to-one.session', label: "Women's Self-Defence – One-to-one on-site (per session)", kind: 'training', amountPaise: rs(7500), status: 'proposed',
     notes: 'Owner, 14 November 2026: one-to-one is five times the batch fee. One private session on-site.' },
+  // Owner, 28 November 2026: a NEW Premium Small-Batch option beside the
+  // standard batch and one-to-one, whose fees are unchanged. Paid only by a
+  // woman with a confirmed place in a batch the office has approved
+  // (src/db/womens-premium.ts; the guard is in src/db/public-fees.ts).
+  { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.premium.month', label: "Women's Self-Defence – Premium small batch, at most 6 (per month)", kind: 'training', amountPaise: rs(36000), status: 'proposed',
+    notes: 'Owner, 28 November 2026. At most 6 participants, women-only, with a female instructor: more individual attention, personalised technique correction, practical drills, escapes and releases, scenario-based training and individual progress monitoring. Places only in a batch the federation office has approved.' },
 ];
 
 /**

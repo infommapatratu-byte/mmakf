@@ -32,6 +32,8 @@ import { supportDesk, supportCounts, SUPPORT_CATEGORIES } from '@/db/support';
 import { deskConversation, deskReply, deskResolve, deskUnreadByTicket, isConversationError } from '@/db/support-conversations';
 import { CaseError } from '@/db/cases';
 import { readSubmission } from '@/lib/form-intake';
+import { listFiles } from '@/db/private-files';
+import { suggestPages } from '@/lib/library-search';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -58,6 +60,8 @@ const threadId = Astro.url.searchParams.get('view') === 'thread' ? Number(Astro.
 const done = Astro.url.searchParams.get('done');
 const DONE: Record<string, string> = { reply: 'Your reply is sent. The member is told on their account and devices.', note: 'Your note is saved. Only staff see it.', resolved: 'The conversation is resolved, and the member is told.' };
 let thread: Awaited<ReturnType<typeof deskConversation>> | null = null;
+let threadFiles: any[] = [];
+let threadPages: ReturnType<typeof suggestPages> = [];
 let threadError: string | null = null;
 if (principal && Number.isInteger(threadId) && threadId > 0 && isConfigured()) {
   const actx = { principal, reason: null, authority: 'support-desk' };
@@ -84,6 +88,8 @@ if (principal && Number.isInteger(threadId) && threadId > 0 && isConfigured()) {
   }
   try {
     thread = await deskConversation(db(), principal, threadId);
+    threadFiles = await listFiles(db(), principal, 'support_ticket', threadId);
+    threadPages = suggestPages(thread.ticket.subject, thread.ticket.body);
   } catch (err: any) {
     threadError = threadError ?? (err?.name === 'ForbiddenError' ? 'That ticket is outside your desk.' : 'That ticket could not be opened.');
   }
@@ -251,6 +257,12 @@ const emptyAction = breachedOnly || unassignedOnly
               </li>
             ))}
           </ol>
+          {threadFiles.length > 0 && (
+            <p class="th-meta">Attached: {threadFiles.map((x: any, i: number) => <>{i > 0 && ' · '}<a href={`/api/files/${x.id}`} rel="noopener">{x.filename}</a></>)}</p>
+          )}
+          {threadPages.length > 0 && (
+            <p class="th-meta">Library pages that match: {threadPages.map((h, i) => <>{i > 0 && ' · '}<a href={h.href}>{h.title}</a> (https://www.mmakf.in{h.href})</>)}</p>
+          )}
           {thread.canWrite ? (
             <div class="th-forms">
               <form method="post" class="th-form">
