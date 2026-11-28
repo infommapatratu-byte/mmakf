@@ -20,6 +20,17 @@ export const prerender = false;
 // is open (sanctioned, registration open, the window current, the event's
 // participation policy approved), and an event with a policy asks for it to be
 // read and accepted (NKL brief, Part 12).
+//
+// THE FIVE CONTENT READS GO OUT TOGETHER, and run while the database reads
+// below are in progress (QA, 28 November 2026). /events was the slowest page
+// to its first byte, 1.6 to 1.9 s, because it made eight round trips one after
+// another. The database reads stay one at a time: the pool has a single
+// connection (src/db/index.ts). get() already returns the seed when the store
+// fails, so this can only reject where the sequential reads would have thrown.
+// The empty catch only stops a rejection being reported as unhandled while the
+// database reads are still running; the await below still sees it.
+const contentReads = Promise.all([get('federation'), get<any[]>('events'), get<any[]>('news'), get<any[]>('results'), get<any[]>('programs')]);
+contentReads.catch(() => {});
 let openEntries: Awaited<ReturnType<typeof entryOpenCatalogue>> = [];
 try { if (isConfigured()) openEntries = await entryOpenCatalogue(db()); } catch (err) { console.error('[events] open entries', err); }
 // The competitions on the register (published onwards), beside the office's
@@ -42,13 +53,10 @@ const COMP_STATUS: Record<string, string> = {
 };
 const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
 
-const fed = await get('federation');
-const allEvents = await get<any[]>('events');
+const [fed, allEvents, newsItems, results, programs] = await contentReads;
 const events = upcomingEvents(allEvents);
 const concluded = pastEvents(allEvents);
-const news = withPress(await get<any[]>('news'));
-const results = await get<any[]>('results');
-const programs = await get<any[]>('programs');
+const news = withPress(newsItems);
 ---
 
 <Base

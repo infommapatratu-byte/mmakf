@@ -28,7 +28,7 @@ export interface PhotoCredit {
 export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
   'jka-world-cup-2024': {
     src: '/media/commons/jka-world-cup-2024-kumite-final.jpg',
-    srcset: '/media/commons/jka-world-cup-2024-kumite-final-640.jpg 640w, /media/commons/jka-world-cup-2024-kumite-final-960.jpg 960w, /media/commons/jka-world-cup-2024-kumite-final.jpg 1600w',
+    srcset: '/media/commons/jka-world-cup-2024-kumite-final-640.jpg 640w, /media/commons/jka-world-cup-2024-kumite-final-960.jpg 960w, /media/commons/jka-world-cup-2024-kumite-final-1200.jpg 1200w, /media/commons/jka-world-cup-2024-kumite-final.jpg 1600w',
     caption: "Men's kumite final, 2024 JKA World Cup",
     author: 'AndreDad Images',
     licence: 'CC0 1.0',
@@ -45,6 +45,9 @@ export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
   },
   'jka-budokan-2012': {
     src: '/media/commons/jka-all-japan-2012-budokan.jpg',
+    // Smaller copies of the same photograph for phones (QA, 28 November 2026);
+    // the homepage drew the 1600 px, 306 KB original behind a 375 px section.
+    srcset: '/media/commons/jka-all-japan-2012-budokan-640.jpg 640w, /media/commons/jka-all-japan-2012-budokan-960.jpg 960w, /media/commons/jka-all-japan-2012-budokan-1200.jpg 1200w, /media/commons/jka-all-japan-2012-budokan.jpg 1600w',
     caption: 'Kumite final, 2012 JKA All-Japan Tournament, Nippon Budokan',
     author: 'Douglas P. Perkins',
     licence: 'CC BY-SA 3.0',

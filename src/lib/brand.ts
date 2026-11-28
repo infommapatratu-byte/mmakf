@@ -39,6 +39,15 @@
 export const CREST = '/logo.png';
 
 /**
+ * Smaller copies of the same artwork for the page itself (QA, 28 November
+ * 2026). The crest is drawn at 26–56 px in the navigation and footer, but
+ * /logo.png is 500 px and 332 KB, sent on every first visit. With these copies,
+ * a phone fetches about 10–20 KB. /logo.png stays as the source and as the
+ * social preview, which needs the full size.
+ */
+export const CREST_SRCSET = '/logo-64.png 64w, /logo-128.png 128w, /logo-192.png 192w, /logo.png 500w';
+
+/**
  * The crest as a social preview image. Absolute, because Open Graph consumers
  * do not resolve relative URLs.
  */

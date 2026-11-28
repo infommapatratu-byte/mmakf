@@ -24,7 +24,7 @@ describe('QA 2026-11-28', () => {
   it('gives phones a small copy of the homepage hero, and every copy exists', () => {
     const hero = PHOTO_CREDITS['jka-world-cup-2024'];
     const files = (hero.srcset ?? '').split(',').map((x) => x.trim().split(' ')[0]);
-    expect(files.length).toBe(3);
+    expect(files.length).toBe(4);
     for (const f of files) expect(existsSync(`public${f}`), f).toBe(true);
     expect(readFileSync('src/pages/index.astro', 'utf8')).toContain('srcset={HERO.srcset} sizes="100vw"');
   });
@@ -41,6 +41,28 @@ describe('QA 2026-11-28', () => {
     expect(auto).toMatch(/\.wu-card \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
     expect(auto).toMatch(/\.wu-wrap \{ overflow-x: auto; \}/);
     expect(readFileSync('src/pages/admin/communications.astro', 'utf8')).toMatch(/\.cm-dl dd \{ margin: 0; overflow-wrap: anywhere; \}/);
+  });
+
+  it('the crest and the arena photo send phones a small copy, and every copy exists', async () => {
+    const { CREST_SRCSET } = await import('../src/lib/brand');
+    const crest = CREST_SRCSET.split(',').map((x) => x.trim().split(' ')[0]);
+    expect(crest).toEqual(['/logo-64.png', '/logo-128.png', '/logo-192.png', '/logo.png']);
+    for (const f of crest) expect(existsSync(`public${f}`), f).toBe(true);
+    expect(readFileSync('src/components/Crest.astro', 'utf8')).toContain('srcset={CREST_SRCSET}');
+    const arena = (PHOTO_CREDITS['jka-budokan-2012'].srcset ?? '').split(',').map((x) => x.trim().split(' ')[0]);
+    expect(arena.length).toBe(4);
+    for (const f of arena) expect(existsSync(`public${f}`), f).toBe(true);
+    expect(readFileSync('src/pages/index.astro', 'utf8')).toContain('srcset={ARENA.srcset} sizes="100vw"');
+  });
+
+  it('the events page reads its five content keys together, not one after another', () => {
+    const page = readFileSync('src/pages/events.astro', 'utf8');
+    expect(page).toContain("const contentReads = Promise.all([get('federation'), get<any[]>('events'), get<any[]>('news'), get<any[]>('results'), get<any[]>('programs')]);");
+    expect(page).toContain('contentReads.catch(() => {});');
+    expect(page).not.toMatch(/= await get\(/);
+    expect(page).not.toMatch(/await get<any\[\]>\(/);
+    // The content reads start before the first database read.
+    expect(page.indexOf('const contentReads')).toBeLessThan(page.indexOf('await entryOpenCatalogue('));
   });
 
   it('the premium badge has readable contrast (white on the dark gold, 5:1 and above)', () => {
