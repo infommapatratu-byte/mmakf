@@ -56,6 +56,12 @@ const DOTS = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ r, c })));
     <div class="dock-talk dock-in" style="--i:6">
       <p class="dock-talk-h">Talk to MMAKF</p>
       <div class="dock-talk-row">
+        {/* In-house support first (owner's brief, 28 November 2026): a
+            conversation on the site, answered here, before any outside channel. */}
+        <a class="dock-pill" href="/my/support" data-dock-link>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z" /></svg>
+          Support chat
+        </a>
         {waNumber && (
           <a class="dock-pill" href={`https://wa.me/${waNumber}?text=${encodeURIComponent('Hello MMAKF')}`} target="_blank" rel="noopener" data-dock-link>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.2 20.8l4.5-1.2A8.8 8.8 0 1 0 12 3.2z" /></svg>

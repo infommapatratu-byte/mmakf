@@ -4,7 +4,7 @@ import Icon from '@/components/Icon.astro';
 import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
 import { get } from '@/lib/storage';
-import { profileHref, lineageSteps } from '@/lib/people';
+import { profileHref, lineageSteps, leadershipTier } from '@/lib/people';
 
 export const prerender = false;
 
@@ -17,6 +17,9 @@ const programs = await get<any[]>('programs');
 // See lineageSteps() for why this is read from the record rather than
 // written out here, and for what it deliberately does not claim.
 const lineage = lineageSteps(leadership, fed.founded);
+// Under "Governance", only the people who govern (owner, 28 November 2026:
+// director level or above). Instructors and staff have their own pages.
+const governing = (leadership || []).filter((p: any) => leadershipTier(p) === 'governance');
 
 const dojoKun = [
   { jp: 'Jinkaku kansei ni tsutomuru koto',   en: 'Seek perfection of character' },
@@ -160,7 +163,7 @@ const dojoKun = [
         <div class="rule"></div>
       </div>
       <div class="grid grid-3">
-        {leadership.map((p: any) => (
+        {governing.map((p: any) => (
           <a class="card hoverable fade" href={profileHref(p.name) || '/governance'} style="text-decoration:none;display:block">
             <div class="card-eyebrow">{p.role}</div>
             <div class="card-title">{p.name}</div>
@@ -170,8 +173,9 @@ const dojoKun = [
           </a>
         ))}
       </div>
-      <div class="mt-8">
+      <div class="mt-8 flex flex-wrap gap-3">
         <a href="/governance" class="btn btn-ghost">Governance — office bearers, committees & full profiles →</a>
+        <a href="/teachers" class="btn btn-ghost">Our instructors →</a>
       </div>
     </div>
   </section>

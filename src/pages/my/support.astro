@@ -1,0 +1,231 @@
+---
+// /my/support — conversations with MMAKF support, in-house.
+//
+// Owner's brief, 28 November 2026 ("In-house chat and support system —
+// mandatory"): start a conversation, see earlier ones, read the replies and be
+// told of one on your device. Email and WhatsApp are not the main channel.
+// src/db/support-conversations.ts holds the rules; this page is the door. The
+// account is always the signed-in one: no form field names whose it is.
+//
+// No polling: a reply arrives as a notification (web push where the person
+// allowed it, and the bell), and the page shows the conversation when opened.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  startConversation, myConversations, myConversation, replyToConversation, isConversationError,
+  categoryLabel, SUBJECT_MAX, MESSAGE_MAX,
+} from '@/db/support-conversations';
+import { SUPPORT_CATEGORIES } from '@/db/support';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+const userId: number | null = principal?.userId ?? null;
+if (configured && !userId) return Astro.redirect(`/my?next=${encodeURIComponent('/my/support')}`, 303);
+
+const wanted = String(Astro.url.searchParams.get('t') ?? '').slice(0, 40);
+const done = Astro.url.searchParams.get('done');
+const NOTICE: Record<string, string> = {
+  started: 'Your conversation is with the support team. You will be told here, and on your devices, when they reply.',
+  sent: 'Your message is with the support team.',
+};
+let error: string | null = null;
+let safeguarding: string | null = null;
+let draft = { category: String(Astro.url.searchParams.get('about') ?? ''), subject: '', body: '' };
+
+if (Astro.request.method === 'POST' && principal && userId) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const rl = await rateLimit(Astro.request, 'support-chat', 30, 3600);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many messages in a short time. Try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minutes.`;
+  } else {
+    try {
+      if (act === 'start') {
+        draft = { category: String(form.get('category') ?? ''), subject: String(form.get('subject') ?? ''), body: String(form.get('body') ?? '') };
+        const r = await startConversation(db(), principal, draft);
+        if (r.safeguarding) {
+          safeguarding = r.safeguarding;
+          draft = { category: '', subject: '', body: '' };
+        } else {
+          return Astro.redirect(`/my/support?t=${encodeURIComponent(r.ticketNo)}&done=started#thread`, 303);
+        }
+      } else if (act === 'reply') {
+        const ref = String(form.get('t') ?? '').slice(0, 40);
+        await replyToConversation(db(), principal, ref, form.get('body'));
+        return Astro.redirect(`/my/support?t=${encodeURIComponent(ref)}&done=sent#thread`, 303);
+      } else {
+        Astro.response.status = 400;
+        error = 'Unknown action. Nothing was sent.';
+      }
+    } catch (err: any) {
+      if (isConversationError(err)) {
+        Astro.response.status = 400;
+        error = err.message;
+      } else {
+        console.error('[my/support] failed', err);
+        Astro.response.status = 500;
+        error = 'That could not be sent just now. Nothing was lost on your side — please try again.';
+      }
+    }
+  }
+}
+
+let list: Awaited<ReturnType<typeof myConversations>> = [];
+let open: Awaited<ReturnType<typeof myConversation>> = null;
+let failed = false;
+if (configured && userId) {
+  try {
+    list = await myConversations(db(), userId);
+    if (wanted) open = await myConversation(db(), userId, wanted);
+  } catch (err) {
+    console.error('[my/support] read failed', err);
+    failed = true;
+  }
+}
+
+const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+---
+
+<Base title="Support — MMAKF" description="Your conversations with MMAKF support." noindex>
+  <PageHero eyebrow="MMAKF support" title="Talk to us" lead="Ask about training, gradings, membership, competitions, payments or the website. The support team answers here." />
+
+  <section class="container sp-wrap">
+    {done && NOTICE[done] && <p class="sp-ok" role="status">{NOTICE[done]}</p>}
+    {error && <p class="sp-bad" role="alert">{error}</p>}
+    {safeguarding && (
+      <div class="sp-safe" role="alert">
+        <p><strong>Your message has been recorded and marked urgent.</strong> {safeguarding}</p>
+        <p>If anyone is in danger now, call <a href="tel:112">112</a>. The federation's safeguarding route is on the <a href="/contact">contact page</a>.</p>
+      </div>
+    )}
+
+    {!configured ? (
+      <p class="sp-note">Support is not available on this server.</p>
+    ) : failed ? (
+      <p class="sp-note">Your conversations could not be read just now. Please try again shortly.</p>
+    ) : (
+      <div class="sp-grid">
+        <div class="sp-side">
+          <details class="sp-new" open={list.length === 0 || Boolean(error && !wanted) || undefined}>
+            <summary class="btn btn-primary">Start a conversation</summary>
+            <form method="post" class="sp-form">
+              <input type="hidden" name="act" value="start" />
+              <label class="sp-label" for="sp-cat">What is it about?</label>
+              <select class="input" id="sp-cat" name="category" required>
+                <option value="">Choose one</option>
+                {SUPPORT_CATEGORIES.map((c) => <option value={c.value} selected={draft.category === c.value}>{c.label}</option>)}
+              </select>
+              <label class="sp-label" for="sp-subject">Subject</label>
+              <input class="input" id="sp-subject" name="subject" required maxlength={SUBJECT_MAX} value={draft.subject} autocomplete="off" />
+              <label class="sp-label" for="sp-body">Your message</label>
+              <textarea class="input" id="sp-body" name="body" required maxlength={MESSAGE_MAX} rows="5">{draft.body}</textarea>
+              <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+          </details>
+
+          <h2 class="sp-h">Your conversations</h2>
+          {list.length === 0 ? (
+            <p class="sp-muted">None yet.</p>
+          ) : (
+            <ul class="sp-list" role="list">
+              {list.map((c: any) => (
+                <li>
+                  <a class:list={['sp-item', { on: open?.ticket.ticketNo === c.ticketNo }]} href={`/my/support?t=${encodeURIComponent(c.ticketNo)}#thread`} aria-current={open?.ticket.ticketNo === c.ticketNo ? 'page' : undefined}>
+                    <span class="sp-item-t">{c.subject}</span>
+                    <span class="sp-item-m">{categoryLabel(c.category)} · {c.statusWords}</span>
+                    {c.unread > 0 && <span class="sp-new-badge">{c.unread} new</span>}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p class="sp-muted sp-devices">Replies come as notifications on the devices you turn on. <a href="/my/devices">Turn on notifications</a></p>
+        </div>
+
+        <div class="sp-main" id="thread">
+          {wanted && !open ? (
+            <p class="sp-note">That conversation is not on your account.</p>
+          ) : open ? (
+            <article class="sp-thread" aria-labelledby="sp-thread-h">
+              <header class="sp-thread-head">
+                <h2 id="sp-thread-h" class="sp-thread-t">{open.ticket.subject}</h2>
+                <p class="sp-muted">{open.ticket.ticketNo} · {categoryLabel(open.ticket.category)} · <strong>{open.statusWords}</strong></p>
+              </header>
+              <ol class="sp-msgs" role="list">
+                <li class="sp-msg mine">
+                  <p class="sp-who">You · {when(open.ticket.createdAt)}</p>
+                  <p class="sp-body">{open.ticket.body}</p>
+                </li>
+                {open.messages.map((m: any) => (
+                  <li class:list={['sp-msg', { mine: m.authorKind === 'requester', theirs: m.authorKind === 'staff', sys: m.authorKind === 'system' }]}>
+                    <p class="sp-who">{m.authorKind === 'requester' ? 'You' : m.authorKind === 'staff' ? 'MMAKF support' : 'Note'} · {when(m.at)}</p>
+                    <p class="sp-body">{m.body}</p>
+                  </li>
+                ))}
+              </ol>
+              <form method="post" class="sp-form sp-reply">
+                <input type="hidden" name="act" value="reply" />
+                <input type="hidden" name="t" value={open.ticket.ticketNo} />
+                <label class="sp-label" for="sp-reply">{open.closed ? 'Write back to open it again' : 'Reply'}</label>
+                <textarea class="input" id="sp-reply" name="body" required maxlength={MESSAGE_MAX} rows="4"></textarea>
+                <button class="btn btn-primary" type="submit">Send</button>
+              </form>
+            </article>
+          ) : list.length > 0 ? (
+            <p class="sp-note">Choose a conversation to read it.</p>
+          ) : null}
+        </div>
+      </div>
+    )}
+  </section>
+</Base>
+
+<style>
+  .sp-wrap { padding-block: 2rem 4rem; }
+  .sp-ok, .sp-bad, .sp-safe { padding: 0.85rem 1rem; border-radius: 8px; margin: 0 0 1.25rem; max-width: 72ch; }
+  .sp-ok { background: rgba(46, 125, 50, 0.1); border: 1px solid rgba(46, 125, 50, 0.35); }
+  .sp-bad, .sp-safe { background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .sp-safe p { margin: 0.25rem 0; }
+  .sp-note { color: var(--muted); }
+  .sp-muted { color: var(--muted); font-size: 0.88rem; }
+  .sp-grid { display: grid; gap: 2rem; }
+  @media (min-width: 900px) { .sp-grid { grid-template-columns: minmax(260px, 340px) 1fr; align-items: start; } }
+  .sp-new > summary { list-style: none; display: inline-flex; cursor: pointer; }
+  .sp-new > summary::-webkit-details-marker { display: none; }
+  .sp-new[open] > summary { margin-bottom: 0.75rem; }
+  .sp-form { display: grid; gap: 0.45rem; max-width: 640px; }
+  .sp-form .btn { justify-self: start; margin-top: 0.4rem; }
+  .sp-label { font-size: 0.85rem; font-weight: 600; margin-top: 0.35rem; }
+  .sp-h { font-size: 1rem; margin: 1.75rem 0 0.6rem; }
+  .sp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+  .sp-item {
+    display: grid; gap: 0.15rem; padding: 0.75rem 0.85rem; border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+    border-radius: 8px; text-decoration: none; position: relative; min-width: 0;
+  }
+  .sp-item.on { border-color: var(--gold, #c9a227); }
+  .sp-item-t { font-weight: 600; color: var(--white); overflow-wrap: anywhere; padding-right: 3.5rem; }
+  .sp-item-m { font-size: 0.82rem; color: var(--muted); }
+  .sp-new-badge {
+    position: absolute; top: 0.7rem; right: 0.7rem; font-size: 0.72rem; font-weight: 700;
+    background: var(--red, #c4302b); color: #fff; border-radius: 999px; padding: 0.1rem 0.5rem;
+  }
+  .sp-devices { margin-top: 1rem; }
+  .sp-thread-head { margin-bottom: 1rem; }
+  .sp-thread-t { font-size: 1.25rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+  .sp-msgs { list-style: none; margin: 0 0 1.25rem; padding: 0; display: grid; gap: 0.65rem; }
+  .sp-msg { padding: 0.75rem 0.9rem; border-radius: 10px; max-width: 46rem; border: 1px solid var(--border, rgba(0, 0, 0, 0.1)); }
+  .sp-msg.mine { justify-self: end; background: var(--bg2, rgba(0, 0, 0, 0.04)); }
+  .sp-msg.theirs { justify-self: start; border-color: var(--gold, #c9a227); }
+  .sp-msg.sys { justify-self: center; font-size: 0.85rem; color: var(--muted); }
+  .sp-who { margin: 0 0 0.25rem; font-size: 0.78rem; color: var(--muted); }
+  .sp-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+</style>

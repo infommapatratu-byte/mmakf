@@ -24,6 +24,8 @@ import {
   PUBLIC_NAV, PUBLIC_ACTIONS, LEARN_NAV, LEARN_ACTIONS,
 } from '@/lib/surface';
 import { AUDIENCES } from '@/data/audiences';
+import { VIDEOS } from '@/data/shotokan/video-register';
+import { FEDERATION_KATA_FOOTAGE } from '@/data/kata';
 
 let server: DevServer | null = null;
 let base = '';
@@ -86,6 +88,9 @@ const OK_ROUTES = [
   '/karate-for-corporates',
   '/karate-for-universities',
   '/mmakf-globe',
+  '/registration-centre',
+  '/partners/apply',
+  '/partners/apply?kind=hotel',
 
   // ── Public pages added or rebuilt ──
   '/shotokan',
@@ -286,13 +291,30 @@ describe('the Shotokan technical library, over HTTP', () => {
     // own footage either.
     //
     // The rule is now enforced in one place, TechnicalPlayer.astro, which
-    // refuses to embed anything outside the cleared set. So the register page,
-    // which shows the federation's own recordings, DOES carry a player — and
-    // the pages that carry only third-party references still must not.
-    for (const path of ['/shotokan/techniques/gyaku-zuki', '/shotokan/kihon', '/shotokan/kata']) {
+    // refuses to embed anything outside the cleared set. Since 28 November 2026
+    // (the owner asked for the best kata and technique videos on the pages) the
+    // register's rule, `playerRights`, puts an organisation's OWN upload in that
+    // set and keeps every third-party upload out. So the claim to assert is
+    // about WHICH recordings play: on every page, each player is MMAKF footage
+    // or an organisation's own upload, and no page writes an embed of its own —
+    // the player is built in the browser, on a press, by TechnicalPlayer.
+    const cleared = new Set([
+      ...VIDEOS.filter((v) => v.channelIsSourceOrganisation).map((v) => v.id),
+      ...FEDERATION_KATA_FOOTAGE.map((f) => f.youtubeId),
+    ]);
+    for (const path of [
+      '/shotokan/techniques/gyaku-zuki', '/shotokan/kihon', '/shotokan/kata', '/shotokan/videos',
+      '/kata', '/kata/heian-shodan', '/kata/bassai-dai',
+    ]) {
       const { body } = await load(path);
-      expect(body, `${path} embedded a recording nobody cleared`).not.toMatch(/youtube\.com\/(embed|iframe_api)/i);
+      expect(body, `${path} wrote an embed into the page`).not.toMatch(/youtube(-nocookie)?\.com\/embed\//i);
+      for (const [, id] of body.matchAll(/data-video="([A-Za-z0-9_-]{11})"/g)) {
+        expect(cleared.has(id), `${path} plays ${id}, which nobody cleared`).toBe(true);
+      }
     }
+    // And the pages the owner asked about do now carry pictures that play.
+    expect((await load('/kata')).body, '/kata shows no playable kata').toMatch(/data-video="/);
+    expect((await load('/kata/bassai-dai')).body, 'Bassai Dai shows no playable demonstration').toMatch(/data-video="/);
 
     // And the third-party half of the register is still refused ON the page that
     // does embed — the player is asked for all of them and says no to those.
@@ -311,6 +333,7 @@ describe('the Shotokan technical library, over HTTP', () => {
     for (const heldId of ['9D2yOzDsW8k', 'tXPZFarJMh0', 'bpUAkkrwNVs', 'JrWz-5rfziU']) {
       expect(body, `a third-party recording (${heldId}) was embedded`)
         .not.toMatch(new RegExp(`youtube\\.com/embed/${heldId}`));
+      expect(body, `a third-party recording (${heldId}) was given a player`).not.toContain(`data-video="${heldId}"`);
       expect(body, `${heldId} vanished from the register instead of being listed`).toContain(heldId);
     }
     expect(body, 'the register stopped stating the third-party standing').toMatch(/Third-party upload/i);

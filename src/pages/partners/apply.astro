@@ -1,0 +1,190 @@
+---
+// /partners/apply — service providers register with MMAKF (src/db/event-ops.ts).
+//
+// Owner's brief, 28 November 2026: vendors, hotels, transport, caterers,
+// medical, security, venues and media register once, are verified, and are
+// then approved event by event. One form, which asks each kind ONLY for its own
+// fields ("a hotel must not encounter athlete-specific forms"). The applicant
+// is the signed-in account; no field names whose record it is.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { PROVIDER_KINDS, PROVIDER_KIND_KEYS, isProviderKind, applyAsProvider, isEventOpsError } from '@/db/event-ops';
+
+export const prerender = false;
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+if (principal) Astro.response.headers.set('Cache-Control', 'private, no-store');
+const kindParam = Astro.url.searchParams.get('kind');
+const kind = isProviderKind(kindParam) ? kindParam : null;
+const spec = kind ? PROVIDER_KINDS[kind] : null;
+
+let error: string | null = null;
+let values: Record<string, string> = {};
+if (Astro.request.method === 'POST' && principal && kind) {
+  const form = await readSubmission(Astro.request);
+  values = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
+  const rl = await rateLimit(Astro.request, 'provider-apply', 10, 3600);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many applications in a short time. Try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minutes.`;
+  } else {
+    try {
+      await applyAsProvider(db(), principal, { ...values, kind });
+      return Astro.redirect('/my/partner?done=applied', 303);
+    } catch (err: any) {
+      if (isEventOpsError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[partners/apply] failed', err); Astro.response.status = 500; error = 'The application could not be saved just now. Please try again.'; }
+    }
+  }
+}
+const v = (k: string) => values[k] ?? '';
+const next = encodeURIComponent(`/partners/apply${kind ? `?kind=${kind}` : ''}`);
+---
+
+<Base
+  title={spec ? `Register as ${spec.label.toLowerCase()} — MMAKF` : 'Partners and services — register with MMAKF'}
+  description="Vendors, hotels, transport, caterers, medical teams, security agencies, venues and media register with MMAKF for its championships and events."
+>
+  <PageHero
+    eyebrow="Partners and services"
+    title={spec ? spec.label : 'Work with MMAKF events'}
+    lead={spec ? spec.summary : 'Register once. The event desk verifies you, then approves you for each event you want to serve.'}
+  />
+
+  <section class="container pa-wrap">
+    {!kind ? (
+      <ul class="pa-kinds" role="list">
+        {PROVIDER_KIND_KEYS.map((k) => (
+          <li>
+            <a class="pa-kind" href={`/partners/apply?kind=${k}`}>
+              <span class="pa-kind-t">{PROVIDER_KINDS[k].label}</span>
+              <span class="pa-kind-s">{PROVIDER_KINDS[k].summary}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    ) : !configured ? (
+      <p class="pa-note">Registration is not available on this server.</p>
+    ) : !principal ? (
+      <div class="pa-sign">
+        <p>Applications are made from an MMAKF account, so you can follow yours and receive the desk's decision.</p>
+        <div class="flex flex-wrap gap-3">
+          <a class="btn btn-primary" href={`/my?next=${next}`}>Sign in</a>
+          <a class="btn btn-ghost" href={`/register?next=${next}`}>Create an account</a>
+        </div>
+      </div>
+    ) : (
+      <form method="post" class="pa-form" novalidate>
+        {error && <p class="pa-bad" role="alert">{error}</p>}
+        <fieldset>
+          <legend>Who you are</legend>
+          <label for="pa-subtype">Type</label>
+          <select class="input" id="pa-subtype" name="subtype" required>
+            <option value="">Choose one</option>
+            {spec!.subtypes.map((t) => <option value={t} selected={v('subtype') === t}>{t}</option>)}
+          </select>
+          <label for="pa-legal">Legal name of the business or organisation</label>
+          <input class="input" id="pa-legal" name="legalName" required maxlength="160" value={v('legalName')} autocomplete="organization" />
+          <label for="pa-trading">Trading name, if different</label>
+          <input class="input" id="pa-trading" name="tradingName" maxlength="160" value={v('tradingName')} />
+          <label for="pa-rep">Authorised representative</label>
+          <input class="input" id="pa-rep" name="representativeName" required maxlength="120" value={v('representativeName')} autocomplete="name" />
+          <div class="pa-two">
+            <div>
+              <label for="pa-phone">Phone</label>
+              <input class="input" id="pa-phone" name="contactPhone" type="tel" required maxlength="40" value={v('contactPhone')} autocomplete="tel" />
+            </div>
+            <div>
+              <label for="pa-email">Email</label>
+              <input class="input" id="pa-email" name="contactEmail" type="email" maxlength="254" value={v('contactEmail')} autocomplete="email" />
+            </div>
+          </div>
+          <label for="pa-address">Address</label>
+          <input class="input" id="pa-address" name="address" maxlength="300" value={v('address')} autocomplete="street-address" />
+          <div class="pa-two">
+            <div>
+              <label for="pa-city">City</label>
+              <input class="input" id="pa-city" name="city" required maxlength="120" value={v('city')} autocomplete="address-level2" />
+            </div>
+            <div>
+              <label for="pa-state">State</label>
+              <input class="input" id="pa-state" name="state" maxlength="80" value={v('state')} autocomplete="address-level1" />
+            </div>
+          </div>
+          <div class="pa-two">
+            <div>
+              <label for="pa-reg">Business registration number, if any</label>
+              <input class="input" id="pa-reg" name="registrationNo" maxlength="80" value={v('registrationNo')} />
+            </div>
+            <div>
+              <label for="pa-gst">GSTIN, if registered</label>
+              <input class="input" id="pa-gst" name="gstin" maxlength="20" value={v('gstin')} />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>About your {spec!.label.toLowerCase()}</legend>
+          {spec!.fields.map((f) => (
+            <>
+              <label for={`pa-${f.key}`}>{f.label}{f.required ? '' : ' (optional)'}</label>
+              {f.type === 'textarea' ? (
+                <textarea class="input" id={`pa-${f.key}`} name={f.key} rows="3" maxlength="2000" required={f.required} aria-describedby={f.help ? `pa-${f.key}-help` : undefined}>{v(f.key)}</textarea>
+              ) : f.type === 'select' ? (
+                <select class="input" id={`pa-${f.key}`} name={f.key} required={f.required} aria-describedby={f.help ? `pa-${f.key}-help` : undefined}>
+                  <option value="">Choose one</option>
+                  {f.options!.map((o) => <option value={o} selected={v(f.key) === o}>{o}</option>)}
+                </select>
+              ) : (
+                <input class="input" id={`pa-${f.key}`} name={f.key} type={f.type === 'number' ? 'number' : 'text'} inputmode={f.type === 'number' ? 'numeric' : undefined} min={f.type === 'number' ? 0 : undefined} maxlength={f.type === 'number' ? undefined : 200} required={f.required} value={v(f.key)} aria-describedby={f.help ? `pa-${f.key}-help` : undefined} />
+              )}
+              {f.help && <p class="pa-help" id={`pa-${f.key}-help`}>{f.help}</p>}
+            </>
+          ))}
+        </fieldset>
+
+        <fieldset>
+          <legend>Documents</legend>
+          <label for="pa-docs">Links to your licences, registrations and insurance (optional)</label>
+          <textarea class="input" id="pa-docs" name="documents" rows="3" aria-describedby="pa-docs-help">{v('documents')}</textarea>
+          <p class="pa-help" id="pa-docs-help">One https:// link per line, for example a shared folder. Bank details are not collected here; the federation's finance office asks for them with a contract.</p>
+          <label for="pa-expiry">Documents valid until (optional)</label>
+          <input class="input" id="pa-expiry" name="documentsExpireOn" type="date" value={v('documentsExpireOn')} />
+        </fieldset>
+
+        <button class="btn btn-primary" type="submit">Send the application</button>
+        <p class="pa-help">The event desk verifies every provider before any event. You will follow the decision on your provider page.</p>
+      </form>
+    )}
+    {kind && <p class="pa-back"><a href="/partners/apply">Another kind of provider</a> · <a href="/registration-centre">Registration Centre</a></p>}
+  </section>
+</Base>
+
+<style>
+  .pa-wrap { padding-block: 2rem 4rem; }
+  .pa-kinds { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
+  .pa-kind { display: grid; gap: 0.3rem; padding: 1rem 1.1rem; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 10px; text-decoration: none; height: 100%; }
+  .pa-kind:hover, .pa-kind:focus-visible { border-color: var(--gold, #c9a227); }
+  .pa-kind-t { font-weight: 700; color: var(--white); }
+  .pa-kind-t::after { content: ' →'; color: var(--gold-2, #8a6d1f); }
+  .pa-kind-s { font-size: 0.86rem; color: var(--muted); line-height: 1.45; }
+  .pa-form { display: grid; gap: 1.5rem; max-width: 720px; }
+  .pa-form fieldset { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 10px; padding: 1rem 1.1rem 1.2rem; display: grid; gap: 0.4rem; min-width: 0; }
+  .pa-form legend { font-weight: 700; padding: 0 0.4rem; }
+  .pa-form label { font-size: 0.86rem; font-weight: 600; margin-top: 0.5rem; }
+  .pa-two { display: grid; gap: 0 1rem; }
+  .pa-two > div { display: grid; gap: 0.4rem; min-width: 0; }
+  @media (min-width: 640px) { .pa-two { grid-template-columns: 1fr 1fr; } }
+  .pa-help { font-size: 0.82rem; color: var(--muted); margin: 0; }
+  .pa-form > .btn { justify-self: start; }
+  .pa-bad { padding: 0.8rem 1rem; border-radius: 8px; background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .pa-sign { max-width: 60ch; display: grid; gap: 1rem; }
+  .pa-note { color: var(--muted); }
+  .pa-back { margin-top: 2rem; font-size: 0.9rem; }
+</style>

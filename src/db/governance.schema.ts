@@ -21,7 +21,7 @@ import {
   pgTable, serial, text, integer, timestamp, date, boolean,
   uniqueIndex, index, jsonb, pgEnum,
 } from 'drizzle-orm/pg-core';
-import { persons, dojos, stateUnits, districtUnits } from './schema';
+import { persons, users, dojos, stateUnits, districtUnits } from './schema';
 import { institutions } from './engagement.schema';
 
 // ─── Enums ──────────────────────────────────────────────────────────────────
@@ -388,6 +388,8 @@ export const supportTickets = pgTable('support_tickets', {
   body: text('body').notNull(),
 
   raisedByPersonId: integer('raised_by_person_id').references(() => persons.id),
+  /** The account that started the conversation (0116). Many accounts have no member record. */
+  raisedByUserId: integer('raised_by_user_id').references(() => users.id),
   contactEmail: text('contact_email'),
   contactPhone: text('contact_phone'),
   confidential: boolean('confidential').notNull().default(false),
@@ -432,6 +434,7 @@ export const supportTickets = pgTable('support_tickets', {
   ticketNoIdx: uniqueIndex('support_tickets_no_uk').on(t.ticketNo),
   statusIdx: index('support_tickets_status_idx').on(t.status, t.slaDueAt),
   institutionIdx: index('support_tickets_institution_idx').on(t.institutionId, t.status),
+  raisedByUserIdx: index('support_tickets_raised_by_user_idx').on(t.raisedByUserId),
 }));
 
 // ─── Partners and sponsors ──────────────────────────────────────────────────

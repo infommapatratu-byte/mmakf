@@ -1218,6 +1218,8 @@ export async function raiseTicket(
     body: string;
     priority?: string;
     raisedByPersonId?: number | null;
+    /** The account that started it, for /my/support (0116). */
+    raisedByUserId?: number | null;
     contactEmail?: string | null;
     contactPhone?: string | null;
     confidential?: boolean;
@@ -1250,6 +1252,7 @@ export async function raiseTicket(
       body,
       priority: input.priority ?? 'normal',
       raisedByPersonId: input.raisedByPersonId ?? null,
+      raisedByUserId: input.raisedByUserId ?? null,
       contactEmail: input.contactEmail ?? null,
       contactPhone: input.contactPhone ?? null,
       confidential: input.confidential === true,
@@ -1299,6 +1302,14 @@ export async function raiseTicket(
 async function assertTicketDesk(db: DB, principal: Principal, ticket: { raisedByPersonId: number | null }) {
   const scope = await subjectScope(db, ticket.raisedByPersonId);
   assertCan(principal, SUPPORT_DESK, scope ?? {});
+}
+
+/** The same per-ticket desk gate, for the conversation desk (src/db/support-conversations.ts). */
+export async function assertTicketDeskAccess(db: DB, principal: Principal, ticketId: number) {
+  assertCanAnywhere(principal, SUPPORT_DESK);
+  const ticket = await loadTicket(db, ticketId);
+  await assertTicketDesk(db, principal, ticket);
+  return ticket;
 }
 
 async function loadTicket(db: DB, ticketId: number) {

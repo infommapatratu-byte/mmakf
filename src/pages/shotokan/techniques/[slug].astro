@@ -29,6 +29,8 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import PracticeMark from '@/components/PracticeMark.astro';
+import VideoShelf from '@/components/VideoShelf.astro';
+import { techniqueShelf } from '@/lib/video-shelf';
 import { techniqueGraph, familyByKey } from '@/data/shotokan';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
 import { techniqueTitle, techniqueDescription } from '@/lib/seo';
@@ -50,6 +52,9 @@ if (!graph) {
 
 const { technique: t, kata, kumite, systems, glossary, videos, siblings, combinations } = graph;
 const family = familyByKey(t.family);
+// Recordings tagged with this technique, then a demonstration of each kata its
+// own record names. Organisations' own uploads play; third-party uploads link.
+const shelf = techniqueShelf(videos, kata, h);
 // Where the federation's published syllabus names this technique (src/lib/syllabus.ts).
 const placement = placeTechnique(await syllabusRows(), t);
 
@@ -398,8 +403,9 @@ const jsonLd = {
         <h2 class="display-2">Video</h2>
         <div class="rule"></div>
       </div>
-      {videos.length === 0 ? (
-        <div class="panel fade" style="max-width:64ch">
+      <VideoShelf play={shelf.play} links={shelf.links} />
+      {shelf.play.length === 0 && (
+        <div class="panel fade" style={`max-width:64ch${shelf.links.length > 0 ? ';margin-top:2rem' : ''}`}>
           <h3 class="panel-h">Learn {t.name} with an instructor.</h3>
           <p class="panel-p">
             A technique is learned on the floor, with someone correcting it. Find an MMAKF class near you,
@@ -409,32 +415,6 @@ const jsonLd = {
             <a class="btn btn-primary" href={h('/clubs')}>Find a class &rarr;</a>
             <a class="btn btn-ghost" href={h('/shotokan/videos')}>Shotokan videos &rarr;</a>
           </div>
-        </div>
-      ) : (
-        <div class="grid grid-2">
-          {videos.map((v) => (
-            <div class="card fade">
-              <div class="card-eyebrow">
-                {v.channelIsSourceOrganisation ? 'External reference' : 'Awaiting rights decision'}
-              </div>
-              <div class="card-title" style="font-size:1rem">{v.title}</div>
-              <div class="card-body">
-                <a href={v.channelUrl} rel="noopener nofollow">{v.channel}</a>
-                {v.durationSeconds && <> &middot; {Math.round(v.durationSeconds / 60)} min</>}
-                {v.publishedOn && <> &middot; published {v.publishedOn}</>}
-              </div>
-              <div class="card-body">
-                {v.channelIsSourceOrganisation ? (
-                  <a href={`https://www.youtube.com/watch?v=${v.id}`} rel="noopener nofollow">Watch on YouTube &rarr;</a>
-                ) : (
-                  <span class="text-muted">
-                    Uploaded by a third party, not by the organisation being cited. Held for a technical
-                    committee rights decision and not embedded here.
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
         </div>
       )}
     </div>

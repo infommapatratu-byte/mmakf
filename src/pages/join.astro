@@ -73,6 +73,8 @@ const principal = identity?.principal ?? null;
 // A shared office credential is attributable to no person, so it cannot apply
 // for anything: there is nobody for the role to be bound to.
 const canApply = Boolean(identity && identity.userId != null);
+// The Registration Centre links here with ?role=REFEREE etc.; the form opens on that role.
+const wantedRole = String(Astro.url.searchParams.get('role') ?? '').toUpperCase();
 
 type Banner = { tone: 'ok' | 'bad'; text: string };
 let banner: Banner | null = null;
@@ -438,7 +440,7 @@ const conferred = new Map<Role, string[]>(
   </section>
 
   {/* ═══════ FILE ONE ═══════ */}
-  <section>
+  <section id="apply">
     <div class="container">
       <div class="section-head">
         <div class="eyebrow">The form</div>
@@ -480,7 +482,7 @@ const conferred = new Map<Role, string[]>(
             <div class="join-field">
               <label class="input-label" for="ap-role">Role <span class="req" aria-hidden="true">*</span></label>
               <select class="input" id="ap-role" name="requestedRole" required aria-describedby="ap-role-help">
-                {APPLICABLE_ROLES.map((r) => <option value={r}>{r}</option>)}
+                {APPLICABLE_ROLES.map((r) => <option value={r} selected={r === wantedRole}>{r}</option>)}
               </select>
               <p class="field-help" id="ap-role-help">
                 Only these six may be applied for. Every other role in the federation’s register is administrative

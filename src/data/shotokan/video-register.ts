@@ -1990,6 +1990,18 @@ export function awaitingRightsDecision(): RegisteredVideo[] {
   return VIDEOS.filter((v) => !v.channelIsSourceOrganisation);
 }
 
+/**
+ * The header's rule in TechnicalPlayer's vocabulary (src/db/library.ts,
+ * `mediaUse`). A recording the organisation uploaded to its own channel, with
+ * embedding switched on, may play through YouTube's own player: YouTube's terms
+ * license viewers to watch an uploader's content through embeds, and here the
+ * uploader is the organisation that filmed it. A third-party upload stays a
+ * link until a human records a rights decision for it.
+ */
+export function playerRights(v: RegisteredVideo): 'embed_allowed' | 'link_only' {
+  return v.channelIsSourceOrganisation ? 'embed_allowed' : 'link_only';
+}
+
 /** Coverage of the canon, for the research matrix in §50. */
 export function kataCoverage(): Map<string, RegisteredVideo[]> {
   const m = new Map<string, RegisteredVideo[]>();

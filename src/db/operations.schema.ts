@@ -1155,6 +1155,8 @@ export const ticketMessages = pgTable('ticket_messages', {
   body: text('body').notNull(),
   internal: boolean('internal').notNull().default(false),
   attachments: jsonb('attachments'),
+  /** When the other side read it (0116): staff messages by the requester, requester messages by the desk. */
+  readAt: timestamp('read_at', { withTimezone: true }),
 }, (t) => ({
   ticketIdx: index('ticket_messages_ticket_idx').on(t.ticketId, t.at),
 }));

@@ -286,6 +286,7 @@ export const PUBLIC_NAV: NavItem[] = [
     children: [
       { href: '/courses', label: 'Academy — the lifelong journey', note: 'White Belt to Judan, ten schools, courses open now' },
       { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
+      { href: '/registration-centre', label: 'Registration Centre', note: 'Members, teams, events, partners and institutions' },
       { href: '/register', label: 'Register', note: 'Your account and member record, in one form' },
       { href: '/courses/careers', label: 'Careers in Karate', note: 'Coach, referee, examiner, instructor — with sourced income' },
       { href: '/training/individual', label: 'For individuals' },
@@ -390,7 +391,9 @@ export const PUBLIC_NAV: NavItem[] = [
  * institution and verifying a credential stay one tap away in the menu.
  */
 export const PUBLIC_ACTIONS = [
-  { href: '/register', label: 'Register' },
+  // The header's Register opens the Registration Centre, which leads to every
+  // registration the federation runs (owner's brief, 28 November 2026).
+  { href: '/registration-centre', label: 'Register' },
   { href: '/courses', label: 'Courses and fees' },
   { href: '/shop', label: 'Shop' },
   { href: '/affiliate-register', label: 'Affiliate' },
@@ -627,6 +630,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // Open registration for seminars, camps, training, courses, and a
       // competition's officials and delegations (src/db/event-registrations.ts).
       { href: '/admin/event-registrations', label: 'Event registrations', action: 'competition:read' },
+      // Providers, hotels and rooms, travel, credentials (QR) and incidents, per event (src/db/event-ops.ts).
+      { href: '/admin/event-ops', label: 'Event operations', action: 'competition:write' },
       // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
       // participation policy, delegations, withdrawals and substitutions, weigh-in.
       { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },

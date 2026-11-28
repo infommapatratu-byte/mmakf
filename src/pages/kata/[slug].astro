@@ -22,6 +22,8 @@
  */
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import VideoShelf from '@/components/VideoShelf.astro';
+import { kataShelf, footageItem } from '@/lib/video-shelf';
 import {
   kataBySlug, kataTerms, kataNeighbours,
   MOVEMENT_COUNT_NOTE, VIDEO_POSITION,
@@ -46,6 +48,10 @@ const terms = kataTerms(kata);
 const { prev, next } = kataNeighbours(kata);
 // Where the federation's published syllabus names this kata (src/lib/syllabus.ts).
 const placement = placeKata(await syllabusRows(), kata);
+// Recordings of this form: pictures that play here (federation footage and
+// organisations' own uploads), and links for third-party uploads.
+const shelf = kataShelf(kata.slug);
+const playable = kata.video ? [footageItem(kata.video), ...shelf.play] : shelf.play;
 
 // The addresses below are the SURFACE's own, not literals. They were written
 // as https://www.mmakf.in/... , so the copy of this page served from learn
@@ -202,27 +208,20 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
         <div class="rule"></div>
       </div>
 
-      {kata.video ? (
-        <div class="card fade">
-          <div class="card-title" style="font-size:1rem">{kata.video.title}</div>
-          <div class="card-body">
-            <a href={kata.video.channelUrl} rel="noopener">{kata.video.channel}</a>
-          </div>
-          <p class="evidence"><strong>Checked {kata.video.verifiedOn}.</strong> {kata.video.verifiedBy}</p>
-          <a class="btn btn-gold" href={`https://www.youtube.com/watch?v=${kata.video.youtubeId}`} rel="noopener">
-            Watch on YouTube &rarr;
-          </a>
+      <VideoShelf
+        play={playable}
+        links={shelf.links}
+        linksHeading={playable.length > 0 ? 'More on YouTube' : `${kata.name} on YouTube`}
+      />
+
+      <div class="gap-panel kv-learn fade">
+        <h3 class="gap-h">Learn {kata.name} with an instructor.</h3>
+        <p class="gap-p">{VIDEO_POSITION}</p>
+        <div class="flex flex-wrap gap-3">
+          <a class="btn btn-primary" href="/clubs">Find a class &rarr;</a>
+          <a class="btn btn-ghost" href="/kata#footage">MMAKF training footage &rarr;</a>
         </div>
-      ) : (
-        <div class="gap-panel fade">
-          <h3 class="gap-h">Learn {kata.name} with an instructor.</h3>
-          <p class="gap-p">{VIDEO_POSITION}</p>
-          <div class="flex flex-wrap gap-3">
-            <a class="btn btn-primary" href="/clubs">Find a class &rarr;</a>
-            <a class="btn btn-ghost" href="/kata">The kata library and footage &rarr;</a>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   </section>
 
@@ -347,6 +346,7 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
     line-height: 1.7;
   }
 
+  .kv-learn { margin-top: 2.25rem; }
   .gap-panel {
     background: var(--card);
     border: 1px solid var(--border);

@@ -550,3 +550,60 @@ describe('programmes for corporates, government and institutions, and MMAKF Glob
     expect(audit).toHaveLength(rows.length);
   });
 });
+
+describe('university collaboration roles abroad (migration 0115)', () => {
+  const statements = (f: string) => readFileSync(f, 'utf8').split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean);
+  const S0109 = statements('drizzle/0109_owner_pay_scales_and_security_posts.sql');
+  const S0115 = statements('drizzle/0115_university_collaboration_roles.sql');
+  const run = async (list: string[]) => { for (const st of list) await db.execute(st); };
+  const AUTH = "Owner's instruction, 28 November 2026 (university collaboration roles)";
+
+  it('loads nothing without a super administrator', async () => {
+    await run(S0115);
+    expect(await db.select().from(w.vacancies)).toEqual([]);
+  });
+
+  it('publishes four regional chiefs on the approved scale and a lead in each Globe city with pay to be confirmed, once', async () => {
+    await db.insert(s.roleBindings).values({ userId: 40, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' });
+    for (const list of [S0109, S0115, S0115]) await run(list);
+    const rows = (await db.select().from(w.vacancies)).filter((r: any) => r.authorizationRef === AUTH);
+    expect(rows).toHaveLength(28);
+    const globe = (await db.select().from(departments)).find((d: any) => d.code === 'GLOBE');
+    for (const r of rows) expect(r).toMatchObject({ status: 'open', published: true, international: true, departmentId: globe.id, approvedByUserId: 40 });
+
+    // A few C-level posts, on the owner's approved international scale (0109).
+    const chiefs = rows.filter((r: any) => r.title.startsWith('Chief Collaboration Officer, MMAKF Globe'));
+    expect(chiefs.map((r: any) => r.city).sort()).toEqual(['Dubai', 'London', 'New York', 'Singapore']);
+    for (const r of chiefs) {
+      expect(r).toMatchObject({
+        level: 'c_suite', employmentType: 'contract', salaryStatus: 'approved', salaryCurrency: 'USD',
+        salaryMinMinor: 35_000_000, salaryMaxMinor: 60_000_000, salaryPeriod: 'year', reportsTo: 'Chief Global Officer, MMAKF Globe',
+      });
+      expect(r.qualifications).toMatch(/keep a current university post, with your institution's written approval/);
+    }
+
+    // Mid level, for people already employed by a university: they keep their
+    // post, start only with their institution's written approval and stay
+    // bound by its rules, so no pay figure is invented.
+    const leads = rows.filter((r: any) => r.title === 'University Collaboration Lead, MMAKF Globe');
+    expect(leads).toHaveLength(24);
+    for (const r of leads) {
+      expect(r).toMatchObject({
+        level: 'specialist', employmentType: 'consultant', workArrangement: 'remote',
+        salaryStatus: 'to_be_confirmed', salaryMinMinor: null, salaryMaxMinor: null, salaryApprovedByUserId: null,
+      });
+      expect(r.description).toMatch(/already employed by a university/);
+      expect(r.description).toMatch(/written approval/);
+      expect(r.description).toMatch(/bound by its rules/);
+      expect(r.qualifications).toMatch(/^Currently employed by a university/);
+      expect(r.reportsTo).toMatch(/^Regional Director, MMAKF Globe — /);
+    }
+    expect(new Set(leads.map((r: any) => r.slug)).size).toBe(24);
+
+    const page = await careerVacancy(db, leads[0].slug);
+    expect(page!.salary).toMatch(/to be confirmed/i);
+    expect(page!.schemaPay).toBeNull();
+    const audit = await db.select().from(s.auditEvents).where(eq(s.auditEvents.authority, 'owner-instruction-university-collaboration'));
+    expect(audit).toHaveLength(28);
+  });
+});

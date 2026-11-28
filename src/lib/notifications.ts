@@ -150,6 +150,11 @@ export const NOTIFIABLE = {
   JOB_APPLICATION_UPDATED: { audience: 'applicant', essential: false, title: 'An update on your job application' },
   JOB_APPLICATION_MESSAGE: { audience: 'applicant', essential: false, title: 'A message about your job application' },
 
+  // Support conversations (src/db/support-conversations.ts). Queued straight onto the account that
+  // started the conversation, so the audience resolves to nobody here; not essential, so by web push
+  // and in the bell, never by email (the owner's brief: in-house support, not email).
+  SUPPORT_TICKET_REPLY: { audience: 'requester', essential: false, title: 'A reply from MMAKF support' },
+
 } as const;
 
 export type NotifiableEvent = keyof typeof NOTIFIABLE;

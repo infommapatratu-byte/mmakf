@@ -31,6 +31,8 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import TechnicalPlayer from '@/components/TechnicalPlayer.astro';
+import VideoShelf from '@/components/VideoShelf.astro';
+import { kataDemonstrations, playableOfType } from '@/lib/video-shelf';
 import {
   SOURCES, BARREN_SOURCES, VIDEOS, REGISTER_CHECKED_ON,
   researchMatrix, libraryStats,
@@ -44,6 +46,10 @@ const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const h = (p: string) => surfaceHref(surface, p);
 
 const stats = libraryStats();
+// The recordings that play here: one demonstration per kata, then kihon and
+// technique. Organisations' own uploads only; see src/lib/video-shelf.ts.
+const demonstrations = kataDemonstrations(h);
+const techniqueVideos = playableOfType(['kihon_reference', 'teaching_breakdown', 'technical_demonstration', 'kumite_reference'], 12);
 const matrix = researchMatrix();
 
 /** Sources ordered by the seed authority rank, most authoritative first. */
@@ -73,9 +79,39 @@ const jsonLd = {
   <PageHero
     eyebrow="Shotokan videos"
     title={`Watch and <em class="r">learn</em>.`}
-    lead="Kata, kihon and kumite recordings: MMAKF's own footage plays here, and every other recording opens on YouTube, where its owner published it."
+    lead="Kata, kihon and kumite on video. Press a picture to play it here; a recording uploaded by someone other than its owner opens on YouTube."
     pills={[`${stats.videosRegistered} recordings`, `${matrix.length} kata covered`]}
   />
+
+  {/* ═══════ KATA ON VIDEO ═══════ */}
+  {demonstrations.length > 0 && (
+    <section class="bg2" id="kata-on-video">
+      <div class="container">
+        <div class="section-head fade">
+          <div class="eyebrow">Kata</div>
+          <h2 class="display-2">Kata, <em class="r">performed</em>.</h2>
+          <div class="rule"></div>
+          <p class="lead">Demonstrations from the channels of the organisations that filmed them, shown as external references.</p>
+        </div>
+        <VideoShelf play={demonstrations} />
+      </div>
+    </section>
+  )}
+
+  {/* ═══════ KIHON AND TECHNIQUE ═══════ */}
+  {techniqueVideos.length > 0 && (
+    <section id="technique-on-video">
+      <div class="container">
+        <div class="section-head fade">
+          <div class="eyebrow">Kihon and kumite</div>
+          <h2 class="display-2">Technique, <em class="r">taught</em>.</h2>
+          <div class="rule"></div>
+          <p class="lead">Basics, teaching breakdowns and kumite drills, from the same organisations&rsquo; own channels.</p>
+        </div>
+        <VideoShelf play={techniqueVideos} />
+      </div>
+    </section>
+  )}
 
   {/* ═══════ MMAKF'S OWN ═══════ */}
   <section class="bg2">

@@ -1,0 +1,384 @@
+---
+// The event operations desk (src/db/event-ops.ts; owner's brief of 28 November
+// 2026, "Central event operations dashboard").
+//
+//   ?                      the events, and the provider register
+//   ?view=providers        verify, reject, suspend or reinstate providers
+//   ?event=MMAKF-EVT-…     one event: the dashboard, then its queues —
+//                          providers asking to serve it, room requests,
+//                          travel, credentials (one, or every approved
+//                          delegation member at once) and incidents.
+//
+// Every action is a POST through the rules module, which checks the desk's
+// authority (competition:write) itself. Nothing here estimates except meals,
+// and that figure says so.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import {
+  eventsForDesk, providerDesk, decideProvider, eventOpsDashboard, eventDeskQueues, decideAssignment, decideReservation,
+  decideTravel, issueAccreditation, accreditDelegations, revokeAccreditation, reportIncident, closeIncident, isEventOpsError,
+  PROVIDER_KINDS, PROVIDER_KIND_KEYS, PROVIDER_STATUS_WORDS, ACCREDITATION_CATEGORIES, TRAVEL_KINDS, INCIDENT_KINDS, SEVERITIES,
+  type ProviderKind,
+} from '@/db/event-ops';
+
+export const prerender = false;
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => surfaceHref(surface, p);
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const allowed = Boolean(principal && canAnywhere(principal, 'competition:write'));
+const configured = isConfigured();
+
+const view = Astro.url.searchParams.get('view');
+const eventCode = String(Astro.url.searchParams.get('event') ?? '').slice(0, 40);
+const kindFilter = Astro.url.searchParams.get('kind') ?? '';
+const statusFilter = Astro.url.searchParams.get('status') ?? '';
+const here = `${h('/admin/event-ops')}${Astro.url.search}`;
+let flash: string | null = Astro.url.searchParams.get('done') ? 'Saved.' : null;
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && allowed && configured && principal) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const id = Number(form.get('id'));
+  const ctx = { principal, reason: null, authority: 'event-desk' };
+  try {
+    let message = 'Saved.';
+    if (act === 'provider') await decideProvider(db(), ctx, id, String(form.get('decision')) as any, form.get('note'));
+    else if (act === 'assignment') await decideAssignment(db(), ctx, id, String(form.get('decision')) as any, form.get('note'));
+    else if (act === 'reservation') await decideReservation(db(), ctx, id, String(form.get('decision')) as any);
+    else if (act === 'travel') await decideTravel(db(), ctx, id, String(form.get('decision')) as any, { providerId: form.get('providerId'), note: form.get('note') });
+    else if (act === 'issue') await issueAccreditation(db(), ctx, { eventCode, category: form.get('category'), holderName: form.get('holderName') });
+    else if (act === 'bulk') { const r = await accreditDelegations(db(), ctx, eventCode); message = `${r.issued} credentials issued; ${r.skipped} members already had one or are issued individually.`; }
+    else if (act === 'revoke') await revokeAccreditation(db(), ctx, id, form.get('reason'));
+    else if (act === 'incident') await reportIncident(db(), ctx, { eventCode, kind: form.get('kind'), severity: form.get('severity'), summary: form.get('summary'), location: form.get('location') });
+    else if (act === 'close') await closeIncident(db(), ctx, id, form.get('note'));
+    else throw Object.assign(new Error('Unknown action. Nothing was changed.'), { shown: true });
+    return Astro.redirect(`${here.replace(/[?&]done=[^&]*/, '')}${here.includes('?') ? '&' : '?'}done=1&msg=${encodeURIComponent(message)}`, 303);
+  } catch (err: any) {
+    if (isEventOpsError(err) || err?.shown) { Astro.response.status = 400; error = err.message; }
+    else if (err?.name === 'ForbiddenError') { Astro.response.status = 403; error = 'Your role cannot do that.'; }
+    else { console.error('[admin/event-ops] failed', err); Astro.response.status = 500; error = 'That could not be saved just now. Nothing was changed.'; }
+  }
+}
+if (Astro.url.searchParams.get('msg')) flash = Astro.url.searchParams.get('msg');
+
+let events: any[] = [];
+let providers: any[] = [];
+let dash: Awaited<ReturnType<typeof eventOpsDashboard>> | null = null;
+let queues: Awaited<ReturnType<typeof eventDeskQueues>> | null = null;
+let failure: string | null = null;
+if (allowed && configured && principal) {
+  try {
+    if (eventCode) {
+      dash = await eventOpsDashboard(db(), principal, eventCode);
+      queues = await eventDeskQueues(db(), principal, eventCode);
+    } else if (view === 'providers') {
+      providers = await providerDesk(db(), principal, { kind: kindFilter || undefined, status: statusFilter || undefined });
+    } else {
+      events = await eventsForDesk(db(), principal);
+    }
+  } catch (err: any) {
+    failure = isEventOpsError(err) ? err.message : 'The desk could not be read just now.';
+    if (!isEventOpsError(err)) console.error('[admin/event-ops] read failed', err);
+  }
+}
+const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—');
+const sum = (o: Record<string, any> | undefined, k: string) => Number(o?.[k]?.n ?? o?.[k] ?? 0);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const title = dash ? dash.event.title : view === 'providers' ? 'Service providers' : 'Event operations';
+---
+<AdminShell
+  title={title}
+  requires="competition:write"
+  intro={dash ? `${dash.event.code} · ${day(dash.event.startsOn)}${dash.event.endsOn && dash.event.endsOn !== dash.event.startsOn ? ` – ${day(dash.event.endsOn)}` : ''}${dash.event.city ? ` · ${dash.event.city}` : ''}` : 'Providers, accommodation, travel, credentials and incidents for every event, on the event master record.'}
+  header={{
+    breadcrumbs: [
+      { name: 'Sport', url: h('/admin/competition') },
+      { name: 'Event operations', url: h('/admin/event-ops') },
+    ],
+    tabs: [
+      { label: 'Events', href: h('/admin/event-ops') },
+      { label: 'Providers', href: `${h('/admin/event-ops')}?view=providers` },
+    ],
+  }}
+>
+  {flash && <p class="eo-ok" role="status">{flash}</p>}
+  {error && <p class="eo-bad" role="alert">{error}</p>}
+  {failure && <p class="eo-bad" role="alert">{failure}</p>}
+  {!configured && <p class="eo-note">The federation database is not reachable from this deployment.</p>}
+
+  {allowed && configured && !eventCode && view !== 'providers' && (
+    <section>
+      <h2 class="eo-h">Events</h2>
+      {events.length === 0 ? <p class="eo-note">No upcoming or recent events.</p> : (
+        <ul class="eo-list" role="list">
+          {events.map((e: any) => (
+            <li><a href={`${h('/admin/event-ops')}?event=${encodeURIComponent(e.code)}`}><strong>{e.title}</strong></a> <span class="eo-muted">{day(e.startsOn)}{e.city ? ` · ${e.city}` : ''} · {e.status.replace(/_/g, ' ')}</span></li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )}
+
+  {allowed && configured && view === 'providers' && (
+    <section>
+      <form method="get" class="eo-filter">
+        <input type="hidden" name="view" value="providers" />
+        <label for="eo-kind">Kind</label>
+        <select class="input" id="eo-kind" name="kind">
+          <option value="">Every kind</option>
+          {PROVIDER_KIND_KEYS.map((k) => <option value={k} selected={kindFilter === k}>{PROVIDER_KINDS[k].label}</option>)}
+        </select>
+        <label for="eo-status">Status</label>
+        <select class="input" id="eo-status" name="status">
+          <option value="">Any</option>
+          {['applied', 'approved', 'rejected', 'suspended'].map((st) => <option value={st} selected={statusFilter === st}>{PROVIDER_STATUS_WORDS[st]}</option>)}
+        </select>
+        <button class="btn" type="submit">Show</button>
+      </form>
+      {providers.length === 0 ? <p class="eo-note">No providers match.</p> : (
+        <ul class="eo-cards" role="list">
+          {providers.map((p: any) => (
+            <li class="eo-card">
+              <p><strong>{p.legalName}</strong>{p.tradingName ? ` (${p.tradingName})` : ''} · {PROVIDER_KINDS[p.kind as ProviderKind]?.label} · {p.subtype} · {p.city}{p.state ? `, ${p.state}` : ''}</p>
+              <p class="eo-muted">{p.ref} · {PROVIDER_STATUS_WORDS[p.status] ?? p.status} · {p.representativeName} · {p.contactPhone}{p.contactEmail ? ` · ${p.contactEmail}` : ''}{p.gstin ? ` · GSTIN ${p.gstin}` : ''}{p.registrationNo ? ` · Reg. ${p.registrationNo}` : ''}</p>
+              <dl class="eo-dl">
+                {Object.entries(p.details ?? {}).map(([k, val]) => (
+                  <div><dt>{PROVIDER_KINDS[p.kind as ProviderKind]?.fields.find((f) => f.key === k)?.label ?? k}</dt><dd>{String(val)}</dd></div>
+                ))}
+              </dl>
+              {(p.documents ?? []).length > 0 && (
+                <p class="eo-muted">Documents: {(p.documents as any[]).map((d: any, i: number) => <><a href={d.url} rel="noopener nofollow">link {i + 1}</a>{' '}</>)}{p.documentsExpireOn ? ` · valid until ${day(p.documentsExpireOn)}` : ''}</p>
+              )}
+              <form method="post" class="eo-inline">
+                <input type="hidden" name="act" value="provider" />
+                <input type="hidden" name="id" value={p.id} />
+                <label class="sr-only" for={`pn-${p.id}`}>Note</label>
+                <input class="input" id={`pn-${p.id}`} name="note" maxlength="1000" placeholder="Note (needed to reject or suspend)" />
+                {p.status === 'applied' && <><button class="btn btn-primary" name="decision" value="approve">Verify</button><button class="btn" name="decision" value="reject">Reject</button></>}
+                {p.status === 'approved' && <button class="btn" name="decision" value="suspend">Suspend</button>}
+                {p.status === 'suspended' && <button class="btn" name="decision" value="reinstate">Reinstate</button>}
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )}
+
+  {allowed && configured && dash && queues && (
+    <>
+      <section aria-labelledby="eo-dash">
+        <h2 class="eo-h" id="eo-dash">At a glance</h2>
+        <div class="eo-tiles">
+          <div><span>Delegations</span><strong>{Object.values(dash.delegations).reduce((t: number, n: any) => t + Number(n), 0)}</strong><em>{dash.delegations.approved ?? 0} approved · {dash.delegations.submitted ?? 0} waiting</em></div>
+          <div><span>People entered</span><strong>{dash.people}</strong><em>{plural(dash.members.athlete ?? 0, 'athlete')} · {plural(dash.members.coach ?? 0, 'coach', 'coaches')} · {plural((dash.members.team_manager ?? 0) + (dash.members.official ?? 0), 'official')}</em></div>
+          <div><span>Rooms</span><strong>{dash.rooms.held} / {dash.rooms.total}</strong><em>{sum(dash.reservations, 'confirmed')} confirmed · {sum(dash.reservations, 'requested')} waiting · {dash.rooms.beds} beds</em></div>
+          <div><span>Travel</span><strong>{sum(dash.travel, 'requested') + sum(dash.travel, 'arranged')}</strong><em>{sum(dash.travel, 'arranged')} arranged · {sum(dash.travel, 'requested')} waiting</em></div>
+          <div><span>Credentials</span><strong>{Object.values(dash.accreditations).reduce((t: number, n: any) => t + Number(n), 0)}</strong><em>{dash.accreditedAdmitted} checked in</em></div>
+          <div><span>Open incidents</span><strong class={dash.incidentsOpen ? 'warn' : ''}>{dash.incidentsOpen}</strong><em>&nbsp;</em></div>
+          <div><span>Meals</span><strong>{dash.meals ? dash.meals.estimate.toLocaleString('en-IN') : '—'}</strong><em>{dash.meals ? `estimate: ${dash.meals.people} people × ${dash.meals.days} days × 3` : 'needs dates and people'}</em></div>
+          <div><span>Waiting for a decision</span><strong>{dash.outstanding.assignments + dash.outstanding.reservations + dash.outstanding.travel + dash.outstanding.delegations}</strong><em>{dash.outstanding.providersToVerify} providers to verify overall</em></div>
+        </div>
+        <h3 class="eo-h3">Providers for this event</h3>
+        <ul class="eo-list" role="list">
+          {dash.providers.map((p) => <li>{p.label}: <strong>{p.approved}</strong> approved{p.requested ? ` · ${p.requested} asking` : ''}</li>)}
+        </ul>
+      </section>
+
+      <section aria-labelledby="eo-asg">
+        <h2 class="eo-h" id="eo-asg">Providers asking to serve</h2>
+        {queues.assignments.length === 0 ? <p class="eo-note">None yet. Verified providers ask from their provider page.</p> : (
+          <ul class="eo-cards" role="list">
+            {queues.assignments.map((a: any) => (
+              <li class="eo-card">
+                <p><strong>{a.provider.legalName}</strong> · {PROVIDER_KINDS[a.provider.kind as ProviderKind]?.label} · {a.provider.city} · {PROVIDER_STATUS_WORDS[a.provider.status]}</p>
+                <p class="eo-muted">{a.scope} · <strong>{a.status}</strong></p>
+                {a.status === 'requested' && (
+                  <form method="post" class="eo-inline">
+                    <input type="hidden" name="act" value="assignment" />
+                    <input type="hidden" name="id" value={a.id} />
+                    <label class="sr-only" for={`an-${a.id}`}>Note</label>
+                    <input class="input" id={`an-${a.id}`} name="note" maxlength="1000" placeholder="Note (needed to decline)" />
+                    <button class="btn btn-primary" name="decision" value="approve">Approve</button>
+                    <button class="btn" name="decision" value="decline">Decline</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="eo-res">
+        <h2 class="eo-h" id="eo-res">Room requests</h2>
+        {queues.reservations.length === 0 ? <p class="eo-note">No room requests.</p> : (
+          <ul class="eo-cards" role="list">
+            {queues.reservations.map((r: any) => (
+              <li class="eo-card">
+                <p><strong>{r.delegation ?? 'Desk booking'}</strong> · {r.hotel} · {r.rooms} rooms, {r.guests} guests · {day(r.checkIn)} – {day(r.checkOut)} · <strong>{r.status}</strong></p>
+                <p class="eo-muted">{r.ref}{r.note ? ` · ${r.note}` : ''}</p>
+                {['requested', 'confirmed'].includes(r.status) && (
+                  <form method="post" class="eo-inline">
+                    <input type="hidden" name="act" value="reservation" />
+                    <input type="hidden" name="id" value={r.id} />
+                    {r.status === 'requested' && <><button class="btn btn-primary" name="decision" value="confirm">Confirm</button><button class="btn" name="decision" value="decline">Decline</button></>}
+                    <button class="btn btn-ghost" name="decision" value="cancel">Cancel</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="eo-trv">
+        <h2 class="eo-h" id="eo-trv">Travel requests</h2>
+        {queues.travel.length === 0 ? <p class="eo-note">No travel requests.</p> : (
+          <ul class="eo-cards" role="list">
+            {queues.travel.map((t: any) => (
+              <li class="eo-card">
+                <p><strong>{t.delegation ?? 'Desk'}</strong> · {TRAVEL_KINDS[t.kind as keyof typeof TRAVEL_KINDS]} · {day(t.travelDate)}{t.travelTime ? ` ${t.travelTime}` : ''} · {t.fromPlace} → {t.toPlace} · {t.headcount} people · <strong>{t.status}</strong></p>
+                {t.note && <p class="eo-muted">{t.note}</p>}
+                {t.status === 'requested' && (
+                  <form method="post" class="eo-inline">
+                    <input type="hidden" name="act" value="travel" />
+                    <input type="hidden" name="id" value={t.id} />
+                    <label class="sr-only" for={`tp-${t.id}`}>Transport provider</label>
+                    <select class="input" id={`tp-${t.id}`} name="providerId">
+                      {queues!.transport.length === 0 ? <option value="">No transport provider approved for this event</option> : queues!.transport.map((p: any) => <option value={p.id}>{p.name}</option>)}
+                    </select>
+                    <label class="sr-only" for={`tn-${t.id}`}>Note</label>
+                    <input class="input" id={`tn-${t.id}`} name="note" maxlength="1000" placeholder="Vehicle, driver, pickup point" />
+                    <button class="btn btn-primary" name="decision" value="arrange">Arranged</button>
+                    <button class="btn btn-ghost" name="decision" value="cancel">Cancel</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="eo-acr">
+        <h2 class="eo-h" id="eo-acr">Credentials</h2>
+        <div class="eo-forms">
+          <form method="post" class="eo-form">
+            <input type="hidden" name="act" value="bulk" />
+            <p class="eo-muted">Every member of every approved delegation who has none yet: athletes, coaches, team managers and officials, and team medical staff. Safe to run again.</p>
+            <button class="btn btn-primary" type="submit">Issue delegation credentials</button>
+          </form>
+          <form method="post" class="eo-form">
+            <input type="hidden" name="act" value="issue" />
+            <label for="eo-holder">Name on the credential</label>
+            <input class="input" id="eo-holder" name="holderName" maxlength="120" required />
+            <label for="eo-cat">Category</label>
+            <select class="input" id="eo-cat" name="category" required>
+              {Object.entries(ACCREDITATION_CATEGORIES).map(([k, label]) => <option value={k}>{label}</option>)}
+            </select>
+            <button class="btn" type="submit">Issue one credential</button>
+          </form>
+        </div>
+        {queues.accreditations.length > 0 && (
+          <ul class="eo-list" role="list">
+            {queues.accreditations.map((a: any) => (
+              <li>
+                <a href={`/accreditation/${a.token}`}>{a.holderName}</a> <span class="eo-muted">{ACCREDITATION_CATEGORIES[a.category as keyof typeof ACCREDITATION_CATEGORIES]} · {a.ref} · {a.status}</span>
+                {a.status === 'active' && (
+                  <form method="post" class="eo-inline eo-inline-sm">
+                    <input type="hidden" name="act" value="revoke" />
+                    <input type="hidden" name="id" value={a.id} />
+                    <label class="sr-only" for={`rv-${a.id}`}>Reason</label>
+                    <input class="input" id={`rv-${a.id}`} name="reason" maxlength="500" placeholder="Reason" required />
+                    <button class="btn btn-ghost" type="submit">Revoke</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="eo-inc">
+        <h2 class="eo-h" id="eo-inc">Incidents</h2>
+        <form method="post" class="eo-form">
+          <input type="hidden" name="act" value="incident" />
+          <div class="eo-two">
+            <div>
+              <label for="eo-ik">Kind</label>
+              <select class="input" id="eo-ik" name="kind">{INCIDENT_KINDS.map((k) => <option value={k}>{k}</option>)}</select>
+            </div>
+            <div>
+              <label for="eo-is">Severity</label>
+              <select class="input" id="eo-is" name="severity">{SEVERITIES.map((k) => <option value={k}>{k}</option>)}</select>
+            </div>
+          </div>
+          <label for="eo-isum">What happened</label>
+          <input class="input" id="eo-isum" name="summary" maxlength="1000" required aria-describedby="eo-isum-help" />
+          <p class="eo-muted" id="eo-isum-help">No medical details or names of patients here: the medical team keeps those.</p>
+          <label for="eo-iloc">Where (optional)</label>
+          <input class="input" id="eo-iloc" name="location" maxlength="160" />
+          <button class="btn" type="submit">Log the incident</button>
+        </form>
+        {queues.incidents.length > 0 && (
+          <ul class="eo-cards" role="list">
+            {queues.incidents.map((i: any) => (
+              <li class="eo-card">
+                <p><strong>{i.kind} · {i.severity}</strong> · {i.summary}{i.location ? ` · ${i.location}` : ''} · <strong>{i.status}</strong></p>
+                <p class="eo-muted">{i.ref}{i.closedNote ? ` · closed: ${i.closedNote}` : ''}</p>
+                {i.status === 'open' && (
+                  <form method="post" class="eo-inline">
+                    <input type="hidden" name="act" value="close" />
+                    <input type="hidden" name="id" value={i.id} />
+                    <label class="sr-only" for={`ic-${i.id}`}>How it was closed</label>
+                    <input class="input" id={`ic-${i.id}`} name="note" maxlength="1000" placeholder="How it was closed" required />
+                    <button class="btn" type="submit">Close</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  )}
+</AdminShell>
+
+<style>
+  .eo-ok, .eo-bad { padding: 10px 14px; border-radius: 8px; margin: 0 0 16px; max-width: 72ch; }
+  .eo-ok { background: rgba(46, 125, 50, .1); }
+  .eo-bad { background: rgba(196, 48, 43, .1); }
+  .eo-note, .eo-muted { color: var(--muted); font-size: .87rem; }
+  .eo-h { font-size: 1.1rem; margin: 28px 0 10px; }
+  .eo-h3 { font-size: .95rem; margin: 18px 0 6px; }
+  .eo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .eo-list > li { overflow-wrap: anywhere; }
+  .eo-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .eo-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
+  .eo-card p { margin: 0 0 4px; }
+  .eo-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+  .eo-tiles > div { border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 2px; }
+  .eo-tiles span { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .eo-tiles strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+  .eo-tiles strong.warn { color: var(--red); }
+  .eo-tiles em { font-style: normal; font-size: .8rem; color: var(--muted); }
+  .eo-inline { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+  .eo-inline .input { flex: 1 1 220px; min-width: 0; }
+  .eo-inline-sm { display: inline-flex; margin: 4px 0 0 8px; }
+  .eo-forms { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin-bottom: 14px; }
+  .eo-form { display: grid; gap: 6px; max-width: 560px; }
+  .eo-form label, .eo-filter label { font-size: .85rem; font-weight: 600; }
+  .eo-form .btn { justify-self: start; }
+  .eo-two { display: grid; gap: 0 12px; grid-template-columns: 1fr 1fr; }
+  .eo-two > div { display: grid; gap: 6px; }
+  .eo-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 14px; }
+  .eo-dl { display: grid; gap: 4px 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); margin: 8px 0; font-size: .85rem; }
+  .eo-dl dt { color: var(--muted); font-size: .75rem; }
+  .eo-dl dd { margin: 0; white-space: pre-wrap; }
+</style>

@@ -831,6 +831,16 @@ export const EVENT_TYPES = {
     floor: 'confidential', publicFields: [],
     means: 'A support ticket was opened.',
   },
+  /**
+   * The support desk answered a conversation. The notification is queued
+   * straight onto the account that started it. Carries the reference only.
+   */
+  SUPPORT_TICKET_REPLY: {
+    floor: 'confidential', publicFields: [],
+    payload: ['ticketNo'],
+    consumers: ['notifications'],
+    means: 'The support desk replied to a conversation. Told to the account that started it only.',
+  },
   DISCIPLINARY_CASE_OPENED: {
     floor: 'restricted', publicFields: [],
     means: 'A disciplinary case was opened.',

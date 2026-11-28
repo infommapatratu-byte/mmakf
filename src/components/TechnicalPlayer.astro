@@ -23,6 +23,21 @@
  * its own.
  *
  * ═══════════════════════════════════════════════════════════════════════════
+ * A PICTURE FIRST, THE PLAYER ON A PRESS (owner, 28 November 2026)
+ * ═══════════════════════════════════════════════════════════════════════════
+ *
+ * "No compute expense", and every page must work on a phone. So a cleared
+ * recording renders as YouTube's own thumbnail — fetched by the visitor's
+ * browser from YouTube's image servers — with a play button. Nothing else is
+ * loaded from YouTube until somebody presses it; then the IFrame API loads once
+ * for the page and mounts that one player. A page of ten recordings costs ten
+ * small pictures, not ten players, and no request touches this site's servers.
+ * Without scripting the picture is a plain link to the recording on YouTube.
+ *
+ * `compact` is for grids: the picture and YouTube's own controls. The learning
+ * controls below (step, speed, loop, chapters) are the full player.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════
  * AND THE CHAPTERS ARE NEVER INVENTED
  * ═══════════════════════════════════════════════════════════════════════════
  *
@@ -76,24 +91,30 @@ export interface Props {
   cameraAngle?: CameraAngle | null;
   /** Why this recording is here, in the surface's own words. */
   caption?: string | null;
+  /** The picture and YouTube's own controls only, for grids of recordings. */
+  compact?: boolean;
 }
 
 const {
   videoId, title, channel, channelUrl, rights,
   durationSeconds = null, publishedOn = null,
-  chapters = [], cameraAngle = null, caption = null,
+  chapters = [], cameraAngle = null, caption = null, compact = false,
 } = Astro.props;
 
 /**
- * The cleared set, restated from src/db/library.ts's `mediaUse()` vocabulary.
+ * The cleared set, restated from src/db/library.ts's `mediaUse()` vocabulary:
+ * every value that function answers 'embed' for.
  *
  * Deliberately a LIST OF THE PERMITTED VALUES rather than a list of forbidden
  * ones. A new rights state added to the enum tomorrow is not-cleared by default
  * under this form, and would be publishable by default under the other — and
  * the direction a default fails in is the whole of the decision.
  */
-const CLEARED = ['cleared', 'federation_owned', 'licensed'];
-const mayEmbed = CLEARED.includes(rights);
+const CLEARED = ['cleared', 'federation_owned', 'licensed', 'embed_allowed'];
+/** A YouTube id is eleven of these. Anything else is not put in a URL. */
+const safeId = /^[A-Za-z0-9_-]{11}$/.test(videoId) ? videoId : null;
+const mayEmbed = CLEARED.includes(rights) && safeId !== null;
+const watch = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
 
 const mmss = (n: number) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
 
@@ -104,207 +125,254 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 ---
 
 {mayEmbed ? (
-  <figure class="tp" data-uid={uid} data-video={videoId}>
+  <figure class:list={['tp', { 'tp-compact': compact }]} data-uid={uid} data-video={safeId}>
     <div class="tp-stage">
-      <div id={`${uid}-frame`} class="tp-frame" data-video={videoId}></div>
-      <noscript>
-        <p class="tp-noscript">
-          The learning player needs JavaScript for its chapter, speed and loop controls.
-          <a href={`https://www.youtube.com/watch?v=${videoId}`} rel="noopener">Open the recording on YouTube</a>.
-        </p>
-      </noscript>
+      <div id={`${uid}-frame`} class="tp-frame"></div>
+      <a class="tp-poster" href={watch} rel="noopener" data-act="start" aria-label={`Play video: ${title}`}>
+        <img class="tp-poster-img" src={`https://i.ytimg.com/vi/${safeId}/hqdefault.jpg`} alt="" width="480" height="360" loading="lazy" decoding="async" />
+        <span class="tp-poster-play" aria-hidden="true">
+          <svg viewBox="0 0 68 48" width="64" height="45" aria-hidden="true"><path d="M66.5 7.7a8.5 8.5 0 0 0-6-6C55.2.3 34 .3 34 .3s-21.2 0-26.5 1.4a8.5 8.5 0 0 0-6 6C.1 13 .1 24 .1 24s0 11 1.4 16.3a8.5 8.5 0 0 0 6 6c5.3 1.4 26.5 1.4 26.5 1.4s21.2 0 26.5-1.4a8.5 8.5 0 0 0 6-6C67.9 35 67.9 24 67.9 24s0-11-1.4-16.3z" fill="#c4302b" /><path d="M45 24 27 14v20z" fill="#fff" /></svg>
+        </span>
+        {durationSeconds ? <span class="tp-poster-len" aria-hidden="true">{mmss(durationSeconds)}</span> : null}
+      </a>
     </div>
 
-    <div class="tp-bar" role="group" aria-label="Playback controls">
-      <button type="button" class="tp-btn" data-act="back">&minus;5s</button>
-      <button type="button" class="tp-btn" data-act="step-back" title="Approximate step, not a frame">&#9664;&#9664;</button>
-      <button type="button" class="tp-btn tp-play" data-act="play" aria-live="polite">Play</button>
-      <button type="button" class="tp-btn" data-act="step-fwd" title="Approximate step, not a frame">&#9654;&#9654;</button>
-      <button type="button" class="tp-btn" data-act="fwd">+5s</button>
+    {!compact && (
+      <>
+        <div class="tp-bar" role="group" aria-label="Playback controls">
+          <button type="button" class="tp-btn" data-act="back">&minus;5s</button>
+          <button type="button" class="tp-btn" data-act="step-back" title="Approximate step, not a frame" aria-label="Step back">&#9664;&#9664;</button>
+          <button type="button" class="tp-btn tp-play" data-act="play" aria-live="polite">Play</button>
+          <button type="button" class="tp-btn" data-act="step-fwd" title="Approximate step, not a frame" aria-label="Step forward">&#9654;&#9654;</button>
+          <button type="button" class="tp-btn" data-act="fwd">+5s</button>
 
-      <label class="tp-speed">
-        Speed
-        <select data-act="speed" aria-label="Playback speed">
-          {SPEEDS.map((s) => <option value={s} selected={s === 1}>{s}&times;</option>)}
-        </select>
-      </label>
+          <label class="tp-speed">
+            Speed
+            <select data-act="speed" aria-label="Playback speed">
+              {SPEEDS.map((s) => <option value={s} selected={s === 1}>{s}&times;</option>)}
+            </select>
+          </label>
 
-      <button type="button" class="tp-btn" data-act="loop" aria-pressed="false">Loop section</button>
-      <span class="tp-time" data-role="time" aria-live="off">0:00</span>
-    </div>
+          <button type="button" class="tp-btn" data-act="loop" aria-pressed="false">Loop section</button>
+          <span class="tp-time" data-role="time" aria-live="off">0:00</span>
+        </div>
 
-    <p class="tp-note">The ◀◀ and ▶▶ buttons step a fraction of a second; they are close to, not exactly, one frame.</p>
+        <p class="tp-note">The ◀◀ and ▶▶ buttons step a fraction of a second; they are close to, not exactly, one frame.</p>
 
-    {chapters.length > 0 ? (
-      <ol class="tp-chapters" aria-label="Chapters">
-        {chapters.map((c) => (
-          <li>
-            <button type="button" class="tp-chapter" data-act="seek" data-at={c.startSeconds}>
-              <span class="tp-at">{mmss(c.startSeconds)}</span>
-              <span class="tp-ch-title">{c.title}</span>
-              {c.source === 'ai' && <span class="pill">Machine-proposed</span>}
-            </button>
-          </li>
-        ))}
-      </ol>
-    ) : (
-      <p class="tp-empty">
-        No chapters have been recorded for this recording yet.
-      </p>
+        {chapters.length > 0 ? (
+          <ol class="tp-chapters" aria-label="Chapters">
+            {chapters.map((c) => (
+              <li>
+                <button type="button" class="tp-chapter" data-act="seek" data-at={c.startSeconds}>
+                  <span class="tp-at">{mmss(c.startSeconds)}</span>
+                  <span class="tp-ch-title">{c.title}</span>
+                  {c.source === 'ai' && <span class="pill">Machine-proposed</span>}
+                </button>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p class="tp-empty">
+            No chapters have been recorded for this recording yet.
+          </p>
+        )}
+      </>
     )}
 
     <figcaption class="tp-cap">
       <span class="tp-title">{title}</span>
       <span class="tp-meta">
         <a href={channelUrl} rel="noopener">{channel}</a>
-        {durationSeconds && <> &middot; {mmss(durationSeconds)}</>}
-        {publishedOn && <> &middot; published {publishedOn}</>}
-        {cameraAngle && cameraAngle !== 'unknown' && <> &middot; {cameraAngle.replace(/_/g, ' ')} view</>}
-        {cameraAngle === 'unknown' && <> &middot; <span class="text-muted">camera position not recorded</span></>}
+        {!compact && durationSeconds && <> &middot; {mmss(durationSeconds)}</>}
+        {!compact && publishedOn && <> &middot; published {publishedOn}</>}
+        {!compact && cameraAngle && cameraAngle !== 'unknown' && <> &middot; {cameraAngle.replace(/_/g, ' ')} view</>}
+        {!compact && cameraAngle === 'unknown' && <> &middot; <span class="text-muted">camera position not recorded</span></>}
       </span>
       {caption && <span class="tp-because">{caption}</span>}
     </figcaption>
   </figure>
 ) : (
   <div class="tp tp-blocked">
-    <div class="tp-blocked-head">Reference — not embedded</div>
     <p class="tp-title">{title}</p>
     <p class="tp-meta">
       <a href={channelUrl} rel="noopener nofollow">{channel}</a>
       {durationSeconds && <> &middot; {mmss(durationSeconds)}</>}
       {publishedOn && <> &middot; published {publishedOn}</>}
     </p>
-    <p class="tp-why">
-      MMAKF has not cleared the rights to show this recording, so it is cited rather than played here.
-      Embedding it would present somebody else&rsquo;s work as the federation&rsquo;s.
-    </p>
-    <a class="btn btn-ghost" href={`https://www.youtube.com/watch?v=${videoId}`} rel="noopener nofollow">
-      Watch it at the source &rarr;
+    <a class="btn btn-ghost" href={watch} rel="noopener nofollow">
+      Watch on YouTube &rarr;
     </a>
   </div>
 )}
 
-{mayEmbed && (
-  <script is:inline define:vars={{ uid, videoId }}>
-    /*
-     * The IFrame API is loaded ONCE per page however many players are on it, and
-     * only on a page that actually has a cleared recording — the script is not
-     * emitted at all in the blocked branch above, so a page full of references
-     * loads no third-party script.
-     */
-    (function () {
-      const mount = () => {
-        const holder = document.getElementById(uid + '-frame');
-        if (!holder || holder.dataset.ready) return;
-        holder.dataset.ready = '1';
+<script>
+  /*
+   * One script for every player on the page — Astro bundles it into a static
+   * file and includes it once. It loads NOTHING from YouTube by itself: the
+   * IFrame API is fetched on the first press of any player, once per page, and
+   * only the pressed player is mounted.
+   */
+  type Win = Window & {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+    __tpQueue?: Array<() => void>;
+    __tpLoading?: boolean;
+  };
+  const w = window as Win;
 
-        const player = new window.YT.Player(uid + '-frame', {
+  const withApi = (cb: () => void) => {
+    if (w.YT && w.YT.Player) { cb(); return; }
+    (w.__tpQueue ||= []).push(cb);
+    if (w.__tpLoading) return;
+    w.__tpLoading = true;
+    const prev = w.onYouTubeIframeAPIReady;
+    w.onYouTubeIframeAPIReady = () => {
+      if (typeof prev === 'function') prev();
+      (w.__tpQueue || []).splice(0).forEach((fn) => fn());
+    };
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  };
+
+  const fmt = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
+
+  const wire = (root: HTMLElement) => {
+    if (root.dataset.wired) return;
+    root.dataset.wired = '1';
+    const videoId = root.dataset.video || '';
+    const uid = root.dataset.uid || '';
+    const timeEl = root.querySelector<HTMLElement>('[data-role="time"]');
+    const playBtn = root.querySelector<HTMLElement>('[data-act="play"]');
+    const loopBtn = root.querySelector<HTMLElement>('[data-act="loop"]');
+
+    let player: any = null;
+    let ready = false;
+    let starting = false;
+    let failed = false;
+    /* Loop is a SECTION between two marks the student sets by pressing the
+       button twice: once to open the section, once to close it. */
+    let loopFrom: number | null = null;
+    let loopTo: number | null = null;
+
+    const at = () => (ready && player.getCurrentTime ? player.getCurrentTime() : 0);
+    const seek = (t: number) => player.seekTo(Math.max(0, t), true);
+
+    const start = () => {
+      starting = true;
+      root.classList.add('is-loading');
+      /* If YouTube cannot be reached (a blocker, a dead network), stop waiting
+         and let the next press follow the picture's link to YouTube itself. */
+      const giveUp = window.setTimeout(() => { if (!ready) { failed = true; root.classList.remove('is-loading'); } }, 10000);
+      withApi(() => {
+        player = new w.YT.Player(uid + '-frame', {
           videoId,
-          playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
+          playerVars: { rel: 0, playsinline: 1, autoplay: 1 },
+          events: {
+            onReady: (e: any) => {
+              ready = true;
+              window.clearTimeout(giveUp);
+              root.classList.remove('is-loading');
+              root.classList.add('is-live');
+              e.target.playVideo();
+            },
+            onStateChange: (e: any) => {
+              if (playBtn) playBtn.textContent = e.data === 1 ? 'Pause' : 'Play';
+            },
+          },
         });
+        if (timeEl) {
+          window.setInterval(() => {
+            if (!ready) return;
+            const t = at();
+            timeEl.textContent = fmt(t);
+            if (loopFrom !== null && loopTo !== null && t >= loopTo) seek(loopFrom);
+          }, 250);
+        }
+      });
+    };
 
-        const root = document.querySelector('[data-uid="' + uid + '"]');
-        if (!root) return;
-        const timeEl = root.querySelector('[data-role="time"]');
-        const playBtn = root.querySelector('[data-act="play"]');
-        const loopBtn = root.querySelector('[data-act="loop"]');
-
-        /* Loop is a SECTION between two marks the student sets by pressing the
-           button twice: once to open the section, once to close it. Simpler
-           than two controls, and it matches how somebody drilling a sequence
-           actually thinks — start here, end there, again. */
-        let loopFrom = null;
-        let loopTo = null;
-
-        const at = () => (player.getCurrentTime ? player.getCurrentTime() : 0);
-        const seek = (t) => player.seekTo(Math.max(0, t), true);
-        const fmt = (n) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
-
-        root.addEventListener('click', (ev) => {
-          const el = ev.target.closest('[data-act]');
-          if (!el) return;
-          const act = el.dataset.act;
-
-          if (act === 'play') {
-            const state = player.getPlayerState ? player.getPlayerState() : -1;
-            if (state === 1) { player.pauseVideo(); el.textContent = 'Play'; }
-            else { player.playVideo(); el.textContent = 'Pause'; }
-          } else if (act === 'back') seek(at() - 5);
-          else if (act === 'fwd') seek(at() + 5);
-          /* 0.04s ≈ one frame at 25fps. Approximate on purpose, and the caption
-             under the controls says so rather than implying accuracy. */
-          else if (act === 'step-back') { player.pauseVideo(); seek(at() - 0.04); }
-          else if (act === 'step-fwd') { player.pauseVideo(); seek(at() + 0.04); }
-          else if (act === 'seek') seek(Number(el.dataset.at || 0));
-          else if (act === 'loop') {
-            if (loopFrom === null) {
-              loopFrom = at();
-              loopBtn.textContent = 'End loop here';
-              loopBtn.setAttribute('aria-pressed', 'true');
-            } else if (loopTo === null) {
-              loopTo = at();
-              if (loopTo <= loopFrom) { loopFrom = null; loopTo = null; loopBtn.textContent = 'Loop section'; loopBtn.setAttribute('aria-pressed', 'false'); return; }
-              loopBtn.textContent = 'Looping ' + fmt(loopFrom) + '–' + fmt(loopTo) + ' — clear';
-            } else {
-              loopFrom = null; loopTo = null;
-              loopBtn.textContent = 'Loop section';
-              loopBtn.setAttribute('aria-pressed', 'false');
-            }
-          }
-        });
-
-        root.addEventListener('change', (ev) => {
-          const el = ev.target.closest('[data-act="speed"]');
-          if (!el) return;
-          player.setPlaybackRate(Number(el.value));
-        });
-
-        setInterval(() => {
-          if (!player.getCurrentTime) return;
-          const t = at();
-          if (timeEl) timeEl.textContent = fmt(t);
-          if (loopFrom !== null && loopTo !== null && t >= loopTo) seek(loopFrom);
-        }, 250);
-      };
-
-      if (window.YT && window.YT.Player) { mount(); return; }
-
-      /* Several players share one API load and one callback. */
-      window.__mmakfPlayerQueue = window.__mmakfPlayerQueue || [];
-      window.__mmakfPlayerQueue.push(mount);
-      if (!window.__mmakfPlayerLoading) {
-        window.__mmakfPlayerLoading = true;
-        const prev = window.onYouTubeIframeAPIReady;
-        window.onYouTubeIframeAPIReady = function () {
-          if (typeof prev === 'function') prev();
-          (window.__mmakfPlayerQueue || []).forEach((fn) => fn());
-        };
-        const tag = document.createElement('script');
-        tag.src = 'https://www.youtube.com/iframe_api';
-        document.head.appendChild(tag);
+    root.addEventListener('click', (ev) => {
+      const el = (ev.target as Element | null)?.closest<HTMLElement>('[data-act]');
+      if (!el) return;
+      const act = el.dataset.act;
+      if (!ready) {
+        /* The first press anywhere on the player starts it. */
+        if (failed) return; // the picture's link now goes to YouTube
+        ev.preventDefault();
+        if (!starting) start();
+        return;
       }
-    })();
-  </script>
-)}
+      if (act === 'play') {
+        if (player.getPlayerState() === 1) player.pauseVideo();
+        else player.playVideo();
+      } else if (act === 'back') seek(at() - 5);
+      else if (act === 'fwd') seek(at() + 5);
+      /* 0.04s ≈ one frame at 25fps. Approximate on purpose, and the caption
+         under the controls says so rather than implying accuracy. */
+      else if (act === 'step-back') { player.pauseVideo(); seek(at() - 0.04); }
+      else if (act === 'step-fwd') { player.pauseVideo(); seek(at() + 0.04); }
+      else if (act === 'seek') seek(Number(el.dataset.at || 0));
+      else if (act === 'loop' && loopBtn) {
+        if (loopFrom === null) {
+          loopFrom = at();
+          loopBtn.textContent = 'End loop here';
+          loopBtn.setAttribute('aria-pressed', 'true');
+        } else if (loopTo === null) {
+          loopTo = at();
+          if (loopTo <= loopFrom) {
+            loopFrom = null; loopTo = null;
+            loopBtn.textContent = 'Loop section';
+            loopBtn.setAttribute('aria-pressed', 'false');
+            return;
+          }
+          loopBtn.textContent = 'Looping ' + fmt(loopFrom) + '–' + fmt(loopTo) + ' — clear';
+        } else {
+          loopFrom = null; loopTo = null;
+          loopBtn.textContent = 'Loop section';
+          loopBtn.setAttribute('aria-pressed', 'false');
+        }
+      }
+    });
+
+    root.addEventListener('change', (ev) => {
+      const el = (ev.target as Element | null)?.closest<HTMLSelectElement>('[data-act="speed"]');
+      if (!el || !ready) return;
+      player.setPlaybackRate(Number(el.value));
+    });
+  };
+
+  document.querySelectorAll<HTMLElement>('.tp[data-video]').forEach(wire);
+</script>
 
 <style>
-  .tp { margin: 0 0 28px; }
-  .tp-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
-  .tp-frame { width: 100%; height: 100%; }
-  .tp-frame :global(iframe) { width: 100%; height: 100%; border: 0; }
+  .tp { margin: 0 0 28px; max-width: 100%; min-width: 0; }
+  .tp-compact { margin: 0; }
+  .tp-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; }
+  .tp-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
   /* The YouTube API REPLACES the placeholder with its own 640px iframe, which
      carries none of this component's scoped styles: pin any frame in the
      stage to the stage, or a phone gets a page 660px wide. */
   .tp-stage :global(iframe) { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
-  .tp { max-width: 100%; min-width: 0; }
-  .tp-noscript { color: #fff; padding: 16px; }
+
+  .tp-poster { position: absolute; inset: 0; display: block; color: #fff; }
+  .tp-poster-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tp-poster-play { position: absolute; inset: 0; display: grid; place-items: center; transition: transform .15s ease, opacity .15s ease; }
+  .tp-poster:hover .tp-poster-play, .tp-poster:focus-visible .tp-poster-play { transform: scale(1.08); }
+  .tp-poster:focus-visible { outline: 3px solid var(--gold, #c9a227); outline-offset: -3px; }
+  .tp-poster-len {
+    position: absolute; right: 8px; bottom: 8px; padding: 2px 6px; border-radius: 4px;
+    background: rgba(0, 0, 0, .78); font-size: .78rem; font-variant-numeric: tabular-nums;
+  }
+  .tp.is-loading .tp-poster-play { opacity: .55; }
+  .tp.is-live .tp-poster { display: none; }
 
   .tp-bar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 10px 0; border-bottom: 1px solid var(--border, rgba(0,0,0,.12));
   }
   .tp-btn {
-    font: inherit; font-size: .85rem; padding: 6px 10px; cursor: pointer;
+    font: inherit; font-size: .85rem; padding: 8px 10px; min-height: 40px; cursor: pointer;
     background: transparent; border: 1px solid var(--border, rgba(0,0,0,.2)); border-radius: 3px;
   }
   .tp-btn:hover { background: var(--bg2, rgba(0,0,0,.04)); }
@@ -324,18 +392,15 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
   .tp-chapter:hover { background: var(--bg2, rgba(0,0,0,.04)); }
   .tp-at { font-variant-numeric: tabular-nums; color: var(--gold-2, #8a6d1f); min-width: 4em; }
 
-  .tp-cap { margin-top: 12px; display: grid; gap: 4px; }
-  .tp-title { font-weight: 600; }
-  .tp-meta, .tp-because { font-size: .88rem; color: var(--muted); }
+  .tp-cap { margin-top: 10px; display: grid; gap: 3px; }
+  .tp-title { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .tp-compact .tp-title { font-size: .95rem; }
+  .tp-meta, .tp-because { font-size: .85rem; color: var(--muted); }
 
-  .tp-blocked { border: 1px solid var(--border, rgba(0,0,0,.14)); border-radius: 4px; padding: 18px; }
-  .tp-blocked-head {
-    font-size: .72rem; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--muted); margin-bottom: 8px;
-  }
-  .tp-why { font-size: .88rem; color: var(--muted); max-width: 62ch; margin: 8px 0 14px; }
+  .tp-blocked { border: 1px solid var(--border, rgba(0,0,0,.14)); border-radius: 6px; padding: 18px; }
 
   @media (max-width: 560px) {
     .tp-time { margin-left: 0; width: 100%; }
   }
+  @media (prefers-reduced-motion: reduce) { .tp-poster-play { transition: none; } }
 </style>

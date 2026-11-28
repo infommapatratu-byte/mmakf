@@ -1,0 +1,122 @@
+---
+// /accreditation/<token> — an event credential (src/db/event-ops.ts).
+//
+// The page a QR code opens. Anyone with the link sees whose credential it is,
+// for which event and zones, and whether it is valid now; nothing private beyond
+// the name. The event desk also sees the gate history and records a check-in
+// here — the check refuses a revoked, expired or not-yet-valid credential and a
+// zone the category does not open, and every check is kept.
+//
+// The QR is drawn on the server as SVG (src/lib/qr.ts): no script, no request.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { accreditationByToken, checkIn, isEventOpsError, ZONES } from '@/db/event-ops';
+import { qrSvg } from '@/lib/qr';
+import { SITE_ORIGIN } from '@/lib/brand';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+Astro.response.headers.set('X-Robots-Tag', 'noindex');
+
+const token = String(Astro.params.token ?? '');
+const configured = isConfigured();
+if (!configured || !/^[a-f0-9]{32}$/.test(token)) return new Response(null, { status: 404 });
+const identity = await identify(Astro.request.headers.get('cookie')).catch(() => null);
+const principal = identity?.principal ?? null;
+
+let result: { result: string; reason: string | null; zone: string } | null = null;
+let error: string | null = null;
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  try {
+    const r = await checkIn(db(), { principal, reason: null, authority: 'gate' }, token, form.get('zone'), form.get('gate'));
+    result = { result: r.result, reason: r.reason, zone: r.zone };
+  } catch (err: any) {
+    if (isEventOpsError(err)) error = err.message;
+    else if (err?.name === 'ForbiddenError') error = 'Only the event desk records check-ins.';
+    else { console.error('[accreditation] check-in failed', err); error = 'The check-in could not be recorded. Try again.'; }
+  }
+}
+
+const a = await accreditationByToken(db(), token, principal);
+if (!a) return new Response(null, { status: 404 });
+const url = `${SITE_ORIGIN}/accreditation/${token}`;
+const svg = qrSvg(url, `QR code for the credential of ${a.holderName}`, 220);
+const STANDING: Record<string, string> = { valid: 'Valid now', revoked: 'Revoked', expired: 'Expired', not_yet: 'Not valid yet' };
+const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+---
+
+<Base title={`Credential — ${a.event.title}`} description="An MMAKF event credential." noindex>
+  <section class="container ac-wrap">
+    <article class:list={['ac-card', a.standing]} aria-labelledby="ac-name">
+      <p class="ac-event">{a.event.title}</p>
+      <h1 class="ac-name" id="ac-name">{a.holderName}</h1>
+      <p class="ac-cat">{a.categoryLabel}</p>
+      <div class="ac-qr" set:html={svg} />
+      <p class:list={['ac-standing', a.standing]}><strong>{STANDING[a.standing]}</strong>{a.revokedReason ? ` — ${a.revokedReason}` : ''}</p>
+      <p class="ac-meta">Valid {when(a.validFrom)} – {when(a.validTo)}</p>
+      <h2 class="ac-h">Opens</h2>
+      <ul class="ac-zones" role="list">{a.zones.map((z) => <li>{z.label}</li>)}</ul>
+      <p class="ac-ref">{a.ref}</p>
+    </article>
+
+    {a.staff && (
+      <section class="ac-desk" aria-labelledby="ac-desk-h">
+        <h2 class="ac-h" id="ac-desk-h">Gate check</h2>
+        {result && (
+          <p class:list={['ac-result', result.result]} role="status">
+            <strong>{result.result === 'admitted' ? 'Admit' : 'Refuse'}</strong> — {ZONES[result.zone as keyof typeof ZONES]}{result.reason ? `. ${result.reason}` : ''}
+          </p>
+        )}
+        {error && <p class="ac-result refused" role="alert">{error}</p>}
+        <form method="post" class="ac-form">
+          <label for="ac-zone">Zone</label>
+          <select class="input" id="ac-zone" name="zone" required>
+            {Object.entries(ZONES).map(([k, label]) => <option value={k}>{label}</option>)}
+          </select>
+          <label for="ac-gate">Gate (optional)</label>
+          <input class="input" id="ac-gate" name="gate" maxlength="60" />
+          <button class="btn btn-primary" type="submit">Check</button>
+        </form>
+        {a.checkins.length > 0 && (
+          <ol class="ac-history" role="list">
+            {a.checkins.map((c: any) => (
+              <li>{when(c.at)} · {ZONES[c.zone as keyof typeof ZONES] ?? c.zone}{c.gate ? ` · ${c.gate}` : ''} · <strong>{c.result}</strong>{c.reason ? ` — ${c.reason}` : ''}</li>
+            ))}
+          </ol>
+        )}
+      </section>
+    )}
+  </section>
+</Base>
+
+<style>
+  .ac-wrap { padding-block: 2rem 4rem; display: grid; gap: 1.5rem; justify-items: center; }
+  .ac-card {
+    width: min(100%, 380px); border: 2px solid var(--border, rgba(0, 0, 0, 0.15)); border-radius: 16px;
+    padding: 1.2rem; text-align: center; display: grid; gap: 0.35rem; justify-items: center; background: var(--card, #fff);
+  }
+  .ac-card.valid { border-color: rgba(46, 125, 50, 0.7); }
+  .ac-card.revoked, .ac-card.expired { border-color: rgba(196, 48, 43, 0.7); }
+  .ac-event { margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .ac-name { font-size: 1.5rem; margin: 0; overflow-wrap: anywhere; }
+  .ac-cat { margin: 0; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.85rem; }
+  .ac-qr :global(svg) { width: min(220px, 70vw); height: auto; margin: 0.5rem 0; }
+  .ac-standing { margin: 0; }
+  .ac-standing.valid { color: #2e7d32; }
+  .ac-standing.revoked, .ac-standing.expired { color: #c4302b; }
+  .ac-meta, .ac-ref { margin: 0; font-size: 0.82rem; color: var(--muted); }
+  .ac-h { font-size: 0.95rem; margin: 0.6rem 0 0.2rem; }
+  .ac-zones { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: center; }
+  .ac-zones li { font-size: 0.8rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border, rgba(0, 0, 0, 0.2)); }
+  .ac-desk { width: min(100%, 560px); display: grid; gap: 0.6rem; }
+  .ac-form { display: grid; gap: 0.35rem; }
+  .ac-form label { font-size: 0.85rem; font-weight: 600; }
+  .ac-form .btn { justify-self: start; margin-top: 0.4rem; }
+  .ac-result { padding: 0.8rem 1rem; border-radius: 8px; margin: 0; font-size: 1.05rem; }
+  .ac-result.admitted { background: rgba(46, 125, 50, 0.12); }
+  .ac-result.refused { background: rgba(196, 48, 43, 0.12); }
+  .ac-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.85rem; color: var(--muted); }
+</style>

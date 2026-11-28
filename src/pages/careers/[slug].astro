@@ -50,10 +50,11 @@ import { identify } from '@/lib/session';
 import { applyForVacancy, isWorkforceError } from '@/db/workforce';
 import {
   careerVacancy, applicationWindow, completeApplication,
-  LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
+  LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, STAGE_NEXT, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
 import { registerAccount, isOnboardingError } from '@/db/onboarding';
 import { turnOnApplicationNotices } from '@/db/applicant-desk';
+import { roleContext, HOW_APPLYING_WORKS } from '@/lib/job-description';
 import { createUserSessionCookie } from '@/lib/auth';
 import * as dbs from '@/db/schema';
 import { eq } from 'drizzle-orm';
@@ -211,6 +212,8 @@ const where = (v: any) => {
   return at || v.location || '';
 };
 /** Responsibilities as HR wrote them: one per line, or separated by semicolons. */
+// The team, the level and the terms of work around the post's own text (src/lib/job-description.ts).
+const context = vacancy ? roleContext(vacancy) : null;
 const items = (text: string | null | undefined) => String(text ?? '').split(/\n|;\s*/).map((x) => x.trim()).filter(Boolean);
 const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES && st !== 'acceptance' && st !== 'onboarding') as Stage[]) : [];
 /** Every stage, offer to joining included, for the tracker on the receipt. */
@@ -377,12 +380,34 @@ const jobPosting = vacancy && intake.open ? (() => {
                 <p>{vacancy.skills}</p>
               </section>
             )}
+            {context && (context.team || context.level) && (
+              <section class="v-prose">
+                <h2>The team and the level</h2>
+                {context.team && <p>{context.team}</p>}
+                {context.level && <p>{context.level}</p>}
+                {vacancy.reportsTo && <p>The post reports to the {vacancy.reportsTo.replace(/^the\s+/i, '')}.</p>}
+              </section>
+            )}
+            {context && context.work.length > 0 && (
+              <section class="v-prose">
+                <h2>How the work is arranged</h2>
+                {context.work.map((line) => <p>{line}</p>)}
+              </section>
+            )}
             {stages.length > 0 && (
               <section class="v-prose">
                 <h2>How selection works</h2>
-                <ol class="v-stages">{stages.map((st) => <li>{STAGES[st]}</li>)}</ol>
+                <ol class="v-stages">
+                  {stages.map((st) => (
+                    <li><strong>{STAGES[st]}.</strong> {STAGE_NEXT[st]}</li>
+                  ))}
+                </ol>
               </section>
             )}
+            <section class="v-prose">
+              <h2>How applying works</h2>
+              <ul>{HOW_APPLYING_WORKS.map((line) => <li>{line}</li>)}</ul>
+            </section>
           </article>
 
           <aside class="v-apply" id="apply">
@@ -762,9 +787,10 @@ const jobPosting = vacancy && intake.open ? (() => {
   .v-prose { margin-bottom: var(--space-6, 1.5rem); padding: 0; border-top: 0; }
   .v-prose h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
   .v-prose p, .v-prose ul, .v-prose ol { max-width: 68ch; }
+  .v-prose p + p { margin-top: 0.65rem; }
   /* Keep the bullets and numbers inside the column, not in the page gutter. */
   .v-prose ul, .v-prose ol { padding-left: 1.4rem; }
-  .v-stages li { margin-bottom: 0.2rem; }
+  .v-stages li { margin-bottom: 0.45rem; line-height: 1.55; }
 
   .v-apply {
     padding: var(--space-5, 1.25rem);

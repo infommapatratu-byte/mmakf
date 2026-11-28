@@ -1,0 +1,232 @@
+---
+// /my/partner — a service provider's own page (src/db/event-ops.ts).
+//
+// The verification status of each provider record on the account; for a
+// verified provider, asking to serve an event and seeing the desk's decision;
+// for a hotel approved for an event, publishing room blocks and confirming or
+// declining the room requests that arrive. Only the account's own records.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  myProviders, upcomingEvents, requestToServe, addRoomBlock, decideReservation, isEventOpsError,
+  PROVIDER_KINDS, ROOM_TYPES, type ProviderKind,
+} from '@/db/event-ops';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+const userId = principal?.userId ?? null;
+if (configured && !userId) return Astro.redirect(`/my?next=${encodeURIComponent('/my/partner')}`, 303);
+
+const NOTICE: Record<string, string> = {
+  applied: 'Your application is with the event desk. Its decision will show here.',
+  serve: 'Your request to serve the event is with the event desk.',
+  block: 'Your rooms are published for this event. Delegations can now ask for them.',
+  decided: 'The reservation is updated.',
+};
+const done = Astro.url.searchParams.get('done');
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const rl = await rateLimit(Astro.request, 'provider-page', 60, 3600);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = 'Too many changes in a short time. Please wait a few minutes.';
+  } else {
+    try {
+      const ctx = { principal, reason: null, authority: 'provider' };
+      if (act === 'serve') {
+        await requestToServe(db(), principal, Number(form.get('providerId')), form.get('eventCode'), form.get('scope'));
+        return Astro.redirect('/my/partner?done=serve', 303);
+      }
+      if (act === 'block') {
+        await addRoomBlock(db(), principal, Number(form.get('providerId')), form.get('eventCode'), Object.fromEntries(form.entries()));
+        return Astro.redirect('/my/partner?done=block', 303);
+      }
+      if (act === 'confirm' || act === 'decline') {
+        await decideReservation(db(), ctx, Number(form.get('reservationId')), act);
+        return Astro.redirect('/my/partner?done=decided', 303);
+      }
+      Astro.response.status = 400;
+      error = 'Unknown action. Nothing was changed.';
+    } catch (err: any) {
+      if (isEventOpsError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[my/partner] failed', err); Astro.response.status = 500; error = 'That could not be saved just now. Nothing was changed.'; }
+    }
+  }
+}
+
+let providers: Awaited<ReturnType<typeof myProviders>> = [];
+let events: Awaited<ReturnType<typeof upcomingEvents>> = [];
+let failed = false;
+if (configured && userId) {
+  try {
+    providers = await myProviders(db(), userId);
+    if (providers.some((p: any) => p.status === 'approved')) events = await upcomingEvents(db());
+  } catch (err) {
+    console.error('[my/partner] read failed', err);
+    failed = true;
+  }
+}
+const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+const ASSIGNMENT: Record<string, string> = { requested: 'With the event desk', approved: 'Approved for this event', declined: 'Not approved for this event', withdrawn: 'Withdrawn' };
+const RES: Record<string, string> = { requested: 'Waiting for you', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
+---
+
+<Base title="My provider page — MMAKF" description="Your registration as a service provider to MMAKF events." noindex>
+  <PageHero eyebrow="Partners and services" title="My provider page" lead="Your verification, the events you serve, and for hotels, your rooms and the requests for them." />
+
+  <section class="container mp-wrap">
+    {done && NOTICE[done] && <p class="mp-ok" role="status">{NOTICE[done]}</p>}
+    {error && <p class="mp-bad" role="alert">{error}</p>}
+    {!configured ? (
+      <p class="mp-note">This is not available on this server.</p>
+    ) : failed ? (
+      <p class="mp-note">Your records could not be read just now. Please try again shortly.</p>
+    ) : providers.length === 0 ? (
+      <div class="mp-empty">
+        <p>You have not registered as a provider.</p>
+        <a class="btn btn-primary" href="/partners/apply">Register as a provider</a>
+      </div>
+    ) : (
+      <ul class="mp-list" role="list">
+        {providers.map((p: any) => (
+          <li class="mp-card">
+            <header class="mp-head">
+              <div>
+                <h2 class="mp-title">{p.tradingName || p.legalName}</h2>
+                <p class="mp-meta">{PROVIDER_KINDS[p.kind as ProviderKind]?.label} · {p.subtype} · {p.city} · <span class="mp-ref">{p.ref}</span></p>
+              </div>
+              <span class:list={['mp-status', p.status]}>{p.statusWords}</span>
+            </header>
+            {p.decisionNote && <p class="mp-note">Note from the event desk: {p.decisionNote}</p>}
+
+            {p.assignments.length > 0 && (
+              <>
+                <h3 class="mp-h">Events</h3>
+                <ul class="mp-plain" role="list">
+                  {p.assignments.map((a: any) => (
+                    <li>
+                      <strong>{a.eventTitle}</strong> <span class="mp-meta">{day(a.startsOn)}{a.endsOn && a.endsOn !== a.startsOn ? ` – ${day(a.endsOn)}` : ''}{a.eventCity ? ` · ${a.eventCity}` : ''}</span>
+                      <br /><span class="mp-meta">{ASSIGNMENT[a.status] ?? a.status}{a.decisionNote ? ` — ${a.decisionNote}` : ''}</span>
+                      {p.kind === 'hotel' && a.status === 'approved' && (
+                        <details class="mp-more">
+                          <summary>Publish rooms for this event</summary>
+                          <form method="post" class="mp-form">
+                            <input type="hidden" name="act" value="block" />
+                            <input type="hidden" name="providerId" value={p.id} />
+                            <input type="hidden" name="eventCode" value={a.eventCode} />
+                            <label for={`rt-${a.id}`}>Room type</label>
+                            <select class="input" id={`rt-${a.id}`} name="roomType" required>
+                              {Object.entries(ROOM_TYPES).map(([k, label]) => <option value={k}>{label}</option>)}
+                            </select>
+                            <label for={`bp-${a.id}`}>Beds per room</label>
+                            <input class="input" id={`bp-${a.id}`} name="bedsPerRoom" type="number" min="1" max="12" required />
+                            <label for={`rn-${a.id}`}>Rooms in this block</label>
+                            <input class="input" id={`rn-${a.id}`} name="roomsTotal" type="number" min="1" max="5000" required />
+                            <label for={`rr-${a.id}`}>Your rate (optional)</label>
+                            <input class="input" id={`rr-${a.id}`} name="rateText" maxlength="200" placeholder="For example: ₹3,000 a room a night" />
+                            <label for={`rm-${a.id}`}>Meals (optional)</label>
+                            <input class="input" id={`rm-${a.id}`} name="meals" maxlength="200" />
+                            <label for={`rp-${a.id}`}>Check-in, cancellation and other policies (optional)</label>
+                            <textarea class="input" id={`rp-${a.id}`} name="policies" rows="2" maxlength="1000"></textarea>
+                            <button class="btn btn-primary" type="submit">Publish</button>
+                          </form>
+                        </details>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {p.status === 'approved' && events.length > 0 && (
+              <details class="mp-more">
+                <summary>Ask to serve an event</summary>
+                <form method="post" class="mp-form">
+                  <input type="hidden" name="act" value="serve" />
+                  <input type="hidden" name="providerId" value={p.id} />
+                  <label for={`ev-${p.id}`}>Event</label>
+                  <select class="input" id={`ev-${p.id}`} name="eventCode" required>
+                    {events.filter((e: any) => !p.assignments.some((a: any) => a.eventCode === e.code)).map((e: any) => (
+                      <option value={e.code}>{e.title}{e.startsOn ? ` · ${day(e.startsOn)}` : ''}{e.city ? ` · ${e.city}` : ''}</option>
+                    ))}
+                  </select>
+                  <label for={`sc-${p.id}`}>What you will provide</label>
+                  <textarea class="input" id={`sc-${p.id}`} name="scope" rows="2" maxlength="1000" required></textarea>
+                  <button class="btn btn-primary" type="submit">Send the request</button>
+                </form>
+              </details>
+            )}
+
+            {p.blocks.length > 0 && (
+              <>
+                <h3 class="mp-h">Your rooms</h3>
+                {p.blocks.map((b: any) => (
+                  <div class="mp-block">
+                    <p><strong>{ROOM_TYPES[b.roomType as keyof typeof ROOM_TYPES] ?? b.roomType}</strong>, {b.bedsPerRoom} bed{b.bedsPerRoom === 1 ? '' : 's'} · {b.roomsHeld} of {b.roomsTotal} rooms requested{b.rateText ? ` · ${b.rateText}` : ''}</p>
+                    {b.reservations.length > 0 && (
+                      <ul class="mp-plain" role="list">
+                        {b.reservations.map((r: any) => (
+                          <li>
+                            <span class="mp-ref">{r.ref}</span> · {r.delegation ?? 'Event desk'} · {r.rooms} room{r.rooms === 1 ? '' : 's'}, {r.guests} guest{r.guests === 1 ? '' : 's'} · {day(r.checkIn)} – {day(r.checkOut)} · <strong>{RES[r.status] ?? r.status}</strong>
+                            {r.note && <><br /><span class="mp-meta">{r.note}</span></>}
+                            {r.status === 'requested' && (
+                              <form method="post" class="mp-inline">
+                                <input type="hidden" name="reservationId" value={r.id} />
+                                <button class="btn btn-primary" type="submit" name="act" value="confirm">Confirm</button>
+                                <button class="btn btn-ghost" type="submit" name="act" value="decline">Decline</button>
+                              </form>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+    <p class="mp-foot"><a href="/partners/apply">Register another kind of service</a> · <a href="/my/support">Talk to MMAKF support</a></p>
+  </section>
+</Base>
+
+<style>
+  .mp-wrap { padding-block: 2rem 4rem; }
+  .mp-ok, .mp-bad { padding: 0.8rem 1rem; border-radius: 8px; margin: 0 0 1.2rem; max-width: 72ch; }
+  .mp-ok { background: rgba(46, 125, 50, 0.1); border: 1px solid rgba(46, 125, 50, 0.35); }
+  .mp-bad { background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .mp-note, .mp-meta { color: var(--muted); font-size: 0.88rem; }
+  .mp-empty { display: grid; gap: 1rem; justify-items: start; }
+  .mp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.2rem; }
+  .mp-card { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; padding: 1rem 1.1rem; min-width: 0; }
+  .mp-head { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; justify-content: space-between; align-items: start; }
+  .mp-title { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+  .mp-ref { font-variant-numeric: tabular-nums; font-size: 0.82rem; }
+  .mp-status { font-size: 0.8rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid var(--border, rgba(0, 0, 0, 0.2)); }
+  .mp-status.approved { border-color: rgba(46, 125, 50, 0.6); }
+  .mp-status.rejected, .mp-status.suspended { border-color: rgba(196, 48, 43, 0.6); }
+  .mp-h { font-size: 0.95rem; margin: 1.1rem 0 0.4rem; }
+  .mp-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.7rem; }
+  .mp-plain > li { overflow-wrap: anywhere; }
+  .mp-more { margin-top: 0.8rem; }
+  .mp-more > summary { cursor: pointer; font-weight: 600; }
+  .mp-form { display: grid; gap: 0.35rem; max-width: 520px; margin-top: 0.6rem; }
+  .mp-form label { font-size: 0.85rem; font-weight: 600; margin-top: 0.35rem; }
+  .mp-form .btn { justify-self: start; margin-top: 0.5rem; }
+  .mp-block { padding: 0.6rem 0; border-top: 1px solid var(--border, rgba(0, 0, 0, 0.08)); }
+  .mp-inline { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
+  .mp-foot { margin-top: 2rem; font-size: 0.9rem; }
+</style>

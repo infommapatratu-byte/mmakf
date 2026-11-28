@@ -23,35 +23,41 @@ const otherGoverning = governing.slice(1);
 const initials = (name: string) =>
   name.replace(/^(Shihan|Sensei|Senpai)\s+/i, '').split(/\s+/).map((n) => n[0]).slice(0, 2).join('').toUpperCase();
 
-const committees = [
+// Owner, 28 November 2026: governance names only people at director level or
+// above; anyone else "should not be seen anywhere close to the governance".
+// So a committee names its chair only when that person holds a governing
+// office in the register above (leadershipTier). The committee and its remit
+// stay; nothing is deleted, and the people not named here are on /teachers.
+const governingNames = new Set(governing.map((p: any) => String(p.name ?? '').trim()));
+const committees: Array<{ name: string; chairName: string; chairOffice: string; remit: string }> = [
   {
     name: 'Technical Committee & Examination Board',
-    chair: 'Shihan Pramod Kumar Pathak (Chairman)',
+    chairName: 'Shihan Pramod Kumar Pathak', chairOffice: 'Chairman',
     remit: 'Custodian of the Shotokan syllabus. Sanctions all kyu and Dan examinations, appoints examiners, and rules on technical standards across every affiliated centre.',
   },
   {
     name: 'Tournament Commission',
-    chair: 'Sensei Sumitra Devi (Tournament Secretary)',
+    chairName: 'Sensei Sumitra Devi', chairOffice: 'Tournament Secretary',
     remit: 'Sanctions the federation calendar — district to state championships — appoints certified referees and judges, and maintains competition records and results.',
   },
   {
     name: "Women's Wing",
-    chair: 'Sensei Sumitra Devi (Head)',
+    chairName: 'Sensei Sumitra Devi', chairOffice: 'Head',
     remit: "Governs the Women's Empowerment Division: women-only batches, the 12-week school self-defense curriculum, and women-officials development.",
   },
   {
     name: 'Coaching & Referee Directorate',
-    chair: 'Sensei Vikas Pathak (Chief Instructor)',
+    chairName: 'Sensei Vikas Pathak', chairOffice: 'Chief Instructor',
     remit: 'Certifies judges, kumite referees and coaches; runs the annual referee seminar and instructor development pathway (see Affiliation & Certification).',
   },
   {
     name: 'Online Academy Directorate',
-    chair: 'Siddharth Prasad (Co-CEO)',
+    chairName: 'Siddharth Prasad', chairOffice: 'Co-CEO',
     remit: 'Operates the digital arm — recorded syllabus library, live classes, video-submission gradings, and WKF SportsID / Sportdata registrations.',
   },
   {
     name: 'Athletes Commission',
-    chair: 'Daksh Mohan Mishra (Chair)',
+    chairName: 'Daksh Mohan Mishra', chairOffice: 'Chair',
     remit: 'Represents competitive athletes in federation decisions and manages the Competitive / WKF Track from district level to international ranking.',
   },
 ];
@@ -138,7 +144,9 @@ const orgLevels = [
         {committees.map((c) => (
           <div class="card fade">
             <div class="card-title" style="font-size:1rem">{c.name}</div>
-            <div style="font-family:var(--font-display);font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:12px">{c.chair}</div>
+            {governingNames.has(c.chairName) && (
+              <div style="font-family:var(--font-display);font-size:.68rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin-bottom:12px">{c.chairName} ({c.chairOffice})</div>
+            )}
             <div class="card-body" style="font-size:.88rem">{c.remit}</div>
           </div>
         ))}

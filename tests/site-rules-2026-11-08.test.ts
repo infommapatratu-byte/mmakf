@@ -140,7 +140,9 @@ describe('readable on a phone', () => {
 describe('courses and the shop come first, and a phone has them one tap away', () => {
   it('the menu opens with Courses and Shop', () => {
     expect(PUBLIC_NAV.slice(0, 2).map((n) => n.href)).toEqual(['/courses', '/shop']);
-    expect(PUBLIC_ACTIONS.map((a) => a.href)).toEqual(['/register', '/courses', '/shop', '/affiliate-register']);
+    // Register still comes first. Since 28 November 2026 it opens the Registration
+    // Centre (the owner's registration brief), which leads on to /register.
+    expect(PUBLIC_ACTIONS.map((a) => a.href)).toEqual(['/registration-centre', '/courses', '/shop', '/affiliate-register']);
   });
   it('every public page carries the quick menu, and WhatsApp reads its number from the environment', () => {
     // Since 11 November 2026 the quick menu is the floating dock, not a fixed bottom bar.

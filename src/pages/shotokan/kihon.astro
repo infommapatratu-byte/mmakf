@@ -10,6 +10,8 @@
  */
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import VideoShelf from '@/components/VideoShelf.astro';
+import { playableOfType } from '@/lib/video-shelf';
 import { techniqueGroups, libraryStats } from '@/data/shotokan';
 import { canonicalFor, href as surfaceHref, type Surface } from '@/lib/surface';
 
@@ -20,6 +22,8 @@ const h = (p: string) => surfaceHref(surface, p);
 
 const groups = techniqueGroups();
 const stats = libraryStats();
+// Kihon on video: organisations' own uploads only, as pictures that play on a press.
+const kihonVideos = playableOfType(['kihon_reference', 'teaching_breakdown', 'technical_demonstration'], 6);
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -124,6 +128,25 @@ const jsonLd = {
       </div>
     </section>
   ))}
+
+  {/* ═══════ ON VIDEO ═══════ */}
+  {kihonVideos.length > 0 && (
+    <section class={groups.length % 2 === 0 ? 'bg2' : undefined} id="on-video">
+      <div class="container">
+        <div class="section-head fade">
+          <div class="eyebrow">On video</div>
+          <h2 class="display-2">Kihon, <em class="r">demonstrated</em>.</h2>
+          <div class="rule"></div>
+          <p class="lead">
+            Basics and their teaching, from the YouTube channels of the Shotokan organisations that filmed them,
+            shown as external references. Press a picture to play it.
+          </p>
+        </div>
+        <VideoShelf play={kihonVideos} />
+        <p style="margin-top:1.75rem"><a href={h('/shotokan/videos')}>Every recording in the library &rarr;</a></p>
+      </div>
+    </section>
+  )}
 
   {/* ═══════ ELSEWHERE ═══════ */}
   <section>

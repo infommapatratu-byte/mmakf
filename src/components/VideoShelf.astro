@@ -1,0 +1,70 @@
+---
+// A grid of recordings that works on a phone. Each item goes through
+// TechnicalPlayer — the one rights gate — as a picture that becomes YouTube's
+// player when pressed. `links` are recordings a page may only point at: plain
+// links to YouTube, no picture, no player. See src/lib/video-shelf.ts.
+import TechnicalPlayer from '@/components/TechnicalPlayer.astro';
+import { listedBy, type ShelfItem } from '@/lib/video-shelf';
+import type { RegisteredVideo } from '@/data/shotokan/video-register';
+
+interface Props {
+  play: readonly ShelfItem[];
+  links?: readonly RegisteredVideo[];
+  linksHeading?: string;
+}
+const { play, links = [], linksHeading = 'More on YouTube' } = Astro.props;
+---
+
+{play.length > 0 && (
+  <div class="vs-grid">
+    {play.map((it) => (
+      <div class="vs-item">
+        <TechnicalPlayer
+          compact
+          videoId={it.id}
+          title={it.title}
+          channel={it.channel}
+          channelUrl={it.channelUrl}
+          rights={it.rights}
+          durationSeconds={it.durationSeconds}
+          publishedOn={it.publishedOn}
+          caption={it.note}
+        />
+        {it.href && <a class="vs-link" href={it.href}>{it.hrefLabel ?? 'Read more'} &rarr;</a>}
+      </div>
+    ))}
+  </div>
+)}
+
+{links.length > 0 && (
+  <div class="vs-more">
+    <h3 class="vs-h">{linksHeading}</h3>
+    <ul class="vs-list">
+      {links.map((v) => (
+        <li>
+          <a href={`https://www.youtube.com/watch?v=${v.id}`} rel="noopener nofollow">{v.title}</a>
+          <span class="vs-by">{[v.channel, listedBy(v)].filter(Boolean).join(' · ')}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+)}
+
+<style>
+  .vs-grid {
+    display: grid;
+    gap: 1.6rem 1.25rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  }
+  .vs-item { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
+  .vs-link { font-size: 0.88rem; font-weight: 600; justify-self: start; padding: 4px 0; }
+  .vs-more { margin-top: 2rem; max-width: 72ch; }
+  .vs-h { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
+  .vs-list { list-style: none; margin: 0; padding: 0; }
+  .vs-list li {
+    display: grid; gap: 0.15rem; padding: 0.75rem 0; min-width: 0;
+    border-top: 1px solid var(--border, rgba(0, 0, 0, 0.1));
+  }
+  .vs-list a { overflow-wrap: anywhere; }
+  .vs-by { font-size: 0.82rem; color: var(--muted); }
+</style>

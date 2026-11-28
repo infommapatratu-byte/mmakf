@@ -14,6 +14,8 @@
  */
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
+import VideoShelf from '@/components/VideoShelf.astro';
+import { kataDemonstrations, footageItem } from '@/lib/video-shelf';
 import { KATA, TERMS, FEDERATION_KATA_FOOTAGE, kataGroups, VIDEO_POSITION, MOVEMENT_COUNT_NOTE } from '@/data/kata';
 import { canonicalFor, type Surface } from '@/lib/surface';
 
@@ -21,6 +23,11 @@ export const prerender = false;
 
 const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const groups = kataGroups();
+// The best playable demonstration of each kata that has one, and MMAKF's own
+// training footage. Pictures from YouTube; the player loads only on a press.
+const demonstrations = kataDemonstrations();
+const withVideo = new Set(demonstrations.map((d) => d.href));
+const footage = FEDERATION_KATA_FOOTAGE.map((f) => footageItem(f, { note: 'MMAKF training footage · general kata practice' }));
 const termCount = Object.keys(TERMS).length;
 
 /**
@@ -116,6 +123,7 @@ const jsonLd = {
               <div class="kata-card-top">
                 <span class="kata-kanji" lang="ja">{k.kanji}</span>
                 {k.movements !== null && <span class="pill">{k.movements} movements</span>}
+                {withVideo.has(`/kata/${k.slug}`) && <span class="pill kata-video-pill">Video</span>}
               </div>
               <div class="card-title" style="font-size:1.05rem">{k.name}</div>
               <div class="kata-meaning">{k.meaning}</div>
@@ -131,8 +139,26 @@ const jsonLd = {
     </section>
   ))}
 
+  {/* ═══════ ON VIDEO ═══════ */}
+  {demonstrations.length > 0 && (
+    <section id="on-video">
+      <div class="container">
+        <div class="section-head fade">
+          <div class="eyebrow">On video</div>
+          <h2 class="display-2">Kata, <em class="r">performed</em>.</h2>
+          <div class="rule"></div>
+          <p class="lead">
+            Demonstrations from the YouTube channels of the Shotokan organisations that filmed them, shown as
+            external references. Press a picture to play it.
+          </p>
+        </div>
+        <VideoShelf play={demonstrations} />
+      </div>
+    </section>
+  )}
+
   {/* ═══════ FOOTAGE ═══════ */}
-  <section>
+  <section id="footage" class={demonstrations.length > 0 ? 'bg2' : undefined}>
     <div class="container">
       <div class="section-head fade">
         <div class="eyebrow">Footage</div>
@@ -141,29 +167,12 @@ const jsonLd = {
         <p class="lead">{VIDEO_POSITION}</p>
       </div>
 
-      {FEDERATION_KATA_FOOTAGE.length === 0 ? (
+      {footage.length === 0 ? (
         <div class="panel fade">
           <p class="panel-p">No federation kata footage has been checked and published here yet.</p>
         </div>
       ) : (
-        <div class="grid grid-2">
-          {FEDERATION_KATA_FOOTAGE.map((f) => (
-            <div class="card fade">
-              <div class="card-eyebrow">Training footage &mdash; not a named kata</div>
-              <div class="card-title" style="font-size:1rem">{f.title}</div>
-              <div class="card-body">
-                <a href={f.channelUrl} rel="noopener">{f.channel}</a> &middot; {Math.round(f.durationSeconds / 60)} min
-                &middot; published {f.publishedOn}
-              </div>
-              <p class="evidence">
-                <strong>Checked {f.verifiedOn}.</strong> {f.verifiedBy}
-              </p>
-              <a class="btn btn-gold" href={`https://www.youtube.com/watch?v=${f.youtubeId}`} rel="noopener">
-                Watch on YouTube &rarr;
-              </a>
-            </div>
-          ))}
-        </div>
+        <VideoShelf play={footage} />
       )}
     </div>
   </section>
@@ -313,4 +322,5 @@ const jsonLd = {
   .term-romaji { font-weight: 600; color: var(--white); white-space: nowrap; }
   .term-kanji { font-size: 1.05rem; color: var(--off-white); white-space: nowrap; }
   .terms-tbl td.text-muted { line-height: 1.7; min-width: 320px; }
+  .kata-video-pill { border-color: var(--red, #c4302b); }
 </style>

@@ -29,6 +29,9 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { supportDesk, supportCounts, SUPPORT_CATEGORIES } from '@/db/support';
+import { deskConversation, deskReply, deskResolve, deskUnreadByTicket, isConversationError } from '@/db/support-conversations';
+import { CaseError } from '@/db/cases';
+import { readSubmission } from '@/lib/form-intake';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -45,6 +48,48 @@ const breachedOnly = Astro.url.searchParams.get('breached') === '1';
 
 let rows: any[] = [];
 let counts = { open: 0, unassigned: 0, escalated: 0, awaitingMember: 0, breached: 0 };
+
+// ── One conversation: read it, reply, write an internal note, resolve ──────
+// (src/db/support-conversations.ts; owner's brief of 28 November 2026 asks for
+// in-house support the desk answers here, not by email). Every action goes
+// through the per-ticket desk gate, so a scoped administrator reaches only the
+// tickets of their own units.
+const threadId = Astro.url.searchParams.get('view') === 'thread' ? Number(Astro.url.searchParams.get('id')) : NaN;
+const done = Astro.url.searchParams.get('done');
+const DONE: Record<string, string> = { reply: 'Your reply is sent. The member is told on their account and devices.', note: 'Your note is saved. Only staff see it.', resolved: 'The conversation is resolved, and the member is told.' };
+let thread: Awaited<ReturnType<typeof deskConversation>> | null = null;
+let threadError: string | null = null;
+if (principal && Number.isInteger(threadId) && threadId > 0 && isConfigured()) {
+  const actx = { principal, reason: null, authority: 'support-desk' };
+  if (Astro.request.method === 'POST') {
+    const form = await readSubmission(Astro.request);
+    const act = String(form.get('act') ?? '');
+    try {
+      if (act === 'reply') {
+        const internal = form.get('internal') === 'yes';
+        await deskReply(db(), actx, threadId, form.get('body'), internal);
+        return Astro.redirect(`${h('/admin/support')}?view=thread&id=${threadId}&done=${internal ? 'note' : 'reply'}#thread`, 303);
+      }
+      if (act === 'resolve') {
+        await deskResolve(db(), actx, threadId, form.get('resolution'));
+        return Astro.redirect(`${h('/admin/support')}?view=thread&id=${threadId}&done=resolved#thread`, 303);
+      }
+      Astro.response.status = 400;
+      threadError = 'Unknown action. Nothing was changed.';
+    } catch (err: any) {
+      Astro.response.status = isConversationError(err) || err instanceof CaseError ? 400 : err?.name === 'ForbiddenError' ? 403 : 500;
+      threadError = Astro.response.status === 500 ? 'That could not be saved just now. Nothing was changed.' : String(err?.message ?? err);
+      if (Astro.response.status === 500) console.error('[admin/support] action failed', err);
+    }
+  }
+  try {
+    thread = await deskConversation(db(), principal, threadId);
+  } catch (err: any) {
+    threadError = threadError ?? (err?.name === 'ForbiddenError' ? 'That ticket is outside your desk.' : 'That ticket could not be opened.');
+  }
+}
+const when = (d: any) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+let unread = new Map<number, number>();
 
 // A deployment with no database has not failed at anything; a query that threw
 // has. They were one variable and they are two, because only one of them is
@@ -66,6 +111,7 @@ if (principal && canAnywhere(principal, 'support:read')) {
       });
       counts = await supportCounts(db(), principal);
       counted = true;
+      unread = await deskUnreadByTicket(db(), rows.map((r: any) => r.id));
     } catch (err: any) {
       failure = String(err?.message ?? err);
     }
@@ -87,7 +133,8 @@ const categoryLabel = (v: unknown) =>
 const columns: Column[] = [
   // First column, so it is what the record is called when a row collapses on a
   // phone. A record headed by a reference number is a record nobody can scan.
-  { key: 'subject', header: 'Subject' },
+  { key: 'subject', header: 'Subject', href: (r: any) => `${h('/admin/support')}?view=thread&id=${r.id}#thread` },
+  { key: 'unread', header: 'New messages', numeric: true, render: (r: any) => (unread.get(r.id) ? `${unread.get(r.id)} new` : null) },
   { key: 'ticketNo', header: 'Reference' },
   { key: 'category', header: 'Category', render: (r: any) => categoryLabel(r.category) },
   { key: 'department', header: 'Department' },
@@ -155,10 +202,8 @@ const emptyAction = breachedOnly || unassignedOnly
       { name: 'Support desk', url: h('/admin/support') },
     ],
     /* The two views that are not a category. Category is a filter, below.
-
-       No action bar: nothing in the admin surface answers, assigns or closes a
-       ticket yet, and §13's one dominant action is not a reason to invent a
-       route. */
+       Answering and resolving happen on each ticket's own view (?view=thread),
+       opened from its subject in the list. */
     tabs: [
       { label: 'All', href: h('/admin/support') },
       { label: 'Unassigned', href: `${h('/admin/support')}?unassigned=1` },
@@ -182,6 +227,56 @@ const emptyAction = breachedOnly || unassignedOnly
     </dl>
   )}
 
+  {(thread || threadError) && (
+    <section class="th" id="thread" aria-labelledby="th-h">
+      {done && DONE[done] && <p class="th-ok" role="status">{DONE[done]}</p>}
+      {threadError && <p class="th-bad" role="alert">{threadError}</p>}
+      {thread && (
+        <>
+          <h2 class="th-h" id="th-h">{thread.ticket.subject}</h2>
+          <p class="th-meta">
+            {thread.ticket.ticketNo} · {categoryLabel(thread.ticket.category)} · <strong>{thread.statusWords}</strong>
+            {thread.ticket.contactEmail && <> · {thread.ticket.contactEmail}</>}
+            {thread.ticket.confidential && <> · <strong>Confidential</strong></>}
+          </p>
+          <ol class="th-msgs" role="list">
+            <li class="th-msg req">
+              <p class="th-who">Member · {when(thread.ticket.createdAt)}</p>
+              <p class="th-body">{thread.ticket.body}</p>
+            </li>
+            {thread.messages.map((m: any) => (
+              <li class:list={['th-msg', { req: m.authorKind === 'requester', staff: m.authorKind === 'staff', note: m.internal }]}>
+                <p class="th-who">{m.internal ? 'Internal note' : m.authorKind === 'requester' ? 'Member' : m.authorKind === 'staff' ? (m.authorName ?? 'Support') : 'System'} · {when(m.at)}</p>
+                <p class="th-body">{m.body}</p>
+              </li>
+            ))}
+          </ol>
+          {thread.canWrite ? (
+            <div class="th-forms">
+              <form method="post" class="th-form">
+                <input type="hidden" name="act" value="reply" />
+                <label class="th-label" for="th-body">Reply to the member, or write a note for staff</label>
+                <textarea class="input" id="th-body" name="body" rows="4" required maxlength="4000"></textarea>
+                <label class="th-check"><input type="checkbox" name="internal" value="yes" /> Internal note (the member does not see it)</label>
+                <button class="btn btn-primary" type="submit">Send</button>
+              </form>
+              {!thread.closed && (
+                <form method="post" class="th-form">
+                  <input type="hidden" name="act" value="resolve" />
+                  <label class="th-label" for="th-res">Resolve, with what was done</label>
+                  <input class="input" id="th-res" name="resolution" required maxlength="4000" />
+                  <button class="btn" type="submit">Resolve</button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <p class="th-meta">You can read this conversation. Replying needs the support desk's write permission.</p>
+          )}
+          <p><a href={h('/admin/support')}>Back to the desk</a></p>
+        </>
+      )}
+    </section>
+  )}
   {!configured ? (
     /* Neither EmptyState nor ErrorState. Nothing failed and the desk is not
        empty — this deployment has no database to hold a ticket, which is a
@@ -224,6 +319,23 @@ const emptyAction = breachedOnly || unassignedOnly
 </AdminShell>
 
 <style>
+  .th { margin: 0 0 32px; padding: 20px; border: 1px solid var(--border); border-radius: 12px; max-width: 900px; }
+  .th-h { font-size: 1.2rem; margin: 0 0 4px; overflow-wrap: anywhere; }
+  .th-meta { color: var(--muted); font-size: .87rem; margin: 0 0 14px; }
+  .th-ok, .th-bad { padding: 10px 14px; border-radius: 8px; margin: 0 0 14px; }
+  .th-ok { background: rgba(46, 125, 50, .1); }
+  .th-bad { background: rgba(196, 48, 43, .1); }
+  .th-msgs { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+  .th-msg { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); max-width: 44rem; }
+  .th-msg.staff { justify-self: end; background: var(--bg-2); }
+  .th-msg.note { border-style: dashed; background: rgba(201, 162, 39, .08); }
+  .th-who { margin: 0 0 4px; font-size: .78rem; color: var(--muted); }
+  .th-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+  .th-forms { display: grid; gap: 18px; }
+  .th-form { display: grid; gap: 6px; max-width: 640px; }
+  .th-form .btn { justify-self: start; }
+  .th-label { font-weight: 600; font-size: .88rem; }
+  .th-check { font-size: .86rem; display: flex; gap: 8px; align-items: center; }
   .stats { display: flex; flex-wrap: wrap; gap: 0 36px; margin: 0; }
   .stats dt { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); max-width: 14ch; line-height: 1.4; }
   .stats dd {

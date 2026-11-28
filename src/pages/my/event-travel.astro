@@ -1,0 +1,217 @@
+---
+// /my/event-travel — a delegation manager's accommodation, travel and
+// credentials for each event their delegation is entered in (src/db/event-ops.ts).
+//
+// Only delegations the account manages (delegations.manager_user_id). Rooms
+// come from verified hotels approved for the event; a request stays
+// "requested" until the hotel confirms it. Transport is requested here and
+// arranged by the event desk.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import {
+  myDelegations, reserveRooms, decideReservation, requestTravel, decideTravel, isEventOpsError,
+  ROOM_TYPES, TRAVEL_KINDS, ACCREDITATION_CATEGORIES,
+} from '@/db/event-ops';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const configured = isConfigured();
+const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
+const principal = identity && !identity.shared ? identity.principal : null;
+const userId = principal?.userId ?? null;
+if (configured && !userId) return Astro.redirect(`/my?next=${encodeURIComponent('/my/event-travel')}`, 303);
+
+const NOTICE: Record<string, string> = {
+  reserved: 'Your rooms are requested. They are held for you while the hotel confirms.',
+  travel: 'Your travel request is with the event desk.',
+  cancelled: 'Cancelled.',
+};
+const done = Astro.url.searchParams.get('done');
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && principal) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const rl = await rateLimit(Astro.request, 'event-travel', 60, 3600);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = 'Too many changes in a short time. Please wait a few minutes.';
+  } else {
+    try {
+      const ctx = { principal, reason: null, authority: 'delegation-manager' };
+      const input = Object.fromEntries(form.entries());
+      if (act === 'reserve') { await reserveRooms(db(), principal, input); return Astro.redirect('/my/event-travel?done=reserved', 303); }
+      if (act === 'cancel-room') { await decideReservation(db(), ctx, Number(form.get('reservationId')), 'cancel'); return Astro.redirect('/my/event-travel?done=cancelled', 303); }
+      if (act === 'travel') { await requestTravel(db(), principal, input); return Astro.redirect('/my/event-travel?done=travel', 303); }
+      if (act === 'cancel-travel') { await decideTravel(db(), ctx, Number(form.get('requestId')), 'cancel'); return Astro.redirect('/my/event-travel?done=cancelled', 303); }
+      Astro.response.status = 400;
+      error = 'Unknown action. Nothing was changed.';
+    } catch (err: any) {
+      if (isEventOpsError(err)) { Astro.response.status = 400; error = err.message; }
+      else { console.error('[my/event-travel] failed', err); Astro.response.status = 500; error = 'That could not be saved just now. Nothing was changed.'; }
+    }
+  }
+}
+
+let list: Awaited<ReturnType<typeof myDelegations>> = [];
+let failed = false;
+if (configured && userId) {
+  try { list = await myDelegations(db(), userId); } catch (err) { console.error('[my/event-travel] read failed', err); failed = true; }
+}
+const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+const RES: Record<string, string> = { requested: 'Requested — the hotel has not confirmed yet', confirmed: 'Confirmed by the hotel', declined: 'Declined by the hotel', cancelled: 'Cancelled' };
+const TRV: Record<string, string> = { requested: 'With the event desk', arranged: 'Arranged', cancelled: 'Cancelled' };
+---
+
+<Base title="Delegation travel — MMAKF" description="Rooms, transfers and credentials for your delegation." noindex>
+  <PageHero eyebrow="Delegations" title="Rooms, travel and credentials" lead="For each event your delegation is entered in: ask for rooms, request transfers and open your members' credentials." />
+
+  <section class="container et-wrap">
+    {done && NOTICE[done] && <p class="et-ok" role="status">{NOTICE[done]}</p>}
+    {error && <p class="et-bad" role="alert">{error}</p>}
+    {!configured ? (
+      <p class="et-note">This is not available on this server.</p>
+    ) : failed ? (
+      <p class="et-note">Your delegations could not be read just now. Please try again shortly.</p>
+    ) : list.length === 0 ? (
+      <p class="et-note">Your account does not manage a delegation. A delegation's manager is set when it is entered for a competition.</p>
+    ) : (
+      list.map((d: any) => (
+        <article class="et-card" aria-labelledby={`d-${d.id}`}>
+          <header>
+            <h2 class="et-title" id={`d-${d.id}`}>{d.name}</h2>
+            <p class="et-meta">{d.eventTitle} · {day(d.startsOn)}{d.endsOn && d.endsOn !== d.startsOn ? ` – ${day(d.endsOn)}` : ''}{d.venue ? ` · ${d.venue}` : ''}{d.eventCity ? `, ${d.eventCity}` : ''} · {d.members} member{d.members === 1 ? '' : 's'} · delegation {d.status}</p>
+          </header>
+
+          <h3 class="et-h">Rooms</h3>
+          {d.reservations.length > 0 && (
+            <ul class="et-plain" role="list">
+              {d.reservations.map((r: any) => (
+                <li>
+                  <span class="et-ref">{r.ref}</span> · {r.hotel} · {r.rooms} {ROOM_TYPES[r.roomType as keyof typeof ROOM_TYPES]?.toLowerCase() ?? ''} room{r.rooms === 1 ? '' : 's'} for {r.guests} · {day(r.checkIn)} – {day(r.checkOut)} · <strong>{RES[r.status] ?? r.status}</strong>
+                  {['requested', 'confirmed'].includes(r.status) && (
+                    <form method="post" class="et-inline">
+                      <input type="hidden" name="act" value="cancel-room" />
+                      <input type="hidden" name="reservationId" value={r.id} />
+                      <button class="btn btn-ghost" type="submit">Cancel</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.blocks.length === 0 ? (
+            <p class="et-note">No hotel has published rooms for this event yet.</p>
+          ) : (
+            <details class="et-more">
+              <summary>Ask for rooms</summary>
+              <form method="post" class="et-form">
+                <input type="hidden" name="act" value="reserve" />
+                <input type="hidden" name="delegationId" value={d.id} />
+                <label for={`b-${d.id}`}>Rooms</label>
+                <select class="input" id={`b-${d.id}`} name="blockId" required>
+                  {d.blocks.map((b: any) => (
+                    <option value={b.id}>{b.hotel}, {b.city} — {ROOM_TYPES[b.roomType as keyof typeof ROOM_TYPES]} ({b.bedsPerRoom} bed{b.bedsPerRoom === 1 ? '' : 's'}), {b.roomsLeft} left{b.rateText ? ` · ${b.rateText}` : ''}{b.distance ? ` · ${b.distance}` : ''}</option>
+                  ))}
+                </select>
+                <div class="et-two">
+                  <div><label for={`r-${d.id}`}>Rooms</label><input class="input" id={`r-${d.id}`} name="rooms" type="number" min="1" max="500" required /></div>
+                  <div><label for={`g-${d.id}`}>Guests</label><input class="input" id={`g-${d.id}`} name="guests" type="number" min="1" max="5000" required /></div>
+                </div>
+                <div class="et-two">
+                  <div><label for={`ci-${d.id}`}>Check-in</label><input class="input" id={`ci-${d.id}`} name="checkIn" type="date" required /></div>
+                  <div><label for={`co-${d.id}`}>Check-out</label><input class="input" id={`co-${d.id}`} name="checkOut" type="date" required /></div>
+                </div>
+                <label for={`n-${d.id}`}>Rooming notes (optional)</label>
+                <textarea class="input" id={`n-${d.id}`} name="note" rows="2" maxlength="1000" placeholder="Room sharing, girls and boys separately, accessibility needs"></textarea>
+                <button class="btn btn-primary" type="submit">Request the rooms</button>
+              </form>
+            </details>
+          )}
+
+          <h3 class="et-h">Travel</h3>
+          {d.travel.length > 0 && (
+            <ul class="et-plain" role="list">
+              {d.travel.map((t: any) => (
+                <li>
+                  <span class="et-ref">{t.ref}</span> · {TRAVEL_KINDS[t.kind as keyof typeof TRAVEL_KINDS]} · {day(t.travelDate)}{t.travelTime ? ` ${t.travelTime}` : ''} · {t.fromPlace} → {t.toPlace} · {t.headcount} people · <strong>{TRV[t.status] ?? t.status}</strong>{t.arrangedNote ? ` — ${t.arrangedNote}` : ''}
+                  {t.status === 'requested' && (
+                    <form method="post" class="et-inline">
+                      <input type="hidden" name="act" value="cancel-travel" />
+                      <input type="hidden" name="requestId" value={t.id} />
+                      <button class="btn btn-ghost" type="submit">Cancel</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <details class="et-more">
+            <summary>Request a transfer or transport</summary>
+            <form method="post" class="et-form">
+              <input type="hidden" name="act" value="travel" />
+              <input type="hidden" name="delegationId" value={d.id} />
+              <input type="hidden" name="eventCode" value={d.eventCode} />
+              <label for={`k-${d.id}`}>What is needed</label>
+              <select class="input" id={`k-${d.id}`} name="kind" required>
+                {Object.entries(TRAVEL_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}
+              </select>
+              <div class="et-two">
+                <div><label for={`td-${d.id}`}>Date</label><input class="input" id={`td-${d.id}`} name="travelDate" type="date" required /></div>
+                <div><label for={`tt-${d.id}`}>Time (optional)</label><input class="input" id={`tt-${d.id}`} name="travelTime" maxlength="20" placeholder="14:30, train 12817" /></div>
+              </div>
+              <div class="et-two">
+                <div><label for={`fp-${d.id}`}>From</label><input class="input" id={`fp-${d.id}`} name="fromPlace" maxlength="160" required /></div>
+                <div><label for={`tp-${d.id}`}>To</label><input class="input" id={`tp-${d.id}`} name="toPlace" maxlength="160" required /></div>
+              </div>
+              <label for={`hc-${d.id}`}>People</label>
+              <input class="input" id={`hc-${d.id}`} name="headcount" type="number" min="1" max="5000" required />
+              <label for={`tn-${d.id}`}>Notes (optional)</label>
+              <textarea class="input" id={`tn-${d.id}`} name="note" rows="2" maxlength="1000"></textarea>
+              <button class="btn btn-primary" type="submit">Send the request</button>
+            </form>
+          </details>
+
+          <h3 class="et-h">Credentials</h3>
+          {d.accreditations.length === 0 ? (
+            <p class="et-note">The event desk issues credentials once the delegation is approved.</p>
+          ) : (
+            <ul class="et-creds" role="list">
+              {d.accreditations.map((a: any) => (
+                <li><a href={`/accreditation/${a.token}`}>{a.holderName}</a> <span class="et-meta">{ACCREDITATION_CATEGORIES[a.category as keyof typeof ACCREDITATION_CATEGORIES] ?? a.category}{a.status !== 'active' ? ' · revoked' : ''}</span></li>
+              ))}
+            </ul>
+          )}
+        </article>
+      ))
+    )}
+  </section>
+</Base>
+
+<style>
+  .et-wrap { padding-block: 2rem 4rem; display: grid; gap: 1.4rem; }
+  .et-ok, .et-bad { padding: 0.8rem 1rem; border-radius: 8px; max-width: 72ch; }
+  .et-ok { background: rgba(46, 125, 50, 0.1); border: 1px solid rgba(46, 125, 50, 0.35); }
+  .et-bad { background: rgba(196, 48, 43, 0.08); border: 1px solid rgba(196, 48, 43, 0.35); }
+  .et-note, .et-meta { color: var(--muted); font-size: 0.88rem; }
+  .et-card { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; padding: 1rem 1.1rem; min-width: 0; }
+  .et-title { font-size: 1.2rem; margin: 0; overflow-wrap: anywhere; }
+  .et-h { font-size: 0.95rem; margin: 1.2rem 0 0.4rem; }
+  .et-ref { font-variant-numeric: tabular-nums; font-size: 0.82rem; }
+  .et-plain { list-style: none; margin: 0 0 0.6rem; padding: 0; display: grid; gap: 0.6rem; }
+  .et-plain > li { overflow-wrap: anywhere; }
+  .et-inline { display: inline-flex; margin-left: 0.5rem; }
+  .et-more > summary { cursor: pointer; font-weight: 600; }
+  .et-form { display: grid; gap: 0.35rem; max-width: 560px; margin-top: 0.6rem; }
+  .et-form label { font-size: 0.85rem; font-weight: 600; margin-top: 0.35rem; }
+  .et-form .btn { justify-self: start; margin-top: 0.5rem; }
+  .et-two { display: grid; gap: 0 1rem; }
+  .et-two > div { display: grid; gap: 0.35rem; min-width: 0; }
+  @media (min-width: 560px) { .et-two { grid-template-columns: 1fr 1fr; } }
+  .et-creds { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+</style>

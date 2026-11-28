@@ -1,0 +1,113 @@
+---
+// /registration-centre — one place to start any registration with MMAKF.
+//
+// Five categories, and nothing else, until one is opened (the owner's brief:
+// "show only these five categories initially; reveal specific registration
+// types after the user selects a category"). Each category is a <details>, so
+// opening one costs no request and no script, and every link is in the page
+// for search engines. ?c=<key> opens one category directly, for links from
+// other pages. Each type opens the federation's existing workflow for it; see
+// src/data/registration-centre.ts.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { REGISTRATION_CATEGORIES, registrationCategory } from '@/data/registration-centre';
+import { canonicalFor, type Surface } from '@/lib/surface';
+
+export const prerender = false;
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const opened = registrationCategory(Astro.url.searchParams.get('c'))?.key ?? null;
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  name: 'Registration Centre',
+  url: canonicalFor(surface, '/registration-centre'),
+  description: 'Where to register with MMAKF: members and officials, teams and organisations, events and education, partners and services, institutions and media.',
+  isPartOf: { '@type': 'WebSite', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+};
+---
+
+<Base
+  title="Registration Centre — MMAKF"
+  description="Register with MMAKF: students, athletes, coaches, referees and judges; clubs, academies and associations; events, courses and certification; sellers and partners; schools, universities, companies and the press."
+>
+  <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+
+  <PageHero
+    eyebrow="Registration Centre"
+    title={`Register with <em class="r">MMAKF</em>.`}
+    lead="Choose what you are registering. Each choice opens the federation's own form for it."
+  />
+
+  <section class="rc-sec">
+    <div class="container">
+      <ol class="rc-cats" role="list">
+        {REGISTRATION_CATEGORIES.map((c, i) => (
+          <li>
+            <details class="rc-cat" name="rc-category" open={opened === c.key} id={`rc-${c.key}`}>
+              <summary class="rc-sum">
+                <span class="rc-n" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+                <span class="rc-head">
+                  <span class="rc-t">{c.title}</span>
+                  <span class="rc-s">{c.summary}</span>
+                </span>
+                <span class="rc-chev" aria-hidden="true"></span>
+              </summary>
+              <ul class="rc-list" role="list">
+                {c.types.map((t) => (
+                  <li>
+                    <a href={t.href}>
+                      <span class="rc-lt">{t.label}</span>
+                      <span class="rc-ld">{t.detail}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        ))}
+      </ol>
+
+      <p class="rc-track">
+        Already registered or applied? <a href="/my">Follow it on your page</a>. A question? <a href="/my/support">Talk to MMAKF support</a>.
+      </p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .rc-sec { padding-top: 2.5rem; }
+  .rc-cats { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; max-width: 860px; }
+  .rc-cat {
+    border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+    border-radius: 10px;
+    background: var(--card, transparent);
+    overflow: hidden;
+  }
+  .rc-cat[open] { border-color: var(--gold, #c9a227); }
+  .rc-sum {
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 1rem;
+    padding: 1.1rem 1.2rem; cursor: pointer; list-style: none; min-height: 64px;
+  }
+  .rc-sum::-webkit-details-marker { display: none; }
+  .rc-sum:focus-visible { outline: 3px solid var(--gold, #c9a227); outline-offset: -3px; }
+  .rc-n { font-variant-numeric: tabular-nums; font-size: 0.8rem; color: var(--muted); min-width: 1.6rem; }
+  .rc-head { display: grid; gap: 0.2rem; min-width: 0; }
+  .rc-t { font-family: var(--font-display); font-weight: 600; font-size: 1.12rem; color: var(--white); }
+  .rc-s { font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
+  .rc-chev {
+    width: 0.65rem; height: 0.65rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg); margin-right: 0.3rem; transition: transform 0.15s ease;
+  }
+  .rc-cat[open] .rc-chev { transform: rotate(-135deg); }
+  .rc-list { list-style: none; margin: 0; padding: 0 0.6rem 0.6rem; display: grid; }
+  .rc-list li + li { border-top: 1px solid var(--border, rgba(0, 0, 0, 0.08)); }
+  .rc-list a { display: grid; gap: 0.15rem; padding: 0.85rem 0.6rem; border-radius: 6px; text-decoration: none; }
+  .rc-list a:hover, .rc-list a:focus-visible { background: var(--bg2, rgba(0, 0, 0, 0.04)); }
+  .rc-lt { font-weight: 600; color: var(--white); }
+  .rc-lt::after { content: ' →'; color: var(--gold-2, #8a6d1f); }
+  .rc-ld { font-size: 0.86rem; color: var(--muted); line-height: 1.45; }
+  .rc-track { margin-top: 1.75rem; font-size: 0.92rem; color: var(--muted); max-width: 860px; }
+  @media (prefers-reduced-motion: reduce) { .rc-chev { transition: none; } }
+</style>
