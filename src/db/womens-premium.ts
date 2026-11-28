@@ -3,9 +3,11 @@
 // A NEW, administratively controlled offering. The workflow is the owner's:
 //   1. An enquiry records the preferred location and schedule and how many
 //      women would join (at most six).
-//   2. The office forms a batch only with a female instructor FROM THE REGISTER
-//      (a person on file with an instructor qualification, recorded as female)
-//      and a venue and schedule it has confirmed.
+//   2. The office forms a batch only with a female instructor — a person on
+//      the register recorded as female with an active instructor
+//      qualification, or a Lady Instructor on the federation's published
+//      people list (0123; owner, 28 November 2026: Sensei Sumitra Devi) — and
+//      a venue and schedule it has confirmed.
 //   3. The office approves the batch. Places are confirmed only in an approved
 //      batch, and never beyond six. Nothing enrols automatically.
 //   4. The premium fee can be paid only by someone with a confirmed place
@@ -18,6 +20,7 @@ import { pgTable, serial, text, integer, timestamp, date } from 'drizzle-orm/pg-
 import * as s from './schema';
 import { writeAudit, type AuditContext } from './federation';
 import { assertCanAnywhere, type Principal } from '@/lib/rbac';
+import { get } from '@/lib/storage';
 
 type DB = any;
 const DESK = 'program:write' as const;
@@ -33,6 +36,8 @@ export const premiumBatches = pgTable('premium_batches', {
   schedule: text('schedule'),
   startsOn: date('starts_on'),
   instructorPersonId: integer('instructor_person_id'),
+  /** An instructor from the published people list (0123); checked against it, never free text. */
+  instructorName: text('instructor_name'),
   capacity: integer('capacity').notNull().default(6),
   status: text('status').notNull().default('proposed'),
   notes: text('notes'),
@@ -110,7 +115,7 @@ export async function submitPremiumEnquiry(db: DB, principal: Principal | null, 
 export async function premiumDesk(db: DB, principal: Principal) {
   assertCanAnywhere(principal, DESK);
   const enquiries = await db.select().from(premiumEnquiries).orderBy(asc(premiumEnquiries.city), asc(premiumEnquiries.createdAt)).limit(500);
-  const batches = await db.select({ b: premiumBatches, instructor: s.persons.fullName }).from(premiumBatches)
+  const batches = await db.select({ b: premiumBatches, registered: s.persons.fullName }).from(premiumBatches)
     .leftJoin(s.persons, eq(s.persons.id, premiumBatches.instructorPersonId))
     .orderBy(desc(premiumBatches.id)).limit(200);
   const seats = new Map<number, number>();
@@ -125,35 +130,78 @@ export async function premiumDesk(db: DB, principal: Principal) {
   }
   return {
     enquiries,
-    batches: (batches as any[]).map((x) => ({ ...x.b, instructor: x.instructor, seatsTaken: seats.get(x.b.id) ?? 0 })),
+    batches: (batches as any[]).map((x) => ({
+      ...x.b,
+      instructor: x.registered ?? x.b.instructorName ?? null,
+      instructorKey: x.b.instructorPersonId ? `p:${x.b.instructorPersonId}` : x.b.instructorName ? `n:${x.b.instructorName}` : '',
+      seatsTaken: seats.get(x.b.id) ?? 0,
+    })),
     demand: [...demand.values()].sort((a, b) => b.women - a.women),
   };
 }
 
 /** Female instructors on the register: a person recorded as female who holds an active instructor qualification. */
-export async function femaleInstructors(db: DB) {
+export async function registeredFemaleInstructors(db: DB): Promise<Array<{ id: number; name: string }>> {
   return db.selectDistinct({ id: s.persons.id, name: s.persons.fullName }).from(s.persons)
     .innerJoin(s.instructorQuals, eq(s.instructorQuals.personId, s.persons.id))
     .where(and(sql`lower(${s.persons.gender}) = 'female'`, eq(s.instructorQuals.status, 'active')))
     .orderBy(asc(s.persons.fullName)).limit(500);
 }
 
+/**
+ * A Lady Instructor on the federation's published people list (/people, the
+ * office's Leadership list). The role is the federation's own words — "Lady
+ * Instructor · Tournament Secretary" — so a woman named as an instructor there
+ * qualifies, and nobody else does.
+ */
+const PUBLISHED_FEMALE_INSTRUCTOR = /\b(lady|female|wom[ae]n'?s?)\b[^·|,]*\binstructor\b|\binstructor\b[^·|,]*\b(for|of)\s+wom[ae]n\b/i;
+export async function publishedFemaleInstructors(): Promise<string[]> {
+  let list: any[] = [];
+  try { list = ((await get<any[]>('leadership')) ?? []) as any[]; } catch { list = []; }
+  return [...new Set(list
+    .filter((p) => p && typeof p.name === 'string' && PUBLISHED_FEMALE_INSTRUCTOR.test(String(p.role ?? '')))
+    .map((p) => String(p.name).trim()).filter(Boolean))];
+}
+
+export interface FemaleInstructor { key: string; name: string; source: 'register' | 'people'; id: number | null }
+const TITLES = /^(sensei|shihan|sempai|senpai|kyoshi|renshi|hanshi)\s+/;
+const norm = (x: string) => x.toLowerCase().replace(TITLES, '').replace(/\s+/g, ' ').trim();
+
+/** Everyone a premium batch may be formed with: the register first, then the published people list. */
+export async function femaleInstructors(db: DB): Promise<FemaleInstructor[]> {
+  const registered = await registeredFemaleInstructors(db);
+  const out: FemaleInstructor[] = registered.map((p) => ({ key: `p:${p.id}`, name: p.name, source: 'register', id: p.id }));
+  const seen = new Set(out.map((x) => norm(x.name)));
+  for (const name of await publishedFemaleInstructors()) {
+    if (seen.has(norm(name))) continue;
+    seen.add(norm(name));
+    out.push({ key: `n:${name}`, name, source: 'people', id: null });
+  }
+  return out;
+}
+
+/** The instructor a form chose — `p:<person id>`, `n:<published name>`, or a bare person id — checked against the list. */
+async function chosenInstructor(db: DB, input: Record<string, unknown>): Promise<{ instructorPersonId: number | null; instructorName: string | null } | null> {
+  const raw = String(input.instructor ?? (input.instructorPersonId ? `p:${input.instructorPersonId}` : '')).trim();
+  if (!raw) return null;
+  const hit = (await femaleInstructors(db)).find((x) => x.key === raw);
+  if (!hit) throw new PremiumError('not_female_instructor', "Choose a female instructor from the register or the federation's people list.");
+  return hit.source === 'register' ? { instructorPersonId: hit.id, instructorName: null } : { instructorPersonId: null, instructorName: hit.name };
+}
+
 // ─── Batches ────────────────────────────────────────────────────────────────
 
 export async function createPremiumBatch(db: DB, ctx: AuditContext, input: Record<string, unknown>) {
   assertCanAnywhere(ctx.principal, DESK);
-  const instructorPersonId = input.instructorPersonId ? Number(input.instructorPersonId) : null;
-  if (instructorPersonId != null) {
-    const ok = (await femaleInstructors(db)).some((p: any) => p.id === instructorPersonId);
-    if (!ok) throw new PremiumError('not_female_instructor', 'Choose a female instructor from the instructor register.');
-  }
+  const instructor = await chosenInstructor(db, input);
   const startsOn = clean(input.startsOn, 'Start date', { max: 10 });
   if (startsOn && !/^\d{4}-\d{2}-\d{2}$/.test(startsOn)) throw new PremiumError('bad_input', 'The start date must be a date.');
   const [row] = await db.insert(premiumBatches).values({
     ref: await nextRef(db, 'WPB'),
     city: clean(input.city, 'City or town', { required: true, max: 120 })!,
     venue: clean(input.venue, 'Venue', { max: 200 }), schedule: clean(input.schedule, 'Schedule', { max: 200 }),
-    startsOn, instructorPersonId, notes: clean(input.notes, 'Notes', { max: 1000 }), createdByUserId: ctx.principal.userId ?? null,
+    startsOn, instructorPersonId: instructor?.instructorPersonId ?? null, instructorName: instructor?.instructorName ?? null,
+    notes: clean(input.notes, 'Notes', { max: 1000 }), createdByUserId: ctx.principal.userId ?? null,
   }).returning();
   await writeAudit(db, ctx, { entityType: 'premium_batch', entityId: row.id, action: 'create', newValue: { ref: row.ref, city: row.city } });
   return row;
@@ -165,8 +213,12 @@ export async function approvePremiumBatch(db: DB, ctx: AuditContext, batchId: nu
   const [b] = await db.select().from(premiumBatches).where(eq(premiumBatches.id, Number(batchId))).limit(1);
   if (!b) throw new PremiumError('not_found', 'No such batch.');
   if (b.status !== 'proposed') throw new PremiumError('bad_state', `This batch is ${b.status}.`);
-  if (!b.instructorPersonId) throw new PremiumError('no_instructor', 'Assign a female instructor before approving the batch.');
-  if (!(await femaleInstructors(db)).some((p: any) => p.id === b.instructorPersonId)) throw new PremiumError('not_female_instructor', 'The assigned instructor is not a female instructor on the register.');
+  if (!b.instructorPersonId && !b.instructorName) throw new PremiumError('no_instructor', 'Assign a female instructor before approving the batch.');
+  const list = await femaleInstructors(db);
+  const still = b.instructorPersonId
+    ? list.some((p) => p.id === b.instructorPersonId)
+    : list.some((p) => p.source === 'people' && p.name === b.instructorName);
+  if (!still) throw new PremiumError('not_female_instructor', 'The assigned instructor is no longer a female instructor on the register or the people list.');
   if (!b.venue || !b.schedule) throw new PremiumError('incomplete', 'Confirm the venue and the schedule before approving the batch.');
   const [row] = await db.update(premiumBatches).set({ status: 'approved', approvedByUserId: ctx.principal.userId ?? null, approvedAt: new Date(), updatedAt: new Date() })
     .where(and(eq(premiumBatches.id, b.id), eq(premiumBatches.status, 'proposed'))).returning();
@@ -182,11 +234,8 @@ export async function updatePremiumBatch(db: DB, ctx: AuditContext, batchId: num
   if ('venue' in input) patch.venue = clean(input.venue, 'Venue', { max: 200 });
   if ('schedule' in input) patch.schedule = clean(input.schedule, 'Schedule', { max: 200 });
   if ('startsOn' in input) { const d = clean(input.startsOn, 'Start date', { max: 10 }); if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new PremiumError('bad_input', 'The start date must be a date.'); patch.startsOn = d; }
-  if (input.instructorPersonId) {
-    const id = Number(input.instructorPersonId);
-    if (!(await femaleInstructors(db)).some((p: any) => p.id === id)) throw new PremiumError('not_female_instructor', 'Choose a female instructor from the instructor register.');
-    patch.instructorPersonId = id;
-  }
+  const instructor = await chosenInstructor(db, input);
+  if (instructor) { patch.instructorPersonId = instructor.instructorPersonId; patch.instructorName = instructor.instructorName; }
   const [row] = await db.update(premiumBatches).set(patch).where(eq(premiumBatches.id, b.id)).returning();
   return row;
 }

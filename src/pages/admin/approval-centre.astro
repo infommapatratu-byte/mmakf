@@ -1,16 +1,18 @@
 ---
-// /admin/approval-centre — everything waiting for a decision, on one page.
+// /admin/approval-centre — every decision waiting, on one page, with one button.
 //
 // Owner, 27 November 2026: "one button approval and all what will get approved
-// in one interface ... without finding and reading each section", with icons,
-// and each section leading to its own desk when it needs more.
+// in one interface". Owner, 28 November 2026: "still there is no one button
+// approval and clean UI". So the page is now:
+//   1. one number and ONE button — "Approve all N" — with no tick boxes;
+//   2. what that button covers, item by item, each with its own Approve;
+//   3. the legal pages, published in one press once their few decisions are
+//      typed in beside the button (src/db/legal-publish.ts);
+//   4. one short list of what needs a look first, each with a Review button.
 //
-// Every section is counted by src/db/approval-centre.ts, and every approve
-// calls the same module function the section's own desk calls — so nothing is
-// approved here that the desk would refuse. "Approve everything ticked" runs
-// the one-click sections in order (vacancies are approved before they are
-// published), at most 200 per section per press. Sections that need reading
-// first carry their count and a straight link.
+// Every approve still calls the SAME function its own desk calls
+// (src/db/approval-centre.ts), so nothing is approved here that the desk would
+// refuse, and every one is recorded against the person who pressed it.
 
 export const prerender = false;
 
@@ -21,7 +23,7 @@ import { identify, clientIp } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
 import { isSuperAdmin, ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
-import { approvalCentre, approveInSection, approveEverything, SECTION_LABEL, type CentreSection } from '@/db/approval-centre';
+import { approvalCentre, approveInSection, approveEverything, publishLegalFromCentre, SECTION_LABEL, type CentreSection } from '@/db/approval-centre';
 import { describeDeciders, setMyTitle } from '@/db/deciders';
 import { APPROVAL_CENTRE_ACTIONS, href as surfaceHref, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
@@ -37,6 +39,7 @@ const principal = identity?.principal ?? null;
 
 let notice: string | null = null;
 let error: string | null = null;
+const said = (n: number, failed: string[]) => `${n.toLocaleString('en-IN')} approved.${failed.length ? ` ${failed.length} could not be: ${failed.slice(0, 3).join(' ')}` : ''}`;
 
 if (Astro.request.method === 'POST') {
   const form = await readSubmission(Astro.request);
@@ -53,20 +56,25 @@ if (Astro.request.method === 'POST') {
     try {
       if (act === 'everything') {
         const keys = form.getAll('sections').map(String);
-        if (form.get('confirm') !== 'yes') throw new Error('Tick "I have checked what this approves" first. Nothing was changed.');
-        if (!keys.length) throw new Error('Tick at least one section. Nothing was changed.');
+        if (!keys.length) throw new Error('Nothing was waiting. Nothing was changed.');
         const r = await approveEverything(db(), ctx, keys);
-        const parts = Object.entries(r.by).filter(([, v]) => v.approved).map(([k, v]) => `${v.approved} in ${SECTION_LABEL[k]?.toLowerCase() ?? k}`);
         const failed = Object.values(r.by).flatMap((v) => v.failed);
-        notice = `${r.approved} approved${parts.length ? `: ${parts.join('; ')}` : ''}.${failed.length ? ` ${failed.length} could not be: ${failed.slice(0, 3).join(' ')}` : ''}`;
+        const parts = Object.entries(r.by).filter(([, v]) => v.approved).map(([k, v]) => `${v.approved.toLocaleString('en-IN')} ${SECTION_LABEL[k]?.toLowerCase() ?? k}`);
+        notice = `${said(r.approved, failed)}${parts.length ? ` ${parts.join(' · ')}.` : ''}`;
       } else if (act === 'section' || act === 'item') {
         const key = String(form.get('section') ?? '');
-        const ids = act === 'item' ? [Number(form.get('id'))].filter((x) => Number.isInteger(x) && x > 0) : [];
+        const raw = String(form.get('id') ?? '');
+        const ids = act === 'item' ? [/^\d+$/.test(raw) ? Number(raw) : raw].filter((x) => x !== '' && x !== 0) : [];
         const r = await approveInSection(db(), ctx, key, ids);
-        notice = `${r.approved} approved in ${SECTION_LABEL[key]?.toLowerCase() ?? key}.${r.failed.length ? ` ${r.failed.length} could not be: ${r.failed.slice(0, 3).join(' ')}` : ''}`;
+        notice = said(r.approved, r.failed);
+      } else if (act === 'legal') {
+        const answers: Record<string, unknown> = {};
+        for (const [k, v] of form.entries()) if (/^b\d+$/.test(k)) answers[k] = v;
+        const r = await publishLegalFromCentre(db(), ctx, String(form.get('code') ?? ''), answers);
+        notice = `${r.label} is published at ${r.path}, version ${r.version}.`;
       } else if (act === 'title') {
         const t = await setMyTitle(db(), ctx, String(form.get('title') ?? ''));
-        notice = `Your decisions now show "${t}" beside your name.`;
+        notice = `Your approvals now show "${t}" beside your name.`;
       } else {
         Astro.response.status = 400;
         error = 'Unknown action. Nothing was changed.';
@@ -95,14 +103,19 @@ if (configured && principal) {
 }
 const superAdmin = isSuperAdmin(principal);
 const ready = centre?.sections.filter((s) => s.approvable && s.count > 0) ?? [];
+const readFirst = centre?.sections.filter((s) => !s.approvable && s.count > 0) ?? [];
 // The one button carries vacancies all the way to the careers page: approving
 // one is pointless to the owner until it is published, so when vacancies are
-// waiting, "publish them" is offered with them, ticked.
+// waiting, "publish them" goes with them.
 const publishSec = centre?.sections.find((s) => s.key === 'publish' && s.approvable) ?? null;
 const pendingVac = ready.find((s) => s.key === 'vacancies') ?? null;
 const everything = publishSec && pendingVac && !ready.includes(publishSec) ? [...ready, publishSec] : ready;
-const readFirst = centre?.sections.filter((s) => !s.approvable && s.count > 0) ?? [];
-const clear = centre?.sections.filter((s) => s.count === 0) ?? [];
+// What one press really does: a legal page that still needs details typed in is
+// published from its own row, not by "Approve all".
+const needsDetails = (s: CentreSection) => s.items.filter((i) => (i.blanks?.length ?? 0) > 0).length;
+const oneClickOf = (s: CentreSection) => (s.key === 'legal' ? s.count - needsDetails(s) : s.count);
+const oneClick = ready.reduce((t, s) => t + oneClickOf(s), 0);
+const lookCount = readFirst.reduce((t, s) => t + s.count, 0);
 const nf = (n: number) => Number(n).toLocaleString('en-IN');
 const when = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }) : '');
 
@@ -114,6 +127,7 @@ const ICONS: Record<string, string> = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
   receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   'user-check': '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-3.9 3.1-7 7-7 1.6 0 3 .5 4.2 1.3M16 17l2 2 4-4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5"/><circle cx="17" cy="9" r="2.8"/><path d="M15.5 14.2c3.1-.4 6 1.9 6 5.8"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16" cy="13.5" r="1.3"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -124,175 +138,191 @@ const ICONS: Record<string, string> = {
   award: '<circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21l5-3 5 3-1.5-7"/>',
   id: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16c.6-1.6 2-2.5 3.5-2.5s2.9.9 3.5 2.5M15 10h4M15 14h3"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 };
 const icon = (name: string) => ICONS[name] ?? ICONS.receipt;
 ---
 
 <AdminShell
-  title="Approval centre"
+  title="Approvals"
   requires="hiring:decide"
   requiresAny={APPROVAL_CENTRE_ACTIONS as any}
-  intro="Everything waiting for a decision, in one place. Approve one, a whole section, or everything ticked at once; anything that needs reading first takes you straight to its desk."
+  intro="Everything waiting for your decision. One press approves it all; anything that needs a look first has its own Review button."
 >
-  {notice && <p class="ac-ok" role="status">{notice}</p>}
-  {error && <p class="ac-bad" role="alert">{error}</p>}
+  {notice && <p class="ap-ok" role="status">{notice}</p>}
+  {error && <p class="ap-bad" role="alert">{error}</p>}
 
   {!configured ? (
     <ErrorState title="The federation database is not configured on this deployment." safe="Nothing was read and nothing can be changed here." retryHref={null} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
   ) : readFailed || !centre ? (
-    <ErrorState title="The approval centre could not be read." safe="No change has been made." retryHref={SELF} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
+    <ErrorState title="Approvals could not be read." safe="No change has been made." retryHref={SELF} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
   ) : (
     <>
-      <section class="ac-who" aria-label="Your authority">
-        <div>
-          <p class="ac-who-name">{me?.label ?? principal?.label}</p>
-          <p class="ac-who-role">
-            {superAdmin
-              ? 'Full authority: every approval on this page is yours to give, and your name and title are recorded on each one. HR and the other desks see who approved.'
-              : 'You see the decisions your role holds. Anything else is approved by someone with that authority.'}
-          </p>
-        </div>
-        {superAdmin && (
-          <form method="get" action={h('/admin/records')} class="ac-title" role="search" data-no-upgrade>
-            <label class="input-label" for="ac-find">Open anyone's record</label>
-            <input class="input" id="ac-find" name="q" maxlength="80" placeholder="Name, member ID, email or mobile" />
-            <button class="btn btn-sm" type="submit">Find</button>
-          </form>
-        )}
-        {superAdmin && (
-          <form method="post" action={SELF} class="ac-title">
-            <input type="hidden" name="act" value="title" />
-            <label class="input-label" for="ac-title">Title shown beside your name</label>
-            <input class="input" id="ac-title" name="title" maxlength="80" placeholder="Chief Executive Officer" value={me?.title && me.title !== 'Super administrator' ? me.title : ''} />
-            <button class="btn btn-sm" type="submit">Save</button>
-          </form>
+      <section class={`ap-top${oneClick ? '' : ' is-clear'}`} aria-label="Approve everything">
+        {oneClick > 0 ? (
+          <>
+            <div class="ap-top-n"><strong>{nf(oneClick)}</strong><span>ready for your yes</span></div>
+            <form method="post" action={SELF} class="ap-top-go">
+              <input type="hidden" name="act" value="everything" />
+              {everything.map((s) => <input type="hidden" name="sections" value={s.key} />)}
+              <button class="btn btn-primary ap-go" type="submit">Approve all {nf(oneClick)}</button>
+            </form>
+            <p class="ap-top-what">{everything.filter((s) => oneClickOf(s) > 0 || s.key === 'publish').map((s) => s.key === 'publish' && s.count === 0 ? 'then published on the careers page' : `${s.label} ${nf(oneClickOf(s))}`).join(' · ')}</p>
+          </>
+        ) : (
+          <div class="ap-top-n">
+            <span class="ap-tick" aria-hidden="true"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" set:html={icon('check')} /></span>
+            <span>{lookCount || ready.length ? 'Nothing is waiting for a plain yes.' : 'All clear. Nothing is waiting.'}</span>
+          </div>
         )}
       </section>
 
-      <div class="ac-sum">
-        <div class="ac-sum-n"><strong>{nf(centre.total)}</strong><span>waiting in all</span></div>
-        <div class="ac-sum-n"><strong>{nf(centre.ready)}</strong><span>you can approve here</span></div>
-        <div class="ac-sum-n"><strong>{nf(readFirst.reduce((t, s) => t + s.count, 0))}</strong><span>need reading first</span></div>
-      </div>
-
-      {everything.length > 0 && (
-        <form method="post" action={SELF} class="ac-all">
-          <input type="hidden" name="act" value="everything" />
-          <h2>Approve everything ticked</h2>
-          <div class="ac-all-list">
-            {everything.map((s) => (
-              <label class="ac-all-item">
-                <input type="checkbox" name="sections" value={s.key} checked />
-                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} />
-                <span>{s.key === 'publish' && s.count === 0 ? 'Then publish them on the careers page' : s.label}</span><strong>{s.key === 'publish' && s.count === 0 ? nf(pendingVac?.count ?? 0) : nf(s.count)}</strong>
-              </label>
-            ))}
-          </div>
-          <label class="ac-confirm"><input type="checkbox" name="confirm" value="yes" required /> I have checked what this approves.</label>
-          <button class="btn btn-primary ac-go" type="submit">Approve {nf(ready.reduce((t, s) => t + s.count, 0))} items</button>
-          <p class="ac-note">Vacancies are approved before they are published. At most 200 a section per press; press again for the rest.</p>
-        </form>
-      )}
-
-      {centre.total === 0 && (
-        <p class="ac-empty">Nothing is waiting for a decision. When HR submits a vacancy, a member asks to change their record or a fee is proposed, it appears here.</p>
-      )}
-
-      {[...ready, ...readFirst].map((s) => (
-        <section class="ac-sec" id={`sec-${s.key}`}>
-          <header class="ac-sec-h">
-            <span class="ac-ic" aria-hidden="true"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /></span>
-            <div class="ac-sec-t">
-              <h2>{s.label} <span class="ac-count">{nf(s.count)}</span></h2>
-              <p>{s.group}{s.readFirst && ` · ${s.readFirst}`}</p>
-            </div>
-            <div class="ac-sec-acts">
-              {s.approvable && (
-                <form method="post" action={SELF}>
-                  <input type="hidden" name="act" value="section" />
-                  <input type="hidden" name="section" value={s.key} />
-                  <button class="btn btn-sm btn-primary" type="submit">{s.approveLabel} all{s.count > 200 ? ' (200)' : ''}</button>
-                </form>
-              )}
-              <a class="btn btn-sm" href={s.href}>Open the desk →</a>
-            </div>
+      {ready.map((s) => (
+        <section class="ap-card" id={`sec-${s.key}`} aria-labelledby={`h-${s.key}`}>
+          <header class="ap-card-h">
+            <span class="ap-ic" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /></span>
+            <h2 id={`h-${s.key}`}>{s.label}</h2>
+            <span class="ap-count">{nf(s.count)}</span>
+            {s.key !== 'legal' && s.count > 1 && (
+              <form method="post" action={SELF} class="ap-card-all">
+                <input type="hidden" name="act" value="section" />
+                <input type="hidden" name="section" value={s.key} />
+                <button class="btn btn-sm" type="submit">{s.approveLabel} these {s.count > 200 ? 200 : nf(s.count)}</button>
+              </form>
+            )}
           </header>
-          {s.error ? <p class="ac-bad">{s.error}</p> : (
-            <ul class="ac-items">
+          {s.error ? <p class="ap-bad">{s.error}</p> : (
+            <ul class="ap-items" role="list">
               {s.items.map((it) => (
-                <li>
-                  <a class="ac-it-t" href={it.href}>{it.title}</a>
-                  <span class="ac-it-d">{it.detail}</span>
-                  {it.at && <span class="ac-it-w">{when(it.at)}</span>}
-                  {s.approvable && typeof it.id === 'number' && (
-                    <form method="post" action={SELF} class="ac-it-a">
+                <li class="ap-item">
+                  <div class="ap-item-t">
+                    <a href={it.href}>{it.title}</a>
+                    <span>{it.detail}{it.at ? ` · ${when(it.at)}` : ''}</span>
+                  </div>
+                  {s.key === 'legal' && (it.blanks?.length ?? 0) > 0 ? (
+                    <form method="post" action={SELF} class="ap-legal">
+                      <input type="hidden" name="act" value="legal" />
+                      <input type="hidden" name="code" value={String(it.id)} />
+                      {it.blanks!.map((b) => (
+                        <label class="ap-field">
+                          <span>{b.label}{b.context && <em>{b.context}</em>}</span>
+                          <input class="input" name={b.id} required maxlength="300" autocomplete="off" />
+                        </label>
+                      ))}
+                      <button class="btn btn-primary btn-sm" type="submit">Publish</button>
+                    </form>
+                  ) : (
+                    <form method="post" action={SELF} class="ap-item-go">
                       <input type="hidden" name="act" value="item" />
                       <input type="hidden" name="section" value={s.key} />
                       <input type="hidden" name="id" value={String(it.id)} />
-                      <button class="btn btn-sm" type="submit">{s.approveLabel}</button>
+                      <button class="btn btn-sm btn-primary" type="submit">{s.approveLabel}</button>
                     </form>
+                  )}
+                  {it.body && (
+                    <details class="ap-doc">
+                      <summary>Read the text</summary>
+                      <pre>{it.body}</pre>
+                    </details>
                   )}
                 </li>
               ))}
-              {s.count > s.items.length && <li class="ac-more"><a href={s.href}>{nf(s.count - s.items.length)} more on the desk →</a></li>}
+              {s.count > s.items.length && <li class="ap-more"><a href={s.href}>{nf(s.count - s.items.length)} more on the desk</a></li>}
             </ul>
           )}
         </section>
       ))}
 
-      {clear.length > 0 && (
-        <section class="ac-clear" aria-label="Sections with nothing waiting">
-          <h2>Nothing waiting</h2>
-          <ul>
-            {clear.map((s) => (
-              <li><a href={s.href}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /> {s.label}</a></li>
+      {readFirst.length > 0 && (
+        <section class="ap-look" aria-labelledby="look-h">
+          <h2 id="look-h">Needs a look <span class="ap-count is-soft">{nf(lookCount)}</span></h2>
+          <ul role="list">
+            {readFirst.map((s) => (
+              <li>
+                <span class="ap-ic" aria-hidden="true"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" set:html={icon(s.icon)} /></span>
+                <span class="ap-look-t">{s.label}<small>{s.readFirst}</small></span>
+                <span class="ap-count is-soft">{nf(s.count)}</span>
+                <a class="btn btn-sm" href={s.items[0]?.href ?? s.href}>Review</a>
+              </li>
             ))}
           </ul>
         </section>
       )}
+
+      <details class="ap-me">
+        <summary>Recorded as {me?.label ?? principal?.label}</summary>
+        {superAdmin && (
+          <form method="post" action={SELF} class="ap-me-form">
+            <input type="hidden" name="act" value="title" />
+            <label class="input-label" for="ap-title">Title shown beside your name</label>
+            <input class="input" id="ap-title" name="title" maxlength="80" placeholder="Chief Executive Officer" value={me?.title && me.title !== 'Super administrator' ? me.title : ''} />
+            <button class="btn btn-sm" type="submit">Save</button>
+          </form>
+        )}
+      </details>
     </>
   )}
 </AdminShell>
 
 <style>
-  .ac-ok, .ac-bad { padding: 0.75rem 1rem; border-radius: var(--radius, 6px); border: 1px solid var(--c-border, #ddd); margin-bottom: 1rem; }
-  .ac-bad { border-color: var(--c-bad-border, #c66); }
-  .ac-who { display: flex; flex-wrap: wrap; gap: 1rem 2rem; justify-content: space-between; align-items: flex-end; padding: 1rem 1.25rem; margin-bottom: 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
-  .ac-who-name { margin: 0; font-size: 1.1rem; font-weight: 700; }
-  .ac-who-role { margin: 0.2rem 0 0; font-size: 0.88rem; color: var(--c-muted, #595959); max-width: 60ch; }
-  .ac-title { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: flex-end; }
-  .ac-title .input-label { width: 100%; margin: 0; font-size: 0.8rem; }
-  .ac-title .input { max-width: 16rem; }
-  .ac-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
-  .ac-sum-n { display: flex; flex-direction: column; padding: 0.9rem 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
-  .ac-sum-n strong { font-size: 1.7rem; line-height: 1.1; }
-  .ac-sum-n span { font-size: 0.82rem; color: var(--c-muted, #595959); }
-  .ac-all { padding: 1rem 1.25rem; margin-bottom: 1.25rem; border: 2px solid var(--c-accent, #8b1d1d); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
-  .ac-all h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
-  .ac-all-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.35rem 1rem; margin-bottom: 0.75rem; }
-  .ac-all-item { display: flex; gap: 0.5rem; align-items: center; font-size: 0.92rem; }
-  .ac-all-item strong { margin-left: auto; }
-  .ac-confirm { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; font-size: 0.92rem; }
-  .ac-go { font-size: 1rem; padding: 0.6rem 1.4rem; }
-  .ac-note, .ac-empty { font-size: 0.85rem; color: var(--c-muted, #595959); }
-  .ac-sec { padding: 0; margin-bottom: 1rem; border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); background: var(--c-surface, #fff); }
-  .ac-sec-h { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; padding: 0.85rem 1rem; border-bottom: 1px solid var(--c-border, #eee); }
-  .ac-ic { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--c-surface-2, #f4f4f4); flex: 0 0 auto; }
-  .ac-sec-t { flex: 1 1 16rem; min-width: 0; }
-  .ac-sec-t h2 { margin: 0; font-size: 1rem; }
-  .ac-sec-t p { margin: 0.15rem 0 0; font-size: 0.82rem; color: var(--c-muted, #595959); }
-  .ac-count { display: inline-block; min-width: 1.6rem; padding: 0 0.45rem; margin-left: 0.35rem; border-radius: 999px; background: var(--c-accent, #8b1d1d); color: #fff; font-size: 0.8rem; text-align: center; }
-  .ac-sec-acts { display: flex; gap: 0.4rem; flex-wrap: wrap; }
-  .ac-items { list-style: none; margin: 0; padding: 0; }
-  .ac-items li { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: center; padding: 0.55rem 1rem; border-bottom: 1px solid var(--c-border, #f0f0f0); }
-  .ac-items li:last-child { border-bottom: 0; }
-  .ac-it-t { font-weight: 600; }
-  .ac-it-d { color: var(--c-muted, #595959); font-size: 0.88rem; flex: 1 1 14rem; }
-  .ac-it-w { color: var(--c-muted, #595959); font-size: 0.8rem; }
-  .ac-it-a { margin-left: auto; }
-  .ac-more a { font-size: 0.88rem; }
-  .ac-clear h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
-  .ac-clear ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
-  .ac-clear a { display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; color: var(--c-muted, #595959); }
-  .btn-sm { font-size: 0.8rem; padding: 0.25rem 0.7rem; }
+  .ap-ok, .ap-bad { padding: 0.75rem 1rem; border-radius: 12px; border: 1px solid var(--c-border, #ddd); margin: 0 0 1rem; }
+  .ap-ok { background: rgba(46, 125, 50, 0.08); border-color: rgba(46, 125, 50, 0.35); }
+  .ap-bad { background: rgba(196, 48, 43, 0.06); border-color: rgba(196, 48, 43, 0.4); }
+
+  .ap-top { display: grid; grid-template-columns: auto 1fr; gap: 0.6rem 1.25rem; align-items: center; padding: 1.25rem 1.4rem; margin: 0 0 1.25rem; border-radius: 18px; background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e3e3e3); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+  .ap-top-n { display: flex; align-items: baseline; gap: 0.6rem; }
+  .ap-top-n strong { font-size: 2.6rem; line-height: 1; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .ap-top-n span { color: var(--c-muted, #595959); font-size: 1rem; }
+  .ap-top-go { justify-self: end; }
+  .ap-go { font-size: 1.05rem; padding: 0.75rem 1.6rem; border-radius: 999px; }
+  .ap-top-what { grid-column: 1 / -1; margin: 0; font-size: 0.86rem; color: var(--c-muted, #595959); }
+  .ap-top.is-clear { grid-template-columns: 1fr; }
+  .ap-top.is-clear .ap-top-n { align-items: center; }
+  .ap-tick { display: inline-flex; align-items: center; justify-content: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; background: rgba(46, 125, 50, 0.12); color: #1e6b2a; }
+  @media (max-width: 560px) {
+    .ap-top { grid-template-columns: 1fr; }
+    .ap-top-go { justify-self: stretch; }
+    .ap-go { width: 100%; }
+  }
+
+  .ap-card { margin: 0 0 1rem; border-radius: 16px; background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e3e3e3); overflow: hidden; }
+  .ap-card-h { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--c-border, #eee); }
+  .ap-card-h h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .ap-card-all { margin-left: auto; }
+  .ap-ic { display: inline-flex; align-items: center; justify-content: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--c-surface-2, #f3f3f5); color: var(--c-text, #1d1d1f); flex: 0 0 auto; }
+  .ap-count { display: inline-block; min-width: 1.6rem; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--c-accent, #8b1d1d); color: #fff; font-size: 0.78rem; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+  .ap-count.is-soft { background: var(--c-surface-2, #ececf0); color: var(--c-text, #1d1d1f); }
+
+  .ap-items { list-style: none; margin: 0; padding: 0; }
+  .ap-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding: 0.7rem 1rem; border-top: 1px solid var(--c-border, #f0f0f0); }
+  .ap-item:first-child { border-top: 0; }
+  .ap-item-t { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+  .ap-item-t a { font-weight: 600; color: inherit; text-decoration: none; }
+  .ap-item-t a:hover { text-decoration: underline; }
+  .ap-item-t span { font-size: 0.86rem; color: var(--c-muted, #595959); overflow-wrap: anywhere; }
+  .ap-item-go { margin-left: auto; }
+  .ap-more { padding: 0.6rem 1rem; border-top: 1px solid var(--c-border, #f0f0f0); font-size: 0.88rem; }
+
+  .ap-legal { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.6rem 1rem; align-items: end; }
+  .ap-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.86rem; font-weight: 600; }
+  .ap-field em { display: block; font-style: normal; font-weight: 400; color: var(--c-muted, #595959); font-size: 0.8rem; }
+  .ap-legal .btn { justify-self: start; }
+  .ap-doc { flex: 1 1 100%; }
+  .ap-doc summary { cursor: pointer; font-size: 0.86rem; color: var(--c-muted, #595959); }
+  .ap-doc pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow: auto; margin: 0.5rem 0 0; padding: 0.8rem 1rem; border-radius: 10px; background: var(--c-surface-2, #f6f6f8); font: 0.82rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  .ap-look { margin: 1.5rem 0 1rem; }
+  .ap-look h2 { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; margin: 0 0 0.5rem; }
+  .ap-look ul { list-style: none; margin: 0; padding: 0; border-radius: 16px; background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e3e3e3); }
+  .ap-look li { display: flex; align-items: center; gap: 0.75rem; padding: 0.7rem 1rem; border-top: 1px solid var(--c-border, #f0f0f0); }
+  .ap-look li:first-child { border-top: 0; }
+  .ap-look-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; font-weight: 600; }
+  .ap-look-t small { font-weight: 400; color: var(--c-muted, #595959); font-size: 0.8rem; }
+
+  .ap-me { margin: 1.75rem 0 0; font-size: 0.86rem; color: var(--c-muted, #595959); }
+  .ap-me summary { cursor: pointer; }
+  .ap-me-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end; margin-top: 0.6rem; }
+  .ap-me-form .input-label { width: 100%; margin: 0; }
+  .ap-me-form .input { max-width: 18rem; }
+  .btn-sm { font-size: 0.8rem; padding: 0.3rem 0.8rem; }
 </style>

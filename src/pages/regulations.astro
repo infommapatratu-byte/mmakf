@@ -638,8 +638,8 @@ const effectiveDay = (v: string | null | undefined): string => {
           <h3 class="card-title">No MMAKF instrument is in force on this date.</h3>
           <p class="card-body">
             {engineReadable
-              ? 'The federation has adopted and published no instrument whose effective window contains today. That is the state of the register, and printing a plausible list instead would be the one failure this page exists to avoid. The rules MMAKF competes under — published by the WKF, NADA and WADA — are listed below and belong to those bodies.'
-              : 'The regulation register is not readable on this deployment, so nothing can be shown as in force. This is a configuration state, not a statement that MMAKF has adopted nothing.'}
+              ? 'MMAKF’s own instruments appear here as they are published. The rules MMAKF competes under, published by the WKF, NADA and WADA, are listed below.'
+              : 'The regulation register could not be read just now. Please try again shortly.'}
           </p>
         </div>
       ) : (
@@ -766,28 +766,6 @@ const effectiveDay = (v: string | null | undefined): string => {
         </p>
       </div>
 
-      <div class="reg-warn fade" role="note">
-        <h3 class="reg-warn-h">A live link is not the same as a live document</h3>
-        <p class="body-txt">
-          The WKF's document server answers requests for withdrawn rulebooks with
-          <strong> HTTP 200 and a 1.6 KB image file</strong> rather than a 404. A superseded rulebook
-          therefore looks perfectly healthy to any ordinary link checker, and a federation that ran
-          one would publish a rulebook link that quietly downloads a broken image. Each link the
-          federation has checked was checked on the content type and body size actually returned,
-          not on the status code — that is what the "Link verified" line records. A row without that
-          line has not been checked, and says so.
-        </p>
-      </div>
-
-      <div class="reg-warn fade" role="note">
-        <h3 class="reg-warn-h">Documents we could not verify are absent, not guessed</h3>
-        <p class="body-txt">
-          Where MMAKF could not confirm a current official URL for a document, no link is published
-          and no substitute is offered. In particular, this page states no affiliation to, and links
-          no rulebook of, any Indian national karate body other than as the federation has published
-          elsewhere on this site. An unverified link on a rulebook page is worse than an empty row.
-        </p>
-      </div>
     </div>
   </section>
 

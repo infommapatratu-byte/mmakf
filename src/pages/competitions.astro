@@ -124,8 +124,7 @@ const medalWord = (m: string | null) => (m ? m : '');
         <div class="card" style="padding:28px">
           <h2 class="card-title">No published event with that reference</h2>
           <p class="body-txt" style="margin-top:10px">
-            Either the reference is wrong, or the event has not been published yet. An event that
-            has not been sanctioned and published is not public.
+            Check the reference, or see every published competition.
           </p>
           <a class="btn btn-ghost" style="margin-top:16px" href="/competitions">All competitions</a>
         </div>
@@ -380,11 +379,9 @@ const medalWord = (m: string | null) => (m ? m : '');
         <section style="padding-top:0">
           <div class="container">
             <div class="card" style="padding:24px">
-              <h2 class="card-title">No competitions are published yet</h2>
+              <h2 class="card-title">Competitions appear here when they are published</h2>
               <p class="body-txt" style="margin-top:10px">
-                The competition register is live but empty: no event has been sanctioned and published
-                on it. This is the true state of the record, not a loading failure. The federation's
-                announced calendar is on the <a class="btn-link" href="/events">events page</a>.
+                The federation's calendar is on the <a class="btn-link" href="/events">events page</a>.
               </p>
             </div>
           </div>

@@ -194,8 +194,7 @@ const upiInstruction = typeof (upi as any)?.instruction === 'string' ? String((u
               <button id="payBtn" class="btn btn-primary" type="button">Pay {view.amountLabel}</button>
               <LegalNote kind="payment" />
               <p class="pay-note" id="payNote">
-                Submitting a payment is not the same as the invoice being marked paid. The federation
-                confirms every payment against the provider's own record first.
+                Your invoice is marked paid as soon as the payment provider confirms the payment.
               </p>
             </div>
           )}

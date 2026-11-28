@@ -30,7 +30,6 @@ import CourseCards from '@/components/CourseCards.astro';
 import { getAll } from '@/lib/storage';
 import { MIN_QUERY_LENGTH, MAX_QUERY_LENGTH } from '@/lib/search';
 import { isConfigured as dbConfigured, db as fedDb } from '@/db';
-import { womensCourse } from '@/db/course-catalogue';
 import { publicFeeList, courseOffers } from '@/db/public-fees';
 import { viewerFor } from '@/lib/viewer';
 import { entryOpenCatalogue } from '@/db/competition';
@@ -43,15 +42,13 @@ import { withPress } from '@/data/press-news';
 
 export const prerender = false;
 
-// "Join the programme" leads to the published women's course when there is
-// one, and otherwise to the self-defence shelf of /courses.
-let womenHref = '/courses?category=self-defence';
-if (dbConfigured()) {
-  try {
-    const w = await womensCourse(fedDb());
-    if (w) womenHref = `/courses/${w.slug}`;
-  } catch { /* the shelf link stands */ }
-}
+// "Join the programme" goes straight to the Women's Self-Defence course and its
+// three options (owner, 28 November 2026: "when click on women, why doesn't it
+// go directly"). It used to look for an academy course with "women" in its
+// title, and with none published it fell back to the /courses shelf. The
+// course page always exists (src/lib/course-tiers.ts), and the lookup cost the
+// homepage a database query.
+const womenHref = '/courses/programmes/womens-self-defence';
 
 const data = await getAll();
 const fed = data.federation;

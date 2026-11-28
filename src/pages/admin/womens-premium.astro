@@ -47,7 +47,7 @@ const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-I
 <AdminShell
   title="Women's premium batches"
   requires="program:write"
-  intro="Enquiries for the Premium Small-Batch option, the batches formed from them, and the places confirmed. At most six in a batch, a female instructor from the register, and the batch approved before any place is confirmed."
+  intro="Enquiries for the Premium Small-Batch option, the batches formed from them, and the places confirmed. At most six in a batch, a female instructor, and the batch approved before any place is confirmed."
   header={{ breadcrumbs: [{ name: 'Training and engagement', url: h('/admin') }, { name: "Women's premium batches", url: h('/admin/womens-premium') }] }}
 >
   {flash && <p class="wb-ok" role="status">{flash}</p>}
@@ -60,7 +60,7 @@ const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-I
       )}
 
       <h2 class="wb-h">Form a batch</h2>
-      {instructors.length === 0 && <p class="wb-muted">No female instructor is on the instructor register yet. A batch can be drafted, but it cannot be approved until one is assigned.</p>}
+      {instructors.length === 0 && <p class="wb-muted">No female instructor is listed yet. Add a Lady Instructor to the people list (Website content, Leadership) or record an instructor qualification, and she appears here.</p>}
       <form method="post" class="wb-form">
         <input type="hidden" name="act" value="create" />
         <div class="wb-grid">
@@ -69,7 +69,7 @@ const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-I
           <div><label for="wb-sched">Schedule (once confirmed)</label><input class="input" id="wb-sched" name="schedule" maxlength="200" placeholder="Mon, Wed, Fri · 7–8 am" /></div>
           <div><label for="wb-start">Start date</label><input class="input" id="wb-start" name="startsOn" type="date" /></div>
           <div><label for="wb-inst">Female instructor</label>
-            <select class="input" id="wb-inst" name="instructorPersonId"><option value="">To be assigned</option>{instructors.map((p: any) => <option value={p.id}>{p.name}</option>)}</select></div>
+            <select class="input" id="wb-inst" name="instructor"><option value="">To be assigned</option>{instructors.map((p) => <option value={p.key} selected={instructors.length === 1}>{p.name}{p.source === 'people' ? ' (people list)' : ''}</option>)}</select></div>
         </div>
         <label for="wb-notes">Notes</label>
         <input class="input" id="wb-notes" name="notes" maxlength="1000" />
@@ -91,7 +91,7 @@ const day = (d: any) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-I
                     <label class="sr-only" for={`v-${b.id}`}>Venue</label><input class="input" id={`v-${b.id}`} name="venue" maxlength="200" value={b.venue ?? ''} placeholder="Venue" />
                     <label class="sr-only" for={`s-${b.id}`}>Schedule</label><input class="input" id={`s-${b.id}`} name="schedule" maxlength="200" value={b.schedule ?? ''} placeholder="Schedule" />
                     <label class="sr-only" for={`i-${b.id}`}>Female instructor</label>
-                    <select class="input" id={`i-${b.id}`} name="instructorPersonId"><option value="">Instructor</option>{instructors.map((p: any) => <option value={p.id} selected={p.id === b.instructorPersonId}>{p.name}</option>)}</select>
+                    <select class="input" id={`i-${b.id}`} name="instructor"><option value="">Instructor</option>{instructors.map((p) => <option value={p.key} selected={p.key === b.instructorKey}>{p.name}{p.source === 'people' ? ' (people list)' : ''}</option>)}</select>
                     <button class="btn" type="submit">Save</button>
                   </form>
                   <form method="post" class="wb-inline"><input type="hidden" name="act" value="approve" /><input type="hidden" name="id" value={b.id} /><button class="btn btn-primary" type="submit">Approve the batch</button></form>

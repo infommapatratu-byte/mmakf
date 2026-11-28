@@ -26,8 +26,8 @@
 //   · the moment somebody fixes it, THIS FILE GOES RED and the marker must be
 //     removed, so a fix cannot land unnoticed.
 //
-// Each marker carries the finding it stands for. There are four. They are
-// listed again at the foot of this file.
+// Each marker carried the finding it stood for. There were four; by 28 November
+// 2026 all four are fixed, and each is now asserted as the property that holds.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -45,7 +45,7 @@ import {
 } from '../src/db/fees';
 import {
   createOrder, beginPayment, confirmPayment, recordWebhook, markWebhookProcessed,
-  requestRefund, orderByNumber,
+  requestRefund, completeRefund, orderByNumber,
 } from '../src/db/orders';
 import { razorpay } from '../src/lib/payments/razorpay';
 import { upiDeepLink } from '../src/lib/payments/manual-upi';
@@ -365,8 +365,11 @@ describe('TEST 1 — a published fee is frozen, and a later one cannot reach bac
   // under it silently changes meaning. reproduce() would then start reporting
   // matches:false, which is the only alarm that exists.
   //
-  // The test below is written as the property SHOULD be. It fails today.
-  it.fails('FINDING 1: the DATABASE refuses to alter a published rule, not only the module', async () => {
+  // FIXED (28 November 2026, migration 0125): a trigger on fee_rules refuses
+  // an insert, update or delete unless the framework is still a draft — the same
+  // rule the module keeps, now kept by the database. The marker is gone because
+  // the property HOLDS; this asserts it.
+  it('FINDING 1 (FIXED): the DATABASE refuses to alter a published rule, not only the module', async () => {
     const [rule] = await db.select().from(s.feeRules)
       .where(and(eq(s.feeRules.frameworkId, FW2026), eq(s.feeRules.code, 'SCHOOL-TERM')));
 
@@ -377,12 +380,16 @@ describe('TEST 1 — a published fee is frozen, and a later one cannot reach bac
     } catch {
       refused = true;
     } finally {
-      // Whatever happened, restore the fixture — a leaked edit here would make
-      // every later assertion in this file meaningless.
-      await db.update(s.feeRules).set({ amountMinor: TEN_THOUSAND })
-        .where(eq(s.feeRules.id, rule.id));
+      // Had it not been refused, restore the fixture — a leaked edit here would
+      // make every later assertion in this file meaningless.
+      if (!refused) await db.update(s.feeRules).set({ amountMinor: TEN_THOUSAND }).where(eq(s.feeRules.id, rule.id));
     }
     expect(refused).toBe(true);
+    let deleted = true;
+    try { await db.delete(s.feeRules).where(eq(s.feeRules.id, rule.id)); } catch { deleted = false; }
+    expect(deleted).toBe(false);
+    const [still] = await db.select().from(s.feeRules).where(eq(s.feeRules.id, rule.id));
+    expect(Number(still.amountMinor)).toBe(TEN_THOUSAND);
   });
 });
 
@@ -930,13 +937,29 @@ describe('TEST 4 — a partial refund, and the ceiling on it', () => {
   // PaymentProvider.refund() is never called from src/db. A refund in this
   // system is a request that is recorded and then never executed.
   //
-  // THE FIX needs a product decision — whether the postings land when a refund
-  // is requested or when the provider confirms it — so it is reported, not
-  // guessed at.
-  it.fails('FINDING 3: a refund posts to the ledger and moves the order to partially_refunded', async () => {
+  // FIXED (28 November 2026). The decision: the postings land when the money
+  // has gone back, not when somebody asks. requestRefund() records the
+  // intention; completeRefund() — called from the finance refunds desk,
+  // /admin/refunds, with the bank, UPI or gateway reference — posts the
+  // reversal and moves the order. Until then the ledger is the gross, as it
+  // should be, because nothing has left the account.
+  it('FINDING 3 (FIXED): a refund posts to the ledger and moves the order to partially_refunded once it is paid back', async () => {
+    expect(await db.select().from(s.ledgerEntries).where(eq(s.ledgerEntries.refundId, refund.id))).toEqual([]);
+    const gross = (await db.select().from(s.ledgerEntries).where(eq(s.ledgerEntries.orderId, order.id)))
+      .filter((l: any) => l.direction === 'credit').reduce((n: number, l: any) => n + l.amountPaise, 0);
+    expect(gross).toBe(PAID);
+
+    const done = await completeRefund(db, { principal: finance }, { refundId: refund.id, providerRefundId: 'UTR-TEST-0001' });
+    expect(done).toMatchObject({ alreadyCompleted: false, fullyRefunded: false });
+    // Pressed twice, it posts once.
+    expect(await completeRefund(db, { principal: finance }, { refundId: refund.id })).toMatchObject({ alreadyCompleted: true });
+
     const postings = await db.select().from(s.ledgerEntries).where(eq(s.ledgerEntries.refundId, refund.id));
     expect(postings.length).toBeGreaterThan(0);
-    expect(postings.reduce((n: number, l: any) => n + l.amountPaise, 0)).toBe(REFUNDED);
+    // Double entry: the refund is one debit and one credit, each of the amount refunded.
+    const side = (d: string) => postings.filter((l: any) => l.direction === d).reduce((n: number, l: any) => n + l.amountPaise, 0);
+    expect(side('debit')).toBe(REFUNDED);
+    expect(side('credit')).toBe(REFUNDED);
 
     const [o] = await db.select().from(s.orders).where(eq(s.orders.id, order.id));
     expect(o.status).toBe('partially_refunded');
@@ -950,16 +973,11 @@ describe('TEST 4 — a partial refund, and the ceiling on it', () => {
     expect(credit - contra).toBe(NET);
   });
 
-  it('the ledger as it stands reports the GROSS, and this is what that costs', async () => {
-    // Pinned deliberately. When FINDING 3 is fixed this assertion must be
-    // rewritten to expect NET — and it will fail loudly until somebody does,
-    // which is the point.
-    const ledger = await db.select().from(s.ledgerEntries).where(eq(s.ledgerEntries.orderId, order.id));
-    const credit = ledger.filter((l: any) => l.direction === 'credit')
-      .reduce((n: number, l: any) => n + l.amountPaise, 0);
-    expect(credit).toBe(PAID);
-    expect(credit).not.toBe(NET);
-    expect((await db.select().from(s.ledgerEntries).where(eq(s.ledgerEntries.refundId, refund.id))).length).toBe(0);
+  it('the refunds desk is the door to it: request, then mark refunded with a reference', () => {
+    const page = readFileSync('src/pages/admin/refunds.astro', 'utf8');
+    expect(page).toContain('await requestRefund(db(), ctx,');
+    expect(page).toContain('await completeRefund(db(), ctx, { refundId: Number(form.get(\'refundId\')), providerRefundId: ref })');
+    expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("{ href: '/admin/refunds', label: 'Refunds', action: 'finance:read' }");
   });
 });
 

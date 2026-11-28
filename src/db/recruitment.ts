@@ -112,30 +112,10 @@ export const DEPARTMENT_CATALOGUE: Array<{ code: string; name: string }> = [
   { code: 'GLOBE', name: 'MMAKF Globe: institutions worldwide' },
 ];
 
-/** Karate grades in order: 10th Kyu (lowest) to 1st Kyu, then 1st Dan to 10th Dan. */
-export const KARATE_GRADES: Array<{ key: string; label: string; rank: number }> = [
-  ...Array.from({ length: 10 }, (_, i) => {
-    const n = 10 - i;
-    return { key: `kyu${n}`, label: `${ordinal(n)} Kyu`, rank: i + 1 };
-  }),
-  ...Array.from({ length: 10 }, (_, i) => ({ key: `dan${i + 1}`, label: `${ordinal(i + 1)} Dan`, rank: 11 + i })),
-];
-function ordinal(n: number): string {
-  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
-  return `${n}${tail}`;
-}
-/** "1st Dan", "dan1", "Shodan", "1 dan", "2nd kyu" → the grade, or null. */
-export function parseGrade(text: unknown): { key: string; label: string; rank: number } | null {
-  const t = String(text ?? '').toLowerCase().trim();
-  if (!t) return null;
-  const direct = KARATE_GRADES.find((g) => g.key === t.replace(/\s+/g, '') || g.label.toLowerCase() === t);
-  if (direct) return direct;
-  if (/^shodan\b/.test(t)) return KARATE_GRADES.find((g) => g.key === 'dan1')!;
-  const m = /(\d{1,2})\s*(?:st|nd|rd|th)?\s*(kyu|dan)/.exec(t) ?? /(kyu|dan)\s*(\d{1,2})/.exec(t);
-  if (!m) return null;
-  const [n, kind] = /\d/.test(m[1]) ? [Number(m[1]), m[2]] : [Number(m[2]), m[1]];
-  return KARATE_GRADES.find((g) => g.key === `${kind}${n}`) ?? null;
-}
+// The grade ladder and its parser live in src/lib/karate-grades.ts, beside the
+// owner's teaching floors (28 November 2026); re-exported here for the desk.
+import { KARATE_GRADES, parseGrade, teachingMinimum, isTeachingPost, INSTRUCTOR_MIN_GRADE } from '@/lib/karate-grades';
+export { KARATE_GRADES, parseGrade };
 
 /** Every stage a recruitment may use; each vacancy uses its own selection, in this order. */
 export const STAGES = {
@@ -577,6 +557,14 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
     const g = parseGrade(raw.required_grade);
     if (!g) errors.push(`Required karate grade "${clean(raw.required_grade, 30)}" is not a grade (for example 1st Kyu or 2nd Dan).`);
     else requiredGrade = g.label;
+  }
+  // A KARATE TEACHING POST NEVER TAKES 1st DAN (owner, 28 November 2026): it
+  // asks for 2nd Dan at least, and a blank grade is filled with that floor.
+  if (title && isTeachingPost(title)) {
+    const floor = parseGrade(INSTRUCTOR_MIN_GRADE)!;
+    const own = requiredGrade ? parseGrade(requiredGrade) : null;
+    if (own && own.rank < floor.rank) errors.push(`A karate teaching post asks for ${floor.label} or above; ${own.label} is not accepted.`);
+    else if (!own) requiredGrade = floor.label;
   }
 
   // A pay scale the Chief Executive approved covers this post: blank pay takes
@@ -1614,10 +1602,10 @@ export const SECURITY_PROPOSAL: Array<Record<string, string>> = [
   },
   {
     title: 'Defensive Tactics Instructor (Security Team)', level: LEVELS.specialist, employment_type: 'Contract', openings: '3', work_arrangement: WORK_ARRANGEMENTS.field,
-    min_age: '25', min_experience: '5', required_grade: '1st Dan', reports_to: 'Head of Security',
+    min_age: '25', min_experience: '5', required_grade: '4th Dan', reports_to: 'Head of Security',
     description: 'Train the federation\'s security staff in unarmed defensive tactics, lawful restraint and de-escalation.',
     responsibilities: 'Plan and teach defensive-tactics training; assess each officer; teach de-escalation and the legal limits on the use of force; keep training records.',
-    qualifications: 'Black belt (1st Dan or above). An instructor qualification. First aid certificate.',
+    qualifications: 'Black belt (4th Dan or above). An instructor qualification. First aid certificate.',
     experience: 'At least 5 years teaching martial arts or defensive tactics, preferably to the armed forces, police or security staff.',
     skills: 'Teaching adults; safe training practice; de-escalation.',
   },
@@ -1661,10 +1649,10 @@ export function securityRows(openings: Record<number, unknown> = {}): Array<Reco
 
 export const INSTRUCTOR_DEFAULTS = {
   employment_type: 'Contract',
-  qualifications: 'Black belt (1st Dan or above) from MMAKF or another recognised national federation. A first aid certificate. Police verification, since the post teaches children.',
+  qualifications: 'Black belt, 2nd Dan (Nidan) or 3rd Dan (Sandan), from MMAKF or another recognised national federation. A first aid certificate. Police verification, since the post teaches children.',
   experience: 'At least 2 years teaching karate.',
-  reports_to: 'State Technical Director',
-  required_grade: '1st Dan',
+  reports_to: 'Cluster Head Instructor',
+  required_grade: '2nd Dan',
   min_experience: '2',
 };
 
@@ -1672,7 +1660,9 @@ export const INSTRUCTOR_DEFAULTS = {
 export function instructorRows(perState: Record<string, unknown>, common: Partial<typeof INSTRUCTOR_DEFAULTS> = {}): Array<Record<string, string>> {
   const c = { ...INSTRUCTOR_DEFAULTS, ...Object.fromEntries(Object.entries(common).filter(([, v]) => String(v ?? '').trim() !== '')) } as typeof INSTRUCTOR_DEFAULTS;
   return INDIAN_STATES.filter((st) => /^\d+$/.test(String(perState[st] ?? '').trim()) && Number(perState[st]) > 0).map((state) => ({
-    title: 'Karate Instructor', department: 'Karate instruction and coaching', level: LEVELS.specialist,
+    // 2nd and 3rd Dan teach at the Executive level, ₹9,000–25,000 a month; a
+    // Specialist Karate Instructor is the 4th Dan post (owner, 28 November 2026).
+    title: 'Karate Instructor', department: 'Karate instruction and coaching', level: LEVELS.executive,
     employment_type: c.employment_type, openings: String(Number(perState[state])), country: 'India', state, city: '',
     work_arrangement: WORK_ARRANGEMENTS.on_site, international: 'No',
     description: `Teach Shotokan Karate-Do to children and adults in ${state}, to the federation's syllabus, at MMAKF and affiliated classes.`,
@@ -1764,7 +1754,8 @@ export function assess(v: any, a: any, today: string = istToday()): Assessment {
     if (a.yearsExperience == null) check(false, `Years of experience not given (the post asks for ${v.minExperienceYears})`);
     else check(a.yearsExperience >= v.minExperienceYears, `${a.yearsExperience} years of experience (the post asks for ${v.minExperienceYears})`);
   }
-  const need = v.requiredGrade ? parseGrade(v.requiredGrade) : null;
+  // A teaching post is checked against its floor even if the post itself asks for less (src/lib/karate-grades.ts).
+  const need = teachingMinimum(v.title, v.requiredGrade) ?? (v.requiredGrade ? parseGrade(v.requiredGrade) : null);
   const has = a.karateGrade ? parseGrade(a.karateGrade) : null;
   if (need) check(!!has && has.rank >= need.rank, has ? `Grade ${has.label} (the post asks for ${need.label})` : `No karate grade given (the post asks for ${need.label})`);
   const meets = met === checks;
@@ -1841,7 +1832,8 @@ export async function completeApplication(db: DB, referenceValue: string, extra:
     city: clean(extra.city, 80) || null, state: clean(extra.state, 80) || null,
     education: cleanText(extra.education, 2000) || null, experienceSummary: cleanText(extra.experienceSummary, 4000) || null,
     dateOfBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(extra.dateOfBirth ?? '')) ? String(extra.dateOfBirth) : null,
-    karateGrade: parseGrade(extra.karateGrade)?.label ?? null,
+    // The grade applyForVacancy() checked and kept is not wiped by a form that left it out.
+    ...(parseGrade(extra.karateGrade) ? { karateGrade: parseGrade(extra.karateGrade)!.label } : {}),
   }).where(eq(w.jobApplications.reference, referenceValue));
   const [row] = await db.select({ id: w.jobApplications.id }).from(w.jobApplications).where(eq(w.jobApplications.reference, referenceValue)).limit(1);
   if (row) await assessApplication(db, row.id);

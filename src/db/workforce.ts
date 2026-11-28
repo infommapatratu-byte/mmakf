@@ -79,6 +79,7 @@ import * as w from '@/db/workforce.schema';
 import { departments } from '@/db/team.schema';
 import { allocateFederationId, writeAudit, type AuditContext } from '@/db/federation';
 import { reference } from '@/lib/refs';
+import { parseGrade, teachingMinimum } from '@/lib/karate-grades';
 import {
   assertCanAnywhere, canAnywhere, ForbiddenError, type Principal,
 } from '@/lib/rbac';
@@ -1332,6 +1333,8 @@ export async function applyForVacancy(
     dateOfBirth?: string | null;
     /** The applicant's account (owner, 28 November 2026: applications are followed in-house, signed in). */
     applicantUserId?: number | null;
+    /** The applicant's karate grade, e.g. "2nd Dan". Required for a karate teaching post. */
+    karateGrade?: string | null;
   }
 ) {
   const name = input.applicantName?.trim();
@@ -1344,7 +1347,7 @@ export async function applyForVacancy(
     throw new WorkforceError('bad_input', 'Years of experience must be a whole number.');
   }
 
-  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge })
+  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge, requiredGrade: w.vacancies.requiredGrade })
     .from(w.vacancies)
     .where(eq(w.vacancies.slug, String(input.slug || '').toLowerCase()))
     .limit(1);
@@ -1374,6 +1377,20 @@ export async function applyForVacancy(
     const range = vacancy.maxAge != null ? `${vacancy.minAge ?? 18} to ${vacancy.maxAge}` : `${vacancy.minAge} or over`;
     if ((vacancy.minAge != null && age < vacancy.minAge) || (vacancy.maxAge != null && age > vacancy.maxAge)) {
       throw new WorkforceError('not_eligible', `This post is for applicants aged ${range}, so this application cannot be accepted.`);
+    }
+  }
+
+  // A KARATE TEACHING POST IS CHECKED AT THE DOOR (owner, 28 November 2026:
+  // "those who are 1st Dan, they are not even allowed"). Nobody below 2nd Dan
+  // applies to teach, and a post asking for more — 4th Dan for a specialist or
+  // more senior teaching post — gets it. The grade is the applicant's own
+  // statement; the desk verifies it with the certificate.
+  const minGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade);
+  if (minGrade) {
+    const held = parseGrade(input.karateGrade);
+    if (!held) throw new WorkforceError('bad_input', `Please give your karate grade: this post needs ${minGrade.label} or above.`);
+    if (held.rank < minGrade.rank) {
+      throw new WorkforceError('not_eligible', `This post needs ${minGrade.label} or above, so an application at ${held.label} cannot be accepted.`);
     }
   }
 
@@ -1436,6 +1453,8 @@ export async function applyForVacancy(
       cvRef: input.cvRef?.trim() || null,
       currentEmployer: input.currentEmployer?.trim() || null,
       yearsExperience: input.yearsExperience ?? null,
+      // The grade checked above is kept with the application it was checked for.
+      karateGrade: parseGrade(input.karateGrade)?.label ?? null,
       status: 'received',
     }).returning();
   } catch (err: any) {

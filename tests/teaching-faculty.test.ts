@@ -174,7 +174,9 @@ describe('what it refuses to publish', () => {
   it('the page explains the safeguarding silence rather than leaving a gap', () => {
     const src = readFileSync('src/pages/teachers.astro', 'utf8');
     expect(src).toContain('Working with children');
-    expect(src).toContain('ask the federation directly');
+    // Plain and positive since 28 November 2026 (owner: no defensive copy).
+    expect(src).toContain('hold a current safeguarding clearance');
+    expect(src).toContain('ask the federation</a> about the instructor');
   });
 });
 

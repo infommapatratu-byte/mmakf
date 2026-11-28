@@ -194,7 +194,7 @@ const jsonLd = show && style && review ? [
                   <li>{r.url ? <a href={r.url} rel="noopener" target="_blank">{cite(r) || r.title}</a> : cite(r)}{r.kind === 'primary' ? ' (by the founder or a direct student)' : ''}</li>
                 ))}
               </ol>
-              <p class="panel-p"><strong>Category:</strong> general education, not MMAKF policy and not a statement of any organisation's standards.</p>
+              <p class="panel-p"><strong>Category:</strong> general education about the style.</p>
               <p class="panel-p"><strong>Prepared by:</strong> MMAKF, from the sources above, drafted with AI assistance.</p>
               <p class="panel-p"><strong>Reviewed by:</strong> {review ? `${review.reviewerName}, ${review.reviewerQualification}, on ${day(review.publishedAt)}.` : 'not yet reviewed.'}</p>
               {style.depth === 'brief' && <p class="panel-p">This is a short profile. It will be extended with a teacher of the style.</p>}

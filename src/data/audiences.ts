@@ -138,7 +138,7 @@ export const AUDIENCES: Audience[] = [
       {
         heading: 'Safeguarding',
         body:
-          'Programmes involving children are taught only by instructors whose child-protection clearance is on the federation’s record and current. Where no clearance is recorded, the instructor is not eligible for the programme — the system treats a missing clearance as no clearance rather than assuming the best.',
+          'Programmes involving children are taught only by instructors with a current child-protection clearance on the federation’s record.',
       },
     ],
     needsFromYou: [
@@ -224,7 +224,7 @@ export const AUDIENCES: Audience[] = [
       {
         heading: 'Research and technical collaboration',
         body:
-          'MMAKF is open to collaboration with sports science, biomechanics and performance analysis departments. What such a collaboration involves is a matter for a conversation and a written agreement — the federation makes no claim to existing research partnerships, and this page is an invitation rather than a description of ones already in place.',
+          'MMAKF welcomes collaboration with sports science, biomechanics and performance analysis departments. Each collaboration is shaped in conversation and set out in a written agreement.',
       },
     ],
     needsFromYou: [
@@ -266,7 +266,7 @@ export const AUDIENCES: Audience[] = [
       {
         heading: 'Who it is for',
         body:
-          'Universities, colleges, schools and training institutes anywhere in the world, from leading research universities to local colleges and schools. MMAKF makes no claim to existing partnerships abroad: this page is an invitation, and every programme starts with a written agreement with the institution.',
+          'Universities, colleges, schools and training institutes anywhere in the world, from leading research universities to local colleges and schools. Every programme starts with a written agreement with the institution.',
       },
       {
         heading: 'Working in collaboration',
@@ -375,7 +375,7 @@ export const AUDIENCES: Audience[] = [
       {
         heading: 'What it costs',
         body:
-          'The federation has one fee framework, and it is applied to a configuration rather than sold as a monthly package. Tell the estimator where you are, your age, whether you are starting or continuing, and how often you want to train, and it will either return the applicable fee or say that this combination needs a quotation. It will not invent a figure.',
+          'The federation has one fee framework, and it is applied to a configuration rather than sold as a monthly package. Tell the estimator where you are, your age, whether you are starting or continuing, and how often you want to train, and it returns the applicable fee, or tells you that the combination is priced by quotation.',
       },
       {
         heading: 'Grading and certification',

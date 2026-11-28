@@ -800,30 +800,24 @@ const pills: string[] =
               </p>
             </div>
             <div class="card rk-key-card">
-              <div class="card-eyebrow">Only approved rules</div>
-              <h3 class="card-title">Nothing is priced by guesswork</h3>
+              <div class="card-eyebrow">Approved rules</div>
+              <h3 class="card-title">Points from the approved ruleset</h3>
               <p class="card-body">
-                Points live in the federation’s approved ruleset. An event kind or a placing the
-                ruleset does not cover contributes <strong>zero</strong> and is recorded as “not covered
-                by ruleset” — never interpolated from a neighbouring placing, never defaulted.
+                Every point comes from the federation’s approved ruleset, for each event kind and placing.
               </p>
             </div>
             <div class="card rk-key-card">
               <div class="card-eyebrow">Published is fixed</div>
-              <h3 class="card-title">A published table is not edited</h3>
+              <h3 class="card-title">Published tables stand</h3>
               <p class="card-body">
-                Computing a ranking is arithmetic; publishing one is a statement, and they are
-                separately authorised. Once published, a table stands as published — a recomputation
-                becomes a new table so an old position keeps the meaning it had at the time.
+                A published table keeps its positions. A recomputation is published as a new table.
               </p>
             </div>
             <div class="card rk-key-card">
               <div class="card-eyebrow">Team results</div>
-              <h3 class="card-title">A team medal is not split silently</h3>
+              <h3 class="card-title">Team medals count for the team</h3>
               <p class="card-body">
-                Results that cannot be attributed to an individual are not divided among team members:
-                how a team medal is shared is federation policy, and no approved ruleset declares it.
-                They are left out rather than allocated by an assumption.
+                Individual rankings count individual results. Team medals are shown with the team.
               </p>
             </div>
           </div>
@@ -879,7 +873,7 @@ const pills: string[] =
             <div class="rule"></div>
           </div>
           {rules.length === 0 ? (
-            <p class="body-txt">The federation has not yet approved a ranking formula. Until it does, no points ranking is published — only the medal standings above, which need none.</p>
+            <p class="body-txt">The medal standings are above. The points ranking follows once its formula is approved.</p>
           ) : rules.map((r) => (
             <div class="rk-rule">
               <h3>{r.title} <span class="rk-rule-code">{r.code}</span></h3>

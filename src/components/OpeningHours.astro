@@ -66,8 +66,8 @@ const EXCEPTION_WORDS: Record<string, string> = {
 
 {!week.configured ? (
   <div class="oh-empty">
-    <strong>{subject} has not published its timings.</strong>
-    <span>{unconfiguredNote ?? 'This is not the same as being closed — the federation simply has no hours on record for this location. Contact the club before travelling.'}</span>
+    <strong>{subject}: timings on request.</strong>
+    <span>{unconfiguredNote ?? 'Contact the club for its timings before you travel.'}</span>
   </div>
 ) : (
   <div class={`oh ${compact ? 'oh-compact' : ''}`}>

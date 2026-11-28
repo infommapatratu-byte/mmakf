@@ -73,7 +73,7 @@ const AUDIENCES = [
     slug: 'corporates',
     label: 'Corporates',
     lede: 'Employee wellbeing, self-defence and women\'s safety training, delivered at your offices or ours.',
-    detail: 'Sessions are built to the organisation\'s shift patterns and locations. MMAKF makes no medical or psychological claim about outcomes — it teaches martial arts, well, to adults who mostly have not done it before.',
+    detail: 'Sessions are built around the organisation\'s shifts and locations, and taught for adults who are new to martial arts.',
     scale: 'From a single workshop to a standing programme',
     icon: 'users',
   },
@@ -89,7 +89,7 @@ const AUDIENCES = [
     slug: 'government',
     label: 'Government & public bodies',
     lede: 'Institutional programmes for departments, public sports bodies and community initiatives.',
-    detail: 'MMAKF responds to institutional enquiries and procurement processes. The federation claims no existing government partnership; each engagement stands on its own.',
+    detail: 'MMAKF responds to institutional enquiries and public procurement, and agrees each engagement in writing.',
     scale: 'Institutional',
     icon: 'shield',
   },
@@ -312,7 +312,9 @@ const PATHWAYS = programs.slice(0, 9);
   .aud-num {
     font-family: var(--font-display); font-weight: 700;
     font-size: clamp(1.5rem, 3vw, 2.1rem); line-height: 1;
-    color: var(--gold-dim);
+    /* --gold, not the decorative --gold-dim: the numerals are large text and
+       need 3:1 (QA, 28 November 2026: --gold-dim measured 1.67:1). */
+    color: var(--gold);
   }
   .aud-title { margin: 0 0 10px; font-size: clamp(1.2rem, 2.4vw, 1.65rem); }
   .aud-title a { color: var(--white); text-decoration: none; }

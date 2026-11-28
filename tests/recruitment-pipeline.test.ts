@@ -108,8 +108,8 @@ describe('eligibility', () => {
   it('refuses an application outside the age limit, and asks for the date of birth', async () => {
     const v = await publishedPost({ min_age: '21', max_age: '45' });
     await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'No Date', applicantEmail: 'nodate@example.test' })).rejects.toMatchObject({ code: 'bad_input' });
-    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Too Young', applicantEmail: 'young@example.test', dateOfBirth: '2010-01-01' })).rejects.toMatchObject({ code: 'not_eligible' });
-    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Just Right', applicantEmail: 'right@example.test', dateOfBirth: '1995-06-01' })).resolves.toMatchObject({ reference: expect.any(String) });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Too Young', applicantEmail: 'young@example.test', dateOfBirth: '2010-01-01', karateGrade: '2nd Dan' })).rejects.toMatchObject({ code: 'not_eligible' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Just Right', applicantEmail: 'right@example.test', dateOfBirth: '1995-06-01', karateGrade: '2nd Dan' })).resolves.toMatchObject({ reference: expect.any(String) });
     expect((await careerVacancy(db, v.slug))).toMatchObject({ minAge: 21, maxAge: 45 });
   });
 });
@@ -118,11 +118,11 @@ describe('one application at a time', () => {
   it('refuses a second open application to another post, and allows it after withdrawal', async () => {
     const a = await publishedPost({ state: 'Kerala', city: 'Kochi' });
     const b = await publishedPost({ state: 'Goa', city: '' });
-    const first = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'Asha@Example.test', dateOfBirth: '1990-01-01' });
-    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01' }))
+    const first = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'Asha@Example.test', dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' });
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' }))
       .rejects.toMatchObject({ code: 'one_application' });
     await db.update(w.jobApplications).set({ status: 'withdrawn' }).where(eq(w.jobApplications.reference, first.reference));
-    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01' })).resolves.toBeTruthy();
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' })).resolves.toBeTruthy();
   });
 
   it('is enforced by the database too, so a race cannot slip past', async () => {
@@ -152,9 +152,9 @@ describe('scoring and screening', () => {
 
   it('moves those who meet the requirements forward, and records the reason for those who do not', async () => {
     const v = await publishedPost({ min_experience: '3', state: 'Delhi', city: '' });
-    const good = await applyForVacancy(db, { slug: v.slug, applicantName: 'Good', applicantEmail: 'good@example.test', yearsExperience: 5, dateOfBirth: '1990-01-01' });
+    const good = await applyForVacancy(db, { slug: v.slug, applicantName: 'Good', applicantEmail: 'good@example.test', yearsExperience: 5, dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' });
     await completeApplication(db, good.reference, { dateOfBirth: '1990-01-01', education: 'Black belt; first aid certificate' });
-    const short = await applyForVacancy(db, { slug: v.slug, applicantName: 'Short', applicantEmail: 'short@example.test', yearsExperience: 1, dateOfBirth: '1990-01-01' });
+    const short = await applyForVacancy(db, { slug: v.slug, applicantName: 'Short', applicantEmail: 'short@example.test', yearsExperience: 1, dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' });
     await completeApplication(db, short.reference, { dateOfBirth: '1990-01-01' });
     const rows = await db.select().from(w.jobApplications);
     expect(rows.find((r: any) => r.reference === good.reference)).toMatchObject({ meetsRequirements: true });
@@ -236,7 +236,8 @@ describe('proposals', () => {
   it('karate instructors: one post per state the owner gave a number for', async () => {
     const rows = instructorRows({ Kerala: '40', Goa: '5', Bihar: '', Delhi: '0' });
     expect(rows.map((r) => r.state)).toEqual(['Goa', 'Kerala']);
-    expect(rows.every((r) => r.required_grade === '1st Dan')).toBe(true);
+    // Owner, 28 November 2026: 1st Dan does not teach; Karate Instructors are 2nd Dan and above.
+    expect(rows.every((r) => r.required_grade === '2nd Dan')).toBe(true);
     const every = instructorRows(Object.fromEntries(INDIAN_STATES.map((s) => [s, '30'])));
     expect(every).toHaveLength(36);
     const r = await createFromProposal(db, ctx(hr), every, 'test');

@@ -65,6 +65,34 @@ describe('QA 2026-11-28', () => {
     expect(page.indexOf('const contentReads')).toBeLessThan(page.indexOf('await entryOpenCatalogue('));
   });
 
+  it("the homepage's Women's Wing button goes straight to the women's course (owner: \"why doesn't it go directly\")", () => {
+    const home = readFileSync('src/pages/index.astro', 'utf8');
+    expect(home).toContain("const womenHref = '/courses/programmes/womens-self-defence';");
+    expect(home).not.toContain('/courses?category=self-defence');
+  });
+
+  it('public pages carry no defensive "no claim" copy (owner, 28 November 2026)', () => {
+    const DEFENSIVE = /makes no claim|claims no existing|is an invitation|rather than a description|will not invent a figure|not the same as being closed|true state of the record|not a loading failure|nothing is committed|could not verify are absent|What this page does not say|What it does not mean|That is not the same as free|not a statement that/i;
+    const files = ['src/data/audiences.ts', 'src/pages/training.astro', 'src/pages/start.astro', 'src/pages/training/estimate.astro',
+      'src/components/AudienceEditorial.astro', 'src/pages/clubs/index.astro', 'src/pages/clubs/[slug].astro', 'src/components/OpeningHours.astro',
+      'src/pages/schedule.astro', 'src/pages/dojos.astro', 'src/pages/checkout.astro', 'src/pages/pay/[token].astro', 'src/pages/shop/brand/[slug].astro',
+      'src/pages/fees.astro', 'src/pages/competitions.astro', 'src/pages/rankings.astro', 'src/pages/black-belts.astro', 'src/pages/careers/[slug].astro',
+      'src/pages/regulations.astro', 'src/pages/officials.astro', 'src/pages/teachers.astro', 'src/pages/shotokan/kata.astro', 'src/pages/shotokan/live.astro',
+      'src/pages/styles/[slug].astro'];
+    for (const f of files) {
+      // Visitor-facing text only: comments may explain the history.
+      const visible = readFileSync(f, 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(l)).join('\n');
+      expect(visible, f).not.toMatch(DEFENSIVE);
+    }
+  });
+
+  it('the web fonts are linked from the head, and the large heading font never swaps mid-page', () => {
+    const base = readFileSync('src/layouts/Base.astro', 'utf8');
+    expect(base).toContain('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />');
+    expect(base).toMatch(/family=Cormorant\+Garamond[^"]*&display=optional/);
+    expect(readFileSync('src/styles/global.css', 'utf8')).not.toMatch(/@import url\('https:\/\/fonts\.googleapis/);
+  });
+
   it('the premium badge has readable contrast (white on the dark gold, 5:1 and above)', () => {
     expect(readFileSync('src/pages/courses/programmes/womens-self-defence/premium.astro', 'utf8')).toMatch(/\.wp-new \{[^}]*color: #fff;/);
   });

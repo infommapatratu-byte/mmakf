@@ -23,6 +23,12 @@
 //
 // COMPUTE: one COUNT per section, the oldest five only where there is work,
 // and at most 200 approvals a section per press.
+//
+// 28 NOVEMBER 2026 (owner: "still there is no one button approval and clean
+// UI"): the legal pages are published here in one press (src/db/legal-publish.ts),
+// women's premium batches and specialists' rates are approved here, and the
+// specialists, event partners, two-person requests and the office queue that
+// need a look are counted here too — so this is the one place to look.
 
 import { and, asc, eq, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm';
 import * as s from './schema';
@@ -34,11 +40,23 @@ import { actOnVacancies, approveSalary, approvePayScales, salaryFigure, money, L
 import { decideLeave, decideClaim, approveWork } from './workforce';
 import { feeRegister, approveFee } from './fee-register';
 import { formatMinor } from '@/lib/inr';
+import { premiumBatches, approvePremiumBatch } from './womens-premium';
+import { specialists } from './extras.schema';
+import { approveRate, DISCIPLINES } from './specialists';
+import { serviceProviders } from './event-ops.schema';
+import { legalWaiting, publishLegalDraft } from './legal-publish';
+import { pendingApprovals } from '@/lib/approvals';
+import { QUEUES, queueSummary, type QueueName } from '@/lib/queue';
 
 type DB = any;
 type Link = (path: string) => string;
 
-export interface CentreItem { id: number | string; title: string; detail: string; at: string | null; href: string }
+export interface CentreItem {
+  id: number | string; title: string; detail: string; at: string | null; href: string;
+  /** Legal pages: the decisions to type in before publishing, and the draft to read. */
+  blanks?: Array<{ id: string; label: string; context: string }>;
+  body?: string;
+}
 export interface CentreSection {
   key: string; group: string; label: string; icon: string; href: string;
   count: number; items: CentreItem[];
@@ -58,17 +76,22 @@ interface Source {
   readFirst?: string;
   count: (db: DB, p: Principal) => Promise<number>;
   items: (db: DB, p: Principal, limit: number, link: Link) => Promise<CentreItem[]>;
-  ids?: (db: DB, p: Principal, limit: number) => Promise<number[]>;
-  approve?: (db: DB, ctx: AuditContext, ids: number[]) => Promise<{ approved: number; failed: string[] }>;
+  ids?: (db: DB, p: Principal, limit: number) => Promise<Array<number | string>>;
+  approve?: (db: DB, ctx: AuditContext, ids: Array<number | string>) => Promise<{ approved: number; failed: string[] }>;
 }
 
 const iso = (d: unknown) => (d ? new Date(d as any).toISOString() : null);
 const n = async (q: Promise<any[]>) => Number((await q)[0]?.n ?? 0);
 const COUNT = sql<number>`count(*)::int`;
 const place = (v: any) => [v.city, v.state, v.country && v.country !== 'India' ? v.country : null].filter(Boolean).join(', ') || 'India';
+/** A premium batch ready for its yes: proposed, with a venue, a schedule and a female instructor. */
+const PREMIUM_READY = and(eq(premiumBatches.status, 'proposed'), isNotNull(premiumBatches.venue), isNotNull(premiumBatches.schedule),
+  or(isNotNull(premiumBatches.instructorPersonId), isNotNull(premiumBatches.instructorName)));
+/** A verified specialist's proposed consultation rate. */
+const RATE_DUE = and(eq(specialists.status, 'verified'), eq(specialists.rateStatus, 'proposed'), isNotNull(specialists.rateMinor));
 
 /** Run an approve over ids one at a time, so one refusal does not stop the rest. */
-async function each(ids: number[], fn: (id: number) => Promise<unknown>) {
+async function each(ids: Array<number | string>, fn: (id: any) => Promise<unknown>) {
   let approved = 0;
   const failed: string[] = [];
   for (const id of ids.slice(0, BULK_LIMIT)) {
@@ -226,6 +249,44 @@ function sources(): Source[] {
         return each(ids, (id) => decideDelegation(db, ctx, { delegationId: id, decision: 'approve' }));
       },
     },
+    // ── Programmes ──
+    {
+      key: 'premium-batches', group: 'Programmes', label: "Women's premium batches", icon: 'users', path: '/admin/womens-premium',
+      visible: (p) => canAnywhere(p, 'program:write'), canApprove: (p) => canAnywhere(p, 'program:write'), approveLabel: 'Approve',
+      count: (db) => n(db.select({ n: COUNT }).from(premiumBatches).where(PREMIUM_READY)),
+      items: async (db, _p, limit, link) => (await db.select({ b: premiumBatches, name: s.persons.fullName }).from(premiumBatches)
+        .leftJoin(s.persons, eq(s.persons.id, premiumBatches.instructorPersonId))
+        .where(PREMIUM_READY).orderBy(asc(premiumBatches.id)).limit(limit)).map((r: any) => ({
+        id: r.b.id, title: `${r.b.city} · ${r.b.ref}`, at: iso(r.b.createdAt),
+        detail: `${r.b.venue} · ${r.b.schedule} · ${r.name ?? r.b.instructorName ?? ''}`, href: link('/admin/womens-premium'),
+      })),
+      ids: async (db, _p, limit) => (await db.select({ id: premiumBatches.id }).from(premiumBatches).where(PREMIUM_READY).orderBy(asc(premiumBatches.id)).limit(limit)).map((r: any) => r.id),
+      approve: (db, ctx, ids) => each(ids, (id) => approvePremiumBatch(db, ctx, Number(id))),
+    },
+    {
+      key: 'specialist-rates', group: 'Fees and money', label: 'Specialist consultation rates', icon: 'receipt', path: '/admin/specialists',
+      visible: (p) => canAnywhere(p, 'finance:write') || canAnywhere(p, 'marketplace:verify'), canApprove: (p) => canAnywhere(p, 'finance:write'), approveLabel: 'Approve',
+      count: (db) => n(db.select({ n: COUNT }).from(specialists).where(RATE_DUE)),
+      items: async (db, _p, limit, link) => (await db.select({ sp: specialists }).from(specialists)
+        .where(RATE_DUE).orderBy(asc(specialists.id)).limit(limit)).map((r: any) => ({
+        id: r.sp.id, title: r.sp.displayName || r.sp.ref, at: iso(r.sp.updatedAt),
+        detail: `${(DISCIPLINES as any)[r.sp.discipline] ?? r.sp.discipline} · ${formatMinor(Number(r.sp.rateMinor)).replace(/\.00$/, '')} a consultation`, href: link('/admin/specialists'),
+      })),
+      ids: async (db, _p, limit) => (await db.select({ id: specialists.id }).from(specialists).where(RATE_DUE).orderBy(asc(specialists.id)).limit(limit)).map((r: any) => r.id),
+      approve: (db, ctx, ids) => each(ids, (id) => approveRate(db, ctx, Number(id))),
+    },
+    {
+      key: 'refunds', group: 'Fees and money', label: 'Refunds to pay back', icon: 'wallet', path: '/admin/refunds',
+      visible: (p) => canAnywhere(p, 'finance:write'),
+      readFirst: 'Marked refunded once the money has gone back, with its reference; that posts it to the accounts.',
+      count: (db) => n(db.select({ n: COUNT }).from(s.refunds).where(inArray(s.refunds.status, ['requested', 'processing'] as any))),
+      items: async (db, _p, limit, link) => (await db.select({ r: s.refunds, orderNo: s.orders.orderNo }).from(s.refunds)
+        .innerJoin(s.orders, eq(s.orders.id, s.refunds.orderId))
+        .where(inArray(s.refunds.status, ['requested', 'processing'] as any)).orderBy(asc(s.refunds.id)).limit(limit)).map((x: any) => ({
+        id: x.r.id, title: x.orderNo, at: iso(x.r.createdAt), detail: `${formatMinor(Number(x.r.amountPaise)).replace(/\.00$/, '')} · ${x.r.reason}`,
+        href: link(`/admin/refunds?order=${encodeURIComponent(x.orderNo)}`),
+      })),
+    },
     {
       key: 'registrations', group: 'Events', label: 'Event registrations to confirm', icon: 'ticket', path: '/admin/event-registrations',
       visible: (p) => canAnywhere(p, 'competition:read'),
@@ -239,11 +300,76 @@ function sources(): Source[] {
     },
     // ── Read first ──
     {
-      key: 'legal', group: 'Governance', label: 'Legal pages and documents to publish', icon: 'scale', path: '/admin/governance',
+      key: 'legal', group: 'Governance', label: 'Legal pages to publish', icon: 'scale', path: '/admin/governance',
+      visible: (p) => canAnywhere(p, 'content:write'), canApprove: (p) => canAnywhere(p, 'content:write'), approveLabel: 'Publish',
+      count: async (db) => (await legalWaiting(db)).length,
+      items: async (db, _p, limit, link) => (await legalWaiting(db)).slice(0, limit).map((x) => ({
+        id: x.code, title: x.label, at: null, href: link(x.path),
+        detail: x.blanks.length ? `${x.path} · ${x.blanks.length} detail${x.blanks.length === 1 ? '' : 's'} to fill in first` : `${x.path} · ready to publish`,
+        blanks: x.blanks, body: x.bodyMarkdown,
+      })),
+      // "Approve all" publishes only the pages that need nothing typed in.
+      ids: async (db) => (await legalWaiting(db)).filter((x) => x.blanks.length === 0).map((x) => x.code),
+      approve: (db, ctx, ids) => each(ids, (code) => publishLegalDraft(db, ctx, String(code))),
+    },
+    {
+      key: 'documents', group: 'Governance', label: 'Document versions to publish', icon: 'scale', path: '/admin/governance',
       visible: (p) => canAnywhere(p, 'content:write'),
-      readFirst: 'A legal page goes out under the federation\'s name: read it, then publish it on the governance desk.',
-      count: async (db) => (await legalWork(db)).length,
-      items: async (db, _p, limit, link) => (await legalWork(db)).slice(0, limit).map((x) => ({ ...x, href: link('/admin/governance') })),
+      readFirst: 'A document version is read and published on the governance desk.',
+      count: async (db) => (await documentWork(db)).length,
+      items: async (db, _p, limit, link) => (await documentWork(db)).slice(0, limit).map((x) => ({ ...x, href: link('/admin/governance') })),
+    },
+    {
+      key: 'specialists', group: 'Members and staff', label: 'Specialists to verify', icon: 'award', path: '/admin/specialists',
+      visible: (p) => canAnywhere(p, 'marketplace:verify'),
+      readFirst: 'Each specialist\'s credentials are checked before they are listed.',
+      count: (db) => n(db.select({ n: COUNT }).from(specialists).where(eq(specialists.status, 'applied'))),
+      items: async (db, _p, limit, link) => (await db.select({ sp: specialists }).from(specialists)
+        .where(eq(specialists.status, 'applied')).orderBy(asc(specialists.id)).limit(limit)).map((r: any) => ({
+        id: r.sp.id, title: r.sp.displayName || r.sp.ref, at: iso(r.sp.createdAt), detail: (DISCIPLINES as any)[r.sp.discipline] ?? r.sp.discipline, href: link('/admin/specialists'),
+      })),
+    },
+    {
+      key: 'providers', group: 'Events', label: 'Event partners to approve', icon: 'flag', path: '/admin/event-ops',
+      visible: (p) => canAnywhere(p, 'competition:write'),
+      readFirst: 'A hotel, caterer or transport partner\'s documents are checked before approval.',
+      count: (db) => n(db.select({ n: COUNT }).from(serviceProviders).where(eq(serviceProviders.status, 'applied'))),
+      items: async (db, _p, limit, link) => (await db.select().from(serviceProviders).where(eq(serviceProviders.status, 'applied')).orderBy(asc(serviceProviders.id)).limit(limit)).map((r: any) => ({
+        id: r.id, title: r.tradingName || r.legalName, at: null, detail: `${String(r.kind).replace(/_/g, ' ')} · ${r.city}`, href: link('/admin/event-ops'),
+      })),
+    },
+    {
+      key: 'two-person', group: 'Governance', label: 'Second approvals', icon: 'shield', path: '/admin/approvals',
+      visible: (p) => p?.userId != null,
+      readFirst: 'Under two-person control, the second person reads the request before agreeing.',
+      count: async (db, p) => (await pendingApprovals(db, p, { limit: 50 })).items.length,
+      items: async (db, p, limit, link) => (await pendingApprovals(db, p, { limit })).items.map((x) => ({
+        id: x.requestId, title: x.label, at: x.requestedAt ?? null, detail: x.reason ?? '', href: link(`/admin/approvals?requestId=${encodeURIComponent(x.requestId)}`),
+      })),
+    },
+    {
+      key: 'queue', group: 'Members and staff', label: 'Office queue', icon: 'id', path: '/admin/queue',
+      visible: (p) => (Object.keys(QUEUES) as QueueName[]).some((q) => canAnywhere(p, QUEUES[q].action)),
+      readFirst: 'Applications, entries and unit submissions are decided one by one on the office queue.',
+      count: async (_db, p) => {
+        let total = 0;
+        for (const q of Object.keys(QUEUES) as QueueName[]) {
+          if (!canAnywhere(p, QUEUES[q].action)) continue;
+          const counts = await queueSummary(q);
+          for (const [state, k] of Object.entries(counts)) if (!(QUEUES[q].terminal as readonly string[]).includes(state)) total += Number(k ?? 0);
+        }
+        return total;
+      },
+      items: async (_db, p, _limit, link) => {
+        const out: CentreItem[] = [];
+        for (const q of Object.keys(QUEUES) as QueueName[]) {
+          if (!canAnywhere(p, QUEUES[q].action)) continue;
+          const counts = await queueSummary(q);
+          const open = Object.entries(counts).filter(([state]) => !(QUEUES[q].terminal as readonly string[]).includes(state)).reduce((t2, [, k]) => t2 + Number(k ?? 0), 0);
+          if (open) out.push({ id: q, title: QUEUES[q].label, at: null, detail: `${open} open`, href: link('/admin/queue') });
+        }
+        return out;
+      },
     },
     {
       key: 'data-requests', group: 'Governance', label: 'Data deletion and correction requests', icon: 'shield', path: '/admin/data-requests',
@@ -288,13 +414,9 @@ function sources(): Source[] {
   ];
 }
 
-/** Legal pages with nothing published, and document versions waiting to be published. */
-async function legalWork(db: DB): Promise<Array<Omit<CentreItem, 'href'>>> {
-  const { LEGAL_PAGES, publishedDocument } = await import('./public-documents');
+/** Document versions on the governance register waiting to be published (the legal pages have their own section). */
+async function documentWork(db: DB): Promise<Array<Omit<CentreItem, 'href'>>> {
   const out: Array<Omit<CentreItem, 'href'>> = [];
-  for (const page of LEGAL_PAGES) {
-    if (!(await publishedDocument(db, page.code))) out.push({ id: page.code, title: page.label, at: null, detail: `${page.path} is not published yet — a draft is waiting on the governance desk` });
-  }
   const drafts: any[] = await db.select({ id: s.documentVersions.id, version: s.documentVersions.version, status: s.documentVersions.status, title: s.officialDocuments.title })
     .from(s.documentVersions).innerJoin(s.officialDocuments, eq(s.officialDocuments.id, s.documentVersions.documentId))
     .where(inArray(s.documentVersions.status, ['draft', 'under_review', 'approved'] as any)).orderBy(asc(s.documentVersions.id)).limit(50);
@@ -330,7 +452,7 @@ export async function approvalCentre(db: DB, principal: Principal, link: Link = 
 }
 
 /** Approve in one section: the ids given, or the oldest 200 waiting. */
-export async function approveInSection(db: DB, ctx: AuditContext, key: string, ids: number[] = []) {
+export async function approveInSection(db: DB, ctx: AuditContext, key: string, ids: Array<number | string> = []) {
   const src = sources().find((x) => x.key === key);
   if (!src?.approve || !src.ids || !src.canApprove?.(ctx.principal)) throw new Error('That cannot be approved from here.');
   const list = ids.length ? ids.slice(0, BULK_LIMIT) : await src.ids(db, ctx.principal, BULK_LIMIT);
@@ -356,3 +478,36 @@ export async function approveEverything(db: DB, ctx: AuditContext, keys: string[
 }
 
 export const SECTION_LABEL = Object.fromEntries(sources().map((x) => [x.key, x.label])) as Record<string, string>;
+
+/**
+ * The admin home's banner: how many are ready for one press, and how many need
+ * a look. The two sections that read an event log or the office's lists are
+ * left to the centre itself, so the home page stays light.
+ */
+export async function approvalCounts(db: DB, principal: Principal): Promise<{ ready: number; look: number }> {
+  let ready = 0;
+  let look = 0;
+  for (const src of sources()) {
+    if (!src.visible(principal) || src.key === 'two-person' || src.key === 'queue') continue;
+    try {
+      // A legal page that still needs details typed in is not a plain yes, so the
+      // home page counts it with "need a look", exactly as the centre's big number does.
+      if (src.key === 'legal' && src.canApprove?.(principal)) {
+        const pages = await legalWaiting(db);
+        ready += pages.filter((x) => x.blanks.length === 0).length;
+        look += pages.filter((x) => x.blanks.length > 0).length;
+        continue;
+      }
+      const c = await src.count(db, principal);
+      if (src.approve && src.canApprove?.(principal)) ready += c;
+      else look += c;
+    } catch { /* a section that cannot be read is left out of the banner */ }
+  }
+  return { ready, look };
+}
+
+/** Publish one legal page with the decisions typed beside its button (src/db/legal-publish.ts). */
+export async function publishLegalFromCentre(db: DB, ctx: AuditContext, code: string, answers: Record<string, unknown>) {
+  if (!canAnywhere(ctx.principal, 'content:write')) throw new Error('Your account cannot publish legal pages.');
+  return publishLegalDraft(db, ctx, code, answers);
+}

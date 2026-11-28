@@ -475,6 +475,8 @@ export interface AdminGroup {
 export const APPROVAL_CENTRE_ACTIONS = [
   'hiring:read', 'feeframework:read', 'profilechange:decide', 'hr:write', 'competition:read',
   'content:write', 'person:read_pii', 'certificate:issue', 'role:grant', 'duplicate:review',
+  // 28 November 2026: premium batches, specialists and their rates, event partners.
+  'program:write', 'finance:write', 'marketplace:verify', 'competition:write',
 ];
 
 export const ADMIN_GROUPS: AdminGroup[] = [
@@ -563,6 +565,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/reconciliation', label: 'Reconciliation', action: 'finance:read' },
       // Money received at the desk or before online payment: a numbered receipt for the student.
       { href: '/admin/recorded-payments', label: 'Record a payment and give a receipt', action: 'finance:read' },
+      // The refund engine's door (money-safety FINDING 3, 28 November 2026).
+      { href: '/admin/refunds', label: 'Refunds', action: 'finance:read' },
       // Marketing coupons and private scholarship awards (src/db/offers.ts).
       // Gated on concession:read: everyone who may create a coupon or award a
       // scholarship holds it, including the safeguarding officer who decides

@@ -1,0 +1,199 @@
+---
+// /admin/refunds — the door to the refund engine (money-safety FINDING 3; owner,
+// 28 November 2026: "I approve all above").
+//
+// src/db/orders.ts had a complete refund engine and no screen anywhere called
+// it:
+//   · requestRefund() records the INTENTION, under a row lock, and never more
+//     than was captured;
+//   · completeRefund() records that the money went back. It posts the reversal
+//     to the ledger (debit income.refunds, credit the gateway receivable), moves
+//     the order and the payment to partially_refunded or refunded, and withdraws
+//     what a full refund paid for.
+// So a refund never reached the accounts. This page is that door. A refund is
+// posted when finance marks it paid back with the bank, UPI or gateway
+// reference — the moment the money moves, not the moment someone asks.
+
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { orderByNumber, requestRefund, completeRefund, OrderError } from '@/db/orders';
+import { formatMinor } from '@/lib/inr';
+import * as s from '@/db/schema';
+import { desc, eq } from 'drizzle-orm';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const canRead = Boolean(principal && canAnywhere(principal, 'finance:read'));
+const canWrite = Boolean(principal && canAnywhere(principal, 'finance:write'));
+let notice: string | null = Astro.url.searchParams.get('done');
+let error: string | null = null;
+
+/** "2,500" or "2500.50" rupees → paise; null when it is not a sum of money. */
+const toPaise = (v: unknown): number | null => {
+  const t = String(v ?? '').replace(/[₹,\s]/g, '');
+  return /^\d{1,9}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : null;
+};
+const money = (p: number) => formatMinor(p).replace(/\.00$/, '');
+
+if (Astro.request.method === 'POST' && isConfigured()) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const rl = await rateLimit(Astro.request, 'admin-refunds', 30, 60);
+  if (!rl.ok) { Astro.response.status = 429; error = 'Too many presses in a short time. Nothing was changed.'; }
+  else if (!canWrite || !identity || identity.shared) { Astro.response.status = 403; error = 'Refunds need finance:write, on your own account. Nothing was changed.'; }
+  else {
+    const ctx = { principal: identity.principal, ip: clientIp(Astro.request), authority: 'user', reason: 'Refunds desk' } as any;
+    try {
+      if (act === 'request') {
+        const paise = toPaise(form.get('amount'));
+        if (!paise) throw new OrderError('bad_amount', 'Give the refund in rupees, for example 2500.');
+        const r = await requestRefund(db(), ctx, { paymentId: Number(form.get('paymentId')), amountPaise: paise, reason: String(form.get('reason') ?? '') });
+        return Astro.redirect(`${h('/admin/refunds')}?done=${encodeURIComponent(`Refund of ${money(r.amountPaise)} recorded. Pay it back, then mark it refunded below.`)}`, 303);
+      }
+      if (act === 'complete') {
+        const ref = String(form.get('reference') ?? '').trim().slice(0, 120);
+        if (!ref) throw new OrderError('no_reference', 'Give the bank, UPI or gateway reference of the money sent back.');
+        const r = await completeRefund(db(), ctx, { refundId: Number(form.get('refundId')), providerRefundId: ref });
+        const words = r.alreadyCompleted ? 'was already marked refunded; nothing was posted twice' : `is posted to the accounts${r.fullyRefunded ? '; the order is fully refunded' : '; the order is partly refunded'}`;
+        return Astro.redirect(`${h('/admin/refunds')}?done=${encodeURIComponent(`The refund ${words}.`)}`, 303);
+      }
+      throw new OrderError('unknown', 'Unknown action. Nothing was changed.');
+    } catch (err: any) {
+      Astro.response.status = err?.name === 'ForbiddenError' ? 403 : 400;
+      error = err instanceof OrderError || err?.name === 'OrderError' ? err.message : err?.name === 'ForbiddenError' ? 'Your account cannot do that.' : 'That could not be saved just now. Nothing was changed.';
+      if (!(err instanceof OrderError)) console.error('[admin/refunds] failed', err);
+    }
+  }
+}
+
+// The order looked up, with each captured payment and what is left to refund.
+const orderNo = String(Astro.url.searchParams.get('order') ?? '').trim().slice(0, 40);
+let found: any = null;
+let lookupMiss = false;
+let waiting: any[] = [];
+let done: any[] = [];
+if (canRead && isConfigured()) {
+  try {
+    if (orderNo) {
+      found = await orderByNumber(db(), orderNo);
+      lookupMiss = !found;
+      if (found) {
+        const refunds = await db().select().from(s.refunds).where(eq(s.refunds.orderId, found.id));
+        found.payments = found.payments.map((p: any) => {
+          const out = refunds.filter((r: any) => r.paymentId === p.id && r.status !== 'failed').reduce((n: number, r: any) => n + r.amountPaise, 0);
+          return { ...p, refundable: Math.max(0, Number(p.amountPaise) - out) };
+        });
+      }
+    }
+    const rows = await db().select({ r: s.refunds, orderNo: s.orders.orderNo }).from(s.refunds)
+      .innerJoin(s.orders, eq(s.orders.id, s.refunds.orderId)).orderBy(desc(s.refunds.id)).limit(60);
+    waiting = rows.filter((x: any) => x.r.status === 'requested' || x.r.status === 'processing');
+    done = rows.filter((x: any) => x.r.status === 'completed').slice(0, 20);
+  } catch (err) {
+    console.error('[admin/refunds] read failed', err);
+    error = error ?? 'The refunds could not be read just now.';
+  }
+}
+const day = (d: any) => (d ? new Date(d).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : '');
+---
+<AdminShell
+  title="Refunds"
+  requires="finance:read"
+  intro="Refund a payment, then mark it refunded once the money has gone back. Marking it refunded posts it to the accounts and updates the order."
+  header={{ breadcrumbs: [{ name: 'Finance', url: h('/admin') }, { name: 'Refunds', url: h('/admin/refunds') }] }}
+>
+  {notice && <p class="rf-ok" role="status">{notice}</p>}
+  {error && <p class="rf-bad" role="alert">{error}</p>}
+
+  <section class="rf-card" aria-labelledby="rf-find">
+    <h2 id="rf-find">Refund a payment</h2>
+    <form method="get" class="rf-row" role="search">
+      <label class="sr-only" for="rf-order">Order number</label>
+      <input class="input" id="rf-order" name="order" value={orderNo} maxlength="40" placeholder="Order number, e.g. MMAKF-ORD-2026-000123" required />
+      <button class="btn" type="submit">Find</button>
+    </form>
+    {lookupMiss && <p class="rf-muted">No order {orderNo}.</p>}
+    {found && (
+      <div class="rf-order">
+        <p><strong>{found.orderNo}</strong> · {found.status.replace(/_/g, ' ')} · {money(Number(found.totalPaise))}</p>
+        {found.payments.length === 0 ? <p class="rf-muted">No payment on this order.</p> : (
+          <ul class="rf-list" role="list">
+            {found.payments.map((p: any) => (
+              <li>
+                <span>{String(p.provider ?? '').toUpperCase()} · {String(p.status).replace(/_/g, ' ')} · {money(Number(p.amountPaise))} paid · {money(p.refundable)} refundable</span>
+                {canWrite && ['captured', 'partially_refunded'].includes(p.status) && p.refundable > 0 && (
+                  <form method="post" class="rf-row">
+                    <input type="hidden" name="act" value="request" />
+                    <input type="hidden" name="paymentId" value={p.id} />
+                    <label class="sr-only" for={`a-${p.id}`}>Amount in rupees</label>
+                    <input class="input rf-amt" id={`a-${p.id}`} name="amount" inputmode="decimal" required placeholder={`Up to ${money(p.refundable)}`} />
+                    <label class="sr-only" for={`r-${p.id}`}>Reason</label>
+                    <input class="input" id={`r-${p.id}`} name="reason" required maxlength="500" placeholder="Reason" />
+                    <button class="btn btn-primary" type="submit">Refund</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )}
+  </section>
+
+  <section class="rf-card" aria-labelledby="rf-wait">
+    <h2 id="rf-wait">To pay back <span class="rf-count">{waiting.length}</span></h2>
+    {waiting.length === 0 ? <p class="rf-muted">No refund is waiting to be paid back.</p> : (
+      <ul class="rf-list" role="list">
+        {waiting.map((x: any) => (
+          <li>
+            <span><strong>{money(x.r.amountPaise)}</strong> · <a href={`${h('/admin/refunds')}?order=${encodeURIComponent(x.orderNo)}`}>{x.orderNo}</a> · {x.r.reason} · {day(x.r.createdAt)}</span>
+            {canWrite && (
+              <form method="post" class="rf-row">
+                <input type="hidden" name="act" value="complete" />
+                <input type="hidden" name="refundId" value={x.r.id} />
+                <label class="sr-only" for={`ref-${x.r.id}`}>Bank, UPI or gateway reference</label>
+                <input class="input" id={`ref-${x.r.id}`} name="reference" required maxlength="120" placeholder="Bank, UPI or gateway reference" />
+                <button class="btn btn-primary" type="submit">Mark refunded</button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  <section class="rf-card" aria-labelledby="rf-done">
+    <h2 id="rf-done">Refunded</h2>
+    {done.length === 0 ? <p class="rf-muted">None yet.</p> : (
+      <ul class="rf-list" role="list">
+        {done.map((x: any) => <li><span><strong>{money(x.r.amountPaise)}</strong> · {x.orderNo} · {x.r.providerRefundId ?? ''} · {day(x.r.completedAt)}</span></li>)}
+      </ul>
+    )}
+  </section>
+</AdminShell>
+
+<style>
+  .rf-ok, .rf-bad { padding: 0.75rem 1rem; border-radius: 12px; border: 1px solid var(--c-border, #ddd); margin: 0 0 1rem; }
+  .rf-ok { background: rgba(46, 125, 50, 0.08); border-color: rgba(46, 125, 50, 0.35); }
+  .rf-bad { background: rgba(196, 48, 43, 0.06); border-color: rgba(196, 48, 43, 0.4); }
+  .rf-card { margin: 0 0 1rem; padding: 1rem 1.1rem; border-radius: 16px; background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e3e3e3); }
+  .rf-card h2 { margin: 0 0 0.7rem; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem; }
+  .rf-count { display: inline-block; min-width: 1.6rem; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--c-surface-2, #ececf0); font-size: 0.78rem; text-align: center; }
+  .rf-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.4rem 0; }
+  .rf-row .input { flex: 1 1 12rem; min-width: 0; }
+  .rf-amt { flex: 0 1 9rem !important; }
+  .rf-list { list-style: none; margin: 0; padding: 0; }
+  .rf-list li { padding: 0.6rem 0; border-top: 1px solid var(--c-border, #f0f0f0); overflow-wrap: anywhere; }
+  .rf-list li:first-child { border-top: 0; }
+  .rf-muted { color: var(--c-muted, #595959); font-size: 0.9rem; }
+  .rf-order p { margin: 0.4rem 0; }
+</style>

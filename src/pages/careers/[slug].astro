@@ -62,6 +62,7 @@ import { SITE_ORIGIN, CREST_ABSOLUTE } from '@/lib/brand';
 import { firstFitting } from '@/lib/seo';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import { teachingMinimum } from '@/lib/karate-grades';
 
 const { slug } = Astro.params;
 const configured = isConfigured();
@@ -79,6 +80,9 @@ if (configured && slug) {
     readFailed = true;
   }
 }
+// A karate teaching post shows, and asks for, at least its floor: 2nd Dan, or
+// the post's own higher grade (owner, 28 November 2026; src/lib/karate-grades.ts).
+if (vacancy) vacancy.requiredGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade)?.label ?? vacancy.requiredGrade;
 
 let error: string | null = null;
 let submitted: { reference: string; vacancyTitle: string } | null = null;
@@ -179,6 +183,7 @@ if (Astro.request.method === 'POST') {
         yearsExperience: years != null && Number.isFinite(years) ? Math.trunc(years) : null,
         coverNote: sent.coverNote || null,
         dateOfBirth: sent.dateOfBirth || null,
+        karateGrade: sent.karateGrade || null,
       });
       await completeApplication(db(), applied.reference, {
         userId,
@@ -308,7 +313,7 @@ const jobPosting = vacancy && intake.open ? (() => {
       <PageHero
         eyebrow="MMAKF"
         title="This post could not be loaded."
-        lead="The vacancy could not be read just now. Please try again shortly — this is not a statement that the post has closed."
+        lead="The vacancy could not be read just now. Please try again shortly."
       />
       <section class="container v-wrap">
         <p>The federation's current vacancies are on <a href="/careers">the careers page</a>.</p>

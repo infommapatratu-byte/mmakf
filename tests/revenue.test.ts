@@ -472,14 +472,16 @@ describe('the category comes from the record, not from a label on the order', ()
       code: 'MMAKF-SVC-SCHOOL-TRAINING', slug: 'school-training',
       title: 'School training programme', category: 'training', status: 'published',
     }).returning({ id: s.services.id });
+    // A rule goes into a DRAFT framework, which is then published: since 0125
+    // the database itself refuses a rule added to a published framework.
     const [fw] = await db.insert(s.feeFrameworks).values({
-      code: 'MMAKF-FEE-V1', title: 'Framework', version: 1, status: 'published',
-      publishedAt: new Date(), effectiveFrom: '2026-01-01',
+      code: 'MMAKF-FEE-V1', title: 'Framework', version: 1, status: 'draft', effectiveFrom: '2026-01-01',
     }).returning({ id: s.feeFrameworks.id });
     const [rule] = await db.insert(s.feeRules).values({
       frameworkId: fw.id, code: 'TRN-SCHOOL', label: 'School training',
       kind: 'per_participant', serviceId: svc.id, amountMinor: 45000,
     }).returning({ id: s.feeRules.id });
+    await db.update(s.feeFrameworks).set({ status: 'published', publishedAt: new Date() }).where(eq(s.feeFrameworks.id, fw.id));
     const [inst] = await db.insert(s.institutions).values({
       code: 'MMAKF-INST-2026-000001', name: 'St Xavier’s', kind: 'school', status: 'contracted',
     }).returning({ id: s.institutions.id });

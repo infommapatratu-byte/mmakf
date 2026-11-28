@@ -184,7 +184,7 @@ const capped = entries.length >= LIMIT;
           ? 'No Dan grade in the register matches those filters.'
           : 'The federation holds no active Dan grade in the register yet.'}
         body={filtered
-          ? 'Absence here is not a statement that a grade was never awarded — a withdrawn grade is not listed. To check a specific certificate, use the verification service.'
+          ? 'To check a specific certificate, use the verification service.'
           : 'Entries appear as gradings are recorded and legacy grades are entered. To check a specific certificate now, use the verification service.'}
         action={{ label: 'Verify a credential', href: '/verify' }}
         secondary={filtered ? { label: 'Clear the filters', href: '/black-belts' } : { label: 'Grades and belts', href: '/belt-system' }}

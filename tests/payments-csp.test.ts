@@ -518,7 +518,8 @@ describe('every external origin the site loads is permitted by the policy that g
     // An external image: the home page no longer has one (its photographs are
     // the federation's own files), so the image rule is checked on a sample.
     expect(findLoads('src/pages/sample.astro', '<img src="https://images.unsplash.com/photo-1.jpg" alt="" />').some((l) => l.kind === 'img')).toBe(true);
-    expect(has('src/styles/global.css', 'style', 'https://fonts.googleapis.com')).toBe(true);
+    // The web fonts moved from an @import in global.css to <link>s in Base's head (QA, 28 November 2026).
+    expect(has('src/layouts/Base.astro', 'style', 'https://fonts.googleapis.com')).toBe(true);
   });
 
   it('every script load — Razorpay included — is permitted by script-src', () => {

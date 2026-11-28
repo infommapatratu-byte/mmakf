@@ -181,8 +181,8 @@ const STATE_TEXT: Record<Exclude<State, 'ready'>, { head: string; body: string }
     body: 'The shop catalogue could not be read just now, so an order cannot be priced or placed. Nothing has been charged or recorded. Please try again shortly.',
   },
   no_catalogue: {
-    head: 'The online catalogue is not published yet',
-    body: 'No items have been published to the online shop, so there is nothing to order here yet.',
+    head: 'Nothing to order yet',
+    body: 'Items appear here as they are added to the shop. For anything you need now, contact the federation office.',
   },
   no_payment: {
     head: 'Online payment is not yet available',
@@ -288,8 +288,7 @@ const payNote = pay.automatic
             <Fragment>
               <p class="co-block-h" style="margin-top:20px">{svcUnpayable.notice}</p>
               <p class="co-note">
-                No total is shown because the federation has not published one. That is not the same as free,
-                and it is not zero. To buy this, request a quotation
+                This is priced by quotation. Request one
                 {email && <Fragment> — <a href={`mailto:${email}`}>{email}</a></Fragment>}
                 {phone && <Fragment> · <a href={`tel:${tel}`}>{phone}</a></Fragment>}, or ask at the dojo desk.
               </p>

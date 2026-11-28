@@ -10,7 +10,9 @@ import { getAll } from '@/lib/storage';
 import { identify } from '@/lib/session';
 import { canAnywhere, type Action } from '@/lib/rbac';
 import { viewerFor } from '@/lib/viewer';
-import { adminNavFor, href as surfaceHref, type Surface } from '@/lib/surface';
+import { adminNavFor, href as surfaceHref, APPROVAL_CENTRE_ACTIONS, type Surface } from '@/lib/surface';
+import { isConfigured as dbConfigured, db as fedDb } from '@/db';
+import { approvalCounts } from '@/db/approval-centre';
 
 export const prerender = false;
 
@@ -68,6 +70,12 @@ const launch = principal ? adminNavFor((a) => canAnywhere(principal, a as Action
 const firstName = /@/.test(String(viewer?.name ?? '')) ? '' : (String(viewer?.name ?? '').trim().split(/\s+/)[0] || '');
 const hourIST = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date()));
 const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon' : 'Good evening';
+// One line at the top: how many decisions wait, and the one place to give them
+// (owner, 28 November 2026: "still there is no one button approval").
+let approvals: { ready: number; look: number } | null = null;
+if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhere(principal, a as Action))) {
+  try { approvals = await approvalCounts(fedDb(), principal); } catch { approvals = null; }
+}
 ---
 
 <Base title="MMAKF Admin" showNav={false} showFooter={false}>
@@ -370,6 +378,17 @@ const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon'
           <p class="home-greet">{greeting}{firstName ? `, ${firstName}` : ''}</p>
           <h1 id="home-h" class="home-title">Operations</h1>
           <p class="home-sub">Everything you can work on, in one place. The website’s own pages, news and lists are edited further down this page.</p>
+          {approvals && (
+            <a class={`home-approvals${approvals.ready + approvals.look ? '' : ' is-clear'}`} href={opsHref('/admin/approval-centre')}>
+              <span class="home-approvals-n">{approvals.ready + approvals.look ? (approvals.ready + approvals.look).toLocaleString('en-IN') : '✓'}</span>
+              <span class="home-approvals-t">
+                {approvals.ready + approvals.look
+                  ? <>{approvals.ready ? `${approvals.ready.toLocaleString('en-IN')} ready for your yes` : ''}{approvals.ready && approvals.look ? ' · ' : ''}{approvals.look ? `${approvals.look.toLocaleString('en-IN')} need a look` : ''}</>
+                  : 'No approvals waiting'}
+              </span>
+              <span class="home-approvals-go">{approvals.ready ? 'Approve' : 'Open approvals'} →</span>
+            </a>
+          )}
           {launch.length > 0 && (
             <div class="home-grid">
               {launch.map((g) => (
@@ -763,6 +782,13 @@ const greeting = hourIST < 12 ? 'Good morning' : hourIST < 17 ? 'Good afternoon'
     .home-greet { margin: 0; color: var(--muted); font-size: 1rem; font-weight: 500; }
     .home-title { margin: 4px 0 0; font-size: clamp(2.2rem, 4.5vw, 3.2rem); font-weight: 700; line-height: 1.05; }
     .home-sub { margin: 12px 0 0; color: var(--muted); font-size: 1.05rem; max-width: 60ch; line-height: 1.55; }
+    /* The approvals line: one number, one place to go. */
+    .home-approvals { display: flex; align-items: center; gap: 14px; margin-top: 24px; padding: 16px 20px; border-radius: 18px; background: var(--card); color: inherit; text-decoration: none; border: 1px solid rgba(0, 0, 0, 0.06); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); max-width: 720px; }
+    .home-approvals:hover { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
+    .home-approvals-n { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; height: 48px; padding: 0 12px; border-radius: 999px; background: #8b1d1d; color: #fff; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .home-approvals.is-clear .home-approvals-n { background: rgba(46, 125, 50, 0.12); color: #1e6b2a; }
+    .home-approvals-t { flex: 1 1 auto; min-width: 0; font-size: 1.02rem; font-weight: 600; }
+    .home-approvals-go { flex: 0 0 auto; font-weight: 600; color: #0066cc; }
     .home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; margin-top: 32px; }
     .home-card {
       background: var(--card); border-radius: 18px; padding: 20px 22px 14px;

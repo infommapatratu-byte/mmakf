@@ -75,7 +75,7 @@ describe('enquiry, batch, approval, place', () => {
   });
 
   it('takes only a female instructor from the register, and approves only with instructor, venue and schedule', async () => {
-    expect((await femaleInstructors(db)).map((p: any) => p.id)).toEqual([woman]);
+    expect((await femaleInstructors(db)).filter((p) => p.source === 'register').map((p) => p.id)).toEqual([woman]);
     await expect(createPremiumBatch(db, ctx, { city: 'Ranchi', instructorPersonId: man })).rejects.toThrow(/female instructor/);
     const b = await createPremiumBatch(db, ctx, { city: 'Ranchi' });
     await expect(approvePremiumBatch(db, ctx, b.id)).rejects.toThrow(/female instructor/);
@@ -86,6 +86,17 @@ describe('enquiry, batch, approval, place', () => {
     await approvePremiumBatch(db, ctx, b.id);
     expect(await scheduledPremiumBatches(db)).toEqual([expect.objectContaining({ city: 'Ranchi', placesLeft: 6 })]);
     await expect(approvePremiumBatch(db, { ...ctx, principal: { userId: 99, label: 'x', bindings: [] } as any }, b.id)).rejects.toThrow();
+  });
+
+  it("also takes a Lady Instructor from the federation's published people list, and never a free-text name (0123)", async () => {
+    // The people list here is the seed's (no Redis in tests): Sensei Sumitra Devi, "Lady Instructor · Tournament Secretary".
+    const people = (await femaleInstructors(db)).filter((p) => p.source === 'people');
+    expect(people).toEqual([{ key: 'n:Sensei Sumitra Devi', name: 'Sensei Sumitra Devi', source: 'people', id: null }]);
+    await expect(createPremiumBatch(db, ctx, { city: 'Ramgarh', instructor: 'n:Sensei Vikas Pathak' })).rejects.toThrow(/female instructor/);
+    await expect(createPremiumBatch(db, ctx, { city: 'Ramgarh', instructor: 'n:Someone Else' })).rejects.toThrow(/female instructor/);
+    const b = await createPremiumBatch(db, ctx, { city: 'Ramgarh', instructor: 'n:Sensei Sumitra Devi', venue: 'MMAKF Dojo, Ramgarh', schedule: 'Wed · 5–6 pm' });
+    expect(b).toMatchObject({ instructorName: 'Sensei Sumitra Devi', instructorPersonId: null });
+    expect(await approvePremiumBatch(db, ctx, b.id)).toMatchObject({ status: 'approved' });
   });
 
   it('never lets a batch pass six, even with places given at the same moment', async () => {

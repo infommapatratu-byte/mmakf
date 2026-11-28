@@ -107,8 +107,8 @@ const where = club ? [club.city, club.district, club.state].filter(Boolean).join
 const scheduleClaim = !profile?.week?.configured
   ? 'This club has not listed its training timings yet — contact the club before travelling.'
   : profile.week.isOwnSchedule
-    ? 'This club publishes its own training timings, which are not the federation headquarters’.'
-    : `The timings shown follow ${profile.week.inheritedFromLabel || 'the level above this club'} — this club has not published its own.`;
+    ? 'These are the club’s own training timings.'
+    : `These timings follow ${profile.week.inheritedFromLabel || 'the level above this club'}.`;
 const mapVenue = profile?.venues.find((v) => v.latitude != null && v.longitude != null) ?? null;
 const bookable = (profile?.classes ?? []).filter((c) => c.requiresBooking).length;
 
@@ -250,7 +250,7 @@ const ACCESS_WORDS: Record<string, string> = {
         <OpeningHours
           week={profile!.week}
           subject={club!.name}
-          unconfiguredNote="This club has not published its timings to the federation. That is not the same as being closed — contact the club before travelling. Do not assume the headquarters' timings apply here; they do not."
+          unconfiguredNote="Contact the club for its training timings before you travel."
         />
       </div>
       {profile!.week.configured && (
@@ -275,8 +275,7 @@ const ACCESS_WORDS: Record<string, string> = {
       </div>
       {profile!.classes.length === 0 ? (
         <p class="text-muted">
-          This club has not published a class list. Its training timings above are what the
-          federation holds; ask the club which batch suits your age and grade.
+          Ask the club which batch suits your age and grade.
         </p>
       ) : (
         <div class="grid grid-3">

@@ -67,28 +67,28 @@ describe('one job at a time', () => {
   it('is the same person by email, by account or by mobile number', async () => {
     const a = await post({ city: 'Pune' });
     const b = await post({ city: 'Nagpur' });
-    await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantPhone: '+91 98000 11111', applicantUserId: 50, dateOfBirth: DOB });
+    await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantPhone: '+91 98000 11111', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' });
     // Same account, another address.
-    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha.other@example.test', applicantUserId: 50, dateOfBirth: DOB }))
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha.other@example.test', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' }))
       .rejects.toMatchObject({ code: 'one_application' });
     // Same mobile number, written differently, another address and no account.
-    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha3@example.test', applicantPhone: '9800011111', dateOfBirth: DOB }))
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha3@example.test', applicantPhone: '9800011111', dateOfBirth: DOB, karateGrade: '2nd Dan' }))
       .rejects.toMatchObject({ code: 'one_application' });
     // Somebody else entirely may apply.
-    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Ravi', applicantEmail: 'ravi@example.test', applicantPhone: '9800022222', applicantUserId: 51, dateOfBirth: DOB }))
+    await expect(applyForVacancy(db, { slug: b.slug, applicantName: 'Ravi', applicantEmail: 'ravi@example.test', applicantPhone: '9800022222', applicantUserId: 51, dateOfBirth: DOB, karateGrade: '2nd Dan' }))
       .resolves.toMatchObject({ reference: expect.any(String) });
   });
 
   it('opens again once an application is not taken forward, and never once hired', async () => {
     const a = await post({ city: 'Pune' });
     const b = await post({ city: 'Nagpur' });
-    const first = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB });
+    const first = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' });
     const [row] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.reference, first.reference));
     await moveApplication(db, ctx(), { applicationId: row.id, status: 'rejected', note: 'Not this time' });
-    const again = await applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB });
+    const again = await applyForVacancy(db, { slug: b.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' });
     await db.update(w.jobApplications).set({ status: 'accepted' }).where(eq(w.jobApplications.reference, again.reference));
     const c = await post({ city: 'Mumbai' });
-    await expect(applyForVacancy(db, { slug: c.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB }))
+    await expect(applyForVacancy(db, { slug: c.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' }))
       .rejects.toMatchObject({ code: 'one_application', message: expect.stringContaining('HR') });
   });
 
@@ -104,7 +104,7 @@ describe('one job at a time', () => {
 describe('messages and notices, in-house', () => {
   async function applied() {
     const a = await post();
-    const r = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB });
+    const r = await applyForVacancy(db, { slug: a.slug, applicantName: 'Asha', applicantEmail: 'asha@example.test', applicantUserId: 50, dateOfBirth: DOB, karateGrade: '2nd Dan' });
     const [row] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.reference, r.reference));
     return row;
   }
@@ -150,7 +150,7 @@ describe('messages and notices, in-house', () => {
     expect(n.title).toContain('not taken forward');
     // An application made without an account has nowhere in-house to be told.
     const b = await post({ city: 'Nagpur' });
-    const r = await applyForVacancy(db, { slug: b.slug, applicantName: 'Old', applicantEmail: 'old@example.test', dateOfBirth: DOB });
+    const r = await applyForVacancy(db, { slug: b.slug, applicantName: 'Old', applicantEmail: 'old@example.test', dateOfBirth: DOB, karateGrade: '2nd Dan' });
     const [old] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.reference, r.reference));
     expect(await noticeForChange(db, old.id, 'stage')).toBeNull();
   });
