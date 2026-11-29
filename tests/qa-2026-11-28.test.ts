@@ -105,6 +105,9 @@ describe('QA 2026-11-28', () => {
     expect(helper).toContain("readFileSync('node_modules/astro/package.json', 'utf8')");
     // The adapter's catch-all no longer forces a 404; the routes script knows that shape.
     expect(readFileSync('scripts/vercel-surface-routes.mjs', 'utf8')).toContain("no longer forces 404");
+    // …but Vercel's own /_vercel/* paths keep the old forced-404 route, or Web
+    // Analytics' script is answered by the site's 404 page (seen live, 29 November 2026).
+    expect(readFileSync('scripts/vercel-surface-routes.mjs', 'utf8')).toContain("{ src: '^/_vercel/(.*)$', dest: '_render', status: 404 }");
   });
 
   it('the premium badge has readable contrast (white on the dark gold, 5:1 and above)', () => {

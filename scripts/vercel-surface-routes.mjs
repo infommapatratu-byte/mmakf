@@ -103,7 +103,20 @@ const plainCatchAll = config.routes.findIndex(
   (r) => r && r.src === '^/.*$' && r.dest === '_render' && r.status === undefined && !r.has
 );
 if (catchAllIndex === -1 && plainCatchAll !== -1) {
-  console.log('[surface-routes] the adapter\'s catch-all no longer forces 404; surface hosts need no extra routes.');
+  // BUT VERCEL'S OWN PATHS NEED THE OLD SHAPE. Measured on production the day
+  // this shipped: with the plain catch-all, /_vercel/insights/script.js reached
+  // the function and came back as the site's 404 page, so Web Analytics
+  // stopped counting visits. Under the old { status: 404 } catch-all the
+  // platform answered those paths itself. So /_vercel/* keeps exactly that
+  // route, and everything else keeps the adapter's new one.
+  const isVercelPath = (r) => r && r.src === '^/_vercel/(.*)$' && r.dest === '_render' && r.status === 404;
+  if (config.routes.some(isVercelPath)) {
+    console.log('[surface-routes] /_vercel/* route already present — leaving it.');
+  } else {
+    config.routes.splice(plainCatchAll, 0, { src: '^/_vercel/(.*)$', dest: '_render', status: 404 });
+    writeFileSync(CONFIG, JSON.stringify(config, null, 2));
+    console.log('[surface-routes] the adapter\'s catch-all no longer forces 404; surface hosts need no extra routes. /_vercel/* keeps the platform\'s own handling.');
+  }
   process.exit(0);
 }
 if (catchAllIndex === -1) {
