@@ -3,7 +3,7 @@
 // person (batch, one-to-one), each with what it includes and its fee from the
 // register. A tier with no approved fee says how it is priced instead; nothing
 // here borrows another fee's figure. (src/lib/course-tiers.ts)
-import { payLink, isPayableNow, priceText, type PublicFee } from '@/db/public-fees';
+import { payLink, isPayableNow, priceText, rupees, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
 import { MODE_LABEL, MODE_NOTE, TIER_LABEL, offeredFor, tierLabel, type FamilyOffer, type TierOption, type Tier } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
@@ -28,6 +28,10 @@ function action(o: TierOption): { href: string; label: string; note: string | nu
   return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask the office', note };
 }
 const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
+// Extra classes beyond the month, in its ratio (owner, 29 November 2026). Where
+// the course already sells by the session, that session is the extra one.
+const units = (u: 'class' | 'session') => (u === 'class' ? 'classes' : 'sessions');
+const extraButton = (o: TierOption) => !o.enquiry && o.extra && isPayableNow(o.extra.fee) && !o.more.some((x) => x.code === o.extra!.fee.code);
 // Every option side by side (UI/UX audit, November 2026: "Online Batch and
 // Premium have no details"): a row per tier, a column per way of training.
 const tiers: Tier[] = (['batch', 'premium', 'one-to-one'] as Tier[]).filter((t) => offer.modes.some((m) => m.options.some((o) => o.tier === t)));
@@ -101,10 +105,14 @@ const cell = (mode: string, tier: Tier) => {
                 <h4 class="cf-tier-name">{tierLabel(fam, o.tier)}</h4>
                 <p class="cf-price">{o.fee ? priceText(o.fee) : 'Fee on request'}</p>
                 {o.more.map((x) => <p class="cf-alt">or {priceText(x)}</p>)}
+                {o.extra && o.extra.fee.amountPaise != null && (
+                  <p class="cf-extra">Extra {o.extra.plan.unit} or hour: <strong>{rupees(o.extra.fee.amountPaise)}</strong>, beyond the {o.extra.plan.classesIncluded} a month includes</p>
+                )}
                 <ul class="cf-inc">{o.includes.map((x) => <li>{x}</li>)}</ul>
                 {a.note && <p class="cf-note">{a.note}</p>}
                 <a class={`btn ${o.enquiry || (o.fee && isPayableNow(o.fee)) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
                 {!o.enquiry && o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href}>Pay for one session</a>)}
+                {extraButton(o) && <a class="btn btn-ghost cf-go" href={payLink(o.extra!.fee, signedIn).href}>Pay for extra {units(o.extra!.plan.unit)}</a>}
               </article>
             );
           })}
@@ -147,6 +155,8 @@ const cell = (mode: string, tier: Tier) => {
   .cf-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
   .cf-tier { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; scroll-margin-top: 100px; min-width: 0; }
   .cf-tier:target { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 2px var(--gold-dim, rgba(160,124,30,.3)); }
+  .cf-extra { margin: 0; font-size: .88rem; color: var(--off-white); line-height: 1.45; }
+  .cf-extra strong { color: var(--white); }
   .cf-tier-name { font-family: var(--font-display); font-size: 1.15rem; color: var(--white); margin: 0; }
   .cf-price { font-size: 1.45rem; font-weight: 700; color: var(--white); margin: 0; }
   .cf-alt { margin: -4px 0 0; color: var(--off-white); font-weight: 600; }

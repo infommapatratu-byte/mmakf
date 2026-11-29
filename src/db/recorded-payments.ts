@@ -35,6 +35,7 @@ import { FEE_ADDITIONS, isRetiredFee } from '../data/fee-additions-2026-11-08';
 const CATALOGUE = [...FEE_MASTER, ...FEE_ADDITIONS.filter((r) => !isRetiredFee(r.code) && !FEE_MASTER.some((m) => m.code === r.code))];
 import { isPerMonth } from './public-fees';
 import { formatMinor } from '../lib/inr';
+import { isExtraClassFee } from '../lib/extra-classes';
 
 type DB = any;
 interface Ctx { principal: Principal }
@@ -81,8 +82,8 @@ export async function recordEarlierPayment(db: DB, ctx: Ctx, input: Record<strin
   const monthsText = String(input.months ?? '').trim();
   const months = monthly && monthsText ? Number(monthsText) : 1;
   if (monthly && !(Number.isInteger(months) && months >= 1 && months <= 36)) throw new RecordedPaymentError('invalid', 'Months paid for must be a whole number from 1 to 36.');
-  // A per-class fee (the Executive programme's extra classes) says how many classes.
-  const perClass = !!fee && /per class/i.test(fee.label);
+  // A per-class fee (any course's extra classes, src/lib/extra-classes.ts) says how many classes.
+  const perClass = !!fee && (isExtraClassFee(fee.code) || /per class/i.test(fee.label));
   const classesText = String(input.classes ?? '').trim();
   const classes = perClass && classesText ? Number(classesText) : 1;
   if (perClass && !(Number.isInteger(classes) && classes >= 1 && classes <= 31)) throw new RecordedPaymentError('invalid', 'Classes paid for must be a whole number from 1 to 31.');

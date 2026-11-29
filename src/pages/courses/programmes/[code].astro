@@ -10,7 +10,7 @@
 
 import Base from '@/layouts/Base.astro';
 import { isConfigured, db } from '@/db';
-import { publicFeeList, findFee, priceText, payLink, isPayableNow, feeAnchor, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
+import { publicFeeList, findFee, priceText, payLink, isPayableNow, feeAnchor, rupees, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
 import { viewerFor } from '@/lib/viewer';
 import { schemaPrice } from '@/lib/seo';
@@ -18,7 +18,8 @@ import CourseFamily from '@/components/CourseFamily.astro';
 import WhatToBring from '@/components/WhatToBring.astro';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
-import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref } from '@/lib/course-tiers';
+import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref, extraOffer } from '@/lib/course-tiers';
+import { isExtraClassFee, extraParentOf } from '@/lib/extra-classes';
 import { RETIRED_FEES } from '@/data/fee-additions-2026-11-08';
 import { courseFacts, levelYearsOf } from '@/lib/course-facts';
 import { academyFacts } from '@/lib/academy';
@@ -29,6 +30,10 @@ const code = String(Astro.params.code ?? '').toLowerCase();
 // A fee the federation replaced: its page sends visitors to what replaced it.
 const retired = RETIRED_FEES.find((r) => r.code === code);
 if (retired) return Astro.redirect(retired.replacedBy, 301);
+// An extra class is part of its course (owner, 29 November 2026): never a page
+// of its own, and never "register and pay" with an admission. It is shown and
+// paid on the course's page.
+if (isExtraClassFee(code)) return Astro.redirect(extraParentOf(code) ? programmeHref(code) : '/courses', 301);
 // A tier (online batch, premium batch, one-to-one…) is shown on its course's page.
 const tierRef = tierOf(code);
 if (tierRef && FAMILIES[tierRef.family]) return Astro.redirect(programmeHref(code), 301);
@@ -54,7 +59,11 @@ const admission = list ? findFee(list, ADMISSION_CODE) : null;
 const admissionText = admission && admission.amountPaise != null ? priceText(admission) : null;
 const addsAdmission = !!fee && (fee.kind === 'training' || fee.kind === 'course');
 const title = fee ? fee.label.replace(/ \((per (student|participant), )?per month\)$/i, '').replace(/^Course (0\d[AB]?) – /, 'Course $1 · ') : 'Programme not found';
-const related = (group?.fees ?? []).filter((f) => f.code !== code).slice(0, 6);
+const related = (group?.fees ?? []).filter((f) => f.code !== code && !isExtraClassFee(f.code)).slice(0, 6);
+// Extra classes beyond the month, in the month's ratio (src/lib/extra-classes.ts).
+const extra = fee ? extraOffer(fee, allFees) : null;
+const units = (u: 'class' | 'session') => (u === 'class' ? 'classes' : 'sessions');
+const extraGo = extra && isPayableNow(extra.fee) ? payLink(extra.fee, signedIn).href : null;
 const modes = programmes.map((p) => p.mode).filter((m, i, a) => a.indexOf(m) === i);
 // The fuller description: the stage of the journey this course belongs to, and
 // the school that teaches it — the catalogue's own words, as on /courses.
@@ -180,6 +189,20 @@ const familyLd = familyView && familyView.fees.length ? {
               </section>
             )}
 
+            {extra && (
+              <section class="pg-sec pg-extra" id="extra-classes" aria-labelledby="pg-extra">
+                <h2 class="pg-h2" id="pg-extra">Extra {units(extra.plan.unit)}</h2>
+                <p class="pg-p">
+                  The month includes {extra.plan.classesIncluded} {units(extra.plan.unit)}. Each extra {extra.plan.unit}, or extra hour, is
+                  {' '}<strong>{extra.fee.amountPaise != null ? rupees(extra.fee.amountPaise) : 'to be confirmed'}</strong>: the monthly fee in the same ratio.
+                </p>
+                <p class="pg-p pg-muted">For students enrolled on this course. No admission is added.</p>
+                {extraGo
+                  ? <a class="btn btn-ghost" href={extraGo}>Pay for extra {units(extra.plan.unit)}</a>
+                  : <p class="pg-p pg-muted">Paid online once the fee is confirmed.</p>}
+              </section>
+            )}
+
             <section class="pg-sec" aria-labelledby="pg-how">
               <h2 class="pg-h2" id="pg-how">How enrolment works</h2>
               <ol class="pg-steps">
@@ -196,6 +219,7 @@ const familyLd = familyView && familyView.fees.length ? {
             {fee!.state === 'opening' && <p class="pg-why">Online payment opens soon.</p>}
             {fee!.state === 'scheduled' && fee!.from && <p class="pg-why">From {fee!.from}.</p>}
             {addsAdmission && admissionText && <p class="pg-why">+ {admissionText} one-time admission for a new student.</p>}
+            {extra && extra.fee.amountPaise != null && <p class="pg-why"><a class="text-gold" href="#extra-classes">Extra {extra.plan.unit} or hour: {rupees(extra.fee.amountPaise)}</a></p>}
             {go && <a class="btn btn-primary pg-go" href={go.href}>{go.label}</a>}
             <a class="pg-alt" href="/contact">Questions? Contact the office</a>
             <ShareButton title={`${title} — MMAKF`} />
@@ -240,6 +264,8 @@ const familyLd = familyView && familyView.fees.length ? {
   .pg-syl dd { margin: 0; color: var(--off-white); overflow-wrap: anywhere; }
   /* An inner section: not the page-level section padding and divider. */
   .pg-sec { margin-top: 28px; padding: 0; border-top: 0; }
+  .pg-extra { scroll-margin-top: 96px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px; }
+  .pg-extra .btn { min-height: 44px; }
   .pg-h2 { font-family: var(--font-display); font-size: 1.3rem; color: var(--white); margin: 0 0 10px; }
   .pg-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--off-white); }
   .pg-p { color: var(--off-white); margin: 0 0 10px; }

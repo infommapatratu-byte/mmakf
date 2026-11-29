@@ -15,6 +15,7 @@
 import { ADMISSION_CODE, isPerSession, type PublicFee } from '@/db/public-fees';
 import { programmesForFee } from '@/data/academy-catalogue';
 import { tierOf, FAMILIES, programmeHref } from '@/lib/course-tiers';
+import { isExtraClassFee } from '@/lib/extra-classes';
 
 export type BillingKind = 'one-time' | 'monthly' | 'programme' | 'examination' | 'session' | 'annual';
 
@@ -46,7 +47,7 @@ const DAN_SPAN: Record<string, [from: string, to: string, fromName: string, toNa
 
 export function billingKind(f: Pick<PublicFee, 'code' | 'kind' | 'perMonth'>): BillingKind {
   if (f.code === ADMISSION_CODE || f.code.startsWith('admission.')) return 'one-time';
-  if (isPerSession(f.code)) return 'session';
+  if (isPerSession(f.code) || isExtraClassFee(f.code)) return 'session';
   if (f.perMonth) return 'monthly';
   if (f.kind === 'grading') return 'examination';
   if (/\.annual$/.test(f.code)) return 'annual';
@@ -57,7 +58,7 @@ export function billingKind(f: Pick<PublicFee, 'code' | 'kind' | 'perMonth'>): B
 export function paymentTerms(f: PublicFee): string {
   switch (billingKind(f)) {
     case 'one-time': return 'Once, with the first training or course payment';
-    case 'session': return 'By the session';
+    case 'session': return isExtraClassFee(f.code) ? 'Per extra class or hour, by students enrolled on the course' : 'By the session';
     case 'monthly': return 'Monthly: pay 1 to 12 months at a time';
     case 'examination': return 'Once, for the examination';
     case 'annual': return 'Every year';
@@ -70,7 +71,7 @@ export function paymentTerms(f: PublicFee): string {
 
 /** A length the fee register states for the course itself ("54 months"). */
 export function statedDuration(f: Pick<PublicFee, 'label' | 'note' | 'perMonth' | 'code'>): string | null {
-  if (f.perMonth || isPerSession(f.code)) return null;
+  if (f.perMonth || isPerSession(f.code) || isExtraClassFee(f.code)) return null;
   const m = /\b(\d{1,3})\s*-?\s*(month|week)s?\b/i.exec(`${f.label} ${f.note ?? ''}`);
   if (!m) return null;
   const n = Number(m[1]);

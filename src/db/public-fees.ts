@@ -47,8 +47,9 @@ import { createOrder, federationToday } from '@/db/orders';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
 import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES, isRetiredFee } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
-import { isOfferedTier, tierOf, FAMILIES } from '@/lib/course-tiers';
+import { isOfferedTier, tierOf, FAMILIES, programmeHref } from '@/lib/course-tiers';
 import { hasConfirmedPremiumPlace, PREMIUM_FEE_PREFIX } from '@/db/womens-premium';
+import { isExtraClassFee, extraParentOf, planOfExtra } from '@/lib/extra-classes';
 
 type DB = any;
 
@@ -135,7 +136,7 @@ const PUBLIC_NOTES: Record<string, string> = {
   'course.shotokan.advanced-black-belt': 'Courses 03A and 03B together.',
   'delivery.online-belt': 'Added to a shop order when a belt is posted to you. Collecting a belt in person carries no delivery charge.',
   'executive.online.month': 'Four classes a month, at most 9 participants in a cohort. A class beyond the four, such as a fifth week in the month, is charged per class.',
-  'executive.extra-class': 'Each class beyond the four a month includes: a fifth week in the month, or any extra session.',
+  'executive.extra-class': 'Each class beyond the four a month includes (a fifth week in the month, or any extra session), or each extra hour. For participants enrolled on the programme; no admission.',
 };
 const HELD_NOTE = 'The federation office is confirming how this is priced.';
 
@@ -190,7 +191,15 @@ export function rupees(paise: number): string {
 /** What a fee costs, as a person reads it: the price, or "Fee to be confirmed". */
 export function priceText(f: Pick<PublicFee, 'amountPaise' | 'perMonth'> & { code?: string }): string {
   if (f.amountPaise == null) return 'Fee to be confirmed';
-  return `${rupees(f.amountPaise)}${f.perMonth ? ' a month' : isPerSession(f.code ?? '') ? ' a session' : ''}`;
+  const per = f.perMonth ? ' a month' : isPerSession(f.code ?? '') ? ' a session' : isExtraClassFee(f.code ?? '') ? ` a ${planOfExtra(f.code ?? '')?.unit ?? 'class'}` : '';
+  return `${rupees(f.amountPaise)}${per}`;
+}
+
+/** What the public is told about an extra class: how many the month includes, and who pays it. */
+function extraClassNote(code: string): string | null {
+  const plan = planOfExtra(code);
+  if (!plan) return null;
+  return `Each ${plan.unit} beyond the ${plan.classesIncluded} a month includes, or each extra hour. For students enrolled on the course; no admission.`;
 }
 
 /** A fee charged for one session at a time (womens-self-defence.onsite.batch.session). */
@@ -292,7 +301,7 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     if (RENEWAL_BY_CODE.has(code) && row.state !== 'approved' && row.state !== 'scheduled') continue;
     const base = { code, label: row.label, kind: row.kind, perMonth: isPerMonth(code, row.label), action: actionFor(code, row.kind, row.label, courses) };
     const known = MASTER_BY_CODE.has(code) || ADDITION_BY_CODE.has(code);
-    const note = known ? (PUBLIC_NOTES[code] ?? null) : cleanNote(row.notes);
+    const note = known ? (PUBLIC_NOTES[code] ?? extraClassNote(code)) : cleanNote(row.notes);
     if (row.state === 'proposed') { add(groupOf(code), tbc('proposed', base, note)); continue; }
     if (row.state === 'approved' && isHeld(code, row.label)) { add(groupOf(code), tbc('held', base, HELD_NOTE)); continue; }
     add(groupOf(code), {
@@ -310,9 +319,9 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     if (byCode.has(m.code) || studentRefusal(m) || isRetiredFee(m.code)) continue;
     byCode.set(m.code, []);   // first document wins (the master before the additions)
     const base = { code: m.code, label: m.label, kind: m.kind, perMonth: isPerMonth(m.code, m.label), action: actionFor(m.code, m.kind, m.label, courses) };
-    if (m.status !== 'approved') { add(m.group, tbc('proposed', base, PUBLIC_NOTES[m.code] ?? null)); continue; }
+    if (m.status !== 'approved') { add(m.group, tbc('proposed', base, PUBLIC_NOTES[m.code] ?? extraClassNote(m.code))); continue; }
     if (isHeld(m.code, m.label)) { add(m.group, tbc('held', base, HELD_NOTE)); continue; }
-    add(m.group, { ...base, amountPaise: m.amountPaise, state: 'opening', tbc: null, from: null, note: PUBLIC_NOTES[m.code] ?? null });
+    add(m.group, { ...base, amountPaise: m.amountPaise, state: 'opening', tbc: null, from: null, note: PUBLIC_NOTES[m.code] ?? extraClassNote(m.code) });
   }
   for (const a of FEE_AWAITING_FIGURE) {
     if (byCode.has(a.code)) continue;
@@ -334,7 +343,10 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     });
   }
 
-  const order = (code: string) => {
+  const order = (code: string): number => {
+    // An extra class sits straight after the month it adds to.
+    const parent = extraParentOf(code);
+    if (parent) return order(parent) + 0.5;
     const i = ORDER.indexOf(code);
     return i < 0 ? Number.MAX_SAFE_INTEGER : i;
   };
@@ -451,7 +463,8 @@ export function individualOffers(list: PublicFeeList | null, answers: Record<str
 /** Training, courses and programmes a person can enrol in, grouped as the fee list groups them. */
 export function courseOffers(list: PublicFeeList | null): Array<{ key: string; title: string; fees: PublicFee[] }> {
   return (list?.groups ?? [])
-    .map((g) => ({ key: g.key, title: g.title, fees: g.fees.filter((f) => (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.') && isOfferedTier(f.code)) }))
+    // An extra class is part of its course (owner, 29 November 2026), never a course of its own.
+    .map((g) => ({ key: g.key, title: g.title, fees: g.fees.filter((f) => (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.') && !isExtraClassFee(f.code) && isOfferedTier(f.code)) }))
     .filter((g) => g.fees.length > 0);
 }
 
@@ -471,6 +484,8 @@ export function isFeePaymentError(err: unknown): err is FeePaymentError {
 export interface FeePaymentInput {
   feeCode: unknown;
   months?: unknown;
+  /** For an extra-class fee: how many extra classes (or hours). */
+  classes?: unknown;
   name: unknown;
   email: unknown;
   phone: unknown;
@@ -489,6 +504,8 @@ export interface StartedFeePayment {
   currency: string;
   label: string;
   quantity: number;
+  /** What the quantity counts, as the receipt says it. */
+  per: 'months' | 'classes' | 'sessions';
   admissionPaise: number;
   prepay: boolean;
   buyerName: string;
@@ -583,6 +600,23 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     throw new FeePaymentError('premium_needs_place', 'The premium small batch is paid once the federation office has confirmed your place in an approved batch. Enquire first. Nothing has been charged.', '/courses/programmes/womens-self-defence/premium');
   }
 
+  // ── An extra class: part of a course the student is enrolled on ──
+  // Owner, 29 November 2026: extra classes belong to their course and are paid
+  // in its ratio. Only a student who has paid for the course pays for extra
+  // classes of it, and they carry no admission.
+  const extraOf = extraParentOf(code);
+  if (isExtraClassFee(code)) {
+    const courseHref = programmeHref(code);
+    if (!extraOf) throw new FeePaymentError('not_offered', 'This extra class does not belong to a course on the list. Nothing has been charged.', '/courses');
+    const enrolled = await db.select({ id: s.orderLines.id }).from(s.orderLines)
+      .innerJoin(s.orders, eq(s.orderLines.orderId, s.orders.id))
+      .where(and(eq(s.orders.personId, personId), eq(s.orderLines.feeCode, extraOf), isNotNull(s.orders.paidAt), inArray(s.orders.status, ['paid', 'fulfilled'])))
+      .limit(1);
+    if (!enrolled.length) {
+      throw new FeePaymentError('extra_needs_course', 'Extra classes are paid by students enrolled on the course. Pay for the month first; extra classes are added to it. Nothing has been charged.', courseHref);
+    }
+  }
+
   // ── The one-time admission ──
   const admission = await admissionStatus(db, personId, now);
   const inProgress = await admissionInProgress(db, personId, now);
@@ -596,7 +630,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
       throw new FeePaymentError('payment_in_progress', `Order ${inProgress} already carries your admission and is waiting for payment. Finish it, or try again in two hours.`);
     }
   }
-  const addAdmission = !isAdmission(code) && (fee.kind === 'training' || fee.kind === 'course') && admission.owed;
+  const addAdmission = !isAdmission(code) && !isExtraClassFee(code) && (fee.kind === 'training' || fee.kind === 'course') && admission.owed;
   if (addAdmission && inProgress) {
     throw new FeePaymentError('payment_in_progress', `Order ${inProgress}, which carries your one-time admission, is waiting for payment. Finish it first, or try again in two hours, so the admission is never charged twice.`);
   }
@@ -615,6 +649,13 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
       throw new FeePaymentError('bad_months', 'Choose between 1 and 12 months.');
     }
     quantity = months;
+  } else if (isExtraClassFee(code)) {
+    const raw = input.classes ?? input.months;
+    const classes = raw == null || raw === '' ? 1 : Number(raw);
+    if (!Number.isInteger(classes) || classes < 1 || classes > 31) {
+      throw new FeePaymentError('bad_classes', 'Choose between 1 and 31 extra classes.');
+    }
+    quantity = classes;
   }
 
   const lines: any[] = [{ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' }];
@@ -637,6 +678,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     label: fee.label,
     reductions: Array.isArray((order as any).reductions) ? (order as any).reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
     quantity,
+    per: isExtraClassFee(code) ? (planOfExtra(code)?.unit === 'session' ? 'sessions' : 'classes') : 'months',
     admissionPaise: addAdmission && admission.owed ? admission.fee.amountPaise : 0,
     prepay,
     buyerName: payer.name,

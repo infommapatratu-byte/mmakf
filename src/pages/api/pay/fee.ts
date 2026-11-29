@@ -1,6 +1,7 @@
 // Pay one fee from the public fee list (/fees).
 //
-// The client names WHICH fee and, for a monthly fee, how many months. It never
+// The client names WHICH fee and, for a monthly fee, how many months (for an
+// extra-class fee, how many classes). It never
 // sends an amount: startFeePayment() prices the order from the fee register
 // through createOrder(), exactly as every other checkout does, and refuses a fee
 // still to be confirmed, a fee paid on its own page, and a second admission.
@@ -96,6 +97,7 @@ export const POST: APIRoute = async ({ request }) => {
     const started = await startFeePayment(db(), {
       feeCode: body.feeCode,
       months: body.months,
+      classes: body.classes,
       // The receipt goes where the student says; their own record fills the gaps.
       name: typeof body.name === 'string' && body.name.trim() ? body.name : defaults.name,
       email: typeof body.email === 'string' && body.email.trim() ? body.email : defaults.email,
@@ -124,7 +126,7 @@ export const POST: APIRoute = async ({ request }) => {
       ok: true,
       orderNo: started.orderNo,
       amountPaise: started.totalPaise,
-      description: (started.quantity > 1 ? `${started.label} × ${started.quantity} months` : started.label)
+      description: (started.quantity > 1 ? `${started.label} × ${started.quantity} ${started.per}` : started.label)
         + (started.admissionPaise > 0 ? ' + one-time admission' : '')
         + (started.reductions?.length ? ` (${started.reductions.map((r) => `${r.label} −${formatINR(r.amountPaise)}`).join(', ')})` : ''),
       reductions: started.reductions ?? [],

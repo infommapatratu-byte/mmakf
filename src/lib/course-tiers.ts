@@ -14,6 +14,7 @@
 // request" rather than borrowing another fee's figure.
 
 import type { PublicFee } from '@/db/public-fees';
+import { isExtraClassFee, extraParentOf, extraPlanFor, type ExtraClassPlan } from '@/lib/extra-classes';
 
 export type DeliveryMode = 'online' | 'onsite';
 export type Tier = 'batch' | 'premium' | 'one-to-one';
@@ -187,6 +188,15 @@ export interface TierOption {
   quoteNote: string | null;
   /** Set when this tier is taken by enquiry only (see CourseFamily.enquiryOnly). */
   enquiry: { href: string; label: string; note: string } | null;
+  /** An extra class (or hour) beyond the month, in the month's ratio (src/lib/extra-classes.ts). */
+  extra: { fee: PublicFee; plan: ExtraClassPlan } | null;
+}
+
+/** A month fee's extra class, from the same fee list, or null. */
+export function extraOffer(month: PublicFee | null, fees: PublicFee[]): { fee: PublicFee; plan: ExtraClassPlan } | null {
+  const plan = month ? extraPlanFor(month.code) : null;
+  const fee = plan ? fees.find((f) => f.code === plan.extra) ?? null : null;
+  return plan && fee ? { fee, plan } : null;
 }
 
 export interface FamilyOffer {
@@ -200,7 +210,8 @@ export const tierAnchor = (mode: DeliveryMode, tier: Tier) => `${mode === 'onsit
 
 /** One course with every tier it is offered in, priced from the register. */
 export function familyOffer(family: CourseFamily, fees: PublicFee[]): FamilyOffer {
-  const mine = fees.filter((f) => tierOf(f.code)?.family === family.key && isOfferedTier(f.code));
+  // An extra class is shown on its month's option, not as a tier of its own.
+  const mine = fees.filter((f) => tierOf(f.code)?.family === family.key && isOfferedTier(f.code) && !isExtraClassFee(f.code));
   const modes = (['online', 'onsite'] as DeliveryMode[]).map((mode) => ({
     mode,
     options: offeredFor(family.key, mode).map((tier): TierOption | null => {
@@ -212,7 +223,7 @@ export function familyOffer(family: CourseFamily, fees: PublicFee[]): FamilyOffe
       const enquiry = family.includes[mode]?.[tier] ? family.enquiryOnly?.[tier] ?? null : null;
       const quoteNote = fee ? null : family.quoted?.[tier] ?? null;
       if (!fee && !quoteNote && !enquiry) return null;
-      return { mode, tier, anchor: tierAnchor(mode, tier), fee, more: all.slice(1), includes: family.includes[mode]?.[tier] ?? [], quoteNote, enquiry };
+      return { mode, tier, anchor: tierAnchor(mode, tier), fee, more: all.slice(1), includes: family.includes[mode]?.[tier] ?? [], quoteNote, enquiry, extra: extraOffer(fee, fees) };
     }).filter((o): o is TierOption => !!o),
   })).filter((m) => m.options.length > 0);
   return { family, modes, fees: mine };
@@ -252,6 +263,12 @@ export function foldTiers(groupFees: PublicFee[], allFees: PublicFee[]): Listing
 
 /** Where a fee's course is described: its course's page (at the tier) for a tier, its own page otherwise. */
 export function programmeHref(code: string): string {
+  // An extra class is described, and paid, on its course's page.
+  const parent = extraParentOf(code);
+  if (parent) {
+    const href = programmeHref(parent);
+    return href.includes('#') ? href : `${href}#extra-classes`;
+  }
   const t = tierOf(code);
   const fam = t ? FAMILIES[t.family] : null;
   if (t && fam) return `/courses/programmes/${fam.slug}${isOfferedTier(code) ? `#${tierAnchor(t.mode, t.tier)}` : ''}`;

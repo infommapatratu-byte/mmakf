@@ -69,7 +69,31 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
   // (src/db/womens-premium.ts; the guard is in src/db/public-fees.ts).
   { group: '04 Specialised Programmes', code: 'womens-self-defence.onsite.premium.month', label: "Women's Self-Defence – Premium small batch, at most 6 (per month)", kind: 'training', amountPaise: rs(36000), status: 'proposed',
     notes: 'Owner, 28 November 2026. At most 6 participants, women-only, with a female instructor: more individual attention, personalised technique correction, practical drills, escapes and releases, scenario-based training and individual progress monitoring. Places only in a batch the federation office has approved.' },
+  // Owner, 29 November 2026: "it should be into the executive only and also in
+  // all other as well in the ratio of the respective course fees, for each
+  // additional classes even in per hour they have to pay". One extra class (or
+  // extra hour) of each monthly course: its month over the classes the month
+  // includes (src/lib/extra-classes.ts), to the whole rupee. Paid only by a
+  // student enrolled on the course, with no admission. Women's Self-Defence
+  // batch and one-to-one already have per-session fees in that ratio.
+  extra('01 Long-term Training', 'training.online.standard.extra-class', 'Standard Online Batch – extra class or hour', 125, '₹1,500 a month over 12 classes.'),
+  extra('01 Long-term Training', 'training.online.premium.extra-class', 'Premium Online Batch – extra class or hour', 250, '₹3,000 a month over 12 classes.'),
+  extra('01 Long-term Training', 'training.online.one-to-one.extra-class', 'Online One-to-one – extra class or hour', 583, '₹7,000 a month (the price in force) over 12 classes. If the proposed ₹15,000 is approved, propose ₹1,250 here.'),
+  extra('01 Long-term Training', 'training.onsite.standard.extra-class', 'Standard On-site Batch – extra class or hour (per student)', 125, '₹1,500 per student a month over 12 classes.'),
+  extra('01 Long-term Training', 'training.onsite.one-to-one.extra-class', 'On-site One-to-one – extra class or hour', 4167, '₹50,000 a month over 12 classes.'),
+  extra('03 WKF Performance', 'wkf.online.batch.extra-class', 'WKF Performance – Online Batch, extra class or hour', 1250, '₹15,000 a month over 12 classes.'),
+  extra('03 WKF Performance', 'wkf.online.premium.extra-class', 'WKF Performance – Online Premium, extra class or hour', 2500, '₹30,000 a month over 12 classes.'),
+  extra('03 WKF Performance', 'wkf.onsite.batch.extra-class', 'WKF Performance – On-site Batch, extra class or hour (per student)', 1250, '₹15,000 per student a month over 12 classes.'),
+  extra('04 Specialised Programmes', 'programme.childrens-karate.extra-class', "Children's Karate – extra class or hour", 125, '₹1,500 a month over 12 classes.'),
+  extra('04 Specialised Programmes', 'programme.competitive-athlete.extra-class', 'Competitive Athlete Development – extra class or hour', 250, '₹3,000 a month over 12 classes.'),
+  extra('04 Specialised Programmes', 'programme.advanced-karate.extra-class', 'Advanced Karate Development – extra class or hour', 250, '₹3,000 a month over 12 classes.'),
+  extra('04 Specialised Programmes', 'womens-self-defence.onsite.premium.extra-class', "Women's Self-Defence – Premium small batch, extra session or hour", 3000, '₹36,000 a month over 12 sessions. Only with a confirmed place in an approved batch.'),
 ];
+
+function extra(group: FeeGroup, code: string, label: string, rupees: number, ratio: string): FeeMasterRow {
+  return { group, code, label, kind: 'training', amountPaise: rs(rupees), status: 'proposed',
+    notes: `Owner, 29 November 2026: each extra class or extra hour, in the ratio of the course fee. ${ratio} For students enrolled on the course; no admission.` };
+}
 
 /**
  * Fees the federation has replaced. Never loaded into a new register, never

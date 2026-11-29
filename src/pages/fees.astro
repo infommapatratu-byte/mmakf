@@ -30,6 +30,7 @@ import { viewerFor } from '@/lib/viewer';
 import { childrenFor } from '@/db/family';
 import { courseFacts, reviewData, levelYearsOf } from '@/lib/course-facts';
 import { tierOf } from '@/lib/course-tiers';
+import { isExtraClassFee, planOfExtra } from '@/lib/extra-classes';
 import { academyFacts } from '@/lib/academy';
 
 export const prerender = false;
@@ -120,7 +121,9 @@ const cheapestTraining = training.filter((f) => f.perMonth).sort((a, b) => (a.am
 const description = cheapestTraining
   ? `MMAKF fees: Shotokan karate training from ${rupees(cheapestTraining.amountPaise as number)} a month, foundation and black belt programmes, kyu and dan grading. Register once and pay approved fees online with a receipt by email.`
   : 'Every fee of the Modern Martial Arts Karate-Do Federation of India — training, programmes, grading, membership and affiliation — with online payment for approved fees.';
-const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISSION_CODE && (f.kind === 'training' || f.kind === 'course');
+// An extra class is part of a course already paid for: no admission (owner, 29 November 2026).
+const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISSION_CODE && !isExtraClassFee(f.code) && (f.kind === 'training' || f.kind === 'course');
+const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code)?.unit ?? 'class' : '');
 ---
 
 <Base
@@ -181,7 +184,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
             <thead class="sr-only"><tr><th scope="col">Fee</th><th scope="col">Amount</th><th scope="col">How to pay</th></tr></thead>
             <tbody>
               {g.fees.map((f) => (
-                <tr id={feeAnchor(f.code)}>
+                <tr id={feeAnchor(f.code)} class:list={{ 'fee-sub': isExtraClassFee(f.code) }}>
                   <th scope="row" class="fee-name">
                     <span class="fee-label">{f.label}</span>
                     <span class:list={['fee-state', `fee-state-${f.state}`]}>
@@ -202,13 +205,13 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                   </th>
                   <td class:list={['fee-amount', { 'fee-tbc': f.amountPaise == null }]}>
                     {f.amountPaise != null ? (
-                      <>{rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}</>
+                      <>{rupees(f.amountPaise)}{f.perMonth && <span class="fee-per"> per month</span>}{perClass(f) && <span class="fee-per"> per {perClass(f)}</span>}</>
                     ) : 'Fee to be confirmed'}
                   </td>
                   <td class="fee-act"><div class="fee-act-in">
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && payer && (
                       <button type="button" class="btn btn-primary btn-sm fee-pay"
-                        data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''}
+                        data-code={f.code} data-label={f.label} data-paise={String(f.amountPaise)} data-monthly={f.perMonth ? '1' : ''} data-per-class={perClass(f)}
                         data-admission={admissionApplies(f) ? String(admissionDue) : '0'} data-admits={admissionApplies(f) ? '1' : ''} data-prepay={f.action.prepay ? '1' : ''}
                         data-review={describes(f) ? reviewData(f, levels) : ''}>
                         Pay online
@@ -226,7 +229,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
                       <a class="text-gold fee-link" href={f.action.href}>{f.action.label} →</a>
                     )}
                     {(f.kind === 'training' || f.kind === 'course') && factsOf.has(f.code) && (
-                      <a class="fee-details" href={factsOf.get(f.code)!.href}>Course details →</a>
+                      <a class="fee-details" href={factsOf.get(f.code)!.href}>{isExtraClassFee(f.code) ? 'Part of the course →' : 'Course details →'}</a>
                     )}
                   </div></td>
                 </tr>
@@ -278,6 +281,10 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
         <select class="input" id="pay-months" name="months">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option value={String(m)}>{m} {m === 1 ? 'month' : 'months'}</option>)}
         </select>
+      </div>
+      <div id="pay-classes-row" class="pay-row" hidden>
+        <label class="input-label" for="pay-classes" id="pay-classes-label">Extra classes or hours</label>
+        <input class="input" id="pay-classes" name="classes" type="number" min="1" max="31" step="1" value="1" inputmode="numeric" />
       </div>
 
       {students.length > 1 ? (
@@ -335,7 +342,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   const form = document.getElementById('pay-form') as HTMLFormElement | null;
   const $ = (id: string) => document.getElementById(id);
   const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
-  let current: { code: string; label: string; paise: number; monthly: boolean; admission: number; prepay: boolean; admits: boolean } | null = null;
+  let current: { code: string; label: string; paise: number; monthly: boolean; perClass: string; admission: number; prepay: boolean; admits: boolean } | null = null;
   // The admission belongs to the student chosen, not to whoever pays.
   const studentSel = document.getElementById('pay-student') as HTMLSelectElement | null;
   const studentAdmission = (fallback: number) => studentSel ? Number(studentSel.selectedOptions[0]?.dataset.admission || 0) : fallback;
@@ -392,12 +399,19 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   function months(): number {
     return current?.monthly ? Number(($('pay-months') as HTMLSelectElement).value) || 1 : 1;
   }
+  // Extra classes (or hours) of a course: 1 to 31.
+  function classes(): number {
+    if (!current?.perClass) return 1;
+    const n = Math.floor(Number(($('pay-classes') as HTMLInputElement).value));
+    return n >= 1 && n <= 31 ? n : 1;
+  }
   // An estimate for the eye only: the server prices the order from the register.
   function total() {
     if (!current) return;
-    const n = months();
+    const n = current.perClass ? classes() : months();
+    const unit = current.perClass ? (current.perClass === 'session' ? 'sessions' : 'classes') : 'months';
     const sum = current.paise * n + current.admission;
-    const parts = [n > 1 ? `${n} months` : '', current.admission ? `incl. ${money(current.admission)} admission` : ''].filter(Boolean);
+    const parts = [n > 1 ? `${n} ${unit}` : '', current.admission ? `incl. ${money(current.admission)} admission` : ''].filter(Boolean);
     ($('pay-total') as HTMLElement).textContent = money(sum) + (parts.length ? ` (${parts.join(', ')})` : '');
   }
 
@@ -405,7 +419,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     if (!dialog || !form) return;
     const admits = b.dataset.admits === '1';
     current = {
-      code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1',
+      code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise), monthly: b.dataset.monthly === '1', perClass: b.dataset.perClass || '',
       admission: admits ? studentAdmission(Number(b.dataset.admission || 0)) : 0, prepay: b.dataset.prepay === '1', admits,
     };
     showAdmission();
@@ -413,9 +427,12 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     ($('pay-prepay') as HTMLElement).hidden = !current.prepay;
     ($('pay-code') as HTMLInputElement).value = current.code;
     ($('pay-fee-label') as HTMLElement).textContent = current.label;
-    ($('pay-fee-price') as HTMLElement).textContent = ' · ' + money(current.paise) + (current.monthly ? ' per month' : '');
+    ($('pay-fee-price') as HTMLElement).textContent = ' · ' + money(current.paise) + (current.monthly ? ' per month' : current.perClass ? ` per ${current.perClass}` : '');
     ($('pay-months-row') as HTMLElement).hidden = !current.monthly;
     ($('pay-months') as HTMLSelectElement).value = '1';
+    ($('pay-classes-row') as HTMLElement).hidden = !current.perClass;
+    ($('pay-classes') as HTMLInputElement).value = '1';
+    ($('pay-classes-label') as HTMLElement).textContent = current.perClass === 'session' ? 'Extra sessions or hours' : 'Extra classes or hours';
     error('');
     total();
     dialog.showModal();
@@ -426,6 +443,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
     ($('pay-title') as HTMLElement).focus({ preventScroll: true });
   }));
   $('pay-months')?.addEventListener('change', total);
+  $('pay-classes')?.addEventListener('input', total);
   studentSel?.addEventListener('change', () => {
     if (!current) return;
     current.admission = current.admits ? studentAdmission(0) : 0;
@@ -462,7 +480,7 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ ...data, months: months() }),
+        body: JSON.stringify({ ...data, months: months(), classes: classes() }),
       });
       result = await res.json().catch(() => null);
       if (!res.ok || !result?.checkout) {
@@ -526,6 +544,10 @@ const admissionApplies = (f: PublicFee) => admissionDue > 0 && f.code !== ADMISS
   .fee-table tr { border-top: 1px solid var(--border); scroll-margin-top: 90px; }
   .fee-table tr:first-child { border-top: 0; }
   .fee-table tr:target { background: #fbf6e7; }
+  /* An extra class sits under its course's month, as part of it. */
+  .fee-table tr.fee-sub { border-top: 1px dashed var(--border); }
+  .fee-table tr.fee-sub .fee-name { padding-left: 34px; }
+  .fee-table tr.fee-sub .fee-label { font-weight: 500; font-size: .94rem; }
   .fee-table th, .fee-table td { padding: 14px 16px; vertical-align: top; text-align: left; }
   .fee-name { font-weight: 400; width: 58%; }
   .fee-label { display: block; font-weight: 600; color: var(--white); }

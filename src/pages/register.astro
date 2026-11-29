@@ -33,6 +33,7 @@ import PageHero from '@/components/PageHero.astro';
 import { identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { publicFeeList, isPayableNow, priceText, feeAnchor, findFee, ADMISSION_CODE, type PublicFee } from '@/db/public-fees';
+import { isExtraClassFee } from '@/lib/extra-classes';
 import { submitRegistration, statusFor, type RegistrationOutcome } from './api/auth/register';
 import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 import { readSubmission } from '@/lib/form-intake';
@@ -65,7 +66,8 @@ let next = safeNext(Astro.url.searchParams.get('next'));
 let feeList: Awaited<ReturnType<typeof publicFeeList>> | null = null;
 try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
 const courseGroups = (feeList?.groups ?? [])
-  .map((g) => ({ title: g.title, fees: g.fees.filter((f) => isPayableNow(f) && (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.')) }))
+  // An extra class is paid on top of a course already paid for, never chosen at registration.
+  .map((g) => ({ title: g.title, fees: g.fees.filter((f) => isPayableNow(f) && (f.kind === 'training' || f.kind === 'course') && !f.code.startsWith('admission.') && !isExtraClassFee(f.code)) }))
   .filter((g) => g.fees.length > 0);
 const courseFees = courseGroups.flatMap((g) => g.fees);
 const admissionFee = feeList ? findFee(feeList, ADMISSION_CODE) : null;
