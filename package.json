@@ -36,10 +36,10 @@
     "library:seed": "node scripts/seed-technical-library.mjs"
   },
   "dependencies": {
-    "@astrojs/vercel": "^8.2.11",
+    "@astrojs/vercel": "^11.0.22",
     "@upstash/redis": "^1.34.0",
     "@vercel/blob": "^2.8.0",
-    "astro": "^5.18.2",
+    "astro": "^7.4.13",
     "drizzle-orm": "^0.45.2",
     "nodemailer": "^10.2.1",
     "postgres": "^3.4.9"
@@ -50,5 +50,16 @@
     "@types/node": "^22.20.1",
     "drizzle-kit": "^0.31.10",
     "vitest": "^4.1.9"
+  },
+  "overrides": {
+    "@vercel/routing-utils": {
+      "path-to-regexp": "^6.3.0"
+    },
+    "@vercel/cli-config": {
+      "zod": "^4.6.6"
+    },
+    "@vercel/blob": {
+      "undici": "^6.29.1"
+    }
   }
 }

@@ -304,13 +304,26 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
 
+    // The CLI entry is read from astro's own package.json: Astro 6 moved it
+    // from astro.js to bin/astro.mjs, and a hard-coded path broke every live suite.
+    const astroBin = (() => {
+      const pkg = JSON.parse(readFileSync('node_modules/astro/package.json', 'utf8'));
+      const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.astro;
+      return `node_modules/astro/${String(bin ?? 'astro.js').replace(/^\.\//, '')}`;
+    })();
     proc = spawn(
       process.execPath,
-      ['node_modules/astro/astro.js', 'dev', '--port', String(port), '--host', '127.0.0.1'],
+      [astroBin, 'dev', '--port', String(port), '--host', '127.0.0.1'],
       {
         cwd: process.cwd(),
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, ...(opts.env ?? {}) },
+        // Without vitest's own variables. The child is a real dev server, not a
+        // test: Astro 7 sees VITEST=true and runs its dev server in test mode,
+        // where every page answers 404 (found 29 November 2026).
+        env: {
+          ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^VITEST/.test(k))),
+          ...(opts.env ?? {}),
+        },
       }
     );
     proc.stdout?.on('data', (d) => (log += d));

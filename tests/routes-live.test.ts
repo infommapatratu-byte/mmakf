@@ -624,12 +624,21 @@ describe('the admin surface is never indexable', () => {
  * precisely because nothing exercised the real call.
  */
 describe('a form POSTed from the apex domain is not refused', () => {
-  /** POST with the headers a browser sets, and report what the server said. */
+  /**
+   * POST with the headers a browser sets, and report what the server said.
+   *
+   * Sent as JSON, which is how a form reaches the server in production
+   * (src/scripts/form-upgrade.ts re-sends every form post as JSON). Since Astro
+   * 6 the dev server also runs Astro's own checkOrigin, which refuses a
+   * FORM-encoded post whose Origin is not the dev server's own address before
+   * the middleware is asked. JSON is not subject to it, so these tests still
+   * exercise OUR middleware's decision, as production does.
+   */
   async function post(path: string, headers: Record<string, string>) {
     const res = await fetch(base + path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers },
-      body: 'probe=1',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ probe: '1' }),
       redirect: 'manual',
       signal: AbortSignal.timeout(40_000),
     });
@@ -661,7 +670,9 @@ describe('a form POSTed from the apex domain is not refused', () => {
       origin: 'https://evil.example',
     });
     expect(r.status).toBe(403);
-    expect(r.refused).toBe(true);
+    // Since Astro 6, Astro itself refuses a request marked cross-site before the
+    // middleware sees it ("Cross-origin request blocked"); either refusal is the property.
+    expect(r.refused || /cross-(site|origin)|forbidden|blocked/i.test(r.body), r.body.slice(0, 120)).toBe(true);
   }, 60_000);
 
   it('ATTACK: a hijacked sibling subdomain is still refused', async () => {

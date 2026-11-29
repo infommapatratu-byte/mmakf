@@ -1,4 +1,4 @@
-import { defineConfig } from 'astro/config';
+import { defineConfig, passthroughImageService } from 'astro/config';
 import vercel from '@astrojs/vercel';
 import { buildLock } from './scripts/build-lock-core.mjs';
 
@@ -93,6 +93,13 @@ export default defineConfig({
   },
 
   compressHTML: true,
+  // NO IMAGE TRANSCODING ON THE SERVER (QA, 28 November 2026). No page uses
+  // astro:assets — every picture is a plain <img> with its own small copies —
+  // but an SSR build still answers /_image and transcodes with sharp, AVIF
+  // included, which is where Astro's critical advisory sits (fixed only in
+  // Astro 7.2.8). The passthrough service serves an image unchanged, so that
+  // code never runs.
+  image: { service: passthroughImageService() },
   // NOT prefetchAll. Every page is rendered on the server and reads the
   // database, and 'viewport' prefetched every link that scrolled into view —
   // about 60 on the homepage and the admin screens — so one visitor cost some

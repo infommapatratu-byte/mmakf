@@ -59,7 +59,7 @@ if (Astro.request.method === 'POST') {
         if (!keys.length) throw new Error('Nothing was waiting. Nothing was changed.');
         const r = await approveEverything(db(), ctx, keys);
         const failed = Object.values(r.by).flatMap((v) => v.failed);
-        const parts = Object.entries(r.by).filter(([, v]) => v.approved).map(([k, v]) => `${v.approved.toLocaleString('en-IN')} ${SECTION_LABEL[k]?.toLowerCase() ?? k}`);
+        const parts = Object.entries(r.by).filter(([, v]) => v.approved).map(([k, v]) => `${SECTION_LABEL[k] ?? k}: ${v.approved.toLocaleString('en-IN')}`);
         notice = `${said(r.approved, failed)}${parts.length ? ` ${parts.join(' · ')}.` : ''}`;
       } else if (act === 'section' || act === 'item') {
         const key = String(form.get('section') ?? '');

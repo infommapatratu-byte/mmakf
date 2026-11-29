@@ -95,6 +95,17 @@ if (!Array.isArray(config.routes)) {
 const catchAllIndex = config.routes.findIndex(
   (r) => r && r.src === '^/.*$' && r.dest === '_render' && r.status === 404
 );
+// LOOKED AT, 29 November 2026 (Astro 7, @astrojs/vercel 11): the adapter's
+// catch-all is now { src: "^/.*$", dest: "_render" } with NO forced status, so
+// the function's own status stands and the defect above is gone at its source.
+// Nothing needs inserting. The check stays strict for any OTHER shape.
+const plainCatchAll = config.routes.findIndex(
+  (r) => r && r.src === '^/.*$' && r.dest === '_render' && r.status === undefined && !r.has
+);
+if (catchAllIndex === -1 && plainCatchAll !== -1) {
+  console.log('[surface-routes] the adapter\'s catch-all no longer forces 404; surface hosts need no extra routes.');
+  process.exit(0);
+}
 if (catchAllIndex === -1) {
   throw new Error(
     `${CONFIG}: the { src: "^/.*$", dest: "_render", status: 404 } catch-all is not there any more.\n` +

@@ -258,10 +258,12 @@ function iso(v: unknown): string {
         </header>
 
         {configured && sg && (
-          <!-- ─── Safeguarding ───────────────────────────────────────────
-               This entire section is absent from the response for any
-               credential without safeguarding:read. -->
           <section class="admin-panel c-sensitive" id="safeguarding">
+            {/* ─── Safeguarding ───────────────────────────────────────
+                 This entire section is absent from the response for any
+                 credential without safeguarding:read. (A JSX comment inside
+                 the element: Astro 7's compiler refuses an HTML comment in an
+                 expression.) */}
             <h2 class="admin-h2">Safeguarding</h2>
             <p class="admin-sub">
               Child-protection casework. The list below is a worklist, not the files: it carries no
@@ -424,8 +426,8 @@ function iso(v: unknown): string {
         )}
 
         {configured && disc && (
-          <!-- ─── Disciplinary ─────────────────────────────────────────── -->
           <section class="admin-panel" id="disciplinary">
+            {/* ─── Disciplinary ─── */}
             <h2 class="admin-h2">Disciplinary</h2>
             <p class="admin-sub">
               A sanction cannot be recorded without the decision that imposed it, and a decision cannot
@@ -593,8 +595,8 @@ function iso(v: unknown): string {
         )}
 
         {configured && desk && (
-          <!-- ─── Support desk ─────────────────────────────────────────── -->
           <section class="admin-panel" id="support">
+            {/* ─── Support desk ─── */}
             <h2 class="admin-h2">Support desk</h2>
             <p class="admin-sub">
               MMAKF publishes no service standard, so no response deadline is applied to a ticket and

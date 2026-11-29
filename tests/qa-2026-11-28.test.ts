@@ -93,6 +93,20 @@ describe('QA 2026-11-28', () => {
     expect(readFileSync('src/styles/global.css', 'utf8')).not.toMatch(/@import url\('https:\/\/fonts\.googleapis/);
   });
 
+  it('runs on Astro 7 with the image transcoder off and the live-test harness fit for it', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    expect(pkg.dependencies.astro).toMatch(/^\^?7\./);
+    expect(pkg.dependencies['@astrojs/vercel']).toMatch(/^\^?11\./);
+    // The critical AVIF advisory sits in server-side transcoding; nothing here uses it.
+    expect(readFileSync('astro.config.mjs', 'utf8')).toContain('image: { service: passthroughImageService() }');
+    // Astro 7 runs a dev server in test mode when it sees VITEST, and every page 404s.
+    const helper = readFileSync('tests/helpers/astro-dev.ts', 'utf8');
+    expect(helper).toContain('!/^VITEST/.test(k)');
+    expect(helper).toContain("readFileSync('node_modules/astro/package.json', 'utf8')");
+    // The adapter's catch-all no longer forces a 404; the routes script knows that shape.
+    expect(readFileSync('scripts/vercel-surface-routes.mjs', 'utf8')).toContain("no longer forces 404");
+  });
+
   it('the premium badge has readable contrast (white on the dark gold, 5:1 and above)', () => {
     expect(readFileSync('src/pages/courses/programmes/womens-self-defence/premium.astro', 'utf8')).toMatch(/\.wp-new \{[^}]*color: #fff;/);
   });
