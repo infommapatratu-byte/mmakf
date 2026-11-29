@@ -32,8 +32,8 @@ export interface ShopProductView {
   summary: string | null;
   description: string | null;
   category: ShopCategory;
-  /** representative: an image of the kind of item, not of the item supplied (drizzle/0083). */
-  photos: Array<{ url: string; alt: string; representative?: boolean }>;
+  /** representative: an image of the kind of item, not of the item supplied (drizzle/0083). credit and source: the licence's attribution for an openly licensed photograph (drizzle/0126). */
+  photos: Array<{ url: string; alt: string; representative?: boolean; credit?: string; source?: string }>;
   specs: Array<{ label: string; value: string }>;
   bom: BomLine[];
   fulfilment: 'stock' | 'made_to_order';
@@ -64,7 +64,11 @@ const PUBLIC_COLUMNS = {
 
 function view(p: any, variants: any[]): ShopProductView {
   const gallery = Array.isArray(p.gallery) ? p.gallery.filter((g: any) => g && typeof g.url === 'string') : [];
-  const photos = [...(p.imageUrl ? [{ url: p.imageUrl, alt: p.name }] : []), ...gallery.map((g: any) => ({ url: g.url, alt: typeof g.alt === 'string' && g.alt ? g.alt : p.name, ...(g.representative ? { representative: true } : {}) }))];
+  const photos = [...(p.imageUrl ? [{ url: p.imageUrl, alt: p.name }] : []), ...gallery.map((g: any) => ({
+    url: g.url, alt: typeof g.alt === 'string' && g.alt ? g.alt : p.name, ...(g.representative ? { representative: true } : {}),
+    ...(typeof g.credit === 'string' && g.credit ? { credit: g.credit } : {}),
+    ...(typeof g.source === 'string' && /^https:\/\//.test(g.source) ? { source: g.source } : {}),
+  }))];
   const vs: ShopVariantView[] = variants
     .filter((v) => v.productId === p.id && v.status === 'active')
     .sort((a, b) => a.pricePaise - b.pricePaise)

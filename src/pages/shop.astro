@@ -276,6 +276,9 @@ const navLinks = [
   { label: 'Professional kata', href: kata ? `/shop/${kata.category}/${kata.slug}` : '/shop/wkf-athlete-kits' },
   { label: 'Professional kumite', href: kumite ? `/shop/${kumite.category}/${kumite.slug}` : '/shop/wkf-athlete-kits' },
   { label: 'Referee and judge', href: '/shop/referee-judge-kits' },
+  { label: 'Self-defence wear', href: '/shop/clothing' },
+  { label: 'Kobudo weapons', href: '/shop/kobudo' },
+  { label: 'Gym equipment', href: '/shop/training-equipment' },
 ];
 const compareHref = kata && kumite ? `/shop/compare?a=${kata.slug}&b=${kumite.slug}` : null;
 const giFrom = configs.find((c) => c.category === 'karate-gi')?.pricePaise ?? null;
@@ -290,6 +293,9 @@ const FILTERS = [
   { key: 'kumite', label: 'Kumite' },
   { key: 'competition', label: 'Competition' },
   { key: 'officials', label: 'Referee and judge' },
+  { key: 'clothing', label: 'Clothing' },
+  { key: 'kobudo', label: 'Kobudo' },
+  { key: 'equipment', label: 'Gym and conditioning' },
 ];
 function matchesFilter(c: Configuration, key: string): boolean {
   switch (key) {
@@ -299,6 +305,9 @@ function matchesFilter(c: Configuration, key: string): boolean {
     case 'kumite': return c.tags.discipline === 'kumite';
     case 'competition': return c.tags.level === 'competition';
     case 'officials': return c.category === 'referee-judge-kits';
+    case 'clothing': return c.category === 'clothing';
+    case 'kobudo': return c.category === 'kobudo';
+    case 'equipment': return c.category === 'training-equipment';
     case 'beginner': return c.tags.audience.includes('beginners');
     default: return true;
   }

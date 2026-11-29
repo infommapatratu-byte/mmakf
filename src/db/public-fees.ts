@@ -49,7 +49,7 @@ import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES, isRetiredF
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
 import { isOfferedTier, tierOf, FAMILIES, programmeHref } from '@/lib/course-tiers';
 import { hasConfirmedPremiumPlace, PREMIUM_FEE_PREFIX } from '@/db/womens-premium';
-import { isExtraClassFee, extraParentOf, planOfExtra } from '@/lib/extra-classes';
+import { isExtraClassFee, extraParentOf, planOfExtra, STANDARD_CLASSES_A_MONTH } from '@/lib/extra-classes';
 
 type DB = any;
 
@@ -199,7 +199,10 @@ export function priceText(f: Pick<PublicFee, 'amountPaise' | 'perMonth'> & { cod
 function extraClassNote(code: string): string | null {
   const plan = planOfExtra(code);
   if (!plan) return null;
-  return `Each ${plan.unit} beyond the ${plan.classesIncluded} a month includes, or each extra hour. For students enrolled on the course; no admission.`;
+  const beyond = plan.months
+    ? `the ${plan.classesIncluded} the course includes (${STANDARD_CLASSES_A_MONTH} a month for ${plan.months} months)`
+    : `the ${plan.classesIncluded} a month includes`;
+  return `Each ${plan.unit} beyond ${beyond}, or each extra hour. For students enrolled on the course; no admission.`;
 }
 
 /** A fee charged for one session at a time (womens-self-defence.onsite.batch.session). */

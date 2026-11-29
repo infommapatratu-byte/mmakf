@@ -13,7 +13,7 @@ import * as s from '../src/db/schema';
 import { __setTestClient } from '../src/db';
 import { FEE_MASTER } from '../src/data/fee-master-2026';
 import { FEE_ADDITIONS } from '../src/data/fee-additions-2026-11-08';
-import { EXTRA_CLASS_PLANS, STANDARD_CLASSES_A_MONTH, extraClassPaise, extraParentOf, isExtraClassFee } from '../src/lib/extra-classes';
+import { EXTRA_CLASS_PLANS, STANDARD_CLASSES_A_MONTH, extraClassPaise, extraParentOf, isExtraClassFee, planPaise, includedText } from '../src/lib/extra-classes';
 import { FAMILIES, familyOffer, programmeHref, isOfferedTier } from '../src/lib/course-tiers';
 import { ensureFeesOnSale } from '../src/db/fee-register';
 import { publicFeeList, findFee, courseOffers, priceText, startFeePayment, isPerMonth } from '../src/db/public-fees';
@@ -48,7 +48,8 @@ describe('every monthly course has an extra class, in the ratio of its fee', () 
       const extra = inForce(p.extra);
       expect(month, p.parent).toBeTruthy();
       expect(extra, p.extra).toBeTruthy();
-      expect(extra!.amountPaise, p.extra).toBe(extraClassPaise(month!.amountPaise, p.classesIncluded));
+      expect(extra!.amountPaise, p.extra).toBe(planPaise(p, month!.amountPaise));
+      if (p.months) expect(p.classesIncluded, p.extra).toBe(12 * p.months);
       expect(extra!.group, p.extra).toBe(month!.group);
       expect(extra!.kind).toBe('training');
       // Never read as a monthly fee.
@@ -58,11 +59,33 @@ describe('every monthly course has an extra class, in the ratio of its fee', () 
     expect(EXTRA_CLASS_PLANS.find((p) => p.parent === 'executive.online.month')).toMatchObject({ extra: 'executive.extra-class', classesIncluded: 4, basis: 'owner' });
     expect(inForce('executive.extra-class')!.amountPaise).toBe(500000);
     expect(STANDARD_CLASSES_A_MONTH).toBe(12);
+    expect(extraClassPaise(150000, 12)).toBe(12500);
     expect(inForce('training.online.standard.extra-class')!.amountPaise).toBe(12500);
     expect(inForce('training.online.one-to-one.extra-class')!.amountPaise).toBe(58300);
     expect(inForce('wkf.online.batch.extra-class')!.amountPaise).toBe(125000);
     // Women's Self-Defence: the owner's per-session fees already stand in the ratio.
     expect(inForce('womens-self-defence.onsite.batch.session')!.amountPaise).toBe(extraClassPaise(inForce('womens-self-defence.onsite.batch.month')!.amountPaise, 12));
+  });
+
+  it('a course paid once is priced over its whole length, twelve classes a month (owner, 29 November 2026)', () => {
+    const plan = (code: string) => EXTRA_CLASS_PLANS.find((p) => p.parent === code)!;
+    // The Black Belt: 54 months; the ₹45,000 kit is not classes.
+    expect(plan('course.shotokan.02-the-black-belt')).toMatchObject({ months: 54, classesIncluded: 648, excludes: { paise: 4_500_000 } });
+    expect(inForce('course.shotokan.02-the-black-belt.extra-class')!.amountPaise).toBe(15200);
+    // The Dan courses: the federation's published minimum time (src/data/seed.ts beltGrading).
+    const seed = readFileSync('src/data/seed.ts', 'utf8');
+    expect(seed).toContain("note: 'Minimum 2 years after Shodan'");
+    expect(seed).toContain("note: 'Minimum 3 years after Nidan'");
+    expect(plan('course.shotokan.03a-shodan-to-nidan')).toMatchObject({ months: 24, basis: 'published' });
+    expect(plan('course.shotokan.03b-nidan-to-sandan')).toMatchObject({ months: 36, basis: 'published' });
+    expect(plan('course.shotokan.advanced-black-belt')).toMatchObject({ months: 60, basis: 'published' });
+    for (const c of ['course.shotokan.03a-shodan-to-nidan', 'course.shotokan.03b-nidan-to-sandan', 'course.shotokan.advanced-black-belt']) {
+      expect(inForce(`${c}.extra-class`)!.amountPaise, c).toBe(16000);
+    }
+    expect(inForce('programme.yellow-belt.3-months.extra-class')!.amountPaise).toBe(12500);
+    expect(includedText(plan('course.shotokan.02-the-black-belt'))).toBe('The course includes 648 classes: 12 a month over 54 months');
+    expect(includedText(plan('course.shotokan.03a-shodan-to-nidan'))).toBe('The course includes 288 classes: 12 a month over the minimum 24 months');
+    expect(includedText(plan('executive.online.month'))).toBe('The month includes 4 classes');
   });
 
   it('no monthly course on sale is left without one', () => {

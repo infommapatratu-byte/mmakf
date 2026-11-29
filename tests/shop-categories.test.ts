@@ -42,7 +42,8 @@ beforeAll(async () => {
 
 describe('the catalogue as the brief sets it', () => {
   it('four categories, seven priced configurations, at exactly the brief’s prices', async () => {
-    expect(SHOP_CATEGORIES.map((c) => c.key)).toEqual(['karate-gi', 'practice-kit', 'wkf-athlete-kits', 'referee-judge-kits']);
+    // The four of the brief come first; clothing, kobudo and gym equipment follow (drizzle/0126, tests/shop-kobudo-gym.test.ts).
+    expect(SHOP_CATEGORIES.map((c) => c.key).slice(0, 4)).toEqual(['karate-gi', 'practice-kit', 'wkf-athlete-kits', 'referee-judge-kits']);
     const prices: Record<string, number> = {
       'MMAKF-GI-SINGLE': 450000, 'MMAKF-GI-DOUBLE': 800000, 'MMAKF-KIT-PRACTICE-STD': 7500000,
       'MMAKF-KIT-WKF-KATA-STD': 49999900, 'MMAKF-KIT-WKF-KUMITE-STD': 49999900,
@@ -50,7 +51,7 @@ describe('the catalogue as the brief sets it', () => {
     };
     for (const [sku, paise] of Object.entries(prices)) expect((await variant(sku))?.pricePaise, sku).toBe(paise);
     const summaries = await categorySummaries(db);
-    expect(summaries.map((c) => [c.key, c.count, c.fromPaise])).toEqual([
+    expect(summaries.slice(0, 4).map((c) => [c.key, c.count, c.fromPaise])).toEqual([
       ['karate-gi', 1, 450000], ['practice-kit', 1, 7500000], ['wkf-athlete-kits', 2, 49999900], ['referee-judge-kits', 2, 4999900],
     ]);
     // No tax is added on top until the accountant sets it: ₹75,000 is ₹75,000.

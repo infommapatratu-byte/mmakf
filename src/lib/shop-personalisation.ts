@@ -11,16 +11,28 @@ export const SHOP_CATEGORIES = [
   { key: 'practice-kit', no: '02', title: 'Normal Complete Karate Practice Kit', blurb: 'Everything a student needs to train at the dojo and online, in one kit.' },
   { key: 'wkf-athlete-kits', no: '03', title: 'Professional WKF Athlete Kits', blurb: 'Separate kits for kata and for kumite athletes, built to WKF competition requirements.' },
   { key: 'referee-judge-kits', no: '04', title: 'Professional Referee & Judge Collection', blurb: 'Official dress and officiating equipment for national and international referees and judges.' },
+  // Owner, 29 November 2026: "add more clothes and accessories like full loose
+  // clothes for self defence ... all kobudo equipment like tonfa and whole set
+  // ... agility training set, strength and conditioning set, whole gym
+  // equipment" (drizzle/0126).
+  { key: 'clothing', no: '05', title: 'Clothing and Accessories', blurb: 'Loose training wear for self-defence, protection for self-defence drills, and the accessories a student carries.' },
+  { key: 'kobudo', no: '06', title: 'Kobudo Weapons', blurb: 'Okinawan training weapons: tonfa, bo, sai, nunchaku and kama, one at a time or as a complete set.' },
+  { key: 'training-equipment', no: '07', title: 'Training and Gym Equipment', blurb: 'Agility, strength and conditioning, striking, and complete gyms for the home or the dojo.' },
 ] as const;
 export type ShopCategory = (typeof SHOP_CATEGORIES)[number]['key'];
 export const SHOP_CATEGORY_KEYS: string[] = SHOP_CATEGORIES.map((c) => c.key);
 export const isShopCategory = (k: unknown): k is ShopCategory => typeof k === 'string' && SHOP_CATEGORY_KEYS.includes(k);
 
+export type IllustrationKind = 'gi' | 'practice' | 'kata' | 'kumite' | 'official' | 'gear' | 'kobudo' | 'agility';
+
 /** Which drawing a product gets while it has no photographs (src/components/ShopIllustration.astro). */
-export function illustrationFor(category: string, sku: string): 'gi' | 'practice' | 'kata' | 'kumite' | 'official' {
+export function illustrationFor(category: string, sku: string): IllustrationKind {
   if (category === 'karate-gi') return 'gi';
   if (category === 'practice-kit') return 'practice';
   if (category === 'referee-judge-kits') return 'official';
+  if (category === 'clothing') return /PROTECT/i.test(sku) ? 'kumite' : 'gear';
+  if (category === 'kobudo') return 'kobudo';
+  if (category === 'training-equipment') return 'agility';
   return /KATA/i.test(sku) ? 'kata' : 'kumite';
 }
 

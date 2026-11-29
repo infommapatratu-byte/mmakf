@@ -23,6 +23,7 @@ export type ShopView = {
 export function productTags(p: ShopView): { discipline: 'kata' | 'kumite' | 'all' | 'officiating'; level: 'training' | 'competition' | 'officiating'; audience: string[] } {
   if (p.category === 'referee-judge-kits') return { discipline: 'officiating', level: 'officiating', audience: ['referees', 'judges'] };
   if (p.category === 'wkf-athlete-kits') return { discipline: /KATA/i.test(p.sku) ? 'kata' : 'kumite', level: 'competition', audience: ['athletes'] };
+  if (p.category === 'clothing' || p.category === 'kobudo' || p.category === 'training-equipment') return { discipline: 'all', level: 'training', audience: ['students'] };
   return { discipline: 'all', level: 'training', audience: p.category === 'karate-gi' ? ['beginners', 'students', 'children'] : ['beginners', 'students'] };
 }
 
@@ -108,6 +109,18 @@ export function relatedTo(p: ShopView, all: ShopView[]): Array<{ product: ShopVi
         out.push({ product: x, why: /INTERNATIONAL/i.test(x.sku) ? 'For officials at international and continental events' : 'For officials at national events' });
       }
       break;
+    // Clothing, kobudo and gym equipment (drizzle/0126): the whole set for a
+    // single item, then what sits beside it in the same collection.
+    case 'clothing':
+    case 'kobudo':
+    case 'training-equipment': {
+      const set = all.find((x) => x.id !== p.id && x.category === p.category && /-SET$|-PACKAGE$/.test(x.sku));
+      if (set && !/-SET$|-PACKAGE$/.test(p.sku)) out.push({ product: set, why: p.category === 'kobudo' ? 'Every kobudo weapon in one set' : 'Everything in one package' });
+      for (const x of all.filter((y) => y.id !== p.id && y.category === p.category && y.id !== set?.id).slice(0, 2)) {
+        out.push({ product: x, why: `Also in ${SHOP_CATEGORIES.find((c) => c.key === p.category)?.title ?? 'this collection'}` });
+      }
+      break;
+    }
   }
   return out.filter((r): r is { product: ShopView; why: string } => !!r.product);
 }
@@ -132,6 +145,14 @@ export const SYNONYMS: Record<string, string[]> = {
   competition: ['tournament', 'championship', 'professional', 'pro'],
   belt: ['belts', 'obi'],
   bag: ['backpack', 'holdall'],
+  // Kobudo, clothing and gym words (drizzle/0126).
+  nunchaku: ['nunchucks', 'nunchuck', 'nunchuk', 'nunchuks', 'nanchaku'],
+  tonfa: ['tongfa', 'tuifa'],
+  kobudo: ['weapons', 'weapon', 'kobujutsu'],
+  bo: ['staff', 'lathi', 'stick'],
+  dumbbells: ['dumbbell', 'dumbell', 'dumbells', 'weights'],
+  gym: ['fitness', 'workout', 'exercise'],
+  wear: ['clothes', 'clothing', 'tracksuit'],
 };
 const STOP = new Set(['karate', 'for', 'a', 'an', 'the', 'and', 'of', 'with', 'kit', 'kits', 'equipment', 'buy', 'online', 'set', 'in', 'my', 'i', 'need', 'to', 'where', 'applicable', 'required', 'approved']);
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

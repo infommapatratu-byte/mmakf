@@ -51,17 +51,25 @@ export function bomText(bom: unknown): string {
   }).join('\n');
 }
 
-/** "address | description | representative" per line; the flag marks an image of the kind of item, not the item supplied. */
+/**
+ * "address | description | representative | credit | source" per line. The flag
+ * marks an image of the kind of item, not the item supplied; credit and source
+ * are the attribution an openly licensed photograph needs (drizzle/0126).
+ */
 function parseGallery(text: unknown) {
   return lines(text).slice(0, 12).map((l, i) => {
-    const [url, alt = '', flag = ''] = l.split('|').map((x) => x.trim());
+    const [url, alt = '', flag = '', credit = '', source = ''] = l.split('|').map((x) => x.trim());
     const representative = /^representative$/i.test(flag) ? { representative: true } : {};
+    const attribution = {
+      ...(credit ? { credit: credit.slice(0, 200) } : {}),
+      ...(/^https:\/\/[^\s]+$/.test(source) ? { source: source.slice(0, 500) } : {}),
+    };
     // The site's own images (public/media/shop) are kept as site paths.
-    if (/^\/media\/[a-z0-9/_.-]+\.(webp|jpe?g|png|avif)$/i.test(url)) return { url, alt: alt.slice(0, 300), ...representative };
+    if (/^\/media\/[a-z0-9/_.-]+\.(webp|jpe?g|png|avif)$/i.test(url)) return { url, alt: alt.slice(0, 300), ...representative, ...attribution };
     let u: URL;
     try { u = new URL(url); } catch { throw new ShopAdminError('invalid', `Photo ${i + 1} is not a web address.`); }
     if (u.protocol !== 'https:') throw new ShopAdminError('invalid', `Photo ${i + 1} must be an https address.`);
-    return { url: u.href, alt: alt.slice(0, 300), ...representative };
+    return { url: u.href, alt: alt.slice(0, 300), ...representative, ...attribution };
   });
 }
 

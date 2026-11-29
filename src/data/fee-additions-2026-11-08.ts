@@ -88,6 +88,15 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
   extra('04 Specialised Programmes', 'programme.competitive-athlete.extra-class', 'Competitive Athlete Development – extra class or hour', 250, '₹3,000 a month over 12 classes.'),
   extra('04 Specialised Programmes', 'programme.advanced-karate.extra-class', 'Advanced Karate Development – extra class or hour', 250, '₹3,000 a month over 12 classes.'),
   extra('04 Specialised Programmes', 'womens-self-defence.onsite.premium.extra-class', "Women's Self-Defence – Premium small batch, extra session or hour", 3000, '₹36,000 a month over 12 sessions. Only with a confirmed place in an approved batch.'),
+  // Owner, the same day: "yes those have 12, and same also in black belt as
+  // well, just the difference is that they have 54 months, so keep per hour
+  // there also, also for Dan". A course paid once: its fee over twelve classes
+  // a month for the months it runs.
+  extra('02 Academy Courses', 'course.shotokan.02-the-black-belt.extra-class', 'Course 02 – The Black Belt: extra class or hour', 152, '₹1,43,800 less the ₹45,000 student kit, over 648 classes (12 a month for 54 months).'),
+  extra('02 Academy Courses', 'course.shotokan.03a-shodan-to-nidan.extra-class', 'Course 03A – Shodan to Nidan: extra class or hour', 160, '₹46,000 over 288 classes (12 a month for the published minimum of 2 years).'),
+  extra('02 Academy Courses', 'course.shotokan.03b-nidan-to-sandan.extra-class', 'Course 03B – Nidan to Sandan: extra class or hour', 160, '₹69,000 over 432 classes (12 a month for the published minimum of 3 years).'),
+  extra('02 Academy Courses', 'course.shotokan.advanced-black-belt.extra-class', 'Complete Advanced Black Belt: extra class or hour', 160, '₹1,15,000 over 720 classes (12 a month for the published minimum of 5 years).'),
+  extra('02 Academy Courses', 'programme.yellow-belt.3-months.extra-class', 'Yellow Belt training: extra class or hour', 125, '₹4,500 over 36 classes (12 a month for 3 months).'),
 ];
 
 function extra(group: FeeGroup, code: string, label: string, rupees: number, ratio: string): FeeMasterRow {

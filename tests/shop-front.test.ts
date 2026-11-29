@@ -25,7 +25,12 @@ beforeAll(async () => {
 
 describe('the shop front', () => {
   it('lists the seven purchasable configurations at exactly the approved prices', () => {
-    const c = configurations(products);
+    const all = configurations(products);
+    // The brief's four categories first; clothing, kobudo and gym equipment
+    // follow since 29 November 2026 (drizzle/0126, tests/shop-kobudo-gym.test.ts).
+    const BRIEF = ['karate-gi', 'practice-kit', 'wkf-athlete-kits', 'referee-judge-kits'];
+    const c = all.filter((x) => BRIEF.includes(x.category));
+    expect(all.slice(0, c.length)).toEqual(c);
     expect(c.map((x) => [x.name, x.pricePaise])).toEqual([
       ['Single Karate-Gi', 450000], ['Double Karate-Gi Set', 800000],
       ['Normal Complete Karate Practice Kit', 7500000],
@@ -51,7 +56,10 @@ describe('the shop front', () => {
     expect(top('kumite gloves').map((r) => r.key)).toContain('MMAKF-KIT-WKF-KUMITE');
     expect(top('balance board').map((r) => r.key)).toContain('MMAKF-KIT-WKF-KATA');
     expect(top('female').length).toBeGreaterThan(0);
-    expect(top('dumbbell')).toEqual([]);
+    // Gym equipment is sold since 29 November 2026 (owner: "whole gym equipment"),
+    // never inside a karate kit.
+    expect(top('dumbbell').map((r) => r.key)).toEqual(expect.arrayContaining(['MMAKF-EQ-STRENGTH', 'MMAKF-EQ-HOME-GYM']));
+    expect(top('dumbbell').map((r) => r.key)).not.toContain('MMAKF-KIT-PRACTICE');
   });
 
   it('suggests only karate products that go together, and compares two kits item by item', () => {

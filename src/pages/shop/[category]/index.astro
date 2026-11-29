@@ -20,6 +20,9 @@ const SEARCH_TITLE: Record<string, string> = {
   'practice-kit': 'Karate Practice Kit: Gi, Belts, Gloves and Guards',
   'wkf-athlete-kits': 'WKF Kata and Kumite Athlete Kits',
   'referee-judge-kits': 'Karate Referee and Judge Uniform and Kit',
+  clothing: 'Self-Defence Training Wear and Accessories',
+  kobudo: 'Kobudo Weapons: Tonfa, Bo, Sai, Nunchaku and Kama',
+  'training-equipment': 'Agility, Strength and Conditioning, and Gym Equipment',
 };
 let products: ShopProductView[] = [];
 let loadFailed = false;
@@ -54,9 +57,9 @@ const itemList = category && products.length ? {
 >
   {itemList && <script type="application/ld+json" set:html={JSON.stringify(itemList)} />}
   {!category ? (
-    <PageHero eyebrow="Shop" title="That category does not exist." lead="The shop has four categories." />
+    <PageHero eyebrow="Shop" title="That category does not exist." lead="See every category in the shop." />
   ) : (
-    <PageHero eyebrow={`Shop · ${category.no}`} title={category.title} lead={category.blurb} pills={['Free delivery across India', 'Karate equipment only']} />
+    <PageHero eyebrow={`Shop · ${category.no}`} title={category.title} lead={category.blurb} pills={['Free delivery across India', ['kobudo', 'training-equipment', 'clothing'].includes(category.key) ? 'For the dojo and for home training' : 'Karate equipment only']} />
   )}
 
   <section>

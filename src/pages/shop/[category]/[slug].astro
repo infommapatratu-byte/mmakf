@@ -121,7 +121,9 @@ const faq: Array<{ q: string; a: string }> = p ? [
   ...(days ? [{ q: 'When is it dispatched?', a: `Within ${days} days of payment. You receive the order number and receipt by email at once.` }] : []),
   ...(p.bom.length ? [{ q: `What is in the ${what}?`, a: `${p.bom.length} items in ${sections.length} group${sections.length === 1 ? '' : 's'}: ${sections.map((sec) => `${sec.replace(/^[A-Z]\.\s*/, '')} (${p.bom.filter((b) => (b.section || 'Contents') === sec).length})`).join(', ')}. Every item and its quantity is listed on this page.` }] : []),
   ...(p.personalisation?.kind === 'gi' ? [{ q: 'Which size should I choose?', a: "The size is the wearer's height in centimetres. Choose the men's, women's or children's cut; the children's cut comes in sizes up to 160 cm. A name can be embroidered on each uniform." }] : []),
-  ...(p.personalisation?.kind === 'sizes' ? [{ q: 'How is the kit sized for the athlete?', a: "You choose female or male and the age group. That sets the Karate-Gi cut, and a child is offered children's sizes. Height and weight size the protective equipment" + ((p.personalisation as any).genderMeasurements?.Female ? ', and for a female athlete the chest measurement sizes the female chest protector' : '') + '.' }] : []),
+  // Clothing and protection sized by the buyer's own choice (drizzle/0126): the size guide answers.
+  ...(p.personalisation?.kind === 'sizes' && !(p.personalisation as any).items?.some((it: any) => it.key === 'gi') ? [{ q: 'Which size should I choose?', a: p.sizeGuide ?? 'Choose the size on this page.' }] : []),
+  ...(p.personalisation?.kind === 'sizes' && (p.personalisation as any).items?.some((it: any) => it.key === 'gi') ? [{ q: 'How is the kit sized for the athlete?', a: "You choose female or male and the age group. That sets the Karate-Gi cut, and a child is offered children's sizes. Height and weight size the protective equipment" + ((p.personalisation as any).genderMeasurements?.Female ? ', and for a female athlete the chest measurement sizes the female chest protector' : '') + '.' }] : []),
   ...(p.personalisation?.kind === 'official' ? [{ q: 'How is the dress tailored?', a: "Choose men's or women's tailoring and give the measurements the page asks for: bust for women's tailoring, chest and collar for men's, with height, waist, hips, sleeve, inside leg and shoe size." }] : []),
   ...(p.bom.some((b) => b.wkf) ? [{ q: 'Is the equipment WKF-approved?', a: 'Each competition item shows its status. "WKF approval to be verified" means the exact manufacturer and model are being checked against the WKF list of approved equipment; the page is updated when each is verified.' }] : []),
   ...(p.category === 'referee-judge-kits' ? [{ q: 'Does the kit make me a referee or judge?', a: 'Accreditation comes from your federation’s referee courses and examinations. The kit is the dress and equipment you officiate in.' }] : []),
@@ -197,7 +199,12 @@ const jsonLd = p ? [{
                   <a href={ph.url} target="_blank" rel="noopener" class="pd-zoom" aria-label={`Open the picture full size: ${ph.alt}`}>
                     <img src={ph.url} alt={ph.alt} loading={i === 0 ? 'eager' : 'lazy'} width="1200" height="800" />
                   </a>
-                  {ph.representative && <figcaption class="pd-cap">Representative image. The items supplied are those in the contents list on this page; brands, models and colours may differ.</figcaption>}
+                  {(ph.representative || ph.credit) && (
+                    <figcaption class="pd-cap">
+                      {ph.representative && 'Representative image. The items supplied are those in the contents list on this page; brands, models and colours may differ.'}
+                      {ph.credit && <span class="pd-credit">{ph.source ? <a href={ph.source} target="_blank" rel="noopener">{ph.credit}</a> : ph.credit}</span>}
+                    </figcaption>
+                  )}
                 </figure>
               ))}
             </div>
@@ -1069,6 +1076,8 @@ const jsonLd = p ? [{
   .pd .pd-fig { margin: 0; }
   .pd .pd-zoom { display: block; cursor: zoom-in; }
   .pd .pd-cap { margin: 6px 0 0; font-size: .8rem; color: var(--muted); }
+  .pd .pd-credit { display: block; margin-top: 2px; font-size: .74rem; }
+  .pd .pd-credit a { color: inherit; }
   .pd .pd-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
   .pd .pd-emb { display: grid; gap: 10px; }
   .pd .pd-copy { justify-self: start; min-height: 38px; padding: 0 12px; border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: .85rem; cursor: pointer; }

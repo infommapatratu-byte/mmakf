@@ -19,7 +19,7 @@ import WhatToBring from '@/components/WhatToBring.astro';
 import ShareButton from '@/components/ShareButton.astro';
 import BeltPath from '@/components/BeltPath.astro';
 import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref, extraOffer } from '@/lib/course-tiers';
-import { isExtraClassFee, extraParentOf } from '@/lib/extra-classes';
+import { isExtraClassFee, extraParentOf, includedText } from '@/lib/extra-classes';
 import { RETIRED_FEES } from '@/data/fee-additions-2026-11-08';
 import { courseFacts, levelYearsOf } from '@/lib/course-facts';
 import { academyFacts } from '@/lib/academy';
@@ -193,8 +193,8 @@ const familyLd = familyView && familyView.fees.length ? {
               <section class="pg-sec pg-extra" id="extra-classes" aria-labelledby="pg-extra">
                 <h2 class="pg-h2" id="pg-extra">Extra {units(extra.plan.unit)}</h2>
                 <p class="pg-p">
-                  The month includes {extra.plan.classesIncluded} {units(extra.plan.unit)}. Each extra {extra.plan.unit}, or extra hour, is
-                  {' '}<strong>{extra.fee.amountPaise != null ? rupees(extra.fee.amountPaise) : 'to be confirmed'}</strong>: the monthly fee in the same ratio.
+                  {includedText(extra.plan)}. Each extra {extra.plan.unit}, or extra hour, is
+                  {' '}<strong>{extra.fee.amountPaise != null ? rupees(extra.fee.amountPaise) : 'to be confirmed'}</strong>: the {extra.plan.months ? 'course' : 'monthly'} fee{extra.plan.excludes ? `, less ${extra.plan.excludes.what},` : ''} in the same ratio.
                 </p>
                 <p class="pg-p pg-muted">For students enrolled on this course. No admission is added.</p>
                 {extraGo

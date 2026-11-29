@@ -59,7 +59,8 @@ export const ESSENTIALS: Record<EssentialContext, { title: string; items: Essent
   'karate-class': { title: 'What to bring to class', items: [GI, WATER, TOWEL] },
   kata: { title: 'What to bring for kata training', items: [GI, WATER, TOWEL, MAT] },
   kumite: { title: 'What to bring for kumite', items: [GI, MOUTH, MITTS, SHIN, BODY, GROIN, WATER, TOWEL] },
-  'self-defence': { title: 'What to bring to self-defence classes', items: [{ ...GI, item: 'Comfortable training clothes, or a karate-gi for the Sunday karate sessions', why: 'The Sunday sessions are full karate training.' }, WATER, TOWEL] },
+  // Loose training wear is sold since 29 November 2026 (drizzle/0126, shop category "clothing").
+  'self-defence': { title: 'What to bring to self-defence classes', items: [{ key: 'self-defence-wear', item: 'Loose, comfortable training clothes, or a karate-gi for the Sunday karate sessions', why: 'You kick, fall and move freely; the Sunday sessions are full karate training.', words: ['training wear', 'training top', 'training trousers'], category: 'clothing' }, WATER, TOWEL] },
   competition: { title: 'What athletes bring to a competition', items: [{ ...GI, item: 'A white karategi (WKF-approved for WKF events)', why: 'Without stripes, piping or personal embroidery; the national flag only on the left breast.' }, BELTS, MOUTH, MITTS, SHIN, BODY, GROIN, BAG, WATER] },
   grading: { title: 'What to bring to a grading', items: [{ ...GI, item: 'A clean white karate-gi and your current belt', why: 'Examiners grade you in uniform.' }, WATER, TOWEL] },
   officiating: { title: 'What officials bring', items: [REF, WHISTLE, BAG] },
