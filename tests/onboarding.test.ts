@@ -472,8 +472,10 @@ describe('applying, and the ordinary paths through the queue', () => {
     expect(app.status).toBe('submitted');
   });
 
-  it('says the federation has not published a requirement, rather than inventing one', async () => {
-    expect(EVIDENCE_REQUIREMENTS_NOT_SET).toMatch(/has not published/);
+  it('asks for what supports an application, rather than inventing a requirement', async () => {
+    // Plain wording since 29 November 2026; still no grade, years or licence invented.
+    expect(EVIDENCE_REQUIREMENTS_NOT_SET).toMatch(/Attach whatever supports the application/);
+    expect(EVIDENCE_REQUIREMENTS_NOT_SET).not.toMatch(/\d|Dan|years/);
     expect(REVIEW_TURNAROUND_NOT_SET).toMatch(/has not set/);
     const queue = await applicationQueue(db, national(), { limit: 1 });
     expect(queue.turnaround).toBe(REVIEW_TURNAROUND_NOT_SET);

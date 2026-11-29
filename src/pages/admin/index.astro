@@ -66,6 +66,14 @@ const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
 const opsHref = (p: string) => surfaceHref(surface, p);
 const principal = identity?.principal ?? null;
 const launch = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
+// Can this sign-in open the recruitment desk? If not, the home page says why.
+const mayHire = Boolean(principal && canAnywhere(principal, 'hiring:read' as Action));
+const ROLE_WORDS: Record<string, string> = { FEDERATION_ADMIN: 'a federation administrator', STATE_ADMIN: 'a state administrator', DISTRICT_ADMIN: 'a district administrator', DOJO_ADMIN: 'a dojo administrator' };
+const roleWords = (() => {
+  const roles = [...new Set(((principal as any)?.bindings ?? []).map((b: any) => String(b.role)))] as string[];
+  const named = roles.map((r) => ROLE_WORDS[r] ?? r.toLowerCase().replace(/_/g, ' ')).filter(Boolean);
+  return named.length ? named.join(' and ') : 'an office account';
+})();
 // A first name, never an email address standing in for one.
 const firstName = /@/.test(String(viewer?.name ?? '')) ? '' : (String(viewer?.name ?? '').trim().split(/\s+/)[0] || '');
 const hourIST = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date()));
@@ -411,6 +419,16 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
                   )}
                 </div>
               ))}
+              {/* A sign-in that cannot open recruitment is told so, in the place
+                  the card would be (owner, 29 November 2026: "I can't see hiring
+                  and recruitment"). Applicants' details are kept to the super
+                  administrator and the HR and recruitment roles by design. */}
+              {!mayHire && (
+                <div class="home-card home-card-note">
+                  <h2 class="home-card-h">Hiring and recruitment</h2>
+                  <p class="home-note">Job applications are on the recruitment desk, which opens for the super administrator and the HR and recruitment roles. This sign-in is {roleWords}. Sign in with the super administrator account to see who applied.</p>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -790,6 +808,7 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
     .home-approvals-t { flex: 1 1 auto; min-width: 0; font-size: 1.02rem; font-weight: 600; }
     .home-approvals-go { flex: 0 0 auto; font-weight: 600; color: #0066cc; }
     .home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; margin-top: 32px; }
+    .home-note { margin: 10px 0 8px; font-size: .92rem; line-height: 1.55; color: var(--muted); }
     .home-card {
       background: var(--card); border-radius: 18px; padding: 20px 22px 14px;
       box-shadow: 0 0 0 1px rgba(0, 0, 0, .05), 0 1px 3px rgba(0, 0, 0, .04);

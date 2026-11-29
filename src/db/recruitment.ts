@@ -1312,6 +1312,53 @@ export async function deskVacancies(db: DB, principal: Principal, opts: { status
   return { rows: rows as any[], total: Number(n), openings: Number(openings), page, pages: Math.max(1, Math.ceil(Number(n) / DESK_PAGE)) };
 }
 
+/**
+ * EVERY APPLICATION, ACROSS EVERY POST (owner, 29 November 2026: "where people
+ * are applying, I can't see"). Applicants were reachable only by opening the
+ * right vacancy, one of 1,600. This is the list: newest first, searchable by
+ * name, email, phone, reference or post, filtered by where they stand.
+ */
+export const APPLICATION_FILTERS = {
+  open: 'In progress', new: 'New, not yet screened', offered: 'Offered', accepted: 'Hired', closed: 'Closed', all: 'All',
+} as const;
+export async function deskApplications(db: DB, principal: Principal, opts: { status?: string; q?: string; page?: number } = {}) {
+  assertCanAnywhere(principal, 'hiring:read');
+  const conds: any[] = [];
+  const st = opts.status && opts.status in APPLICATION_FILTERS ? opts.status : 'open';
+  if (st === 'open') conds.push(inArray(w.jobApplications.status, ['received', 'screening', 'shortlisted', 'interviewing', 'offered'] as any));
+  else if (st === 'new') conds.push(eq(w.jobApplications.status, 'received' as any));
+  else if (st === 'offered') conds.push(eq(w.jobApplications.status, 'offered' as any));
+  else if (st === 'accepted') conds.push(eq(w.jobApplications.status, 'accepted' as any));
+  else if (st === 'closed') conds.push(inArray(w.jobApplications.status, ['rejected', 'withdrawn', 'declined'] as any));
+  const q = clean(opts.q, 80);
+  if (q) {
+    const like = likeAny(q);
+    conds.push(or(
+      sql`${w.jobApplications.applicantName} ilike ${like}`, sql`${w.jobApplications.applicantEmail} ilike ${like}`,
+      sql`${w.jobApplications.applicantPhone} ilike ${like}`, sql`${w.jobApplications.reference} ilike ${like}`,
+      sql`${w.vacancies.title} ilike ${like}`, sql`${w.vacancies.city} ilike ${like}`, sql`${w.vacancies.state} ilike ${like}`,
+    ));
+  }
+  const page = Math.max(1, Math.trunc(Number(opts.page) || 1));
+  const where = conds.length ? and(...conds) : undefined;
+  const base = db.select({
+    id: w.jobApplications.id, reference: w.jobApplications.reference, status: w.jobApplications.status, stage: w.jobApplications.stage,
+    applicantName: w.jobApplications.applicantName, applicantEmail: w.jobApplications.applicantEmail, applicantPhone: w.jobApplications.applicantPhone,
+    karateGrade: w.jobApplications.karateGrade, fitScore: w.jobApplications.fitScore, meetsRequirements: w.jobApplications.meetsRequirements,
+    createdAt: w.jobApplications.createdAt,
+    vacancyId: w.vacancies.id, title: w.vacancies.title, city: w.vacancies.city, state: w.vacancies.state, country: w.vacancies.country,
+  }).from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId));
+  const rows = await (where ? base.where(where) : base).orderBy(desc(w.jobApplications.id)).limit(DESK_PAGE).offset((page - 1) * DESK_PAGE);
+  const countQ = db.select({ n: sql<number>`count(*)::int` }).from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId));
+  const [{ n }] = await (where ? countQ.where(where) : countQ);
+  return { rows: rows as any[], total: Number(n), page, pages: Math.max(1, Math.ceil(Number(n) / DESK_PAGE)), status: st };
+}
+
+/** The newest applications, for the overview. */
+export async function latestApplications(db: DB, principal: Principal, limit = 8) {
+  return (await deskApplications(db, principal, { status: 'all' })).rows.slice(0, limit);
+}
+
 /** One vacancy with everything the desk shows about it. */
 export async function deskVacancy(db: DB, principal: Principal, vacancyId: number) {
   assertCanAnywhere(principal, 'hiring:read');

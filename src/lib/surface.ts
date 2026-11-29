@@ -493,6 +493,19 @@ export const ADMIN_GROUPS: AdminGroup[] = [
     ],
   },
   {
+    // Owner, 29 November 2026: "where people are applying, I can't see hiring
+    // and recruitment dashboard". It sat eighth in the People card, folded
+    // under "9 more". Now it is its own card, second on the home page.
+    label: 'Hiring and recruitment',
+    modules: [
+      { href: '/admin/hiring', label: 'Recruitment dashboard', action: 'hiring:read', note: 'Vacancies, applicants and offers' },
+      { href: '/admin/hiring?view=applications', label: 'Job applications — who applied', action: 'hiring:read' },
+      { href: '/admin/hiring?view=vacancies&status=pending', label: 'Vacancies awaiting approval', action: 'hiring:read' },
+      { href: '/admin/hiring?view=vacancies', label: 'All vacancies', action: 'hiring:read' },
+      { href: '/admin/onboarding', label: 'Role applications (instructors, officials)', action: 'role:grant' },
+    ],
+  },
+  {
     label: 'Training and engagement',
     modules: [
       { href: '/admin/applications', label: 'Applications', action: 'engagement:read' },
@@ -609,8 +622,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // vacancy and sits on a panel, and must not thereby be able to read the
       // leave history and exit reason of everybody already employed.
       { href: '/admin/hr', label: 'Human resources', action: 'hr:read', note: 'Establishment, employment, leave policy' },
-      { href: '/admin/hiring', label: 'Recruitment', action: 'hiring:read', note: 'Vacancies, applicants and offers' },
-      { href: '/admin/onboarding', label: 'Role applications', action: 'role:grant' },
+      // Recruitment and role applications moved to their own card, "Hiring and recruitment" (29 November 2026).
       // Two records that may be one person. Gated on its own action rather than
       // on 'person:write': every dojo administrator holds that so they can
       // correct a telephone number, and deciding that two national identity

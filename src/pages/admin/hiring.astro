@@ -66,6 +66,7 @@ import {
   payScales, savePayScale, approvePayScales, removePayScale, applyScalesToOpenPosts, screenInBulk,
   createFromProposal, securityRows, instructorRows, SECURITY_PROPOSAL, INSTRUCTOR_DEFAULTS, PROPOSAL_NOTE,
   INDIAN_STATES, KARATE_GRADES, PERIOD_WORDS, money,
+  deskApplications, latestApplications, APPLICATION_FILTERS,
   isRecruitmentError, type Action, type ImportShow, type Stage,
 } from '@/db/recruitment';
 import { sendEmailNow } from '@/lib/notifications';
@@ -101,7 +102,7 @@ const link = (params: Record<string, string | number | null | undefined>) => {
 
 // ?v= is the address the old desk used for one vacancy; it still works.
 const legacyV = intParam('v');
-const VIEWS = ['overview', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals', 'thread'] as const;
+const VIEWS = ['overview', 'applications', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals', 'thread'] as const;
 type View = (typeof VIEWS)[number];
 const askedView = legacyV ? 'vacancy' : (qs.get('view') ?? 'overview');
 const view: View = (VIEWS as readonly string[]).includes(askedView) ? askedView as View : 'overview';
@@ -367,10 +368,16 @@ let fixRow: any = null;
 let scales: any[] = [];
 let thread: any = null;
 let unread = new Map<number, number>();
+// Every application across every post, and the newest few for the overview (owner, 29 November 2026).
+let apps: any = null;
+let latest: any[] = [];
+const appFilter = (qs.get('show') ?? 'open') in APPLICATION_FILTERS ? (qs.get('show') ?? 'open') : 'open';
 
 if (configured && mayRead) {
   try {
     if (view === 'overview') dash = await hiringDashboard(db(), principal!);
+    if (view === 'overview') latest = await latestApplications(db(), principal!, 8);
+    if (view === 'applications') apps = await deskApplications(db(), principal!, { status: appFilter, q: search, page });
     if (view === 'vacancies') list = await deskVacancies(db(), principal!, { status: statusFilter, q: search, importId: importFilter ?? undefined, page });
     if (view === 'vacancy' && id) {
       vacancy = await deskVacancy(db(), principal!, id);
@@ -414,6 +421,7 @@ const HERE = currentUrl;
 
 const TABS = [
   { label: 'Overview', href: link({}), on: view === 'overview' },
+  { label: 'Applications', href: link({ view: 'applications' }), on: view === 'applications' },
   { label: 'Vacancies', href: link({ view: 'vacancies' }), on: (view === 'vacancies' && statusFilter !== 'pending') || view === 'vacancy' },
   { label: 'Awaiting approval', href: link({ view: 'vacancies', status: 'pending' }), on: view === 'vacancies' && statusFilter === 'pending' },
   ...(mayWrite ? [{ label: 'New vacancy', href: link({ view: 'new' }), on: view === 'new' }] : []),
@@ -454,6 +462,23 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
     />
   ) : view === 'overview' && dash ? (
     <>
+      <section class="hi-panel hi-latest" aria-labelledby="hi-latest-h">
+        <div class="hi-latest-head">
+          <h2 id="hi-latest-h">Latest applications</h2>
+          <a class="btn btn-sm" href={link({ view: 'applications' })}>All applications →</a>
+        </div>
+        {latest.length === 0 ? <p class="hi-muted">No one has applied yet. Applications appear here the moment someone applies on the careers page.</p> : (
+          <ul class="hi-apps" role="list">
+            {latest.map((a: any) => (
+              <li>
+                <a class="hi-app-name" href={link({ view: 'vacancy', id: a.vacancyId }) + '#applicants'}>{a.applicantName}</a>
+                <span class="hi-app-post">{a.title}{a.city || a.state ? ` · ${[a.city, a.state].filter(Boolean).join(', ')}` : ''}</span>
+                <span class="hi-app-meta">{STAGES[a.stage as Stage] ?? a.stage} · {new Date(a.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <div class="hi-tiles">
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.approvedOpenings)}</span><span class="hi-tile-l">Approved openings</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.publishedOpenings)}</span><span class="hi-tile-l">Published openings, in {nf(dash.publishedVacancies)} {dash.publishedVacancies === 1 ? 'vacancy' : 'vacancies'}</span></div>
@@ -517,6 +542,48 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
             {dash.imports.map((i: any) => <li><a href={link({ view: 'import', id: i.id })}>{i.filename}</a><span class="hi-muted">{i.status === 'staging' ? 'Checking stopped part-way' : i.status === 'validated' ? 'Checked, not imported' : 'Importing'}</span></li>)}
           </ul>
         </section>
+      )}
+    </>
+  ) : view === 'applications' && apps ? (
+    <>
+      <nav class="hi-chips" aria-label="Show applications">
+        {Object.entries(APPLICATION_FILTERS).map(([k, l]) => (
+          <a class:list={['hi-chip', { on: appFilter === k }]} href={link({ view: 'applications', show: k, q: search })}>{l}</a>
+        ))}
+      </nav>
+      <form method="get" action={SELF} class="hi-filter" data-no-upgrade>
+        <input type="hidden" name="view" value="applications" />
+        <input type="hidden" name="show" value={appFilter} />
+        <label class="input-label" for="fa-q">Name, email, phone, reference, post or place</label>
+        <input class="input" id="fa-q" name="q" value={search} maxlength="80" />
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <p class="hi-muted">{nf(apps.total)} {apps.total === 1 ? 'application' : 'applications'}{search ? ` matching "${search}"` : ''}.</p>
+      {apps.rows.length === 0 ? <p class="hi-muted">No application matches.</p> : (
+        <div class="hi-scroll">
+          <table class="hi-table">
+            <thead><tr><th scope="col">Applicant</th><th scope="col">Post</th><th scope="col">Stage</th><th scope="col">Fit</th><th scope="col">Applied</th><th scope="col"></th></tr></thead>
+            <tbody>
+              {apps.rows.map((a: any) => (
+                <tr>
+                  <td><strong>{a.applicantName}</strong><br /><span class="hi-muted">{a.applicantEmail}{a.applicantPhone ? ` · ${a.applicantPhone}` : ''}{a.karateGrade ? ` · ${a.karateGrade}` : ''}</span></td>
+                  <td><a href={link({ view: 'vacancy', id: a.vacancyId }) + '#applicants'}>{a.title}</a><br /><span class="hi-muted">{[a.city, a.state, a.country && a.country !== 'India' ? a.country : null].filter(Boolean).join(', ')} · {a.reference}</span></td>
+                  <td>{STAGES[a.stage as Stage] ?? a.stage}{a.status !== a.stage && a.status !== 'received' ? <><br /><span class="hi-muted">{String(a.status).replace(/_/g, ' ')}</span></> : ''}</td>
+                  <td>{a.fitScore == null ? '—' : `${a.fitScore}/100`}{a.meetsRequirements === false ? <><br /><span class="hi-muted">below a requirement</span></> : ''}</td>
+                  <td>{new Date(a.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                  <td><a href={link({ view: 'thread', id: a.id })}>Messages</a></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {apps.pages > 1 && (
+        <p class="hi-pager">
+          {apps.page > 1 && <a href={link({ view: 'applications', show: appFilter, q: search, page: apps.page - 1 })}>← Newer</a>}
+          <span class="hi-muted">Page {apps.page} of {apps.pages}</span>
+          {apps.page < apps.pages && <a href={link({ view: 'applications', show: appFilter, q: search, page: apps.page + 1 })}>Older →</a>}
+        </p>
       )}
     </>
   ) : view === 'vacancies' && list ? (
@@ -1442,6 +1509,20 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
 
   .hi-scroll { overflow-x: auto; }
   .hi-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  /* Every application, and the newest few on the overview (29 November 2026). */
+  .hi-latest { margin-bottom: 1rem; }
+  .hi-latest-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; }
+  .hi-latest-head h2 { margin: 0; }
+  .hi-apps { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+  .hi-apps li { display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; padding: 0.55rem 0; border-top: 1px solid var(--c-border, #eee); }
+  .hi-apps li:first-child { border-top: 0; }
+  .hi-app-name { font-weight: 650; min-width: 10rem; }
+  .hi-app-post { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+  .hi-app-meta { color: var(--c-muted, #595959); font-size: 0.85rem; }
+  .hi-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.8rem; }
+  .hi-chip { padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid var(--c-border, #ddd); font-size: 0.85rem; text-decoration: none; color: inherit; }
+  .hi-chip.on { background: var(--c-text, #1d1d1f); color: #fff; border-color: transparent; }
+  .hi-pager { display: flex; gap: 1rem; align-items: center; margin-top: 0.8rem; }
   .hi-table th, .hi-table td {
     text-align: left; padding: 0.5rem 0.6rem;
     border-bottom: 1px solid var(--c-border, #eee); vertical-align: top;

@@ -122,9 +122,11 @@ export function isApplicableRole(role: unknown): role is Role {
  * "Requires 1st Dan and two years' teaching" is the one failure this project
  * treats as unforgivable.
  */
+// Plain and positive since 29 November 2026 (owner: no defensive copy). Still
+// no invented requirement: it asks for what supports the application and says
+// who decides.
 export const EVIDENCE_REQUIREMENTS_NOT_SET =
-  'The federation has not published what evidence qualifies an applicant for this role. ' +
-  'Attach whatever supports the application; a reviewer at MMAKF decides.';
+  'Attach whatever supports the application: certificates, licences, references. A reviewer at MMAKF decides.';
 
 /** Nobody at MMAKF has committed to a review turnaround, so nothing promises one. */
 export const REVIEW_TURNAROUND_NOT_SET =

@@ -89,8 +89,21 @@ const h = (p: string) => surfaceHref(surface, p);
 const permitted = !!principal && (requiresAny?.length ? requiresAny.some((a) => canAnywhere(principal, a)) : canAnywhere(principal, requires));
 const groups = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+// The sidebar entry for THIS page. Several entries can share a path and differ
+// by query (/admin/hiring, /admin/hiring?view=applications), so an entry with a
+// query is current only when its parameters match, and the most specific
+// matching entry wins (29 November 2026).
+const entryIsOn = (href: string) => {
+  const [p, q] = href.split('?');
+  if (currentPath !== p) return false;
+  if (!q) return true;
+  for (const [k, v] of new URLSearchParams(q)) if (Astro.url.searchParams.get(k) !== v) return false;
+  return true;
+};
 // The module this page is, named on the folded phone menu.
-const here = groups.flatMap((g) => g.modules).find((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) ?? null;
+const activeHref = groups.flatMap((g) => g.modules).filter((m) => entryIsOn(m.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
+const here = groups.flatMap((g) => g.modules).find((m) => m.href === activeHref)
+  ?? groups.flatMap((g) => g.modules).find((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) ?? null;
 ---
 
 {/* Signed in, the operations bar IS the header: the public masthead above it
@@ -142,8 +155,8 @@ const here = groups.flatMap((g) => g.modules).find((m) => currentPath === m.href
                         <li>
                           <a
                             href={h(m.href)}
-                            class={currentPath === m.href ? 'active' : ''}
-                            aria-current={currentPath === m.href ? 'page' : undefined}
+                            class={m.href === activeHref ? 'active' : ''}
+                            aria-current={m.href === activeHref ? 'page' : undefined}
                           >{m.label}</a>
                         </li>
                       ))}

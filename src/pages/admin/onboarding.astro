@@ -289,10 +289,11 @@ function evidenceEntries(evidence: unknown): Array<{ key: string; value: string 
           <div class="admin-brand-2">Onboarding queue</div>
         </div>
         <nav class="admin-nav" aria-label="Sections">
-          <a href="#queue">Applications waiting</a>
+          <a href="#queue">Role applications waiting</a>
+          <a href="/admin/hiring?view=applications" class="nav-sep">Job applications →</a>
           <a href="#withheld">What is not shown</a>
           <a href="#decided">Recent decisions</a>
-          <a href="#unset">What the federation has not set</a>
+          <a href="#unset">Settings still open</a>
           <a href="/admin/listings" class="nav-sep">Marketplace review →</a>
           <a href="/admin/approvals">Two-person control →</a>
           <a href="/admin/governance">Governance →</a>
@@ -356,11 +357,11 @@ function evidenceEntries(evidence: unknown): Array<{ key: string; value: string 
           <>
           <!-- ─── The queue ──────────────────────────────────────────── -->
           <section class="admin-panel" id="queue">
-            <h2 class="admin-h2">Applications waiting</h2>
+            <h2 class="admin-h2">Role applications waiting</h2>
             <p class="admin-sub">
-              Open applications only — submitted and under review — oldest first. Every row here is one
-              you may read; not every row is one you may decide, and the difference is stated on the row
-              rather than discovered by pressing a button.
+              Requests for a role in the federation — instructor, official, club administrator — oldest first.
+              People applying for advertised jobs are on the recruitment desk:
+              <a href="/admin/hiring?view=applications">Job applications →</a>
             </p>
 
             {openTruncated && (
@@ -409,11 +410,7 @@ function evidenceEntries(evidence: unknown): Array<{ key: string; value: string 
                       <div class="a-ev">
                         <h4 class="a-ev-h">Evidence the applicant supplied</h4>
                         {evidence.length === 0 ? (
-                          <p class="a-hint">
-                            Nothing was supplied. That is not a refusal in itself — MMAKF has published no
-                            evidence requirement, so an empty submission is not an incomplete one. Decide
-                            on what you know, and record why.
-                          </p>
+                          <p class="a-hint">No evidence attached. Decide on what you know, and record why.</p>
                         ) : (
                           <div class="tbl-scroll">
                             <table class="a-tbl">
