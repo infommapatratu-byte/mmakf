@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REGISTRATION_CATEGORIES, registrationCategory } from '../src/data/registration-centre';
+import { REGISTRATION_CATEGORIES, registrationCategory, registrationType } from '../src/data/registration-centre';
 import { APPLICABLE_ROLES } from '../src/db/onboarding';
 import { AFFILIATION_LEVELS } from '../src/db/affiliation-payments';
 
@@ -56,10 +56,24 @@ describe('the Registration Centre', () => {
     expect(readFileSync('src/pages/affiliate-register.astro', 'utf8')).toContain("Astro.url.searchParams.get('level')");
   });
 
-  it('shows only the five categories until one is opened, with no script and no extra request', () => {
+  it('is ONE drop-down and ONE Register button (owner, 30 November 2026: "one register option with roll off")', () => {
     const page = readFileSync('src/pages/registration-centre.astro', 'utf8');
-    expect(page).toContain('<details class="rc-cat"');
-    expect(page).not.toMatch(/<script(?![^>]*application\/ld\+json)/);
+    expect(page).not.toContain('<details');
+    expect(page.split('<select ').length - 1).toBe(1);
+    expect(page).toContain('<optgroup label={c.title}>');
+    expect(page).toContain('<button class="btn btn-primary rc-go" type="submit">Register</button>');
+    // Without JavaScript the form sends ?go=<key> and the page redirects to that type's own form.
+    expect(page).toContain("const go = registrationType(Astro.url.searchParams.get('go'));");
+    expect(page).toContain('if (go) return Astro.redirect(go.href, 302);');
+  });
+
+  it('gives every type a unique key, and the keys find their types', () => {
+    const keys = REGISTRATION_CATEGORIES.flatMap((c) => c.types.map((t) => t.key));
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(registrationType('compete')?.href).toBe('/enter');
+    expect(registrationType('sponsor')?.href).toBe('/sponsorship');
+    expect(registrationType('fitness')?.href).toBe('/partners/apply?kind=fitness');
+    expect(registrationType('__proto__')).toBeNull();
   });
 
   it('is reachable from the menu and from the homepage banner', () => {

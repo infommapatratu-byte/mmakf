@@ -210,6 +210,22 @@ describe('sponsors, co-sponsors and partners', () => {
     await db.update(s.competitionEvents).set({ code: eventCode }).where(eq(s.competitionEvents.id, eventId));
   });
 
+  it('TUTOR and GIRIVON are published as the edition’s education and technology partners (owner, 30 November 2026)', async () => {
+    const sql = readFileSync('drizzle/0129_league_partners_tutor_girivon.sql', 'utf8');
+    await db.update(s.competitionEvents).set({ code: 'MMAKF-EVT-2026-000001' }).where(eq(s.competitionEvents.id, eventId));
+    // Every statement of the migration, run twice: the second run changes nothing.
+    for (const st of sql.split('--> statement-breakpoint').map((x) => x.trim()).filter(Boolean)) { await client.exec(st); await client.exec(st); }
+    const rows = await db.select().from(eventSponsors).where(eq(eventSponsors.eventId, eventId));
+    expect(rows.find((r: any) => r.name === 'TUTOR')).toMatchObject({ category: 'education', website: 'https://www.tutor.org.in/', status: 'published' });
+    expect(rows.filter((r: any) => r.name === 'GIRIVON')).toHaveLength(1);
+    expect(rows.find((r: any) => r.name === 'GIRIVON')).toMatchObject({ category: 'technology', website: 'https://www.girivon.com/', status: 'published', logoUrl: '/media/sponsors/girivon.png' });
+    const shown = (await publicSponsorship(db, eventId)).sponsors.map((x) => x.name);
+    expect(shown).toEqual(expect.arrayContaining(['TUTOR', 'GIRIVON']));
+    const png = readFileSync('public/media/sponsors/girivon.png');
+    expect(png[25]).toBe(6);
+    await db.update(s.competitionEvents).set({ code: eventCode }).where(eq(s.competitionEvents.id, eventId));
+  });
+
   it('the TUTOR logo has a transparent background', () => {
     const png = readFileSync('public/media/sponsors/tutor.png');
     expect(png.subarray(1, 4).toString()).toBe('PNG');

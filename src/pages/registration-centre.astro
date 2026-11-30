@@ -1,113 +1,99 @@
 ---
 // /registration-centre — one place to start any registration with MMAKF.
 //
-// Five categories, and nothing else, until one is opened (the owner's brief:
-// "show only these five categories initially; reveal specific registration
-// types after the user selects a category"). Each category is a <details>, so
-// opening one costs no request and no script, and every link is in the page
-// for search engines. ?c=<key> opens one category directly, for links from
-// other pages. Each type opens the federation's existing workflow for it; see
-// src/data/registration-centre.ts.
+// Owner, 30 November 2026: "instead of many there should be one register option
+// with roll off; improve this, it is messy". So: ONE drop-down, "I want to
+// register as / for", grouped by the five categories, and ONE Register button.
+// Each choice opens the federation's own workflow for it (src/data/
+// registration-centre.ts). With JavaScript the button goes straight there and
+// the line under the drop-down says what the choice is; without it, the form
+// sends ?go=<key> and this page redirects. ?c=<category> preselects that
+// category's first choice, for links from other pages.
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
-import { REGISTRATION_CATEGORIES, registrationCategory } from '@/data/registration-centre';
+import { REGISTRATION_CATEGORIES, registrationCategory, registrationType } from '@/data/registration-centre';
 import { canonicalFor, type Surface } from '@/lib/surface';
 
 export const prerender = false;
 
 const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
-const opened = registrationCategory(Astro.url.searchParams.get('c'))?.key ?? null;
+const go = registrationType(Astro.url.searchParams.get('go'));
+if (go) return Astro.redirect(go.href, 302);
+const preset = registrationType(Astro.url.searchParams.get('t'))?.key
+  ?? registrationCategory(Astro.url.searchParams.get('c'))?.types[0]?.key
+  ?? '';
+const presetDetail = preset ? registrationType(preset)?.detail ?? '' : '';
 
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebPage',
-  name: 'Registration Centre',
+  name: 'Register with MMAKF',
   url: canonicalFor(surface, '/registration-centre'),
-  description: 'Where to register with MMAKF: members and officials, teams and organisations, events and education, partners and services, institutions and media.',
+  description: 'Where to register with MMAKF: members and officials, teams and organisations, events and education, partners and sponsors, institutions and media.',
   isPartOf: { '@type': 'WebSite', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
 };
 ---
 
 <Base
-  title="Registration Centre — MMAKF"
-  description="Register with MMAKF: students, athletes, coaches, referees and judges; clubs, academies and associations; events, courses and certification; sellers and partners; schools, universities, companies and the press."
+  title="Register with MMAKF — Registration Centre"
+  description="Register with MMAKF in one step: students, athletes, coaches, referees and judges; clubs, academies and associations; courses and events; sponsors, partners and sellers; schools, universities, companies and the press."
 >
   <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
 
   <PageHero
     eyebrow="Registration Centre"
     title={`Register with <em class="r">MMAKF</em>.`}
-    lead="Choose what you are registering. Each choice opens the federation's own form for it."
+    lead="Choose what you are registering for, and press Register."
   />
 
   <section class="rc-sec">
     <div class="container">
-      <ol class="rc-cats" role="list">
-        {REGISTRATION_CATEGORIES.map((c, i) => (
-          <li>
-            <details class="rc-cat" name="rc-category" open={opened === c.key} id={`rc-${c.key}`}>
-              <summary class="rc-sum">
-                <span class="rc-n" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-                <span class="rc-head">
-                  <span class="rc-t">{c.title}</span>
-                  <span class="rc-s">{c.summary}</span>
-                </span>
-                <span class="rc-chev" aria-hidden="true"></span>
-              </summary>
-              <ul class="rc-list" role="list">
-                {c.types.map((t) => (
-                  <li>
-                    <a href={t.href}>
-                      <span class="rc-lt">{t.label}</span>
-                      <span class="rc-ld">{t.detail}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </li>
-        ))}
-      </ol>
+      <form class="rc-one" method="get" action="/registration-centre" id="rcForm">
+        <label class="rc-label" for="rc-what">I want to register as or for</label>
+        <div class="rc-row">
+          <select class="input rc-select" id="rc-what" name="go" required>
+            <option value="" selected={!preset}>Choose…</option>
+            {REGISTRATION_CATEGORIES.map((c) => (
+              <optgroup label={c.title}>
+                {c.types.map((t) => <option value={t.key} data-href={t.href} data-detail={t.detail} selected={t.key === preset}>{t.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <button class="btn btn-primary rc-go" type="submit">Register</button>
+        </div>
+        <p class="rc-detail" id="rc-detail" aria-live="polite">{presetDetail}</p>
+      </form>
 
       <p class="rc-track">
-        Already registered or applied? <a href="/my">Follow it on your page</a>. A question? <a href="/my/support">Talk to MMAKF support</a>.
+        Already registered? <a href="/my">Sign in to your page</a>. A question? <a href="/support">Talk to MMAKF support</a>.
       </p>
     </div>
   </section>
 </Base>
 
+<script>
+  const form = document.getElementById('rcForm') as HTMLFormElement | null;
+  const sel = document.getElementById('rc-what') as HTMLSelectElement | null;
+  const detail = document.getElementById('rc-detail') as HTMLElement | null;
+  const show = () => { if (detail && sel) detail.textContent = sel.selectedOptions[0]?.dataset.detail || ''; };
+  sel?.addEventListener('change', show);
+  // Straight to the chosen form: no round trip through this page.
+  form?.addEventListener('submit', (e) => {
+    const href = sel?.selectedOptions[0]?.dataset.href;
+    if (!href) return;
+    e.preventDefault();
+    window.location.assign(href);
+  });
+</script>
+
 <style>
   .rc-sec { padding-top: 2.5rem; }
-  .rc-cats { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; max-width: 860px; }
-  .rc-cat {
-    border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
-    border-radius: 10px;
-    background: var(--card, transparent);
-    overflow: hidden;
-  }
-  .rc-cat[open] { border-color: var(--gold, #c9a227); }
-  .rc-sum {
-    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 1rem;
-    padding: 1.1rem 1.2rem; cursor: pointer; list-style: none; min-height: 64px;
-  }
-  .rc-sum::-webkit-details-marker { display: none; }
-  .rc-sum:focus-visible { outline: 3px solid var(--gold, #c9a227); outline-offset: -3px; }
-  .rc-n { font-variant-numeric: tabular-nums; font-size: 0.8rem; color: var(--muted); min-width: 1.6rem; }
-  .rc-head { display: grid; gap: 0.2rem; min-width: 0; }
-  .rc-t { font-family: var(--font-display); font-weight: 600; font-size: 1.12rem; color: var(--white); }
-  .rc-s { font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
-  .rc-chev {
-    width: 0.65rem; height: 0.65rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-    transform: rotate(45deg); margin-right: 0.3rem; transition: transform 0.15s ease;
-  }
-  .rc-cat[open] .rc-chev { transform: rotate(-135deg); }
-  .rc-list { list-style: none; margin: 0; padding: 0 0.6rem 0.6rem; display: grid; }
-  .rc-list li + li { border-top: 1px solid var(--border, rgba(0, 0, 0, 0.08)); }
-  .rc-list a { display: grid; gap: 0.15rem; padding: 0.85rem 0.6rem; border-radius: 6px; text-decoration: none; }
-  .rc-list a:hover, .rc-list a:focus-visible { background: var(--bg2, rgba(0, 0, 0, 0.04)); }
-  .rc-lt { font-weight: 600; color: var(--white); }
-  .rc-lt::after { content: ' →'; color: var(--gold-2, #8a6d1f); }
-  .rc-ld { font-size: 0.86rem; color: var(--muted); line-height: 1.45; }
-  .rc-track { margin-top: 1.75rem; font-size: 0.92rem; color: var(--muted); max-width: 860px; }
-  @media (prefers-reduced-motion: reduce) { .rc-chev { transition: none; } }
+  .rc-one { max-width: 760px; padding: 1.5rem; border-radius: 18px; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); background: var(--card, #fff); box-shadow: 0 2px 12px rgba(26, 23, 19, 0.06); }
+  .rc-label { display: block; margin: 0 0 0.6rem; font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; color: var(--white); }
+  .rc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem; align-items: stretch; }
+  @media (max-width: 560px) { .rc-row { grid-template-columns: 1fr; } }
+  .rc-select { min-height: 54px; font-size: 1.02rem; }
+  .rc-go { min-height: 54px; padding-inline: 2rem; justify-content: center; }
+  .rc-detail { margin: 0.75rem 0 0; min-height: 1.4em; font-size: 0.92rem; color: var(--muted); }
+  .rc-track { margin-top: 1.5rem; font-size: 0.92rem; color: var(--muted); max-width: 760px; }
 </style>
