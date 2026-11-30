@@ -14,7 +14,10 @@ import { isConfigured, db } from '@/db';
 import { createOrder, beginPayment, OrderError, expectedCharge } from '@/db/orders';
 import { activeProvider, providerById, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
-import { clientIp } from '@/lib/session';
+import { clientIp, identify } from '@/lib/session';
+import { users } from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import { feeBasketLines, isFeePaymentError } from '@/db/public-fees';
 import { orderToken } from '@/lib/order-token';
 import { formatMoney } from '@/db/currency';
 import { assertEntryLinesPayable, EntryFeeError } from '@/db/entry-fees';
@@ -65,9 +68,33 @@ export const POST: APIRoute = async ({ request, url }) => {
     return json({ error: 'No payment method is configured. Contact the federation office.', code: 'no_provider' }, 503);
   }
 
+  // Courses and fees from the basket (owner, 30 November 2026: everything
+  // bought comes into one basket). A fee line names a fee code and how many
+  // months or extra classes; who is paying is the signed-in account's own
+  // member record, never the request's; and each fee is checked exactly as a
+  // single payment is (src/db/public-fees.ts feeBasketLines).
+  const feeItems = body.lines.filter((l: any) => l?.kind === 'fee').slice(0, 20)
+    .map((l: any) => ({ feeCode: l?.feeCode, count: l?.quantity }));
+  let personId: number | null = null;
+  if (feeItems.length) {
+    if (country !== 'IN') {
+      return json({ error: 'Courses and fees are paid in rupees. Choose delivery in India, or pay for the courses on their own page.', code: 'fees_in_rupees' }, 400);
+    }
+    try {
+      const identity = await identify(request.headers.get('cookie'));
+      if (identity?.userId != null) {
+        const [u] = await db().select({ personId: users.personId }).from(users).where(eq(users.id, identity.userId)).limit(1);
+        personId = u?.personId ?? null;
+      }
+    } catch { personId = null; }
+    if (personId == null) {
+      return json({ error: 'Courses and fees are paid by registered students, so the receipt is on the right record. Sign in (or register in one form), and your basket is kept.', code: 'sign_in_required', href: '/my?next=%2Fcheckout' }, 401);
+    }
+  }
+
   // Whitelist what a client may say about a line. Anything else — a price, a
   // tax rate, a discount — is dropped before it reaches the pricing code.
-  const lines = body.lines.slice(0, 50).map((l: any) => ({
+  const lines = body.lines.filter((l: any) => l?.kind !== 'fee').slice(0, 50).map((l: any) => ({
     kind: ALLOWED_KINDS.has(l?.kind) ? l.kind : 'other',
     description: typeof l?.description === 'string' ? l.description.slice(0, 300) : '',
     quantity: Number.isInteger(l?.quantity) ? l.quantity : 1,
@@ -108,13 +135,18 @@ export const POST: APIRoute = async ({ request, url }) => {
     await assertEntryLinesPayable(db(), lines);
     // A delegation's registration and staff accreditation, when the price list has them approved.
     await assertDelegationFeeLinesPayable(db(), lines);
+    const fees = personId != null ? await feeBasketLines(db(), personId, feeItems) : { lines: [], admissionPaise: 0, prepay: false };
+    const hasProducts = lines.some((l: any) => l.kind === 'product');
+    if (!lines.length && !fees.lines.length) return json({ error: 'Your basket is empty.', code: 'empty' }, 400);
 
     const order = await createOrder(db(), null, {
+      ...(personId != null ? { personId } : {}),
       buyerName: typeof body.name === 'string' ? body.name : undefined,
       email: typeof body.email === 'string' ? body.email : undefined,
       phone: typeof body.phone === 'string' ? body.phone : undefined,
-      shipTo: body.shipTo && typeof body.shipTo === 'object' && !Array.isArray(body.shipTo) ? { ...body.shipTo, country } : null,
-      lines,
+      // A delivery address only when something is posted: a course is not.
+      shipTo: hasProducts && body.shipTo && typeof body.shipTo === 'object' && !Array.isArray(body.shipTo) ? { ...body.shipTo, country } : null,
+      lines: [...lines, ...fees.lines],
       // A coupon CODE only; src/db/offers.ts computes what it takes off.
       discountCodes: typeof body.coupon === 'string' && body.coupon.trim() ? [body.coupon.trim().slice(0, 40)] : [],
       country,
@@ -160,6 +192,9 @@ export const POST: APIRoute = async ({ request, url }) => {
       orderUrl: `/shop/order/${encodeURIComponent(order.orderNo)}?t=${token}`,
     }, 200);
   } catch (err: any) {
+    if (isFeePaymentError(err)) {
+      return json({ error: err.message, code: err.code, href: err.href }, 400);
+    }
     if (err instanceof EntryFeeError) {
       return json({ error: err.message, code: err.code }, 400);
     }

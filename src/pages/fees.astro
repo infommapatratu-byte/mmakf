@@ -217,6 +217,9 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
                         Pay online
                       </button>
                     )}
+                    {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && !f.code.startsWith('admission.') && (
+                      <button type="button" class="btn btn-ghost btn-sm fee-add" data-code={f.code} data-label={f.label}>Add to basket</button>
+                    )}
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && !payer && (
                       signedInNoRecord
                         ? <a class="btn btn-ghost btn-sm" href="/my">Finish your record</a>
@@ -443,6 +446,19 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
     ($('pay-title') as HTMLElement).focus({ preventScroll: true });
   }));
   $('pay-months')?.addEventListener('change', total);
+  // Add to basket (owner, 30 November 2026): one month or one class to begin
+  // with; the months and classes are changed in the basket.
+  document.querySelectorAll<HTMLButtonElement>('.fee-add').forEach((b) => b.addEventListener('click', () => {
+    const KEY = 'mmakf.basket.fees.v1';
+    let lines: Array<{ f: string; q: number }> = [];
+    try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); lines = Array.isArray(v) ? v : []; } catch { lines = []; }
+    const code = b.dataset.code || '';
+    if (!lines.some((l) => l && l.f === code)) lines = [...lines, { f: code, q: 1 }].slice(-20);
+    try { localStorage.setItem(KEY, JSON.stringify(lines)); } catch { return; }
+    window.dispatchEvent(new Event('mmakf:basket'));
+    b.textContent = 'In your basket ✓';
+    say(`${b.dataset.label || 'The fee'} is in your basket. Pay for everything together at the basket (top right).`);
+  }));
   $('pay-classes')?.addEventListener('input', total);
   studentSel?.addEventListener('change', () => {
     if (!current) return;

@@ -70,8 +70,10 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
           <p class="ed-err" data-ed-err role="alert" hidden></p>
           <div class="ed-acts">
             <button type="submit" class="btn btn-primary" data-ed-submit>Confirm and pay</button>
+            <button type="button" class="btn btn-ghost" data-ed-basket>Add to basket</button>
             <button type="button" class="btn btn-ghost" data-close>Cancel</button>
           </div>
+          <p class="ed-added" data-ed-added role="status" hidden>Added to your basket. <a href="/checkout">Go to the basket →</a></p>
           <div data-ed-box></div>
           <p class="ed-small">The amount is set by the federation's fee register. You are charged only when you complete the payment.</p>
         </div>
@@ -154,6 +156,8 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
       const reg = q<HTMLAnchorElement>('[data-ed-register]'); if (reg) reg.href = `/register?next=${encodeURIComponent(back(cur.code))}`;
       const rec = q<HTMLAnchorElement>('[data-ed-record]'); if (rec) rec.href = `/my?next=${encodeURIComponent(back(cur.code))}`;
       err('');
+      const added = q('[data-ed-added]') as HTMLElement | null;
+      if (added) added.hidden = true;
       total();
       dialog!.showModal();
       dialog!.scrollTop = 0;
@@ -164,6 +168,22 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
     q('#ed-months')?.addEventListener('change', total);
     q('#ed-classes')?.addEventListener('input', total);
     studentSel?.addEventListener('change', total);
+
+    // Into the basket instead (owner, 30 November 2026): the course, with its
+    // months or extra classes, beside anything else being bought; paid in one
+    // order at /checkout. The amount there is the register's, as here.
+    q('[data-ed-basket]')?.addEventListener('click', () => {
+      if (!cur) return;
+      const KEY = 'mmakf.basket.fees.v1';
+      let lines: Array<{ f: string; q: number }> = [];
+      try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); lines = Array.isArray(v) ? v : []; } catch { lines = []; }
+      const n = count();
+      lines = [...lines.filter((l) => l && l.f !== cur!.code), { f: cur.code, q: n }].slice(-20);
+      try { localStorage.setItem(KEY, JSON.stringify(lines)); } catch { err('This browser does not keep a basket. Use Confirm and pay instead.'); return; }
+      window.dispatchEvent(new Event('mmakf:basket'));
+      const added = q('[data-ed-added]') as HTMLElement | null;
+      if (added) added.hidden = false;
+    });
 
     // Sign in here; the page comes back with this review open.
     q('[data-ed-signin-go]')?.addEventListener('click', async () => {
@@ -252,6 +272,9 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
   .ed-err a { color: inherit; font-weight: 600; }
   .ed-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
   .ed-acts .btn { min-height: 46px; }
+  .ed-added { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: #eef7ee; color: #1b5e20; font-size: .9rem; }
+  .ed-added[hidden] { display: none; }
+  .ed-added a { color: inherit; font-weight: 700; }
   .ed-new { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); display: grid; gap: 10px; }
   .ed-new p { margin: 0; }
   .ed-muted, .ed-small { color: var(--muted); font-size: .82rem; }

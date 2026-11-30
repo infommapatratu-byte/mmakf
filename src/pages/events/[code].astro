@@ -16,6 +16,7 @@ import { publicFeeList, findFee, priceText, payLink } from '@/db/public-fees';
 import { publicEventByCode, register, sendRegistrationEmail, ROLES, STATUS_LABEL, RegistrationError, type Role } from '@/db/event-registrations';
 import { isActive, whoFor } from '@/db/activations';
 import EventSponsors from '@/components/EventSponsors.astro';
+import LegalNote from '@/components/LegalNote.astro';
 import { publicSponsorship } from '@/db/sponsors';
 
 export const prerender = false;
@@ -197,7 +198,7 @@ const officialRoles = ['referee', 'judge', 'technical_official', 'medical'];
                 <div class="ep-hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off" /></label></div>
                 <label class="ep-check"><input type="checkbox" name="declaration" value="yes" required /> The details are true.</label>
                 <button type="submit" class="btn btn-primary">Register</button>
-                <p class="ep-hint">How we use these details: <a href="/privacy-policy">Privacy policy</a> · <a href="/terms">Terms</a></p>
+                <LegalNote kind="form" />
               </form>
             ) : (
               <div class="ep-card"><h2>Registration</h2><p>{page!.why}</p><p>Questions: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a></p></div>

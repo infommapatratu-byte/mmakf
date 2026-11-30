@@ -64,6 +64,7 @@ export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/
 export const EXCLUSIONS: Record<string, string> = {
   '/404': 'The error page. Indexing it puts a "page not found" result in search for the federation.',
   '/privacy': 'A permanent redirect to /privacy-policy, the address given to Meta and Razorpay. The sitemap lists the destination, never the redirect.',
+  '/enter': 'With one competition open for entries this redirects to its registration page (/enter/<code>), which the sitemap lists itself; with none or several it is a short list. Not listed, so the sitemap never carries a redirect.',
   '/sponsorship': 'A redirect to the latest National Karate League edition’s Sponsorship section (the Registration Centre’s "Sponsor an event"). The sitemap lists the edition, never the redirect.',
   '/data-deletion/status': 'One person’s data request, reached only by the private link emailed to them. It carries noindex and answers 404 without the access code.',
   '/careers/application': 'One candidate’s own job application, reached only by the private link given when they applied (or from their own account). It carries noindex and answers 404 without the access code.',

@@ -27,6 +27,10 @@ import { paymentStatusReport } from '@/lib/payments';
 import { publishedCountries } from '@/db/shop-international';
 import { allShopProducts } from '@/db/shop-categories';
 import { relatedTo, thumbUrl } from '@/lib/shop-front';
+import { publicFeeList, isPayableNow, feeAnchor } from '@/db/public-fees';
+import { payerContext } from '@/lib/payer-context';
+import { isExtraClassFee, planOfExtra } from '@/lib/extra-classes';
+import { programmeHref } from '@/lib/course-tiers';
 import { eq } from 'drizzle-orm';
 
 export const prerender = false;
@@ -193,6 +197,29 @@ const STATE_TEXT: Record<Exclude<State, 'ready'>, { head: string; body: string }
 // Escape `<` so a product name can never close this script tag.
 const catalogueJson = JSON.stringify(catalogue).replace(/</g, '\\u003c');
 
+// Courses and fees come into the same basket (owner, 30 November 2026: "things
+// which [are] bought, any courses or any things, [don't] come in [the] cart").
+// What the page shows for each is the fee list's; what is charged is the
+// register's, checked again by the server (src/db/public-fees.ts feeBasketLines).
+type FeeEntry = { label: string; paise: number; monthly: boolean; perClass: string; admits: boolean; href: string };
+const feeCatalogue: Record<string, FeeEntry> = {};
+if (dbReady) {
+  try {
+    const list = await publicFeeList(db());
+    for (const g of list.groups) for (const f of g.fees) {
+      if (!isPayableNow(f) || f.action.kind !== 'pay' || f.amountPaise == null || f.code.startsWith('admission.')) continue;
+      const extra = isExtraClassFee(f.code);
+      feeCatalogue[f.code] = {
+        label: f.label, paise: f.amountPaise, monthly: f.perMonth, perClass: extra ? planOfExtra(f.code)?.unit ?? 'class' : '',
+        admits: !extra && (f.kind === 'training' || f.kind === 'course'),
+        href: f.kind === 'training' || f.kind === 'course' ? programmeHref(f.code) : `/fees#${feeAnchor(f.code)}`,
+      };
+    }
+  } catch { /* the shop basket still works */ }
+}
+const feeCatalogueJson = JSON.stringify(feeCatalogue).replace(/</g, '\\u003c');
+const payCtx = await payerContext(Astro);
+
 const payNote = pay.automatic
   ? `Payment is taken by ${pay.label}. Your order is marked paid — and your receipt issued — only when ${pay.label} confirms the payment was captured.`
   : 'Payment is by UPI. The federation office confirms receipt against its bank statement before your order is marked paid.';
@@ -327,6 +354,8 @@ const payNote = pay.automatic
       <div
         class="container co-grid"
         id="coRoot"
+        data-member={payCtx.hasRecord ? 'yes' : payCtx.signedIn ? 'no-record' : 'signed-out'}
+        data-admission={String(payCtx.admissionDue)}
         data-email={email}
         data-phone={phone}
         data-tel={tel}
@@ -337,6 +366,7 @@ const payNote = pay.automatic
           <h2 class="display-2" style="margin-top:14px">What you are <em class="r">ordering</em>.</h2>
           <div class="rule"></div>
 
+          <div id="feePanel" class="co-basket co-fees" hidden></div>
           <div id="basketPanel" class="co-basket">
             <p class="body-txt">Reading your basket…</p>
           </div>
@@ -475,6 +505,9 @@ const payNote = pay.automatic
 
   {state === 'ready' && (
     <script type="application/json" id="catalogueData" is:inline set:html={catalogueJson}></script>
+  )}
+  {state === 'ready' && (
+    <script type="application/json" id="feeCatalogueData" is:inline set:html={feeCatalogueJson}></script>
   )}
   {state === 'ready' && (
     <script type="application/json" id="pairsData" is:inline set:html={pairsJson}></script>
@@ -789,6 +822,85 @@ const payNote = pay.automatic
       catalogue = JSON.parse(document.getElementById('catalogueData')?.textContent || '{}');
     } catch { catalogue = {}; }
 
+    // ── Courses and fees, beside the shop basket (their own key, so nothing
+    //    that reads the shop basket can drop them). ──
+    type FeeLine = { f: string; q: number };
+    type FeeEntry = { label: string; paise: number; monthly: boolean; perClass: string; admits: boolean; href: string };
+    const FEE_KEY = 'mmakf.basket.fees.v1';
+    let feeCat: Record<string, FeeEntry> = {};
+    try { feeCat = JSON.parse(document.getElementById('feeCatalogueData')?.textContent || '{}'); } catch { feeCat = {}; }
+    const feePanel = document.getElementById('feePanel') as HTMLElement | null;
+    const member = root.dataset.member || 'signed-out';
+    const admissionDue = Number(root.dataset.admission || 0);
+    function readFees(): FeeLine[] {
+      try {
+        const raw = JSON.parse(localStorage.getItem(FEE_KEY) || '[]');
+        return Array.isArray(raw) ? raw.filter((l: any) => l && typeof l.f === 'string' && feeCat[l.f] && Number.isInteger(l.q) && l.q > 0 && l.q <= 31).slice(0, 20) : [];
+      } catch { return []; }
+    }
+    function writeFees(lines: FeeLine[]) {
+      try { localStorage.setItem(FEE_KEY, JSON.stringify(lines)); } catch { /* storage disabled */ }
+      window.dispatchEvent(new Event('mmakf:basket'));
+    }
+    let feeTotal = 0;
+    function paintFees() {
+      const lines = readFees();
+      feeTotal = 0;
+      if (!feePanel) return;
+      feePanel.hidden = lines.length === 0;
+      if (!lines.length) { feePanel.innerHTML = ''; return; }
+      let admits = false;
+      const rows = lines.map((l, i) => {
+        const e = feeCat[l.f];
+        const total = e.paise * l.q;
+        feeTotal += total;
+        if (e.admits) admits = true;
+        const unit = e.monthly ? 'month' : e.perClass || '';
+        const max = e.monthly ? 12 : e.perClass ? 31 : 1;
+        const opts = Array.from({ length: max }, (_, k) => k + 1).map((n) => `<option value="${n}"${n === l.q ? ' selected' : ''}>${n} ${unit}${n === 1 ? '' : (unit === 'class' ? 'es' : 's')}</option>`).join('');
+        return `
+          <div class="co-line">
+            <div>
+              <div class="co-line-name"><a href="${esc(e.href)}">${esc(e.label)}</a></div>
+              <div class="co-line-sub">${esc(formatMinor(e.paise))}${unit ? ` a ${esc(unit)}` : ''}</div>
+            </div>
+            <div class="co-line-amt">${esc(formatMinor(total))}</div>
+            <div class="co-line-ctl">
+              ${max > 1 ? `<label for="fq-${i}">${e.monthly ? 'Months' : 'Classes'}</label><select class="input co-fq" id="fq-${i}" data-fi="${i}">${opts}</select>` : ''}
+              <button type="button" class="co-remove" data-fremove="${i}">Remove</button>
+            </div>
+          </div>`;
+      }).join('');
+      const admission = admits && admissionDue > 0 ? admissionDue : 0;
+      feeTotal += admission;
+      feePanel.innerHTML =
+        `<p class="co-fees-h">Courses and fees</p>` + rows +
+        (admission ? `<div class="co-line"><div><div class="co-line-name">One-time admission</div><div class="co-line-sub">With your first training or course payment; never charged again.</div></div><div class="co-line-amt">${esc(formatMinor(admission))}</div></div>` : '') +
+        `<div class="co-sub"><span>Courses and fees subtotal</span><span class="co-sub-amt">${esc(formatMinor(feeTotal))}</span></div>` +
+        (member === 'signed-out'
+          ? `<p class="co-note">Courses are paid by registered students. <a class="btn-link" href="/my?next=%2Fcheckout">Sign in</a> or <a class="btn-link" href="/register?next=%2Fcheckout">register in one form</a>; your basket is kept.</p>`
+          : member === 'no-record'
+            ? `<p class="co-note">Your account has no member record yet. <a class="btn-link" href="/my?next=%2Fcheckout">Finish it (one short form)</a>; your basket is kept.</p>`
+            : '');
+      feePanel.querySelectorAll<HTMLSelectElement>('.co-fq').forEach((sel) => sel.addEventListener('change', () => {
+        const i = Number(sel.dataset.fi);
+        writeFees(readFees().map((l, j) => (j === i ? { ...l, q: Number(sel.value) } : l)));
+        paint();
+      }));
+      feePanel.querySelectorAll<HTMLButtonElement>('[data-fremove]').forEach((b) => b.addEventListener('click', () => {
+        const i = Number(b.dataset.fremove);
+        writeFees(readFees().filter((_, j) => j !== i));
+        paint();
+      }));
+    }
+    // A delivery address is asked for only when something is posted.
+    function showDelivery(on: boolean) {
+      for (const name of ['line1', 'line2', 'city', 'state', 'pincode']) {
+        const box = form!.querySelector(`[name="${name}"]`)?.closest('div') as HTMLElement | null;
+        if (box) box.hidden = !on;
+      }
+    }
+
     const office = {
       email: root.dataset.email || '',
       phone: root.dataset.phone || '',
@@ -853,6 +965,16 @@ const payNote = pay.automatic
       const known = lines.filter((l) => catalogue[String(l.v)]);
       dropped = lines.length - known.length;
       if (dropped > 0) writeBasket(known);
+      paintFees();
+      showDelivery(known.length > 0);
+
+      if (known.length === 0 && readFees().length > 0) {
+        // Only courses and fees: nothing to post, nothing to show from the shop.
+        panel!.innerHTML = `<p class="co-note"><a class="btn-link" href="/shop">Add something from the shop →</a></p>`;
+        (form!.querySelector('.co-submit') as HTMLButtonElement).disabled = false;
+        paintExtras(known);
+        return;
+      }
 
       if (known.length === 0) {
         panel!.innerHTML =
@@ -1180,8 +1302,15 @@ const payNote = pay.automatic
       const val = (k: string) => String(fd.get(k) ?? '').trim();
 
       const lines = readBasket().filter((l) => catalogue[String(l.v)]);
-      if (lines.length === 0) {
+      const feeLines = readFees();
+      if (lines.length === 0 && feeLines.length === 0) {
         showError('Your basket is empty. Add an item from the catalogue first.');
+        return;
+      }
+      if (feeLines.length && member !== 'yes') {
+        showError(member === 'no-record'
+          ? 'Courses are paid by registered students: finish your member record first (one short form). Your basket is kept.'
+          : 'Courses are paid by registered students: sign in, or register in one form. Your basket is kept.');
         return;
       }
 
@@ -1189,10 +1318,16 @@ const payNote = pay.automatic
       // these, and on every price.
       const required: [string, string][] = [
         ['name', 'your full name'], ['email', 'your email address'], ['phone', 'your phone number'],
-        ['line1', 'the first line of the delivery address'], ['city', 'the city or town'],
-        ['state', 'the state'], ['pincode', 'the PIN code'],
+        ...(lines.length ? [
+          ['line1', 'the first line of the delivery address'], ['city', 'the city or town'],
+          ['state', 'the state'], ['pincode', 'the PIN code'],
+        ] as [string, string][] : []),
       ];
       const abroad = country() !== 'IN';
+      if (abroad && feeLines.length) {
+        showError('Courses and fees are paid in rupees: choose India for this order, or pay for the courses on their own page.');
+        return;
+      }
       const missing = required.filter(([k]) => !val(k) && !(abroad && k === 'state'));
       if (missing.length > 0) {
         showError(`Please give ${missing.map(([, label]) => label).join(', ')}.`);
@@ -1264,7 +1399,7 @@ const payNote = pay.automatic
               quantity: l.q,
               ...(l.p ? { personalisation: l.p } : {}),
               description: `${catalogue[String(l.v)].name} — ${catalogue[String(l.v)].label}`,
-            })),
+            })).concat(feeLines.map((l) => ({ kind: 'fee', feeCode: l.f, quantity: l.q, description: feeCat[l.f]?.label ?? l.f }) as any)),
           }),
         });
 
@@ -1281,6 +1416,7 @@ const payNote = pay.automatic
             return;
           }
           writeBasket([]);
+          writeFees([]);
           paint();
           form.reset();
           applyCountry();

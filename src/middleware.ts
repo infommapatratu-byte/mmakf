@@ -26,6 +26,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { isSameOrigin, isJsonContentType } from '@/lib/origin';
 import { surfaceForHost, rewriteTarget, type Surface } from '@/lib/surface';
+import { ALIAS_HOSTS } from '@/lib/domains';
 import { hasSessionCookie } from '@/lib/session-cookie';
 
 declare global {
@@ -80,9 +81,16 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // nothing on the page saying why. So a page request on a *.vercel.app host is
   // sent to the same path on www.mmakf.in. API and cron calls are left alone,
   // so health checks and scheduled jobs on a deployment URL still answer.
+  //
+  // The federation's other domain names do the same (owner, 30 November 2026:
+  // "we are adding karate.net.in, the SEO and all should come in this as
+  // well"). karate.net.in served every page, but its sign-ins and forms were
+  // refused by the same Origin allow-list, and each page told search engines
+  // its address was www.mmakf.in. One permanent redirect per path sends the
+  // visitor, and the domain's search standing, to the one canonical address.
   const forwardedHost = (request.headers.get('x-forwarded-host') || url.hostname || '').split(',')[0].trim().toLowerCase();
   if (
-    forwardedHost.endsWith('.vercel.app') &&
+    (forwardedHost.endsWith('.vercel.app') || ALIAS_HOSTS.has(forwardedHost)) &&
     (request.method === 'GET' || request.method === 'HEAD') &&
     !url.pathname.startsWith('/api/') &&
     !url.pathname.startsWith('/_')

@@ -171,3 +171,19 @@ describe('paying for extra classes', () => {
     expect(readFileSync('src/pages/api/pay/fee.ts', 'utf8')).toContain('classes: body.classes,');
   });
 });
+
+describe('an extra class without its course', () => {
+  it('is not offered when its course is not on the list (site audit, 30 November 2026)', async () => {
+    // The Yellow Belt course refused in the register: its extra class went on
+    // being listed, and its "Part of the course" link led to a 404.
+    const { eq } = await import('drizzle-orm');
+    await db.update(s.feeSchedule)
+      .set({ active: false, notes: 'REFUSED BY THE STUDENT RULE: test of an orphaned extra class' })
+      .where(eq(s.feeSchedule.code, 'programme.yellow-belt.3-months'));
+    const list = await publicFeeList(db);
+    expect(findFee(list, 'programme.yellow-belt.3-months')).toBeNull();
+    expect(findFee(list, 'programme.yellow-belt.3-months.extra-class')).toBeNull();
+    // Every other extra class is still beside its course.
+    expect(findFee(list, 'executive.extra-class')).not.toBeNull();
+  });
+});

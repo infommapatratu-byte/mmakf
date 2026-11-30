@@ -362,6 +362,14 @@ export async function publicFeeList(db: DB | null, now: Date = new Date()): Prom
     groups.push({ key: info.key, title: info.title, blurb: info.blurb, fees });
   }
 
+  // An extra class is offered only beside its course. One whose course is not
+  // on the list (refused or archived in the register) is not offered either:
+  // its "Part of the course" link would lead nowhere (site audit, 30 November
+  // 2026: the Yellow Belt extra class pointed at a course page that is 404).
+  const listed = new Set(groups.flatMap((g) => g.fees.map((f) => f.code)));
+  for (const g of groups) g.fees = g.fees.filter((f) => { const parent = extraParentOf(f.code); return !parent || listed.has(parent); });
+  for (let i = groups.length - 1; i >= 0; i--) if (!groups[i].fees.length) groups.splice(i, 1);
+
   const all = groups.flatMap((g) => g.fees);
   return {
     groups,
@@ -562,6 +570,69 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   const payer = payerDetails(input);
 
   const list = await publicFeeList(db, now);
+  const { fee } = await checkFeeForPayment(db, list, personId, code);
+
+  // ── The one-time admission ──
+  const admission = await admissionStatus(db, personId, now);
+  const inProgress = await admissionInProgress(db, personId, now);
+  if (isAdmission(code)) {
+    if (!admission.owed) {
+      throw new FeePaymentError('admission_not_due', admission.reason === 'paid'
+        ? 'Your admission is already paid. It is charged once per student.'
+        : 'No admission is due: existing members do not pay it.');
+    }
+    if (inProgress) {
+      throw new FeePaymentError('payment_in_progress', `Order ${inProgress} already carries your admission and is waiting for payment. Finish it, or try again in two hours.`);
+    }
+  }
+  const addAdmission = !isAdmission(code) && !isExtraClassFee(code) && (fee.kind === 'training' || fee.kind === 'course') && admission.owed;
+  if (addAdmission && inProgress) {
+    throw new FeePaymentError('payment_in_progress', `Order ${inProgress}, which carries your one-time admission, is waiting for payment. Finish it first, or try again in two hours, so the admission is never charged twice.`);
+  }
+
+  // ── A course paid before its course page exists: once ──
+  const prepay = fee.action.prepay;
+  await assertNotPrepaidTwice(db, personId, fee);
+  const quantity = feeQuantity(fee, { months: input.months, classes: input.classes });
+
+  const lines: any[] = [{ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' }];
+  if (addAdmission && admission.owed) lines.push(admissionLine(admission.fee.label));
+
+  const coupon = typeof input.coupon === 'string' && input.coupon.trim() ? [input.coupon.trim().slice(0, 40)] : [];
+  const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines, discountCodes: coupon });
+
+  const notes = [
+    'Paid from the public fee list (/fees).',
+    prepay ? 'The course is not open yet: the learner is enrolled, without paying again, when it is published.' : null,
+  ].filter(Boolean).join(' ');
+  await db.update(s.orders).set({ notes }).where(eq(s.orders.id, order.id));
+
+  return {
+    orderId: order.id,
+    orderNo: order.orderNo,
+    totalPaise: Number(order.totalPaise),
+    currency: order.currency ?? 'INR',
+    label: fee.label,
+    reductions: Array.isArray((order as any).reductions) ? (order as any).reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
+    quantity,
+    per: isExtraClassFee(code) ? (planOfExtra(code)?.unit === 'session' ? 'sessions' : 'classes') : 'months',
+    admissionPaise: addAdmission && admission.owed ? admission.fee.amountPaise : 0,
+    prepay,
+    buyerName: payer.name,
+    email: payer.email,
+    phone: payer.phone,
+  };
+}
+
+/**
+ * Every check a fee must pass before it is charged to a student, short of the
+ * admission: it is on the list, payable today, paid here rather than on its own
+ * page, a tier still sold (or one this student already pays for), a premium
+ * place the office confirmed, an extra class of a course the student is
+ * enrolled on. Used by the single payment (startFeePayment) and by the basket
+ * (feeBasketLines), so the two can never disagree. Throws FeePaymentError.
+ */
+async function checkFeeForPayment(db: DB, list: PublicFeeList, personId: number, code: string): Promise<{ fee: PublicFee; extraOf: string | null }> {
   const fee = findFee(list, code);
   if (!fee) throw new FeePaymentError('unknown_fee', 'That fee is not on the federation\'s fee list.');
 
@@ -620,74 +691,83 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
     }
   }
 
-  // ── The one-time admission ──
-  const admission = await admissionStatus(db, personId, now);
-  const inProgress = await admissionInProgress(db, personId, now);
-  if (isAdmission(code)) {
-    if (!admission.owed) {
-      throw new FeePaymentError('admission_not_due', admission.reason === 'paid'
-        ? 'Your admission is already paid. It is charged once per student.'
-        : 'No admission is due: existing members do not pay it.');
-    }
-    if (inProgress) {
-      throw new FeePaymentError('payment_in_progress', `Order ${inProgress} already carries your admission and is waiting for payment. Finish it, or try again in two hours.`);
-    }
-  }
-  const addAdmission = !isAdmission(code) && !isExtraClassFee(code) && (fee.kind === 'training' || fee.kind === 'course') && admission.owed;
-  if (addAdmission && inProgress) {
-    throw new FeePaymentError('payment_in_progress', `Order ${inProgress}, which carries your one-time admission, is waiting for payment. Finish it first, or try again in two hours, so the admission is never charged twice.`);
-  }
+  return { fee, extraOf };
+}
 
-  // ── A course paid before its course page exists: once ──
-  const prepay = fee.action.prepay;
-  if (prepay) {
-    const paid = await paidLineFor(db, personId, code);
-    if (paid) throw new FeePaymentError('already_paid', `You have already paid for this programme (order ${paid}). The office confirms your batch and start date; you are enrolled when the course opens.`);
-  }
+/** A course paid before its course page exists is paid once. */
+async function assertNotPrepaidTwice(db: DB, personId: number, fee: PublicFee) {
+  if (fee.action.kind !== 'pay' || !fee.action.prepay) return;
+  const paid = await paidLineFor(db, personId, fee.code);
+  if (paid) throw new FeePaymentError('already_paid', `You have already paid for this programme (order ${paid}). The office confirms your batch and start date; you are enrolled when the course opens.`);
+}
 
-  let quantity = 1;
+/** How many of a fee: months for a monthly fee (1 to 12), classes for an extra class (1 to 31), else one. */
+function feeQuantity(fee: PublicFee, input: { months?: unknown; classes?: unknown }): number {
   if (fee.perMonth) {
     const months = input.months == null || input.months === '' ? 1 : Number(input.months);
     if (!Number.isInteger(months) || months < 1 || months > 12) {
       throw new FeePaymentError('bad_months', 'Choose between 1 and 12 months.');
     }
-    quantity = months;
-  } else if (isExtraClassFee(code)) {
+    return months;
+  }
+  if (isExtraClassFee(fee.code)) {
     const raw = input.classes ?? input.months;
     const classes = raw == null || raw === '' ? 1 : Number(raw);
     if (!Number.isInteger(classes) || classes < 1 || classes > 31) {
       throw new FeePaymentError('bad_classes', 'Choose between 1 and 31 extra classes.');
     }
-    quantity = classes;
+    return classes;
   }
+  return 1;
+}
 
-  const lines: any[] = [{ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' }];
-  if (addAdmission && admission.owed) lines.push(admissionLine(admission.fee.label));
-
-  const coupon = typeof input.coupon === 'string' && input.coupon.trim() ? [input.coupon.trim().slice(0, 40)] : [];
-  const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines, discountCodes: coupon });
-
-  const notes = [
-    'Paid from the public fee list (/fees).',
-    prepay ? 'The course is not open yet: the learner is enrolled, without paying again, when it is published.' : null,
-  ].filter(Boolean).join(' ');
-  await db.update(s.orders).set({ notes }).where(eq(s.orders.id, order.id));
-
-  return {
-    orderId: order.id,
-    orderNo: order.orderNo,
-    totalPaise: Number(order.totalPaise),
-    currency: order.currency ?? 'INR',
-    label: fee.label,
-    reductions: Array.isArray((order as any).reductions) ? (order as any).reductions.map((r: any) => ({ label: r.label, amountPaise: r.amountPaise })) : [],
-    quantity,
-    per: isExtraClassFee(code) ? (planOfExtra(code)?.unit === 'session' ? 'sessions' : 'classes') : 'months',
-    admissionPaise: addAdmission && admission.owed ? admission.fee.amountPaise : 0,
-    prepay,
-    buyerName: payer.name,
-    email: payer.email,
-    phone: payer.phone,
-  };
+/**
+ * Courses and fees from the basket (/checkout), turned into order lines for
+ * the signed-in student: each checked exactly as a single payment is, the
+ * one-time admission added once when a training or course fee carries it.
+ * Owner, 30 November 2026: "things which [are] bought, any courses or any
+ * things, [don't] come in [the] cart". Prices are never taken from the
+ * basket: createOrder() prices every line from the register.
+ */
+export async function feeBasketLines(
+  db: DB,
+  personId: number,
+  items: Array<{ feeCode: unknown; count?: unknown }>,
+  now: Date = new Date(),
+): Promise<{ lines: any[]; admissionPaise: number; prepay: boolean }> {
+  if (!items.length) return { lines: [], admissionPaise: 0, prepay: false };
+  if (items.length > 20) throw new FeePaymentError('too_many', 'A basket holds at most 20 courses and fees.');
+  const list = await publicFeeList(db, now);
+  const seen = new Set<string>();
+  const lines: any[] = [];
+  let admits = false;
+  let prepay = false;
+  for (const item of items) {
+    const code = text(item.feeCode, 80);
+    if (!/^[a-z0-9][a-z0-9.-]{2,79}$/.test(code)) throw new FeePaymentError('unknown_fee', 'Choose a fee from the list.');
+    if (isAdmission(code)) throw new FeePaymentError('admission_automatic', 'The one-time admission is added by itself, with your first training or course payment.');
+    if (seen.has(code)) throw new FeePaymentError('duplicate_fee', 'Each course or fee is in the basket once: change its months or classes instead.');
+    seen.add(code);
+    const { fee } = await checkFeeForPayment(db, list, personId, code);
+    await assertNotPrepaidTwice(db, personId, fee);
+    const quantity = feeQuantity(fee, { months: item.count, classes: item.count });
+    lines.push({ kind: lineKindFor(code, fee.kind), description: fee.label, quantity, feeCode: fee.code, refType: 'fee_list' });
+    if (!isExtraClassFee(code) && (fee.kind === 'training' || fee.kind === 'course')) admits = true;
+    if (fee.action.kind === 'pay' && fee.action.prepay) prepay = true;
+  }
+  let admissionPaise = 0;
+  if (admits) {
+    const admission = await admissionStatus(db, personId, now);
+    if (admission.owed) {
+      const inProgress = await admissionInProgress(db, personId, now);
+      if (inProgress) {
+        throw new FeePaymentError('payment_in_progress', `Order ${inProgress}, which carries your one-time admission, is waiting for payment. Finish it first, or try again in two hours, so the admission is never charged twice.`);
+      }
+      lines.push(admissionLine(admission.fee.label));
+      admissionPaise = admission.fee.amountPaise;
+    }
+  }
+  return { lines, admissionPaise, prepay };
 }
 
 /** For /fees and /programs: is this signed-in student owed the admission (shown before they pay)? */

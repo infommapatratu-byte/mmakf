@@ -20,6 +20,7 @@ import { identify, clientIp } from '@/lib/session';
 import { rateLimit } from '@/lib/ratelimit';
 import { readSubmission } from '@/lib/form-intake';
 import { publishedDocument, DATA_RIGHTS_CODE, type PublishedDocument } from '@/db/public-documents';
+import { liveLegalPages } from '@/lib/legal-links';
 import { submitDataRequest, sendReceivedEmail, REQUEST_KINDS, ACTING_FOR, DataRequestError } from '@/db/data-requests';
 
 export const prerender = false;
@@ -75,6 +76,8 @@ if (Astro.request.method === 'POST') {
 const v = (k: string) => values[k] ?? '';
 const kindNow = v('kind') || 'account_deletion';
 const actingNow = v('actingFor') || 'self';
+// The privacy policy is linked once it is in force (src/lib/legal-links.ts); until then it answers 404.
+const privacyLive = (await liveLegalPages().catch(() => [])).some((x) => x.path === '/privacy-policy');
 ---
 
 <Base
@@ -152,7 +155,7 @@ const actingNow = v('actingFor') || 'self';
           </div>
           <label class="dd-check"><input type="checkbox" name="declaration" value="yes" required /> What I have written is true, and the request is about me or about someone I am entitled to act for.</label>
           <button type="submit" class="btn btn-primary">Send the request</button>
-          <p class="dd-hint">How we use the details on this form: <a href="/privacy-policy">Privacy policy</a>. Already made a request? Use the link in the email we sent you.</p>
+          <p class="dd-hint">{privacyLive ? <>How we use the details on this form: <a href="/privacy-policy">Privacy policy</a>. </> : null}Already made a request? Use the link in the email we sent you.</p>
         </form>
       </section>
     )}
