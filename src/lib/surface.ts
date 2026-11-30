@@ -356,7 +356,9 @@ export const PUBLIC_NAV: NavItem[] = [
     href: '/competitions', label: 'Competition', primary: true,
     children: [
       { href: '/competitions', label: 'Competitions' },
-      { href: '/compete', label: 'Online registration' },
+      // Owner, 30 November 2026: online registration is the athlete's one page (/enter), not the team desk.
+      { href: '/enter', label: 'Online registration' },
+      { href: '/compete', label: 'Team registration' },
       { href: '/events', label: 'Calendar of events' },
       { href: '/rankings', label: 'Rankings' },
       { href: '/athletes', label: 'Athletes' },
@@ -381,7 +383,9 @@ export const PUBLIC_NAV: NavItem[] = [
       { href: '/verify', label: 'Verify a credential' },
       { href: '/black-belts', label: 'Black Belt register', note: 'Every active Dan grade, derived from the federation’s own records' },
       { href: '/press', label: 'Media and press' },
-      { href: '/contact', label: 'Support' },
+      // "Support" opens a conversation with the office (/support); the office's address is /contact.
+      { href: '/support', label: 'Support' },
+      { href: '/contact', label: 'Contact the federation' },
     ],
   },
 ];
@@ -657,6 +661,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
       // participation policy, delegations, withdrawals and substitutions, weigh-in.
       { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },
+      // Sponsors, co-sponsors and partners of an event, and its sponsorship packages (src/db/sponsors.ts, 0127).
+      { href: '/admin/sponsors', label: 'Sponsors and partners', action: 'competition:read' },
       // Every tatami at once, the schedule engine and the Tatami OS operator screens.
       { href: '/admin/control-room', label: 'Control room and tatamis', action: 'competition:read' },
       // The ranking engine's door: rulesets drafted, approved, tables computed from final results and published.

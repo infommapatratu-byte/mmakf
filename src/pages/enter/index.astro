@@ -1,0 +1,57 @@
+---
+// /enter — athlete registration: the competitions open now. With one open, the
+// athlete goes straight to its registration form (/enter/<code>); team managers
+// register their team at /compete.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { entryOpenCatalogue } from '@/db/competition';
+import { proposedSuffix } from '@/lib/event-facts';
+
+export const prerender = false;
+let open: Awaited<ReturnType<typeof entryOpenCatalogue>> = [];
+let failed = false;
+try { open = isConfigured() ? await entryOpenCatalogue(db()) : []; } catch (err) { console.error('[enter] list', err); failed = true; }
+if (open.length === 1) return Astro.redirect(`/enter/${encodeURIComponent(open[0].code)}`, 302);
+const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
+---
+<Base title="Register for a competition — MMAKF" description="Athlete registration for MMAKF competitions: choose the competition, your kata or kumite category, and pay the entry fee online." breadcrumbs={[{ name: 'Competition', url: '/competitions' }, { name: 'Register', url: '/enter' }]}>
+  <PageHero eyebrow="Registration" title={`Register for a <em>competition</em>.`} lead="Choose the competition. Registration is one page: your details, your category, the entry fee." />
+  <section class="ei">
+    <div class="container">
+      {failed && <p class="ei-note" role="alert">The competitions could not be read just now. Please try again in a minute.</p>}
+      {open.length === 0 ? (
+        <div class="ei-card">
+          <p class="ei-h">No competition is open for registration just now.</p>
+          <p>Each one opens here as soon as the federation opens its entries. <a href="/events">The calendar</a> shows what is coming.</p>
+        </div>
+      ) : (
+        <ul class="ei-list" role="list">
+          {open.map((e) => (
+            <li class="ei-card">
+              <div>
+                <h2 class="ei-t">{e.title}</h2>
+                <p class="ei-m">{[day(e.startsOn) ? `${day(e.startsOn)}${proposedSuffix(e, 'dates')}` : null, e.city].filter(Boolean).join(' · ')} · {e.categories.length} categories</p>
+              </div>
+              <a class="btn btn-primary" href={`/enter/${encodeURIComponent(e.code)}`}>Register</a>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p class="ei-team">Registering a whole club or state team? <a href="/compete">Team registration →</a></p>
+    </div>
+  </section>
+</Base>
+<style>
+  .ei { padding: 40px 0 64px; }
+  .ei-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .ei-card { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 18px; border-radius: 16px; border: 1px solid var(--border); background: var(--card); }
+  .ei-card p { margin: 0; }
+  .ei-h { font-weight: 600; margin-bottom: 6px !important; }
+  .ei-t { margin: 0; font-family: var(--font-display); font-size: 1.25rem; }
+  .ei-m { color: var(--off-white); font-size: .92rem; }
+  .ei-card .btn { min-height: 48px; }
+  .ei-note { padding: 12px 14px; border-radius: 12px; background: #fdecea; color: #8e1212; }
+  .ei-team { margin: 20px 0 0; }
+  .ei-team a { color: var(--red); font-weight: 600; }
+</style>

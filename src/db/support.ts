@@ -60,6 +60,8 @@ export const SUPPORT_CATEGORIES = [
   { value: 'calendar', label: 'Calendar and scheduling', department: 'training' },
   { value: 'payment', label: 'Payments and invoices', department: 'finance' },
   { value: 'competition', label: 'Competitions and entries', department: 'competition' },
+  // Owner, 30 November 2026: sponsorship of the National Karate League and other events (src/lib/sponsors.ts).
+  { value: 'sponsorship', label: 'Sponsorship and partnerships', department: 'competition' },
   { value: 'grading', label: 'Gradings and examinations', department: 'technical' },
   { value: 'membership', label: 'Membership', department: 'membership' },
   { value: 'certificate', label: 'Certificates and verification', department: 'technical' },

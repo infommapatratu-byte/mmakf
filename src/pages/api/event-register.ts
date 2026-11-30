@@ -27,11 +27,11 @@
 
 import type { APIRoute } from 'astro';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
-import { clientIp } from '@/lib/session';
+import { clientIp, identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { CompetitionError, submitPublicEntry } from '@/db/competition';
 import { entryFeesDue } from '@/db/entry-fees';
-import { eventEntries } from '@/db/schema';
+import { eventEntries, users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { ForbiddenError } from '@/lib/rbac';
 
@@ -86,14 +86,33 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Invalid request' }, 400);
   }
 
+  // "Enter as myself" (/enter/<code>): the member record is the signed-in
+  // account's own, read from the session. The body only says it wants that; it
+  // can never name a record.
+  let selfPersonId: number | null = null;
+  if (body.self === true) {
+    try {
+      const identity = await identify(request.headers.get('cookie'));
+      if (identity?.userId != null) {
+        const [u] = await db().select({ personId: users.personId }).from(users).where(eq(users.id, identity.userId)).limit(1);
+        selfPersonId = u?.personId ?? null;
+      }
+    } catch { selfPersonId = null; }
+    if (selfPersonId == null) {
+      return json({ error: 'Sign in to enter as yourself, or enter with your membership number and date of birth.', code: 'sign_in_required' }, 401);
+    }
+  }
+
   try {
     const result = await submitPublicEntry(
       db(),
       {
         eventCode: body.eventCode,
         categoryCode: body.categoryCode,
-        federationId: body.federationId,
-        dob: body.dob,
+        federationId: selfPersonId ? '' : body.federationId,
+        dob: selfPersonId ? '' : body.dob,
+        selfPersonId,
+        declaredGender: typeof body.gender === 'string' ? body.gender : null,
         // The participation policy, when the event has one: accepted, the
         // typed name, self or guardian, and the version the form showed.
         policy: body.policy && typeof body.policy === 'object' && !Array.isArray(body.policy)

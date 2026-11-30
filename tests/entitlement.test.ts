@@ -394,9 +394,14 @@ describe('a captured entry fee clears the entry — only if eligibility still ho
   });
 
   it('PAYMENT DOES NOT OVERRIDE ELIGIBILITY: an uncovered competitor stays unconfirmed', async () => {
-    // No membership at all: the eligibility rules refuse them, and the fee
-    // arriving afterwards changes nothing about that.
+    // A membership that LAPSED before the day: the eligibility rules refuse
+    // them, and the fee arriving afterwards changes nothing about that. (A
+    // registered athlete who never held a membership term is a member under
+    // the student rule since 30 November 2026: tests/sponsors-and-entry.test.ts.)
     const personId = await makePerson('Uncovered Competitor');
+    await db.insert(s.memberships).values({
+      personId, category: 'athlete', validFrom: '2020-01-01', validTo: '2020-12-31', status: 'active',
+    });
     const entry = await entryFor(personId);
 
     const { order } = await payFor(

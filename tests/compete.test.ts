@@ -27,8 +27,10 @@ describe('online registration', () => {
   });
 
   it('is reachable: the menu, the home page and the events page lead to it', () => {
-    expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("{ href: '/compete', label: 'Online registration' }");
-    expect(readFileSync('src/pages/index.astro', 'utf8')).toContain("{ href: '/compete', t: 'Online registration' }");
+    // Since 30 November 2026 "Online registration" is the athlete's one page
+    // (/enter, tests/sponsors-and-entry.test.ts); the team desk is beside it.
+    expect(readFileSync('src/lib/surface.ts', 'utf8')).toContain("{ href: '/compete', label: 'Team registration' }");
+    expect(readFileSync('src/pages/index.astro', 'utf8')).toContain("{ href: '/enter', t: 'Online registration' }");
     expect(readFileSync('src/pages/events.astro', 'utf8')).toContain('href="/compete"');
   });
 });

@@ -67,7 +67,8 @@ export const POST: APIRoute = async ({ request }) => {
   // Shop staff (shop:write) upload product photographs: shop pictures are public
   // imagery like any other, and without this the shop could only be given a
   // picture by somebody who already had one hosted elsewhere.
-  if (!can(identity.principal, 'content:write', {}) && !can(identity.principal, 'shop:write', {})) {
+  // Event staff (competition:write) upload sponsors' logos (/admin/sponsors).
+  if (!can(identity.principal, 'content:write', {}) && !can(identity.principal, 'shop:write', {}) && !can(identity.principal, 'competition:write', {})) {
     return json({ error: 'You do not have authority to upload federation media' }, 403);
   }
 

@@ -59,7 +59,7 @@ export interface FieldSpec {
   help?: string;
 }
 
-export type ProviderKind = 'vendor' | 'hotel' | 'transport' | 'catering' | 'medical' | 'security' | 'venue' | 'media';
+export type ProviderKind = 'vendor' | 'hotel' | 'transport' | 'catering' | 'medical' | 'security' | 'venue' | 'media' | 'fitness';
 
 /** Each kind of provider: what it is, its kinds, and ONLY the fields it is asked for. */
 export const PROVIDER_KINDS: Record<ProviderKind, { label: string; summary: string; subtypes: readonly string[]; fields: readonly FieldSpec[] }> = {
@@ -155,6 +155,16 @@ export const PROVIDER_KINDS: Record<ProviderKind, { label: string; summary: stri
       { key: 'pressCard', label: 'Press card or accreditation number', type: 'text' },
     ],
   },
+  // Owner, 30 November 2026: partners "food, hotel, everything ... media, fitness" (drizzle/0127).
+  fitness: {
+    label: 'Fitness and sports science',
+    summary: 'Gyms, fitness equipment, physiotherapy, sports massage and sports nutrition for the athletes.',
+    subtypes: ['Gym or fitness centre', 'Fitness equipment', 'Physiotherapy', 'Sports massage', 'Sports nutrition', 'Strength and conditioning'],
+    fields: [
+      { key: 'services', label: 'Services you offer at the event', type: 'textarea', required: true },
+      { key: 'qualifications', label: 'Qualifications and registrations', type: 'textarea', help: 'Physiotherapy registration, certifications, with their numbers.' },
+    ],
+  },
 };
 export const PROVIDER_KIND_KEYS = Object.keys(PROVIDER_KINDS) as ProviderKind[];
 export const isProviderKind = (v: unknown): v is ProviderKind => typeof v === 'string' && v in PROVIDER_KINDS;
@@ -202,7 +212,7 @@ export const ZONES_BY_CATEGORY: Record<AccreditationCategory, readonly Zone[]> =
 /** The credential a provider's people carry. */
 const CATEGORY_FOR_PROVIDER: Record<ProviderKind, AccreditationCategory> = {
   vendor: 'vendor', catering: 'vendor', hotel: 'hotel', transport: 'transport',
-  medical: 'medical', security: 'security', venue: 'staff', media: 'media',
+  medical: 'medical', security: 'security', venue: 'staff', media: 'media', fitness: 'vendor',
 };
 
 /** A delegation member's credential, by their role in the delegation. 'other' is issued individually. */

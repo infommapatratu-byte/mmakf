@@ -1,0 +1,416 @@
+---
+// /admin/sponsors — an event's sponsors, co-sponsors and partners, and the
+// sponsorship packages it offers (owner, 30 November 2026: "we should be able
+// [to] add from admin with different type of sponsor category"; "keep the logo
+// which will be added [with a] transparent background").
+//
+// A sponsor is added as a draft and goes on the event page with one press,
+// Publish. The logo is made transparent in the browser before it is uploaded
+// (the plain background around it, and inside letters if asked), so the page
+// shows it on its own colours; nothing is computed on the server for it.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { sponsorableEvents, deskSponsorship, saveSponsor, setSponsorStatus, deleteSponsor, savePackage, SponsorError } from '@/db/sponsors';
+import { SPONSOR_CATEGORIES, categoryLabel, bigRupees } from '@/lib/sponsors';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const canRead = Boolean(principal && canAnywhere(principal, 'competition:read'));
+const canWrite = Boolean(principal && canAnywhere(principal, 'competition:write'));
+const ctx = principal ? ({ principal, ip: clientIp(Astro.request), authority: 'user', reason: 'Sponsors desk' } as any) : null;
+
+let events: Awaited<ReturnType<typeof sponsorableEvents>> = [];
+if (canRead && isConfigured()) {
+  try { events = await sponsorableEvents(db()); } catch (err) { console.error('[admin/sponsors] events', err); }
+}
+const wanted = Number(Astro.url.searchParams.get('event'));
+const event = events.find((e) => e.id === wanted) ?? events[0] ?? null;
+const self = (extra = '') => `${h('/admin/sponsors')}?event=${event?.id ?? ''}${extra}`;
+let notice: string | null = Astro.url.searchParams.get('done');
+let error: string | null = null;
+
+if (Astro.request.method === 'POST' && isConfigured() && event) {
+  const form = await readSubmission(Astro.request);
+  const act = String(form.get('act') ?? '');
+  const get = (k: string) => form.get(k);
+  const rl = await rateLimit(Astro.request, 'admin-sponsors', 60, 60);
+  if (!rl.ok) { Astro.response.status = 429; error = 'Too many presses in a short time. Nothing was changed.'; }
+  else if (!canWrite || !identity || identity.shared) { Astro.response.status = 403; error = 'Changing sponsors needs competition:write, on your own account. Nothing was changed.'; }
+  else {
+    try {
+      const fields = Object.fromEntries(['id', 'name', 'category', 'logoUrl', 'website', 'tagline', 'sortOrder', 'title', 'price', 'benefits', 'slots', 'status'].map((k) => [k, get(k)]));
+      if (act === 'save-sponsor') {
+        const r = await saveSponsor(db(), ctx, { ...fields, eventId: event.id });
+        return Astro.redirect(self(`&done=${encodeURIComponent(`${r.name} saved${r.status === 'draft' ? ' as a draft. Press Publish to show it on the event page.' : '.'}`)}#s-${r.id}`), 303);
+      }
+      if (act === 'publish' || act === 'unpublish') {
+        const r = await setSponsorStatus(db(), ctx, Number(get('id')), act === 'publish' ? 'published' : 'draft');
+        return Astro.redirect(self(`&done=${encodeURIComponent(act === 'publish' ? `${r.name} is on the event page.` : `${r.name} is taken down.`)}#s-${r.id}`), 303);
+      }
+      if (act === 'delete') {
+        await deleteSponsor(db(), ctx, Number(get('id')));
+        return Astro.redirect(self(`&done=${encodeURIComponent('Removed.')}`), 303);
+      }
+      if (act === 'save-package') {
+        const r = await savePackage(db(), ctx, { ...fields, eventId: event.id });
+        return Astro.redirect(self(`&done=${encodeURIComponent(`${r.title} saved.`)}#p-${r.id}`), 303);
+      }
+      throw new SponsorError('unknown', 'Unknown action. Nothing was changed.');
+    } catch (err: any) {
+      Astro.response.status = err?.name === 'ForbiddenError' ? 403 : 400;
+      error = err instanceof SponsorError ? err.message : err?.name === 'ForbiddenError' ? 'Your account cannot do that.' : 'That could not be saved just now. Nothing was changed.';
+      if (!(err instanceof SponsorError)) console.error('[admin/sponsors] failed', err);
+    }
+  }
+}
+
+let data: Awaited<ReturnType<typeof deskSponsorship>> = { sponsors: [], packages: [] };
+if (canRead && event && isConfigured()) {
+  try { data = await deskSponsorship(db(), ctx, event.id); } catch (err) { console.error('[admin/sponsors] read', err); error = error ?? 'The sponsors could not be read just now.'; }
+}
+const publicHref = event ? (event.seriesCode === 'NKL' ? `/national-karate-league/${encodeURIComponent(event.code)}#sponsors` : `/events/${encodeURIComponent(event.code)}#sponsors`) : null;
+const drafts = data.sponsors.filter((s) => s.status === 'draft').length;
+const sponsorCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'sponsor');
+const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
+---
+<AdminShell
+  title="Sponsors and partners"
+  requires="competition:read"
+  intro="An event's sponsors, co-sponsors and partners, with their logos, and the sponsorship it offers. A sponsor goes on the event page when you press Publish."
+  header={{ breadcrumbs: [{ name: 'Sport', url: h('/admin') }, { name: 'Sponsors and partners', url: h('/admin/sponsors') }] }}
+>
+  {notice && <p class="ss-ok" role="status">{notice}</p>}
+  {error && <p class="ss-bad" role="alert">{error}</p>}
+
+  {events.length === 0 ? (
+    <p class="ss-card">No published event yet. Sponsors are added to an event once it is announced.</p>
+  ) : (
+    <>
+      <form method="get" class="ss-card ss-row" aria-label="Choose the event">
+        <label for="ss-ev">Event</label>
+        <select class="input" id="ss-ev" name="event" data-autosubmit>
+          {events.map((e) => <option value={e.id} selected={e.id === event?.id}>{e.title} · {e.code}</option>)}
+        </select>
+        <noscript><button class="btn" type="submit">Show</button></noscript>
+        {publicHref && <a class="ss-link" href={publicHref} target="_blank" rel="noopener">See the event page →</a>}
+      </form>
+
+      <section class="ss-card" aria-labelledby="ss-list-h">
+        <h2 id="ss-list-h">Sponsors and partners {drafts > 0 && <span class="ss-count">{drafts} waiting to be published</span>}</h2>
+        {data.sponsors.length === 0 ? <p class="ss-muted">None yet. Add the first below.</p> : (
+          <ul class="ss-list" role="list">
+            {data.sponsors.map((sp) => (
+              <li id={`s-${sp.id}`}>
+                <div class="ss-item">
+                  <span class="ss-logo">{sp.logoUrl ? <img src={sp.logoUrl} alt="" loading="lazy" /> : <b>{sp.name}</b>}</span>
+                  <span class="ss-what"><strong>{sp.name}</strong> · {categoryLabel(sp.category)}{sp.website && <> · <a href={sp.website} target="_blank" rel="noopener">website</a></>}</span>
+                  <span class:list={['ss-chip', sp.status === 'published' ? 'ss-on' : 'ss-off']}>{sp.status === 'published' ? 'On the event page' : 'Draft'}</span>
+                  {canWrite && (
+                    <span class="ss-acts">
+                      <form method="post"><input type="hidden" name="act" value={sp.status === 'published' ? 'unpublish' : 'publish'} /><input type="hidden" name="id" value={sp.id} /><button class={`btn btn-sm ${sp.status === 'published' ? '' : 'btn-primary'}`} type="submit">{sp.status === 'published' ? 'Take down' : 'Publish'}</button></form>
+                      {sp.status === 'draft' && <form method="post"><input type="hidden" name="act" value="delete" /><input type="hidden" name="id" value={sp.id} /><button class="btn btn-sm btn-ghost" type="submit">Remove</button></form>}
+                    </span>
+                  )}
+                </div>
+                {canWrite && (
+                  <details class="ss-edit">
+                    <summary>Change</summary>
+                    <form method="post" class="ss-form">
+                      <input type="hidden" name="act" value="save-sponsor" />
+                      <input type="hidden" name="id" value={sp.id} />
+                      <label>Name<input class="input" name="name" required maxlength="120" value={sp.name} /></label>
+                      <label>Kind
+                        <select class="input" name="category" required>
+                          <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key} selected={c.key === sp.category}>{c.label}</option>)}</optgroup>
+                          <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key} selected={c.key === sp.category}>{c.label}</option>)}</optgroup>
+                        </select>
+                      </label>
+                      <label>Website <span class="ss-opt">(optional)</span><input class="input" name="website" maxlength="300" value={sp.website ?? ''} placeholder="https://" /></label>
+                      <label>One line under the logo <span class="ss-opt">(optional)</span><input class="input" name="tagline" maxlength="140" value={sp.tagline ?? ''} /></label>
+                      <label>Order within its kind<input class="input" name="sortOrder" type="number" min="0" max="999" value={sp.sortOrder} /></label>
+                      <div class="ss-wide" data-logo>
+                        <input type="hidden" name="logoUrl" value={sp.logoUrl ?? ''} data-logo-url />
+                        <p class="ss-l">Logo</p>
+                        <div class="ss-prev" data-logo-prev>{sp.logoUrl ? <img src={sp.logoUrl} alt="" /> : <span>No logo</span>}</div>
+                        <label class="ss-file">Upload a new logo<input type="file" accept="image/png,image/jpeg,image/webp" data-logo-file /></label>
+                        <label class="ss-tick"><input type="checkbox" checked data-logo-clear /> Make the plain background transparent</label>
+                        <label class="ss-tick"><input type="checkbox" checked data-logo-inside /> Also inside letters (the middle of O, R, A)</label>
+                        <p class="ss-muted" role="status" data-logo-msg></p>
+                      </div>
+                      <button class="btn btn-primary" type="submit">Save</button>
+                    </form>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {canWrite && (
+        <section class="ss-card" aria-labelledby="ss-add-h">
+          <h2 id="ss-add-h">Add a sponsor or partner</h2>
+          <form method="post" class="ss-form">
+            <input type="hidden" name="act" value="save-sponsor" />
+            <label>Name<input class="input" name="name" required maxlength="120" /></label>
+            <label>Kind
+              <select class="input" name="category" required>
+                <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
+                <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
+              </select>
+            </label>
+            <label>Website <span class="ss-opt">(optional)</span><input class="input" name="website" maxlength="300" placeholder="https://" /></label>
+            <label>One line under the logo <span class="ss-opt">(optional)</span><input class="input" name="tagline" maxlength="140" /></label>
+            <label>Order within its kind<input class="input" name="sortOrder" type="number" min="0" max="999" value="0" /></label>
+            <div class="ss-wide" data-logo>
+              <input type="hidden" name="logoUrl" value="" data-logo-url />
+              <p class="ss-l">Logo</p>
+              <div class="ss-prev" data-logo-prev><span>No logo yet</span></div>
+              <label class="ss-file">Upload the logo (PNG, JPG or WebP)<input type="file" accept="image/png,image/jpeg,image/webp" data-logo-file /></label>
+              <label class="ss-tick"><input type="checkbox" checked data-logo-clear /> Make the plain background transparent</label>
+              <label class="ss-tick"><input type="checkbox" checked data-logo-inside /> Also inside letters (the middle of O, R, A)</label>
+              <p class="ss-muted" role="status" data-logo-msg></p>
+            </div>
+            <button class="btn btn-primary" type="submit">Add as a draft</button>
+          </form>
+        </section>
+      )}
+
+      <section class="ss-card" aria-labelledby="ss-pk-h">
+        <h2 id="ss-pk-h">Sponsorship packages</h2>
+        <p class="ss-muted">What the event offers sponsors, shown under "Sponsorship" on its page. Type a price as “20 crore”, “75 lakh” or in rupees; leave it empty for “price on request”.</p>
+        {data.packages.length === 0 ? <p class="ss-muted">No package yet.</p> : (
+          <ul class="ss-list" role="list">
+            {data.packages.map((p) => (
+              <li id={`p-${p.id}`}>
+                <div class="ss-item">
+                  <span class="ss-what"><strong>{p.title}</strong> · {p.pricePaise != null ? bigRupees(p.pricePaise) : 'on request'}{p.slots ? ` · ${p.slots} available` : ''}</span>
+                  <span class:list={['ss-chip', p.status === 'published' ? 'ss-on' : 'ss-off']}>{p.status === 'published' ? 'Shown' : 'Hidden'}</span>
+                </div>
+                {canWrite && (
+                  <details class="ss-edit">
+                    <summary>Change</summary>
+                    <form method="post" class="ss-form">
+                      <input type="hidden" name="act" value="save-package" />
+                      <input type="hidden" name="id" value={p.id} />
+                      <label>Name<input class="input" name="title" required maxlength="120" value={p.title} /></label>
+                      <label>Kind
+                        <select class="input" name="category" required>
+                          <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key} selected={c.key === p.category}>{c.label}</option>)}</optgroup>
+                          <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key} selected={c.key === p.category}>{c.label}</option>)}</optgroup>
+                        </select>
+                      </label>
+                      <label>Price<input class="input" name="price" maxlength="40" value={p.pricePaise != null ? bigRupees(p.pricePaise).replace('₹', '') : ''} placeholder="On request" /></label>
+                      <label>How many are sold <span class="ss-opt">(optional)</span><input class="input" name="slots" type="number" min="1" max="999" value={p.slots ?? ''} /></label>
+                      <label>Order<input class="input" name="sortOrder" type="number" min="0" max="999" value={p.sortOrder} /></label>
+                      <label>Shown on the event page
+                        <select class="input" name="status"><option value="published" selected={p.status === 'published'}>Shown</option><option value="hidden" selected={p.status === 'hidden'}>Hidden</option></select>
+                      </label>
+                      <label class="ss-wide">What it includes, one per line<textarea class="input" name="benefits" rows="5">{p.benefits.join('\n')}</textarea></label>
+                      <button class="btn btn-primary" type="submit">Save</button>
+                    </form>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canWrite && (
+          <details class="ss-edit">
+            <summary>Add a package</summary>
+            <form method="post" class="ss-form">
+              <input type="hidden" name="act" value="save-package" />
+              <label>Name<input class="input" name="title" required maxlength="120" placeholder="Official Partner" /></label>
+              <label>Kind
+                <select class="input" name="category" required>
+                  <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
+                  <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
+                </select>
+              </label>
+              <label>Price<input class="input" name="price" maxlength="40" placeholder="On request" /></label>
+              <label>How many are sold <span class="ss-opt">(optional)</span><input class="input" name="slots" type="number" min="1" max="999" /></label>
+              <label>Order<input class="input" name="sortOrder" type="number" min="0" max="999" value="50" /></label>
+              <label class="ss-wide">What it includes, one per line<textarea class="input" name="benefits" rows="4"></textarea></label>
+              <button class="btn btn-primary" type="submit">Add the package</button>
+            </form>
+          </details>
+        )}
+      </section>
+
+      <p class="ss-muted">Caterers, hotels, transport, media, fitness and other providers apply at <a href="/partners/apply" target="_blank" rel="noopener">/partners/apply</a>; their applications are decided in <a href={h('/admin/event-ops')}>Event operations</a>.</p>
+    </>
+  )}
+</AdminShell>
+
+<script>
+  // A logo's plain background made transparent before upload: the colour at its
+  // edges is the background; every pixel close to it (joined to the edge, and
+  // inside letters if asked) becomes transparent, partly so at soft edges, and
+  // the picture is trimmed to the logo. Done here, in the browser.
+  async function clearBackground(file: File, inside: boolean, clear: boolean): Promise<{ blob: Blob; note: string }> {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const hgt = Math.max(1, Math.round(bmp.height * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = hgt;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(bmp, 0, 0, w, hgt);
+    const img = g.getImageData(0, 0, w, hgt);
+    const d = img.data;
+    let note = 'Uploaded as it is.';
+    if (clear) {
+      const border: number[] = [];
+      const at = (x: number, y: number) => (y * w + x) * 4;
+      for (let x = 0; x < w; x++) border.push(at(x, 0), at(x, hgt - 1));
+      for (let y = 0; y < hgt; y++) border.push(at(0, y), at(w - 1, y));
+      const solid = border.filter((i) => d[i + 3] > 200);
+      if (solid.length > border.length * 0.6) {
+        const med = (k: number) => solid.map((i) => d[i + k]).sort((a, b) => a - b)[solid.length >> 1];
+        const bg = [med(0), med(1), med(2)];
+        const dist = (i: number) => Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2]));
+        const plain = solid.filter((i) => dist(i) <= 40).length > solid.length * 0.85;
+        if (plain) {
+          const TOL = 90;
+          const mark = new Uint8Array(w * hgt);
+          if (inside) {
+            for (let p = 0; p < w * hgt; p++) if (dist(p * 4) <= TOL) mark[p] = 1;
+          } else {
+            const stack: number[] = [];
+            for (const i of border) stack.push(i / 4);
+            while (stack.length) {
+              const p = stack.pop()!;
+              if (mark[p] || dist(p * 4) > TOL) continue;
+              mark[p] = 1;
+              const x = p % w, y = (p / w) | 0;
+              if (x > 0) stack.push(p - 1);
+              if (x < w - 1) stack.push(p + 1);
+              if (y > 0) stack.push(p - w);
+              if (y < hgt - 1) stack.push(p + w);
+            }
+          }
+          for (let p = 0; p < w * hgt; p++) {
+            if (!mark[p]) continue;
+            const i = p * 4;
+            let a = 0;
+            for (let k = 0; k < 3; k++) {
+              const span = d[i + k] > bg[k] ? 255 - bg[k] : bg[k];
+              if (span > 0) a = Math.max(a, Math.abs(d[i + k] - bg[k]) / span);
+            }
+            a = Math.min(1, a);
+            if (a <= 0.02) { d[i + 3] = 0; continue; }
+            for (let k = 0; k < 3; k++) d[i + k] = Math.max(0, Math.min(255, Math.round((d[i + k] - bg[k]) / a + bg[k])));
+            d[i + 3] = Math.round(a * d[i + 3]);
+          }
+          g.putImageData(img, 0, 0);
+          note = 'Background made transparent.';
+        } else {
+          note = 'The background is not one plain colour, so it was kept.';
+        }
+      } else {
+        note = 'The logo already has a transparent background.';
+      }
+    }
+    // Trim to the logo, with a small margin.
+    const px = g.getImageData(0, 0, w, hgt).data;
+    let x0 = w, y0 = hgt, x1 = -1, y1 = -1;
+    for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    let out = c;
+    if (x1 >= x0 && y1 >= y0) {
+      const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.04);
+      x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(hgt - 1, y1 + pad);
+      out = document.createElement('canvas');
+      out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+      out.getContext('2d')!.drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    }
+    const blob = await new Promise<Blob>((ok, bad) => out.toBlob((b) => (b ? ok(b) : bad(new Error('encode'))), 'image/png'));
+    return { blob, note };
+  }
+  const toBase64 = (blob: Blob) => new Promise<string>((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] ?? '');
+    r.onerror = bad;
+    r.readAsDataURL(blob);
+  });
+  document.querySelectorAll<HTMLSelectElement>('select[data-autosubmit]').forEach((sel) => sel.addEventListener('change', () => sel.form?.submit()));
+  document.querySelectorAll<HTMLElement>('[data-logo]').forEach((box) => {
+    const file = box.querySelector<HTMLInputElement>('[data-logo-file]')!;
+    const url = box.querySelector<HTMLInputElement>('[data-logo-url]')!;
+    const prev = box.querySelector<HTMLElement>('[data-logo-prev]')!;
+    const msg = box.querySelector<HTMLElement>('[data-logo-msg]')!;
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      msg.textContent = 'Preparing the logo…';
+      try {
+        const clear = box.querySelector<HTMLInputElement>('[data-logo-clear]')!.checked;
+        const inside = box.querySelector<HTMLInputElement>('[data-logo-inside]')!.checked;
+        const { blob, note } = await clearBackground(f, inside, clear);
+        msg.textContent = `${note} Uploading…`;
+        const res = await fetch('/api/uploads/image', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: (f.name.replace(/\.[^.]+$/, '') || 'logo') + '.png', contentType: 'image/png', data: await toBase64(blob) }),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.url) { msg.textContent = body?.error ?? 'The logo could not be uploaded.'; return; }
+        url.value = body.url;
+        const im = document.createElement('img');
+        im.src = body.url; im.alt = '';
+        prev.replaceChildren(im);
+        msg.textContent = `${note} Uploaded. Save to use this logo.`;
+      } catch {
+        msg.textContent = 'That file could not be read as a picture.';
+      } finally {
+        file.value = '';
+      }
+    });
+  });
+</script>
+
+<style>
+  .ss-ok, .ss-bad { padding: 0.75rem 1rem; border-radius: 12px; border: 1px solid var(--c-border, #ddd); margin: 0 0 1rem; }
+  .ss-ok { background: rgba(46, 125, 50, 0.08); border-color: rgba(46, 125, 50, 0.35); }
+  .ss-bad { background: rgba(196, 48, 43, 0.06); border-color: rgba(196, 48, 43, 0.4); }
+  .ss-card { margin: 0 0 1rem; padding: 1rem 1.1rem; border-radius: 16px; background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e3e3e3); }
+  .ss-card h2 { margin: 0 0 0.7rem; font-size: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .ss-count { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; background: rgba(196, 120, 0, 0.12); font-size: 0.76rem; font-weight: 600; }
+  .ss-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .ss-row .input { flex: 1 1 16rem; min-width: 0; }
+  .ss-link { font-size: 0.9rem; }
+  .ss-list { list-style: none; margin: 0; padding: 0; }
+  .ss-list > li { padding: 0.7rem 0; border-top: 1px solid var(--c-border, #f0f0f0); }
+  .ss-list > li:first-child { border-top: 0; }
+  .ss-item { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; }
+  /* A checkerboard behind the logo shows whether its background is transparent. */
+  .ss-logo, .ss-prev { display: inline-flex; align-items: center; justify-content: center; min-width: 120px; height: 56px; padding: 6px 10px; border-radius: 10px;
+    background-color: #fff; background-image: linear-gradient(45deg, #e9e9ee 25%, transparent 25%), linear-gradient(-45deg, #e9e9ee 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e9e9ee 75%), linear-gradient(-45deg, transparent 75%, #e9e9ee 75%);
+    background-size: 14px 14px; background-position: 0 0, 0 7px, 7px -7px, -7px 0; }
+  .ss-logo img, .ss-prev img { max-height: 44px; max-width: 200px; object-fit: contain; display: block; }
+  .ss-prev { height: 84px; min-width: 200px; }
+  .ss-prev img { max-height: 72px; max-width: 280px; }
+  .ss-prev span { font-size: 0.85rem; color: var(--c-muted, #595959); }
+  .ss-what { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+  .ss-chip { font-size: 0.76rem; font-weight: 600; padding: 0.15rem 0.6rem; border-radius: 999px; }
+  .ss-on { background: rgba(46, 125, 50, 0.12); color: #1b5e20; }
+  .ss-off { background: var(--c-surface-2, #ececf0); color: var(--c-muted, #555); }
+  .ss-acts { display: flex; gap: 0.4rem; }
+  .ss-acts form { margin: 0; }
+  .ss-edit { margin-top: 0.5rem; }
+  .ss-edit summary { cursor: pointer; font-size: 0.9rem; min-height: 32px; display: inline-flex; align-items: center; }
+  .ss-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0.7rem 1rem; margin-top: 0.6rem; align-items: end; }
+  .ss-form label { display: grid; gap: 0.3rem; font-size: 0.86rem; }
+  .ss-wide { grid-column: 1 / -1; }
+  .ss-l { margin: 0; font-size: 0.86rem; }
+  .ss-file { display: inline-grid; gap: 0.3rem; margin-top: 0.5rem; }
+  .ss-tick { display: flex !important; gap: 0.45rem; align-items: center; }
+  .ss-opt, .ss-muted { color: var(--c-muted, #595959); font-size: 0.88rem; }
+</style>

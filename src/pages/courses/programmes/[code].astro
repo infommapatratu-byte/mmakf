@@ -22,6 +22,9 @@ import { tierOf, FAMILIES, familyBySlug, familyOffer, programmeHref, extraOffer 
 import { isExtraClassFee, extraParentOf, includedText } from '@/lib/extra-classes';
 import { RETIRED_FEES } from '@/data/fee-additions-2026-11-08';
 import { courseFacts, levelYearsOf } from '@/lib/course-facts';
+import EnrolDialog from '@/components/EnrolDialog.astro';
+import { payerContext } from '@/lib/payer-context';
+import { enrolAttrs } from '@/lib/enrol';
 import { academyFacts } from '@/lib/academy';
 
 export const prerender = false;
@@ -51,6 +54,9 @@ const { programmes, stages } = programmesForFee(code);
 const outcomes = [...new Set(programmes.flatMap((p) => p.outcomes))];
 const viewer = await viewerFor(Astro).catch(() => null);
 const signedIn = viewer?.identity?.userId != null;
+// Enrol here: the review and the payment window open on this page (src/components/EnrolDialog.astro).
+const payCtx = await payerContext(Astro);
+const herePath = Astro.url.pathname;
 const payable = !!fee && isPayableNow(fee);
 const go0 = fee ? (payable ? payLink(fee, signedIn) : { href: signedIn ? `/fees#${feeAnchor(fee.code)}` : `/register?next=${encodeURIComponent(`/fees#${feeAnchor(fee.code)}`)}`, label: signedIn ? 'See the fee' : 'Register' }) : null;
 // "Pay now" opens the review of this course and its total, not the payment window.
@@ -118,6 +124,7 @@ const familyLd = familyView && familyView.fees.length ? {
       <CourseFamily offer={familyView} signedIn={signedIn} admissionText={admissionText} pathFees={allFees} />
     </div>
   </section>
+  <EnrolDialog ctx={payCtx} returnTo={herePath} />
   {familyLd && <script type="application/ld+json" set:html={JSON.stringify(familyLd)} />}
 </Base>
 ) : (
@@ -198,7 +205,7 @@ const familyLd = familyView && familyView.fees.length ? {
                 </p>
                 <p class="pg-p pg-muted">For students enrolled on this course. No admission is added.</p>
                 {extraGo
-                  ? <a class="btn btn-ghost" href={extraGo}>Pay for extra {units(extra.plan.unit)}</a>
+                  ? <a class="btn btn-ghost" href={extraGo} {...enrolAttrs(extra.fee)}>Pay for extra {units(extra.plan.unit)}</a>
                   : <p class="pg-p pg-muted">Paid online once the fee is confirmed.</p>}
               </section>
             )}
@@ -220,7 +227,7 @@ const familyLd = familyView && familyView.fees.length ? {
             {fee!.state === 'scheduled' && fee!.from && <p class="pg-why">From {fee!.from}.</p>}
             {addsAdmission && admissionText && <p class="pg-why">+ {admissionText} one-time admission for a new student.</p>}
             {extra && extra.fee.amountPaise != null && <p class="pg-why"><a class="text-gold" href="#extra-classes">Extra {extra.plan.unit} or hour: {rupees(extra.fee.amountPaise)}</a></p>}
-            {go && <a class="btn btn-primary pg-go" href={go.href}>{go.label}</a>}
+            {go && <a class="btn btn-primary pg-go" href={go.href} {...enrolAttrs(fee)}>{payable ? 'Enrol now' : go.label}</a>}
             <a class="pg-alt" href="/contact">Questions? Contact the office</a>
             <ShareButton title={`${title} — MMAKF`} />
           </aside>
@@ -239,6 +246,7 @@ const familyLd = familyView && familyView.fees.length ? {
       )}
     </div>
   </section>
+  {known && <EnrolDialog ctx={payCtx} returnTo={herePath} />}
   {ld && <script type="application/ld+json" set:html={JSON.stringify(ld)} />}
 </Base>
 )}

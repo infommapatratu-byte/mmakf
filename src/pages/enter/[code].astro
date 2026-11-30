@@ -1,0 +1,453 @@
+---
+// /enter/<event code> — an athlete registers for one competition, on one page.
+//
+// Owner, 30 November 2026: "when [I] click on online registration it opens
+// [the team page] instead of smooth registration of tournament, causing no one
+// [to be] registering, seeing this complexity". So an athlete is no longer sent
+// to a team workspace or to the foot of the calendar: this page is the whole
+// registration.
+//   · Signed in with a member record: name, date of birth and gender are already
+//     known; choose the category (those that fit come first), accept the
+//     participation policy, register, pay.
+//   · Signed in without a record, or new to MMAKF: one form makes the account
+//     and the member record, and brings the athlete straight back here.
+//   · A member who is not signed in can still enter with the membership number
+//     and date of birth, as before.
+// The entry itself is submitPublicEntry() (src/db/competition.ts) through POST
+// /api/event-register: eligibility, the policy acceptance and the fee are the
+// competition register's, never this page's. Team categories are entered by a
+// club or state team at /compete/<code>.
+import Base from '@/layouts/Base.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import * as s from '@/db/schema';
+import { and, asc, eq } from 'drizzle-orm';
+import { entryOpenCatalogue } from '@/db/competition';
+import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
+import { formatMinor } from '@/lib/inr';
+import { proposedSuffix } from '@/lib/event-facts';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const code = String(Astro.params.code ?? '').toUpperCase().slice(0, 64);
+const configured = isConfigured();
+const TEAM = ['team_kata', 'team_kumite'];
+const DISCIPLINE: Record<string, string> = { kata: 'Kata', kumite: 'Kumite' };
+
+let open: Awaited<ReturnType<typeof entryOpenCatalogue>>[number] | null = null;
+let known: any = null;
+let categories: any[] = [];
+try {
+  if (configured) {
+    open = (await entryOpenCatalogue(db())).find((e) => e.code === code) ?? null;
+    [known] = await db().select({ id: s.competitionEvents.id, code: s.competitionEvents.code, title: s.competitionEvents.title, status: s.competitionEvents.status, startsOn: s.competitionEvents.startsOn, seriesCode: s.competitionEvents.seriesCode })
+      .from(s.competitionEvents).where(eq(s.competitionEvents.code, code)).limit(1);
+    if (known) {
+      categories = (await db().select().from(s.eventCategories).where(eq(s.eventCategories.eventId, known.id))
+        .orderBy(asc(s.eventCategories.displayOrder), asc(s.eventCategories.code)))
+        .filter((c: any) => !TEAM.includes(c.discipline));
+    }
+  }
+} catch (err) {
+  console.error('[enter] read', err);
+}
+const PUBLIC = ['published', 'registration_open', 'registration_closed', 'check_in', 'live', 'results_pending', 'results_final'];
+if (!known || !PUBLIC.includes(known.status)) Astro.response.status = 404;
+
+// Who is registering.
+let me: { name: string; federationId: string | null; dob: string | null; gender: string | null; email: string | null; phone: string | null } | null = null;
+let signedIn = false;
+try {
+  const identity = configured ? await identify(Astro.request.headers.get('cookie')) : null;
+  if (identity?.userId != null) {
+    signedIn = true;
+    const [row] = await db().select({ email: s.users.email, fullName: s.persons.fullName, federationId: s.persons.federationId, dob: s.persons.dob, gender: s.persons.gender, phone: s.persons.phone })
+      .from(s.users).innerJoin(s.persons, eq(s.persons.id, s.users.personId)).where(eq(s.users.id, identity.userId)).limit(1);
+    if (row) me = { name: row.fullName, federationId: row.federationId ?? null, dob: row.dob ? String(row.dob) : null, gender: row.gender ?? null, email: row.email ?? null, phone: row.phone ?? null };
+  }
+} catch { me = null; }
+
+const day = (iso: string | null | undefined) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null);
+const when = (d: any) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null);
+const dates = open ? [day(open.startsOn), open.endsOn && open.endsOn !== open.startsOn ? day(open.endsOn) : null].filter(Boolean).join(' – ') + proposedSuffix(open, 'dates') : '';
+const plan = open ? parsePlan(open.registrationPricing) : null;
+const board = plan ? priceBoard(plan) : null;
+const athleteFee = board?.fees.find((f) => f.group === 'athletes' && f.nowCents != null) ?? null;
+const feeLine = board?.current && athleteFee
+  ? `${board.current.label}: ${usdText(athleteFee.nowCents!)} (${formatMinor(athleteFee.nowPaise!).replace(/\.00$/, '')}) ${athleteFee.unit}, until ${day(board.current.endsOn)}`
+  : null;
+const back = `/enter/${encodeURIComponent(code)}`;
+const wanted = String(Astro.url.searchParams.get('category') ?? '').toUpperCase();
+const kg = (g: number | null) => (g == null ? null : `${(g / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg`);
+const catNote = (c: any) => {
+  const bits: string[] = [];
+  if (c.minAgeYears != null || c.maxAgeYears != null) bits.push(`${c.minAgeYears ?? ''}${c.minAgeYears != null && c.maxAgeYears != null ? '–' : c.minAgeYears != null ? '+' : 'up to '}${c.maxAgeYears ?? ''} years`);
+  if (c.maxWeightGrams != null && c.minWeightGrams == null) bits.push(`up to ${kg(c.maxWeightGrams)}`);
+  if (c.minWeightGrams != null && c.maxWeightGrams == null) bits.push(`over ${kg(c.minWeightGrams)}`);
+  if (c.minWeightGrams != null && c.maxWeightGrams != null) bits.push(`${kg(c.minWeightGrams)}–${kg(c.maxWeightGrams)}`);
+  return bits.join(', ');
+};
+const policy = open?.policy ?? null;
+const teamHref = `/compete/${encodeURIComponent(code)}`;
+const pageHref = known?.seriesCode === 'NKL' ? `/national-karate-league/${encodeURIComponent(code)}` : `/competitions`;
+---
+<Base
+  title={known ? `Register for ${known.title} — athlete registration` : 'Registration — MMAKF'}
+  description={known ? `Register as an athlete for ${known.title}: choose your kata or kumite category, accept the participation policy and pay the entry fee online, on one page.` : 'Athlete registration for MMAKF competitions.'}
+  breadcrumbs={known ? [{ name: 'Competition', url: '/competitions' }, { name: known.title, url: pageHref }, { name: 'Register', url: back }] : []}
+>
+  <section class="en">
+    <div class="container en-wrap">
+      {!known ? (
+        <>
+          <p class="en-k">Registration</p>
+          <h1 class="en-h1">That competition is not listed.</h1>
+          <p><a class="btn btn-primary" href="/enter">Competitions open for registration</a></p>
+        </>
+      ) : (
+        <>
+          <p class="en-k">Athlete registration</p>
+          <h1 class="en-h1">{known.title}</h1>
+          {open ? (
+            <>
+              <p class="en-meta">{[dates, open.city ? `${open.city}${proposedSuffix(open, 'city')}` : null].filter(Boolean).join(' · ')}</p>
+              <p class="en-open">Registration open{open.registrationClosesAt ? ` · closes ${when(open.registrationClosesAt)}` : ''}</p>
+              {feeLine && <p class="en-fee">{feeLine}</p>}
+            </>
+          ) : (
+            <div class="en-card">
+              <p class="en-closed">Registration is not open for this competition just now.</p>
+              <p><a class="btn btn-ghost" href={pageHref}>The competition page</a> <a class="btn btn-ghost" href="/enter">Other competitions</a></p>
+            </div>
+          )}
+
+          {open && (
+            <>
+              <ol class="en-steps" aria-label="How registration works">
+                <li class="on">Your details</li>
+                <li>Your category</li>
+                <li>Pay the entry fee</li>
+              </ol>
+
+              {!me && (
+                <div class="en-who">
+                  <div class="en-card">
+                    <h2 class="en-h2">Already registered with MMAKF?</h2>
+                    {signedIn ? (
+                      <p>Your account has no member record yet. <a class="btn btn-primary" href={`/my?next=${encodeURIComponent(back)}`}>Finish it (one short form)</a> and you come back here.</p>
+                    ) : (
+                      <form id="enSignIn" class="en-form" novalidate>
+                        <div><label class="input-label" for="en-email">Email</label><input class="input" id="en-email" type="email" autocomplete="email" required maxlength="254" /></div>
+                        <div><label class="input-label" for="en-pass">Password</label><input class="input" id="en-pass" type="password" autocomplete="current-password" required /></div>
+                        <p class="en-msg" id="enSignInMsg" role="alert" hidden></p>
+                        <button class="btn btn-primary" type="submit">Sign in and continue</button>
+                        <p class="en-small"><a href={`/my?next=${encodeURIComponent(back)}`}>Forgot your password?</a> · <button type="button" class="en-linkbtn" id="enUseNumber">Use my membership number instead</button></p>
+                      </form>
+                    )}
+                  </div>
+                  <div class="en-card en-new">
+                    <h2 class="en-h2">New to MMAKF?</h2>
+                    <p>Create your account and member record in one form; it takes about a minute. You come straight back here to choose your category and pay.</p>
+                    <a class="btn btn-primary" href={`/register?next=${encodeURIComponent(back)}`}>Register with MMAKF</a>
+                  </div>
+                </div>
+              )}
+
+              <form id="enForm" class="en-card en-main" novalidate hidden={!me} data-code={code} data-self={me ? '1' : ''} data-dob={me?.dob ?? ''} data-gender={me?.gender ?? ''} data-start={open.startsOn ?? ''}>
+                {me ? (
+                  <p class="en-me">Registering <strong>{me.name}</strong>{me.federationId && <> · {me.federationId}</>}{me.dob && <> · born {day(me.dob)}</>}</p>
+                ) : (
+                  <div class="en-grid" data-number-mode>
+                    <div><label class="input-label" for="en-fid">Membership number</label><input class="input" id="en-fid" name="federationId" maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="MMAKF-MEM-…" /></div>
+                    <div><label class="input-label" for="en-dob">Date of birth</label><input class="input" id="en-dob" name="dob" type="date" /></div>
+                  </div>
+                )}
+                {(!me || !me.gender) && (
+                  <fieldset class="en-fs">
+                    <legend>{me ? 'Your category depends on your gender' : 'Gender'}</legend>
+                    <label class="en-radio"><input type="radio" name="gender" value="female" /> Female</label>
+                    <label class="en-radio"><input type="radio" name="gender" value="male" /> Male</label>
+                  </fieldset>
+                )}
+                <div>
+                  <label class="input-label" for="en-cat">Category</label>
+                  <select class="input" id="en-cat" name="category" required>
+                    <option value="">Choose your category</option>
+                    {['kata', 'kumite'].map((d) => (
+                      categories.some((c: any) => c.discipline === d) && (
+                        <optgroup label={DISCIPLINE[d]}>
+                          {categories.filter((c: any) => c.discipline === d).map((c: any) => (
+                            <option value={c.code} selected={c.code === wanted}
+                              data-min-age={c.minAgeYears ?? ''} data-max-age={c.maxAgeYears ?? ''}
+                              data-born-after={c.bornOnOrAfter ?? ''} data-born-before={c.bornOnOrBefore ?? ''}
+                              data-gender={c.gender ?? ''} data-kumite={c.discipline === 'kumite' ? '1' : ''}>
+                              {c.label}{catNote(c) ? ` (${catNote(c)})` : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )
+                    ))}
+                  </select>
+                  <p class="en-small" id="enCatHint" aria-live="polite"></p>
+                  <label class="en-tick"><input type="checkbox" id="enShowAll" /> Show every category, not only those that fit</label>
+                </div>
+                {policy && (
+                  <fieldset class="en-fs en-policy">
+                    <legend>{policy.title} <span>· version {policy.version}</span></legend>
+                    <details><summary>Read the policy</summary><div class="en-pre">{policy.body}</div></details>
+                    <label class="en-tick"><input type="checkbox" name="accept" /> I have read this policy and accept it for this entry.</label>
+                    <div class="en-grid">
+                      <div><label class="input-label" for="en-pname">Your full name</label><input class="input" id="en-pname" name="pname" maxlength="120" autocomplete="name" value={me?.name ?? ''} /></div>
+                      <div><label class="input-label" for="en-pas">Accepting as</label><select class="input" id="en-pas" name="pas"><option value="self">The athlete</option><option value="guardian">Parent or guardian</option></select></div>
+                    </div>
+                    <input type="hidden" name="pver" value={policy.version} />
+                  </fieldset>
+                )}
+                <p class="en-msg" id="enMsg" role="alert" hidden></p>
+                <button class="btn btn-primary en-go" type="submit">Register</button>
+                <p class="en-small">Your entry is checked against your member record, and the federation office reviews every entry list before the draw. Kumite athletes are weighed at the weigh-in: choose the weight category you will make.</p>
+              </form>
+
+              <div id="enDone" class="en-card en-done" hidden>
+                <p class="en-k">Registered</p>
+                <h2 class="en-h2">Entry <span id="enRef"></span></h2>
+                <p id="enWhat"></p>
+                <ul id="enWhy" class="en-why" hidden></ul>
+                <div id="enPay" class="en-pay" hidden>
+                  <p class="en-pay-h">Entry fee <strong id="enPayAmt"></strong></p>
+                  <div class="en-grid">
+                    <div><label class="input-label" for="en-pay-email">Email for the receipt</label><input id="en-pay-email" class="input" type="email" autocomplete="email" maxlength="254" value={me?.email ?? ''} /></div>
+                    <div><label class="input-label" for="en-pay-phone">Mobile</label><input id="en-pay-phone" class="input" type="tel" autocomplete="tel" maxlength="20" value={me?.phone ?? ''} /></div>
+                  </div>
+                  <button type="button" id="enPayBtn" class="btn btn-primary en-go">Pay the entry fee</button>
+                  <p id="enPayMsg" class="en-msg" role="status" hidden></p>
+                  <div id="enPayBox"></div>
+                </div>
+                <p class="en-small"><a href="/my">See your entries on My MMAKF</a> · <a href={back}>Register in another category</a></p>
+              </div>
+
+              <p class="en-team">Registering a whole club or state team? <a href={teamHref}>Team registration →</a></p>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  </section>
+</Base>
+
+<script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+  import { formatMinor } from '@/lib/inr';
+
+  const $ = (id: string) => document.getElementById(id);
+  const form = $('enForm') as HTMLFormElement | null;
+  const msg = $('enMsg') as HTMLElement | null;
+  const say = (t: string) => { if (msg) { msg.textContent = t; msg.hidden = !t; } };
+
+  // Sign in here, and come back to this page signed in.
+  const signIn = $('enSignIn') as HTMLFormElement | null;
+  signIn?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const m = $('enSignInMsg') as HTMLElement;
+    m.hidden = true;
+    const btn = signIn.querySelector('button[type=submit]') as HTMLButtonElement;
+    btn.disabled = true; btn.textContent = 'Signing in…';
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: ($('en-email') as HTMLInputElement).value.trim(), password: ($('en-pass') as HTMLInputElement).value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) { window.location.reload(); return; }
+      m.textContent = data.error || 'Sign-in failed.'; m.hidden = false;
+    } catch {
+      m.textContent = 'The sign-in could not be sent. Check your connection and try again.'; m.hidden = false;
+    } finally {
+      btn.disabled = false; btn.textContent = 'Sign in and continue';
+    }
+  });
+  $('enUseNumber')?.addEventListener('click', () => {
+    if (!form) return;
+    form.hidden = false;
+    ($('en-fid') as HTMLInputElement | null)?.focus();
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  // The categories that fit: age on the first day of competition and gender,
+  // from the member record or from what is typed. Only a guide: the server
+  // decides, and every category can still be shown.
+  const sel = $('en-cat') as HTMLSelectElement | null;
+  const hint = $('enCatHint') as HTMLElement | null;
+  const showAll = $('enShowAll') as HTMLInputElement | null;
+  function ageOn(dob: string, on: string): number | null {
+    const b = new Date(`${dob}T00:00:00Z`), d = new Date(`${on || new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(b.getTime()) || Number.isNaN(d.getTime())) return null;
+    let a = d.getUTCFullYear() - b.getUTCFullYear();
+    if (d.getUTCMonth() < b.getUTCMonth() || (d.getUTCMonth() === b.getUTCMonth() && d.getUTCDate() < b.getUTCDate())) a--;
+    return a;
+  }
+  function filter() {
+    if (!form || !sel) return;
+    const dob = form.dataset.dob || ($('en-dob') as HTMLInputElement | null)?.value || '';
+    const gender = form.dataset.gender || (form.querySelector('input[name=gender]:checked') as HTMLInputElement | null)?.value || '';
+    const age = dob ? ageOn(dob, form.dataset.start || '') : null;
+    let fits = 0;
+    sel.querySelectorAll('option').forEach((o) => {
+      if (!o.value) return;
+      const min = o.dataset.minAge ? Number(o.dataset.minAge) : null;
+      const max = o.dataset.maxAge ? Number(o.dataset.maxAge) : null;
+      const after = o.dataset.bornAfter || '', before = o.dataset.bornBefore || '';
+      const g = (o.dataset.gender || '').toLowerCase();
+      const okAge = age == null || ((min == null || age >= min) && (max == null || age <= max));
+      const okBorn = !dob || ((!after || dob >= after) && (!before || dob <= before));
+      const okGender = !gender || !g || g === 'mixed' || g === gender;
+      const ok = okAge && okBorn && okGender;
+      if (ok) fits++;
+      o.hidden = !ok && !showAll?.checked;
+      o.disabled = !ok && !showAll?.checked;
+    });
+    sel.querySelectorAll('optgroup').forEach((g) => { (g as HTMLElement).hidden = !Array.from(g.querySelectorAll('option')).some((o) => !o.hidden); });
+    if (sel.selectedOptions[0]?.hidden) sel.value = '';
+    if (hint) hint.textContent = age == null ? 'Give your date of birth to see the categories for your age.' : `${fits} categor${fits === 1 ? 'y fits' : 'ies fit'} age ${age} on the first day of competition${gender ? ` (${gender})` : ''}.`;
+  }
+  form?.addEventListener('change', (e) => { if ((e.target as HTMLElement).id !== 'en-cat') filter(); });
+  ($('en-dob') as HTMLInputElement | null)?.addEventListener('input', filter);
+  showAll?.addEventListener('change', filter);
+  filter();
+
+  // The entry fee, once registered: named by the entry and its fee code; the
+  // amount is the register's, never the page's.
+  let payFee: { entryId: number; code: string; label: string; amountPaise: number } | null = null;
+  let payRef = '';
+  const paySay = (t: string) => { const m = $('enPayMsg') as HTMLElement; m.textContent = t; m.hidden = !t; };
+  $('enPayBtn')?.addEventListener('click', async () => {
+    if (!payFee) return;
+    const btn = $('enPayBtn') as HTMLButtonElement;
+    const email = ($('en-pay-email') as HTMLInputElement).value.trim();
+    const phone = ($('en-pay-phone') as HTMLInputElement).value.trim();
+    if (!email && !phone) return paySay('Give an email or a mobile number for the receipt.');
+    btn.disabled = true;
+    paySay('Opening the payment…');
+    try {
+      const res = await fetch('/api/payments/checkout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, phone, lines: [{ kind: 'event_entry', refType: 'event_entry', refId: payFee.entryId, feeCode: payFee.code, shownPaise: payFee.amountPaise, description: `${payFee.label}: ${payRef}` }] }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) { paySay(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
+      const r = await openCheckout(data, $('enPayBox') as HTMLElement, {
+        description: `Entry fee · ${payRef}`,
+        onPaid: () => { paySay(`Payment received. Entry ${payRef} is confirmed as soon as the bank confirms the payment, and the receipt is sent to you.`); btn.hidden = true; },
+        onClosed: () => { paySay('The payment window was closed. Nothing was charged.'); btn.disabled = false; },
+      });
+      if (r.kind === 'unavailable') { paySay('Online payment is not available just now. Please try again shortly.'); btn.disabled = false; }
+      if (r.kind === 'upi') paySay('');
+    } catch {
+      paySay('The payment could not be started. Check your connection and try again.');
+      btn.disabled = false;
+    }
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    say('');
+    const f = new FormData(form);
+    const self = form.dataset.self === '1';
+    const categoryCode = String(f.get('category') || '');
+    if (!self) {
+      if (!String(f.get('federationId') || '').trim()) return say('Give your membership number, or sign in above.');
+      if (!String(f.get('dob') || '')) return say('Give your date of birth.');
+    }
+    if (!categoryCode) return say('Choose your category.');
+    const hasPolicy = !!form.querySelector('input[name=accept]');
+    const policy = hasPolicy ? {
+      accept: (form.querySelector('input[name=accept]') as HTMLInputElement).checked,
+      name: String(f.get('pname') || ''),
+      actingAs: String(f.get('pas') || 'self'),
+      version: String(f.get('pver') || ''),
+    } : null;
+    if (policy && !policy.accept) return say('Read the participation policy and tick to accept it.');
+    if (policy && policy.name.trim().length < 2) return say('Type your full name to accept the participation policy.');
+    const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+    btn.disabled = true; btn.textContent = 'Registering…';
+    try {
+      const res = await fetch('/api/event-register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventCode: form.dataset.code, categoryCode, self,
+          federationId: self ? undefined : f.get('federationId'), dob: self ? undefined : f.get('dob'),
+          gender: f.get('gender') || undefined, policy,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) { say(data?.error || 'The registration could not be recorded. Please try again, or write to admin@mmakf.in.'); return; }
+      ($('enRef') as HTMLElement).textContent = data.ref;
+      ($('enWhat') as HTMLElement).textContent = data.duplicate
+        ? `You had already registered for ${data.category}; this is that entry.`
+        : !data.eligible
+          ? `${data.category}: this entry does not meet the category’s rules, for the reasons below. The office has it on record; choose another category or write to admin@mmakf.in.`
+          : data.late === 'pending'
+            ? `${data.category}: a late application. It is accepted only if there is space in the category, and it is paid for once accepted.`
+            : data.fee ? `${data.category}: pay the entry fee below to complete your registration.` : `${data.category}: your registration is recorded.`;
+      const why = $('enWhy') as HTMLElement;
+      why.replaceChildren(...(Array.isArray(data.reasons) ? data.reasons : []).map((r: string) => { const li = document.createElement('li'); li.textContent = r; return li; }));
+      why.hidden = !why.childElementCount;
+      payFee = data.eligible && data.late !== 'pending' ? data.fee : null;
+      payRef = data.ref;
+      ($('enPay') as HTMLElement).hidden = !payFee;
+      if (payFee) ($('enPayAmt') as HTMLElement).textContent = formatMinor(payFee.amountPaise).replace(/\.00$/, '');
+      form.hidden = true;
+      document.querySelector('.en-who')?.setAttribute('hidden', '');
+      const done = $('enDone') as HTMLElement;
+      done.hidden = false;
+      document.querySelectorAll('.en-steps li').forEach((li, i) => li.classList.toggle('on', i === (payFee ? 2 : 1)));
+      done.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch {
+      say('The registration could not be sent. Check your connection and try again.');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Register';
+    }
+  });
+</script>
+
+<style>
+  .en { padding: 34px 0 64px; }
+  .en-wrap { max-width: 880px; }
+  .en-k { margin: 0 0 6px; font-family: var(--font-display); font-size: .8rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--red); }
+  .en-h1 { font-family: var(--font-display); font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.12; margin: 0 0 8px; color: var(--white); overflow-wrap: anywhere; }
+  .en-h2 { font-family: var(--font-display); font-size: 1.2rem; margin: 0 0 8px; color: var(--white); }
+  .en-meta { margin: 0; color: var(--off-white); }
+  .en-open { margin: 6px 0 0; font-size: .8rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1E6B3A; }
+  .en-fee { margin: 4px 0 0; color: var(--off-white); }
+  .en-closed { margin: 0 0 10px; font-weight: 600; }
+  .en-steps { list-style: none; counter-reset: st; display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 16px; padding: 0; }
+  .en-steps li { counter-increment: st; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); font-size: .86rem; color: var(--muted); }
+  .en-steps li::before { content: counter(st) '. '; font-weight: 700; }
+  .en-steps li.on { border-color: var(--red); color: var(--white); font-weight: 600; }
+  .en-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin: 0 0 12px; }
+  .en-who[hidden] { display: none; }
+  .en-card { padding: 20px; border-radius: 16px; border: 1px solid var(--border); background: var(--card); min-width: 0; }
+  .en-new { border-color: var(--gold-2, var(--gold)); }
+  .en-form { display: grid; gap: 10px; }
+  .en-main { display: grid; gap: 14px; }
+  .en-main[hidden] { display: none; }
+  .en-me { margin: 0; color: var(--off-white); }
+  .en-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+  .en-fs { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px 14px; margin: 0; display: flex; flex-wrap: wrap; gap: 10px 18px; }
+  .en-fs legend { font-weight: 600; padding: 0 6px; }
+  .en-policy { display: grid; }
+  .en-policy legend span { font-weight: 400; color: var(--muted); }
+  .en-pre { white-space: pre-wrap; font-size: .9rem; max-height: 260px; overflow: auto; padding: 8px 0; }
+  .en-radio, .en-tick { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; }
+  .en-msg { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fdecea; color: #8e1212; font-size: .92rem; }
+  .en-go { min-height: 50px; justify-content: center; }
+  .en-small { margin: 0; font-size: .86rem; color: var(--muted); }
+  .en-linkbtn { background: none; border: 0; padding: 0; color: var(--red); text-decoration: underline; cursor: pointer; font: inherit; }
+  .en-done[hidden], .en-pay[hidden], .en-why[hidden] { display: none; }
+  .en-why { margin: 8px 0; padding-left: 20px; color: #8e1212; }
+  .en-pay { margin: 14px 0; padding: 16px; border-radius: 14px; background: var(--card-2); border: 1px solid var(--border-2); display: grid; gap: 12px; }
+  .en-pay-h { margin: 0; font-size: 1.05rem; }
+  .en-team { margin: 18px 0 0; color: var(--off-white); }
+  .en-team a { color: var(--red); font-weight: 600; }
+</style>

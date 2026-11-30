@@ -3,14 +3,26 @@
 // information, signs someone in or takes a payment (the owner's Meta app
 // brief, 24 November 2026). Plain links: nothing here is a consent box, and
 // a form that needs consent asks for it in its own words.
+//
+// Only a policy in force is linked (src/lib/legal-links.ts): until the office
+// publishes them, a link here led to "Page not found". The data-rights page
+// and the office's address work from the start.
+import { liveLegalPages } from '@/lib/legal-links';
 interface Props { kind?: 'form' | 'signin' | 'payment' }
 const { kind = 'form' } = Astro.props;
+const live = new Set((await liveLegalPages().catch(() => [])).map((p) => p.path));
+const privacy = live.has('/privacy-policy');
+const terms = live.has('/terms');
 ---
 
 <p class="legal-note">
-  {kind === 'payment'
-    ? <>Payments and refunds: <a href="/terms">Terms of service</a> · <a href="/privacy-policy">Privacy policy</a></>
-    : <>How we use your information: <a href="/privacy-policy">Privacy policy</a> · <a href="/terms">Terms of service</a></>}
+  {privacy && terms ? (
+    kind === 'payment'
+      ? <>Payments and refunds: <a href="/terms">Terms of service</a> · <a href="/privacy-policy">Privacy policy</a></>
+      : <>How we use your information: <a href="/privacy-policy">Privacy policy</a> · <a href="/terms">Terms of service</a></>
+  ) : (
+    <>{kind === 'payment' ? 'Questions about a payment or a refund' : 'Questions about your information'}: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> · <a href="/data-deletion">Your data and your rights</a>{privacy && <> · <a href="/privacy-policy">Privacy policy</a></>}{terms && <> · <a href="/terms">Terms of service</a></>}</>
+  )}
 </p>
 
 <style>

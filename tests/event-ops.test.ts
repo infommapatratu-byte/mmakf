@@ -233,7 +233,8 @@ describe('one dashboard per event', () => {
   });
 
   it('every provider kind has a label, a summary, types and its own fields', () => {
-    expect(PROVIDER_KIND_KEYS).toEqual(['vendor', 'hotel', 'transport', 'catering', 'medical', 'security', 'venue', 'media']);
+    // Fitness and sports science partners since 30 November 2026 (drizzle/0127).
+    expect(PROVIDER_KIND_KEYS).toEqual(['vendor', 'hotel', 'transport', 'catering', 'medical', 'security', 'venue', 'media', 'fitness']);
     for (const k of PROVIDER_KIND_KEYS) {
       expect(PROVIDER_KINDS[k].subtypes.length).toBeGreaterThan(0);
       expect(PROVIDER_KINDS[k].fields.some((f) => f.required)).toBe(true);

@@ -391,8 +391,20 @@ export function validatePersonalisation(config: PersonalisationConfig | null | u
     if (config.bodyMetrics) {
       const h = Number(p.heightCm);
       const w = Number(p.weightKg);
-      if (!Number.isFinite(h) || h < 90 || h > 230) throw new PersonalisationError('Give the athlete’s height in centimetres.');
-      if (!Number.isFinite(w) || w < 15 || w > 200) throw new PersonalisationError('Give the athlete’s weight in kilograms.');
+      // Owner, 30 November 2026: "Give the athlete's weight in kilograms" was
+      // shown for a weight given in kilograms that was out of range. The
+      // message now says the range, and what was entered.
+      const given = (v: unknown) => String(v ?? '').trim() !== '';
+      if (!Number.isFinite(h) || h < 90 || h > 230) {
+        throw new PersonalisationError(given(p.heightCm) && Number.isFinite(h)
+          ? `Height must be between 90 and 230 cm; ${h} cm was entered.`
+          : 'Give the athlete’s height in centimetres (90 to 230).');
+      }
+      if (!Number.isFinite(w) || w < 15 || w > 200) {
+        throw new PersonalisationError(given(p.weightKg) && Number.isFinite(w)
+          ? `Weight must be between 15 and 200 kg; ${w} kg was entered.`
+          : 'Give the athlete’s weight in kilograms (15 to 200).');
+      }
       out.heightCm = Math.round(h);
       out.weightKg = Math.round(w);
     }

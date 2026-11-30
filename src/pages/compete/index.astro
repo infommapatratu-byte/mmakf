@@ -91,8 +91,8 @@ const dates = (e: any) => {
                 <p class="cp-meta">{e.categories.length + e.teamCategories} categor{e.categories.length + e.teamCategories === 1 ? 'y' : 'ies'}{e.policy ? ` · ${e.policy.title}, version ${e.policy.version}` : ''}</p>
               </div>
               <div class="cp-acts">
-                <a class="btn btn-primary" href={`/compete/${encodeURIComponent(e.code)}`}>Register a team</a>
-                <a class="btn btn-ghost" href="/events#register">Individual entry</a>
+                <a class="btn btn-primary" href={`/enter/${encodeURIComponent(e.code)}`}>Register as an athlete</a>
+                <a class="btn btn-ghost" href={`/compete/${encodeURIComponent(e.code)}`}>Register a team</a>
               </div>
             </li>
           ))}
@@ -126,7 +126,7 @@ const dates = (e: any) => {
 
   <section class="cp cp-alt">
     <div class="container">
-      <div class="cp-head"><div><p class="cp-k">How it works</p><h2 class="cp-h2">From team to tatami</h2></div></div>
+      <div class="cp-head"><div><p class="cp-k">Team registration</p><h2 class="cp-h2">From team to tatami</h2></div></div>
       <ol class="cp-steps">
         <li><strong>Sign in</strong> as your club's administrator or your state's team manager. Not registered yet? <a href="/register">Register</a>; athletes must be MMAKF members.</li>
         <li><strong>Register your team</strong> for the competition: its name and a contact.</li>
@@ -135,7 +135,7 @@ const dates = (e: any) => {
         <li><strong>The office approves the team.</strong> You then enter each athlete into a category; age, gender, grade and weight are checked against the register, and an entry that does not fit is refused with the reason.</li>
         <li><strong>Follow the competition</strong>: entry lists when registration closes, the draw when it is published, results when they are final, on the <a href="/competitions">competitions page</a>.</li>
       </ol>
-      <p class="cp-small">An athlete entering alone uses the <a href="/events#register">individual entry form</a> with a membership number and date of birth.</p>
+      <p class="cp-small">An athlete entering alone registers on one page: <a href="/enter">athlete registration</a>.</p>
     </div>
   </section>
 </Base>

@@ -408,6 +408,13 @@ export const GET: APIRoute = async ({ site }) => {
       paths.push(...((await publicEvents(200)) as any[]).map((e) => `/events/${encodeURIComponent(e.code)}`));
     } catch { /* the page list stays without them */ }
   }
+  if (routes.includes('/enter/[code]') && isConfigured()) {
+    // The athlete registration page of each competition open for entries (src/pages/enter/[code].astro).
+    try {
+      const { entryOpenCatalogue } = await import('@/db/competition');
+      paths.push(...(await entryOpenCatalogue(db())).map((e: any) => `/enter/${encodeURIComponent(e.code)}`));
+    } catch { /* the page list stays without them */ }
+  }
   if (routes.includes('/shotokan/techniques/[slug]')) paths.push(...techniqueRoutes());
   if (routes.includes('/shotokan/kumite/[slug]')) paths.push(...kumiteRoutes());
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));

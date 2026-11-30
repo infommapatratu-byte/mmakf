@@ -14,6 +14,8 @@ import { formatMinor } from '@/lib/inr';
 import RegistrationFees from '@/components/RegistrationFees.astro';
 import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
 import { awardCatalogue, categoryCounts, awardReach, publicWinners, payoutsOf } from '@/db/edition-awards';
+import EventSponsors from '@/components/EventSponsors.astro';
+import { publicSponsorship } from '@/db/sponsors';
 
 export const prerender = false;
 
@@ -45,6 +47,13 @@ const counts = categoryCounts((found?.categories ?? []) as any[]);
 const catalogue = awardCatalogue(awards, counts);
 const prizeFund = catalogue.reduce((n, g) => n + g.lines.reduce((m, l) => m + (l.kind === 'prize_money' ? l.totalPaise : 0), 0), 0);
 const winners = found ? publicWinners(payoutsOf(found.event)) : [];
+
+// Sponsors, co-sponsors and partners the office has published, and the
+// sponsorship the edition offers (owner, 30 November 2026; src/db/sponsors.ts).
+let sponsorship: Awaited<ReturnType<typeof publicSponsorship>> = { sponsors: [], packages: [] };
+if (found) {
+  try { sponsorship = await publicSponsorship(db(), found.event.id); } catch { /* the edition page stands without it */ }
+}
 
 // The price list (src/db/registration-pricing.ts): the fee in force now, the
 // next increase and the deadlines, approved fees only.
@@ -134,10 +143,12 @@ const jsonLd = v && v.confirmedStart ? {
         {v.registrationOpen && (
           <section class="ne-box">
             <h2>Enter</h2>
-            <p>Clubs and state associations register their team online: athletes and coaches from the member register, then each athlete into a category, and the entry fees paid online. Every entry is checked for age, division, weight and grade. An athlete can also enter alone.</p>
-            <p class="ne-actions"><a class="btn btn-primary" href={`/compete/${encodeURIComponent(v.code)}`}>Register a team</a> <a class="btn btn-ghost" href="/events#register">Individual entry</a></p>
+            <p>An athlete registers on one page: your details, your category, the entry fee paid online. A club or state association registers its whole team on the team desk. Every entry is checked for age, division, weight and grade.</p>
+            <p class="ne-actions"><a class="btn btn-primary" href={`/enter/${encodeURIComponent(v.code)}`}>Register as an athlete</a> <a class="btn btn-ghost" href={`/compete/${encodeURIComponent(v.code)}`}>Register a team</a></p>
           </section>
         )}
+
+        <EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={editionName} show="sponsors" />
 
         {board && <RegistrationFees board={board} />}
 
@@ -212,6 +223,8 @@ const jsonLd = v && v.confirmedStart ? {
             </div>
           )}
         </section>
+
+        <EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={editionName} show="sponsorship" />
 
         {policy && (
           <section aria-labelledby="pol-h">

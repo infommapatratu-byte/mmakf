@@ -17,11 +17,12 @@ export const prerender = false;
 
 const configured = isConfigured();
 const identity = configured ? await identify(Astro.request.headers.get('cookie')).catch(() => null) : null;
-if (identity && !identity.shared && identity.principal?.userId != null) return Astro.redirect('/my/support', 303);
+// The topic a page sent the visitor with (an "Enquire" or "Ask the office" button) goes along.
+if (identity && !identity.shared && identity.principal?.userId != null) return Astro.redirect(`/my/support${Astro.url.search}`, 303);
 
 let error: string | null = null;
 let safeguarding: string | null = null;
-let draft: Record<string, string> = { category: Astro.url.searchParams.get('about') ?? '' };
+let draft: Record<string, string> = { category: Astro.url.searchParams.get('about') ?? '', subject: String(Astro.url.searchParams.get('subject') ?? '').slice(0, SUBJECT_MAX) };
 const startedAt = Date.now();
 
 if (Astro.request.method === 'POST' && configured) {

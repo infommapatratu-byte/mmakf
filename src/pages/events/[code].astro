@@ -15,6 +15,8 @@ import { readSubmission } from '@/lib/form-intake';
 import { publicFeeList, findFee, priceText, payLink } from '@/db/public-fees';
 import { publicEventByCode, register, sendRegistrationEmail, ROLES, STATUS_LABEL, RegistrationError, type Role } from '@/db/event-registrations';
 import { isActive, whoFor } from '@/db/activations';
+import EventSponsors from '@/components/EventSponsors.astro';
+import { publicSponsorship } from '@/db/sponsors';
 
 export const prerender = false;
 const code = String(Astro.params.code ?? '').toUpperCase();
@@ -57,6 +59,11 @@ if (Astro.request.method === 'POST' && page) {
 
 const e: any = page?.event ?? null;
 const settings = page?.settings ?? null;
+// Its sponsors and partners, and the sponsorship it offers, once the office publishes them (src/db/sponsors.ts).
+let sponsorship: Awaited<ReturnType<typeof publicSponsorship>> = { sponsors: [], packages: [] };
+if (e?.id) {
+  try { sponsorship = await publicSponsorship(db(), e.id); } catch { /* the page stands without it */ }
+}
 let fee: { text: string; href: string | null; label: string } | null = null;
 if (page && settings?.feeCode) {
   try {
@@ -197,6 +204,9 @@ const officialRoles = ['referee', 'judge', 'technical_official', 'medical'];
             )}
           </div>
         </div>
+        {(sponsorship.sponsors.length > 0 || sponsorship.packages.length > 0) && (
+          <div class="container"><EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={e.title} /></div>
+        )}
       </section>
     </>
   )}

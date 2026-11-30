@@ -1,0 +1,259 @@
+---
+// Enrol and pay on the page you are on (owner, 30 November 2026: "when clicking
+// on enroll it shows [it] as another page as to login"). Any link marked
+// data-enrol opens this review instead of leaving the page:
+//   · signed in with a member record: the course, the months (or the extra
+//     classes), the one-time admission when it is owed, the total, then the
+//     payment window — POST /api/pay/fee prices the order from the fee register,
+//     exactly as /fees does;
+//   · not signed in: sign in right here, or register in one form and come back
+//     with this review open (?enrol=<code>);
+//   · signed in without a member record: finish it (one short form), and back.
+// Without JavaScript the link still works: it goes where it always went.
+import type { PayerContext } from '@/lib/payer-context';
+interface Props { ctx: PayerContext; returnTo: string }
+const { ctx, returnTo } = Astro.props;
+const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.onlinePayment ? 'offline' : 'pay';
+---
+<dialog id="enrol-dialog" class="ed" aria-labelledby="ed-title" data-state={state} data-return={returnTo} data-admission={String(ctx.admissionDue)}>
+  <form class="ed-form" novalidate data-no-upgrade>
+    <div class="ed-head">
+      <div>
+        <p class="ed-step">{state === 'pay' ? 'Check the details, then pay' : 'Enrol'}</p>
+        <h2 id="ed-title" tabindex="-1">{state === 'pay' ? 'Review and pay' : state === 'signin' ? 'Sign in to enrol' : state === 'record' ? 'One step first' : 'Enrol'}</h2>
+      </div>
+      <button type="button" class="ed-close" data-close aria-label="Close">×</button>
+    </div>
+    <div class="ed-body">
+      <div class="ed-sum">
+        <p class="ed-fee"><strong data-ed-label></strong><span data-ed-price></span></p>
+        <p class="ed-about" data-ed-about hidden></p>
+      </div>
+
+      {state === 'pay' && (
+        <div data-ed-pay>
+          <div class="ed-row" data-ed-months hidden>
+            <label class="input-label" for="ed-months">Months</label>
+            <select class="input" id="ed-months" name="months">
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option value={String(m)}>{m} {m === 1 ? 'month' : 'months'}</option>)}
+            </select>
+          </div>
+          <div class="ed-row" data-ed-classes hidden>
+            <label class="input-label" for="ed-classes" data-ed-classes-label>Extra classes or hours</label>
+            <input class="input" id="ed-classes" name="classes" type="number" min="1" max="31" step="1" value="1" inputmode="numeric" />
+          </div>
+          {ctx.students.length > 1 && (
+            <div class="ed-row">
+              <label class="input-label" for="ed-student">Student</label>
+              <select class="input" id="ed-student" name="studentId">
+                {ctx.students.map((st) => <option value={String(st.id)} data-admission={String(st.admission)}>{st.name}{st.id === ctx.personId ? ' (you)' : ''}</option>)}
+              </select>
+            </div>
+          )}
+          <div class="ed-row ed-two">
+            <div>
+              <label class="input-label" for="ed-email">Email (for the receipt)</label>
+              <input class="input" id="ed-email" name="email" type="email" autocomplete="email" required maxlength="254" value={ctx.payer?.email ?? ''} />
+            </div>
+            <div>
+              <label class="input-label" for="ed-phone">Mobile</label>
+              <input class="input" id="ed-phone" name="phone" type="tel" autocomplete="tel" required maxlength="20" inputmode="tel" value={ctx.payer?.phone ?? ''} />
+            </div>
+          </div>
+          <div class="ed-row">
+            <label class="input-label" for="ed-coupon">Coupon code <span class="ed-muted">(optional)</span></label>
+            <input class="input" id="ed-coupon" name="coupon" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+          </div>
+          <p class="ed-line" data-ed-admission hidden></p>
+          <p class="ed-line" data-ed-prepay hidden>After payment the office confirms your batch and start date.</p>
+          <p class="ed-total">Total <strong data-ed-total></strong></p>
+          <p class="ed-err" data-ed-err role="alert" hidden></p>
+          <div class="ed-acts">
+            <button type="submit" class="btn btn-primary" data-ed-submit>Confirm and pay</button>
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+          </div>
+          <div data-ed-box></div>
+          <p class="ed-small">The amount is set by the federation's fee register. You are charged only when you complete the payment.</p>
+        </div>
+      )}
+
+      {state === 'signin' && (
+        <div class="ed-signin" data-ed-signin>
+          <div class="ed-row"><label class="input-label" for="ed-si-email">Email</label><input class="input" id="ed-si-email" type="email" autocomplete="email" maxlength="254" /></div>
+          <div class="ed-row"><label class="input-label" for="ed-si-pass">Password</label><input class="input" id="ed-si-pass" type="password" autocomplete="current-password" /></div>
+          <p class="ed-err" data-ed-err role="alert" hidden></p>
+          <div class="ed-acts">
+            <button type="button" class="btn btn-primary" data-ed-signin-go>Sign in and continue</button>
+          </div>
+          <div class="ed-new">
+            <p><strong>New to MMAKF?</strong> Create your account and member record in one form, about a minute. You come straight back here to pay.</p>
+            <a class="btn btn-ghost" data-ed-register href="/register">Register with MMAKF</a>
+          </div>
+        </div>
+      )}
+
+      {state === 'record' && (
+        <div class="ed-new">
+          <p>Your account has no member record yet: payments, receipts and courses hang on it. Finish it in one short form and you come straight back here.</p>
+          <a class="btn btn-primary" data-ed-record href="/my">Finish my member record</a>
+        </div>
+      )}
+
+      {state === 'offline' && (
+        <div class="ed-new">
+          <p>Online payment is not switched on just now. To enrol, write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> with the course name, and the office replies with how to pay.</p>
+        </div>
+      )}
+    </div>
+  </form>
+</dialog>
+
+<script>
+  import { openCheckout } from '@/scripts/pay-checkout';
+  const dialog = document.getElementById('enrol-dialog') as HTMLDialogElement | null;
+  if (dialog) {
+    const state = dialog.dataset.state || 'signin';
+    const q = <T extends Element = HTMLElement>(sel: string) => dialog.querySelector(sel) as T | null;
+    const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
+    const err = (t: string) => { const e = q('[data-ed-err]'); if (e) { e.textContent = t; (e as HTMLElement).hidden = !t; } };
+    let cur: { code: string; label: string; paise: number; monthly: boolean; perClass: string; admits: boolean; prepay: boolean } | null = null;
+    const studentSel = q<HTMLSelectElement>('#ed-student');
+    const admission = () => (!cur?.admits ? 0 : studentSel ? Number(studentSel.selectedOptions[0]?.dataset.admission || 0) : Number(dialog.dataset.admission || 0));
+    const count = () => {
+      if (cur?.monthly) return Number(q<HTMLSelectElement>('#ed-months')?.value) || 1;
+      if (cur?.perClass) { const n = Math.floor(Number(q<HTMLInputElement>('#ed-classes')?.value)); return n >= 1 && n <= 31 ? n : 1; }
+      return 1;
+    };
+    function total() {
+      if (!cur || state !== 'pay') return;
+      const n = count(); const adm = admission();
+      const unit = cur.monthly ? 'months' : cur.perClass === 'session' ? 'sessions' : 'classes';
+      const parts = [n > 1 ? `${n} ${unit}` : '', adm ? `incl. ${money(adm)} admission` : ''].filter(Boolean);
+      const t = q('[data-ed-total]'); if (t) t.textContent = money(cur.paise * n + adm) + (parts.length ? ` (${parts.join(', ')})` : '');
+      const a = q('[data-ed-admission]') as HTMLElement | null;
+      if (a) { a.hidden = !adm; a.textContent = adm ? `+ ${money(adm)} one-time admission, as a new student. It is never charged again.` : ''; }
+    }
+    const back = (code: string) => {
+      const u = new URL(dialog.dataset.return || location.pathname, location.origin);
+      u.searchParams.set('enrol', code);
+      return u.pathname + u.search;
+    };
+    function open(b: HTMLElement) {
+      cur = {
+        code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise || 0),
+        monthly: b.dataset.monthly === '1', perClass: b.dataset.perClass || '', admits: b.dataset.admits === '1', prepay: b.dataset.prepay === '1',
+      };
+      (q('[data-ed-label]') as HTMLElement).textContent = cur.label;
+      (q('[data-ed-price]') as HTMLElement).textContent = cur.paise ? ` · ${money(cur.paise)}${cur.monthly ? ' a month' : cur.perClass ? ` a ${cur.perClass}` : ''}` : '';
+      const about = q('[data-ed-about]') as HTMLElement;
+      about.textContent = b.dataset.about || ''; about.hidden = !b.dataset.about;
+      const m = q('[data-ed-months]') as HTMLElement | null; if (m) m.hidden = !cur.monthly;
+      const c = q('[data-ed-classes]') as HTMLElement | null; if (c) c.hidden = !cur.perClass;
+      const cl = q('[data-ed-classes-label]'); if (cl) cl.textContent = cur.perClass === 'session' ? 'Extra sessions or hours' : 'Extra classes or hours';
+      const pp = q('[data-ed-prepay]') as HTMLElement | null; if (pp) pp.hidden = !cur.prepay;
+      const reg = q<HTMLAnchorElement>('[data-ed-register]'); if (reg) reg.href = `/register?next=${encodeURIComponent(back(cur.code))}`;
+      const rec = q<HTMLAnchorElement>('[data-ed-record]'); if (rec) rec.href = `/my?next=${encodeURIComponent(back(cur.code))}`;
+      err('');
+      total();
+      dialog!.showModal();
+      dialog!.scrollTop = 0;
+      (q('#ed-title') as HTMLElement).focus({ preventScroll: true });
+    }
+    document.querySelectorAll<HTMLElement>('[data-enrol]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); open(b); }));
+    dialog.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+    q('#ed-months')?.addEventListener('change', total);
+    q('#ed-classes')?.addEventListener('input', total);
+    studentSel?.addEventListener('change', total);
+
+    // Sign in here; the page comes back with this review open.
+    q('[data-ed-signin-go]')?.addEventListener('click', async () => {
+      if (!cur) return;
+      const btn = q('[data-ed-signin-go]') as HTMLButtonElement;
+      err(''); btn.disabled = true; btn.textContent = 'Signing in…';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: q<HTMLInputElement>('#ed-si-email')!.value.trim(), password: q<HTMLInputElement>('#ed-si-pass')!.value }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) { location.assign(back(cur.code)); return; }
+        err(data.error || 'Sign-in failed.');
+      } catch { err('The sign-in could not be sent. Check your connection and try again.'); }
+      finally { btn.disabled = false; btn.textContent = 'Sign in and continue'; }
+    });
+
+    // Confirm and pay: the order is priced by the fee register, never this page.
+    dialog.querySelector('form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!cur || state !== 'pay') return;
+      const email = q<HTMLInputElement>('#ed-email')!.value.trim();
+      const phone = q<HTMLInputElement>('#ed-phone')!.value.trim();
+      if (!email || !phone) return err('Give an email for the receipt and a mobile number.');
+      const btn = q('[data-ed-submit]') as HTMLButtonElement;
+      btn.disabled = true; btn.textContent = 'Preparing payment…'; err('');
+      try {
+        const res = await fetch('/api/pay/fee', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({
+            feeCode: cur.code, months: cur.monthly ? count() : 1, classes: cur.perClass ? count() : undefined,
+            email, phone, coupon: q<HTMLInputElement>('#ed-coupon')?.value || '', studentId: studentSel?.value || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.checkout) {
+          err(data?.error || 'The payment could not be started. Nothing has been charged.');
+          if (data?.href) { const a = document.createElement('a'); a.href = data.href; a.textContent = ' Go there →'; q('[data-ed-err]')?.appendChild(a); }
+          return;
+        }
+        const r = await openCheckout(data, q('[data-ed-box]') as HTMLElement, {
+          description: data.description || cur.label,
+          onPaid: () => { err(''); (q('[data-ed-box]') as HTMLElement).textContent = `Payment submitted. MMAKF confirms it and emails the receipt to ${email}. Your order number is ${data.orderNo}.`; btn.hidden = true; },
+          onClosed: () => err(`The payment window was closed, so nothing has been charged. Order ${data.orderNo} stays open; press Confirm and pay to finish.`),
+        });
+        if (r.kind === 'unavailable') err('The payment window could not be loaded. Nothing has been charged. Please try again.');
+      } catch {
+        err('The payment could not be started. Check your connection and try again. Nothing has been charged.');
+      } finally {
+        btn.disabled = false; btn.textContent = 'Confirm and pay';
+      }
+    });
+
+    // Back from signing in or registering: the same review, open.
+    const want = new URLSearchParams(location.search).get('enrol');
+    if (want) {
+      const b = Array.from(document.querySelectorAll<HTMLElement>('[data-enrol]')).find((x) => x.dataset.code === want);
+      if (b) { if (document.readyState === 'complete') open(b); else window.addEventListener('load', () => open(b), { once: true }); }
+    }
+  }
+</script>
+
+<style>
+  .ed { margin: auto; border: 0; border-radius: var(--radius-lg, 18px); padding: 0; width: min(540px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.25); }
+  .ed::backdrop { background: rgba(20, 16, 12, .55); }
+  .ed-form { padding: 0; }
+  .ed-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; background: #1B1814; padding: 18px 22px 16px; position: sticky; top: 0; z-index: 1; }
+  .ed-step { margin: 0; font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #D9BC66; }
+  .ed-head h2 { font-family: var(--font-display); font-size: 1.45rem; font-weight: 700; margin: 2px 0 0; color: #fff; }
+  .ed-close { background: none; border: 0; font-size: 1.8rem; line-height: 1; cursor: pointer; color: #E4DED2; padding: 2px 8px; min-width: 44px; min-height: 44px; }
+  .ed-body { padding: 18px 22px 20px; display: grid; gap: 12px; }
+  .ed-sum { padding: 14px 16px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--border); }
+  .ed-fee { margin: 0; color: var(--off-white); }
+  .ed-fee strong { color: var(--white); }
+  .ed-about { margin: 8px 0 0; font-size: .88rem; color: var(--off-white); }
+  .ed-row { margin-top: 10px; }
+  .ed-row[hidden], [data-ed-months][hidden], [data-ed-classes][hidden] { display: none; }
+  .ed-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 520px) { .ed-two { grid-template-columns: 1fr; } }
+  .ed-line { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--card-2); font-size: .86rem; }
+  .ed-line[hidden] { display: none; }
+  .ed-total { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 1.08rem; }
+  .ed-err { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: #fdecea; color: #8e1212; font-size: .9rem; }
+  .ed-err[hidden] { display: none; }
+  .ed-err a { color: inherit; font-weight: 600; }
+  .ed-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .ed-acts .btn { min-height: 46px; }
+  .ed-new { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); display: grid; gap: 10px; }
+  .ed-new p { margin: 0; }
+  .ed-muted, .ed-small { color: var(--muted); font-size: .82rem; }
+  .ed-small { margin: 12px 0 0; }
+</style>

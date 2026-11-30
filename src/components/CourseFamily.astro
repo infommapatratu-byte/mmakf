@@ -7,6 +7,7 @@ import { payLink, isPayableNow, priceText, rupees, type PublicFee } from '@/db/p
 import { programmesForFee } from '@/data/academy-catalogue';
 import { MODE_LABEL, MODE_NOTE, TIER_LABEL, offeredFor, tierLabel, type FamilyOffer, type TierOption, type Tier } from '@/lib/course-tiers';
 import ShareButton from '@/components/ShareButton.astro';
+import { enrolAttrs } from '@/lib/enrol';
 import BeltPath from '@/components/BeltPath.astro';
 import WhatToBring from '@/components/WhatToBring.astro';
 
@@ -18,14 +19,14 @@ const schoolOf = offer.fees.map((f) => programmesForFee(f.code).programmes[0]?.s
 
 function action(o: TierOption): { href: string; label: string; note: string | null } {
   if (o.enquiry) return { href: o.enquiry.href, label: o.enquiry.label, note: o.enquiry.note };
-  if (!o.fee) return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask for a price', note: o.quoteNote };
+  if (!o.fee) return { href: `/support?about=training&subject=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask for a price', note: o.quoteNote };
   const f: PublicFee = o.fee;
   if (isPayableNow(f)) {
     const go = payLink(f, signedIn);
     return { href: go.href, label: go.label === 'Pay now' ? 'Enrol and pay' : go.label, note: null };
   }
   const note = f.state === 'scheduled' && f.from ? `Opens on ${f.from}.` : f.state === 'opening' ? 'Online payment opens soon.' : 'The fee is being confirmed by the federation office.';
-  return { href: `/contact?topic=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask the office', note };
+  return { href: `/support?about=training&subject=${encodeURIComponent(`${fam.title}: ${TIER_LABEL[o.tier]} (${MODE_LABEL[o.mode]})`)}`, label: 'Ask the office', note };
 }
 const modeNames = offer.modes.map((m) => MODE_LABEL[m.mode].toLowerCase());
 // Extra classes beyond the month, in its ratio (owner, 29 November 2026). Where
@@ -110,9 +111,9 @@ const cell = (mode: string, tier: Tier) => {
                 )}
                 <ul class="cf-inc">{o.includes.map((x) => <li>{x}</li>)}</ul>
                 {a.note && <p class="cf-note">{a.note}</p>}
-                <a class={`btn ${o.enquiry || (o.fee && isPayableNow(o.fee)) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href}>{a.label}</a>
-                {!o.enquiry && o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href}>Pay for one session</a>)}
-                {extraButton(o) && <a class="btn btn-ghost cf-go" href={payLink(o.extra!.fee, signedIn).href}>Pay for extra {units(o.extra!.plan.unit)}</a>}
+                <a class={`btn ${o.enquiry || (o.fee && isPayableNow(o.fee)) ? 'btn-primary' : 'btn-ghost'} cf-go`} href={a.href} {...(!o.enquiry ? enrolAttrs(o.fee) : {})}>{!o.enquiry && o.fee && isPayableNow(o.fee) ? 'Enrol now' : a.label}</a>
+                {!o.enquiry && o.more.filter((x) => isPayableNow(x)).map((x) => <a class="btn btn-ghost cf-go" href={payLink(x, signedIn).href} {...enrolAttrs(x)}>Pay for one session</a>)}
+                {extraButton(o) && <a class="btn btn-ghost cf-go" href={payLink(o.extra!.fee, signedIn).href} {...enrolAttrs(o.extra!.fee)}>Pay for extra {units(o.extra!.plan.unit)}</a>}
               </article>
             );
           })}

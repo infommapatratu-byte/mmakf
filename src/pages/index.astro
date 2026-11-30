@@ -103,7 +103,7 @@ const monthShort = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).t
 // The competition desk's own pages, as quick links under the events.
 const SPORT_TABS = [
   { href: '/national-karate-league', t: 'National Karate League' },
-  { href: '/compete', t: 'Online registration' },
+  { href: '/enter', t: 'Online registration' },
   { href: '/competitions', t: 'Competitions and results' },
   { href: '/events', t: 'Calendar' },
   { href: '/rankings', t: 'Rankings' },
@@ -200,8 +200,8 @@ const more = news.slice(1, 3);
           <div class="hp-league-acts">
             <a class="btn btn-primary" href={league ? `/national-karate-league/${league.code}` : '/national-karate-league'}>About the league</a>
             {league?.registrationOpen
-              ? <a class="btn hp-btn-light" href="/compete">Register now</a>
-              : <a class="btn hp-btn-line" href="/compete">Online registration</a>}
+              ? <a class="btn hp-btn-light" href={`/enter/${encodeURIComponent(league.code)}`}>Register now</a>
+              : <a class="btn hp-btn-line" href="/enter">Online registration</a>}
           </div>
         </article>
         <div class="hp-events">

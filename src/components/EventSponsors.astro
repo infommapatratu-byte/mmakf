@@ -1,0 +1,126 @@
+---
+// An event's sponsors and partners, and the sponsorship it offers
+// (src/db/sponsors.ts, drizzle/0127). Only what the office has published.
+// Logos are shown as they are uploaded, on the page itself: the desk makes a
+// plain background transparent when the logo is added (/admin/sponsors).
+import { groupSponsors, type SponsorView, type PackageView } from '@/db/sponsors';
+import { categoryLabel, bigRupees, SPONSOR_CATEGORIES } from '@/lib/sponsors';
+
+interface Props { sponsors: SponsorView[]; packages: PackageView[]; eventTitle: string; show?: 'sponsors' | 'sponsorship' }
+const { sponsors, packages, eventTitle, show } = Astro.props;
+const groups = groupSponsors(sponsors);
+// An enquiry is a conversation with the office (/support, /my/support when signed in), its subject filled in.
+const enquire = (title: string) => `/support?about=sponsorship&subject=${encodeURIComponent(`Sponsorship: ${title}, ${eventTitle}`)}`;
+// Serving the event as a supplier: the partner application, by kind (src/db/event-ops.ts).
+const SERVE = [
+  { kind: 'catering', label: 'Food and catering' },
+  { kind: 'hotel', label: 'Hotels' },
+  { kind: 'transport', label: 'Transport' },
+  { kind: 'media', label: 'Media' },
+  { kind: 'fitness', label: 'Fitness and sports science' },
+  { kind: 'medical', label: 'Medical' },
+  { kind: 'security', label: 'Security' },
+  { kind: 'venue', label: 'Venues' },
+  { kind: 'vendor', label: 'Vendors and suppliers' },
+];
+const sponsorKinds = new Set(SPONSOR_CATEGORIES.filter((c) => c.group === 'sponsor').map((c) => c.key));
+const lead = packages.filter((p) => sponsorKinds.has(p.category));
+const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
+---
+{(show == null || show === 'sponsors') && groups.length > 0 && (
+  <section class="es" aria-labelledby="es-h" id="sponsors">
+    <h2 id="es-h">Sponsors and partners</h2>
+    {groups.map((g) => (
+      <div class:list={['es-group', { 'es-lead': g.category === 'title' || g.category === 'co_sponsor' }]}>
+        <h3 class="es-cat">{categoryLabel(g.category)}{g.sponsors.length > 1 && !/s$/.test(categoryLabel(g.category)) ? 's' : ''}</h3>
+        <ul class="es-logos" role="list">
+          {g.sponsors.map((sp) => {
+            const inner = sp.logoUrl
+              ? <img src={sp.logoUrl} alt={sp.name} loading="lazy" decoding="async" />
+              : <span class="es-name">{sp.name}</span>;
+            return (
+              <li class="es-logo">
+                {sp.website ? <a href={sp.website} target="_blank" rel="sponsored noopener" aria-label={`${sp.name} (opens their website)`}>{inner}</a> : inner}
+                {sp.tagline && <p class="es-tag">{sp.tagline}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    ))}
+  </section>
+)}
+
+{(show == null || show === 'sponsorship') && packages.length > 0 && (
+  <section class="es es-offer" aria-labelledby="es-offer-h" id="sponsorship">
+    <h2 id="es-offer-h">Sponsorship</h2>
+    <p class="es-lead-p">Put your brand on {eventTitle}: national championship karate, athletes from every state, and their families, coaches and clubs.</p>
+    {lead.length > 0 && (
+      <ul class="es-pkgs" role="list">
+        {lead.map((p) => (
+          <li class:list={['es-pkg', { 'es-pkg-top': p.category === 'title' }]}>
+            <p class="es-pkg-k">{categoryLabel(p.category)}{p.slots === 1 ? ' · one only' : p.slots ? ` · ${p.slots} available` : ''}</p>
+            <h3 class="es-pkg-t">{p.title}</h3>
+            <p class="es-price">{p.pricePaise != null ? bigRupees(p.pricePaise) : 'Price on request'}</p>
+            {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
+            <a class={`btn ${p.category === 'title' ? 'btn-primary' : 'btn-ghost'} es-go`} href={enquire(p.title)}>Enquire</a>
+          </li>
+        ))}
+      </ul>
+    )}
+    {partnerPkgs.length > 0 && (
+      <>
+        <h3 class="es-sub">Official partners</h3>
+        <ul class="es-partners" role="list">
+          {partnerPkgs.map((p) => (
+            <li>
+              <details>
+                <summary><span>{p.title}</span><span class="es-pp">{p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span></summary>
+                {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
+                <a class="es-link" href={enquire(p.title)}>Enquire about the {p.title.replace(/^Official /, '').toLowerCase()} →</a>
+              </details>
+            </li>
+          ))}
+        </ul>
+      </>
+    )}
+    <div class="es-serve">
+      <h3 class="es-sub">Serve the event</h3>
+      <p>Caterers, hotels, transport, media, fitness and medical providers, security, venues and suppliers apply once, and are approved by the federation office.</p>
+      <p class="es-chips">{SERVE.map((x) => <a class="pill" href={`/partners/apply?kind=${x.kind}`}>{x.label}</a>)}</p>
+    </div>
+  </section>
+)}
+
+<style>
+  .es { margin-top: 34px; scroll-margin-top: 96px; }
+  .es h2 { margin: 0 0 14px; }
+  .es-group { margin: 0 0 18px; }
+  .es-cat { margin: 0 0 10px; font-size: .78rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .es-logos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 18px 34px; }
+  .es-logo { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+  .es-logo a { display: inline-flex; border-radius: 8px; }
+  /* Transparent logos sit on the page itself; the height keeps every logo in proportion. */
+  .es-logo img { display: block; height: 56px; width: auto; max-width: min(240px, 70vw); object-fit: contain; }
+  .es-lead .es-logo img { height: 84px; max-width: min(340px, 80vw); }
+  .es-name { font-family: var(--font-display); font-size: 1.3rem; font-weight: 700; color: var(--white); }
+  .es-tag { margin: 0; font-size: .8rem; color: var(--muted); }
+  .es-lead-p { margin: 0 0 16px; color: var(--off-white); max-width: 72ch; }
+  .es-pkgs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+  .es-pkg { display: flex; flex-direction: column; gap: 6px; padding: 18px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); min-width: 0; }
+  .es-pkg-top { border-color: var(--gold-2, var(--gold)); box-shadow: 0 0 0 1px var(--gold-dim, rgba(160,124,30,.3)); }
+  .es-pkg-k { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--red); }
+  .es-pkg-t { margin: 0; font-family: var(--font-display); font-size: 1.2rem; color: var(--white); }
+  .es-price { margin: 0; font-size: 1.5rem; font-weight: 700; color: var(--white); }
+  .es-ben { margin: 4px 0 6px; padding-left: 18px; display: grid; gap: 4px; font-size: .9rem; color: var(--off-white); }
+  .es-go { margin-top: auto; min-height: 46px; justify-content: center; }
+  .es-sub { margin: 22px 0 10px; font-size: 1.05rem; color: var(--white); }
+  .es-partners { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px; }
+  .es-partners details { border: 1px solid var(--border); border-radius: 12px; background: var(--card); padding: 0 14px; }
+  .es-partners summary { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; cursor: pointer; font-weight: 600; color: var(--white); min-height: 44px; align-items: center; }
+  .es-pp { font-weight: 500; font-size: .88rem; color: var(--muted); white-space: nowrap; }
+  .es-link { display: inline-block; margin: 0 0 12px; font-size: .9rem; color: var(--red); }
+  .es-serve p { margin: 0 0 10px; color: var(--off-white); max-width: 72ch; }
+  .es-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .es-chips a { text-decoration: none; }
+</style>

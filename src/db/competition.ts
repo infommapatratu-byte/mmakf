@@ -669,9 +669,21 @@ export async function checkEntryEligibility(
     : `${asOf} (date of entry; this event states no start date)`;
 
   // 1. The person's own record must be in good standing.
+  //
+  //    A record the person made themselves at /register is 'pending' until the
+  //    office verifies it. That is not bad standing: refusing it turned away
+  //    every athlete who registered online, so nobody could enter (owner, 30
+  //    November 2026: "no one is registering"). It passes, and says so; the
+  //    entry list is still reviewed before the draw. Inactive, suspended and
+  //    deceased records are refused as before.
   const personActive = person.status === 'active';
-  checks.push({ rule: 'person_active', passed: personActive, detail: `person status ${person.status}` });
-  if (!personActive) reasons.push('The membership record is not active.');
+  const personPending = person.status === 'pending';
+  checks.push({
+    rule: 'person_active',
+    passed: personActive || personPending,
+    detail: personPending ? 'person status pending: a self-registered record awaiting the office’s verification' : `person status ${person.status}`,
+  });
+  if (!personActive && !personPending) reasons.push('The membership record is not active.');
 
   // 2. A current membership covering the day of competition. Insurance and
   //    safeguarding hang off this; a lapsed membership is not a technicality.
@@ -681,15 +693,24 @@ export async function checkEntryEligibility(
   ));
   const covering = memberships.filter((m: any) =>
     m.validFrom <= asOf && (!m.validTo || m.validTo >= asOf));
-  const membershipOk = covering.length > 0;
+  // An athlete pays no membership (src/db/student-rule.ts): a registered member
+  // record with its MMAKF member ID IS their membership, and they never hold a
+  // membership term. Only a person who has held terms and let them lapse is
+  // refused for the lapse.
+  const anyTerm = memberships.length > 0 || (await db.select({ id: s.memberships.id }).from(s.memberships)
+    .where(eq(s.memberships.personId, personId)).limit(1)).length > 0;
+  const registeredMember = !anyTerm && Boolean(person.federationId);
+  const membershipOk = covering.length > 0 || registeredMember;
   checks.push({
     rule: 'membership_active',
     passed: membershipOk,
-    detail: membershipOk
+    detail: covering.length > 0
       ? `${covering.length} active membership(s) covering ${asOfLabel}`
-      : memberships.length
-        ? `${memberships.length} active membership(s) on record, none covering ${asOfLabel}`
-        : `no active membership on record covering ${asOfLabel}`,
+      : registeredMember
+        ? `registered member ${person.federationId}; an athlete holds no membership term (student rule)`
+        : memberships.length
+          ? `${memberships.length} active membership(s) on record, none covering ${asOfLabel}`
+          : `no active membership on record covering ${asOfLabel}`,
   });
   if (!membershipOk) reasons.push(`No active federation membership covering ${asOfLabel}.`);
 
@@ -1197,6 +1218,14 @@ export interface PublicEntryInput {
    * form showed, so a policy replaced while the form was open is read again.
    */
   policy?: { accept?: boolean; name?: string; actingAs?: 'self' | 'guardian'; version?: string } | null;
+  /**
+   * The signed-in account's own member record (owner, 30 November 2026: one
+   * smooth form, /enter/<code>). Set by the endpoint from the session, never
+   * from the request body; when set, the number and date of birth are not asked.
+   */
+  selfPersonId?: number | null;
+  /** The athlete's gender as they state it on the form: kept only when their record has none ('female' | 'male'). */
+  declaredGender?: string | null;
 }
 
 // ─── Participation policies (the event's withdrawal, refund and substitution terms) ──
@@ -1308,16 +1337,17 @@ export async function submitPublicEntry(
   const categoryCode = intakeField(input.categoryCode, 64).toUpperCase();
   const federationId = intakeField(input.federationId, 64).toUpperCase();
   const dob = intakeField(input.dob, 10);
+  const selfPersonId = Number.isInteger(input.selfPersonId) && (input.selfPersonId as number) > 0 ? (input.selfPersonId as number) : null;
 
   if (!eventCode || !categoryCode) {
     throw new CompetitionError('unknown_category', 'Choose the event and the category you are entering.');
   }
-  if (!federationId) {
+  if (!selfPersonId && !federationId) {
     throw new CompetitionError('unknown_competitor', 'Your federation membership number is required.');
   }
   // Checked before the lookup so a malformed date is a clear message rather
   // than an unhelpful "no member matches".
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || Number.isNaN(Date.parse(`${dob}T00:00:00Z`))) {
+  if (!selfPersonId && (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || Number.isNaN(Date.parse(`${dob}T00:00:00Z`)))) {
     throw new CompetitionError('bad_date_of_birth', 'Give the date of birth as YYYY-MM-DD.');
   }
 
@@ -1349,14 +1379,32 @@ export async function submitPublicEntry(
   // The competitor, from the register. Membership number AND date of birth, so
   // a number quoted on a certificate is not on its own enough to enter somebody
   // else. One message for both failures — see the note above.
-  const person = (await db.select().from(s.persons)
-    .where(and(eq(s.persons.federationId, federationId), eq(s.persons.dob, dob)))
-    .limit(1))[0];
+  let person = selfPersonId
+    ? (await db.select().from(s.persons).where(eq(s.persons.id, selfPersonId)).limit(1))[0]
+    : (await db.select().from(s.persons)
+        .where(and(eq(s.persons.federationId, federationId), eq(s.persons.dob, dob)))
+        .limit(1))[0];
   if (!person) {
     throw new CompetitionError(
       'unknown_competitor',
-      'No federation member matches that membership number and date of birth.'
+      selfPersonId
+        ? 'Your account has no member record yet. Finish it on My MMAKF (one short form), then enter.'
+        : 'No federation member matches that membership number and date of birth.'
     );
+  }
+
+  // The athlete's own statement of their gender, for a record that has none:
+  // a gendered category cannot be checked without it. Never overwrites a
+  // recorded value; the office sees it was self-declared.
+  const declared = intakeField(input.declaredGender, 10).toLowerCase();
+  if (!person.gender && (declared === 'female' || declared === 'male')) {
+    await db.update(s.persons).set({ gender: declared, updatedAt: new Date() })
+      .where(and(eq(s.persons.id, person.id), isNull(s.persons.gender)));
+    await writeAudit(db, ctx, {
+      entityType: 'person', entityId: person.id, action: 'update',
+      newValue: { gender: declared, source: 'self-declared on a competition entry', eventCode: event.code },
+    });
+    person = { ...person, gender: declared };
   }
 
   /** The existing entry for this competitor in this category, if there is one. */

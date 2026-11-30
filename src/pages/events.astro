@@ -89,7 +89,8 @@ const news = withPress(newsItems);
             </div>
             <div class="event-right">
               {registering.has(e.code) && !COMPETITION_KINDS.includes(e.kind) && <a href={`/events/${encodeURIComponent(e.code)}#register`} class="btn btn-primary">Register</a>}
-              {e.status === 'registration_open' && COMPETITION_KINDS.includes(e.kind) && <a href={`/compete/${encodeURIComponent(e.code)}`} class="btn btn-primary">Register a team</a>}
+              {e.status === 'registration_open' && COMPETITION_KINDS.includes(e.kind) && <a href={`/enter/${encodeURIComponent(e.code)}`} class="btn btn-primary">Register</a>}
+              {e.status === 'registration_open' && COMPETITION_KINDS.includes(e.kind) && <a href={`/compete/${encodeURIComponent(e.code)}`} class="btn btn-ghost">Register a team</a>}
               {registering.has(e.code) && COMPETITION_KINDS.includes(e.kind) && <a href={`/events/${encodeURIComponent(e.code)}#register`} class="btn btn-ghost">Coaches, referees, judges</a>}
               <a href={`/events/${encodeURIComponent(e.code)}`} class="btn btn-ghost">Event page</a>
             </div>
@@ -139,7 +140,7 @@ const news = withPress(newsItems);
         </p>
       </div>
       <div class="fade">
-        <p class="ev-team">Registering a club or state team? Use <a href="/compete">online team registration</a>.</p>
+        <p class="ev-team">Registering yourself? <a href="/enter">Athlete registration</a> is one page. Registering a club or state team? Use <a href="/compete">team registration</a>.</p>
         {openEntries.length === 0 ? (
           <div class="card ev-form">
             <p class="ev-none-h">No competition is open for entries just now.</p>

@@ -42,7 +42,7 @@ const NOTICE: Record<string, string> = {
 };
 let error: string | null = null;
 let safeguarding: string | null = null;
-let draft = { category: String(Astro.url.searchParams.get('about') ?? ''), subject: '', body: '' };
+let draft = { category: String(Astro.url.searchParams.get('about') ?? ''), subject: String(Astro.url.searchParams.get('subject') ?? '').slice(0, SUBJECT_MAX), body: '' };
 
 if (Astro.request.method === 'POST' && principal && userId) {
   const form = await readSubmission(Astro.request);
