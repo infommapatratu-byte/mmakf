@@ -16,7 +16,8 @@ import { readSubmission } from '@/lib/form-intake';
 import { rateLimit } from '@/lib/ratelimit';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { sponsorableEvents, deskSponsorship, saveSponsor, setSponsorStatus, deleteSponsor, savePackage, SponsorError } from '@/db/sponsors';
-import { SPONSOR_CATEGORIES, categoryLabel, bigRupees } from '@/lib/sponsors';
+import { SPONSOR_CATEGORIES, categoryLabel, bigRupees, packageSlug, CONTRIBUTION_OPTIONS, BUDGET_OPTIONS, OBJECTIVE_OPTIONS } from '@/lib/sponsors';
+import { deskSponsorshipApplications, setSponsorshipApplicationStatus, SponsorshipApplicationError, STATUS_LABEL } from '@/db/sponsorship-applications';
 
 export const prerender = false;
 const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
@@ -60,6 +61,11 @@ if (Astro.request.method === 'POST' && isConfigured() && event) {
         await deleteSponsor(db(), ctx, Number(get('id')));
         return Astro.redirect(self(`&done=${encodeURIComponent('Removed.')}`), 303);
       }
+      if (act === 'app-status') {
+        // An application from a package's page (src/db/sponsorship-applications.ts).
+        const r = await setSponsorshipApplicationStatus(db(), ctx, Number(get('id')), String(get('status') ?? ''), get('note') == null ? undefined : String(get('note')));
+        return Astro.redirect(self(`&done=${encodeURIComponent(`${r.ref}: ${STATUS_LABEL[r.status]}.${r.status === 'agreed' ? ' Add the sponsor below with its logo, and press Publish when the agreement is signed.' : ''}`)}#a-${r.id}`), 303);
+      }
       if (act === 'save-package') {
         const r = await savePackage(db(), ctx, { ...fields, eventId: event.id });
         return Astro.redirect(self(`&done=${encodeURIComponent(`${r.title} saved.`)}#p-${r.id}`), 303);
@@ -67,8 +73,9 @@ if (Astro.request.method === 'POST' && isConfigured() && event) {
       throw new SponsorError('unknown', 'Unknown action. Nothing was changed.');
     } catch (err: any) {
       Astro.response.status = err?.name === 'ForbiddenError' ? 403 : 400;
-      error = err instanceof SponsorError ? err.message : err?.name === 'ForbiddenError' ? 'Your account cannot do that.' : 'That could not be saved just now. Nothing was changed.';
-      if (!(err instanceof SponsorError)) console.error('[admin/sponsors] failed', err);
+      const known = err instanceof SponsorError || err instanceof SponsorshipApplicationError;
+      error = known ? err.message : err?.name === 'ForbiddenError' ? 'Your account cannot do that.' : 'That could not be saved just now. Nothing was changed.';
+      if (!known) console.error('[admin/sponsors] failed', err);
     }
   }
 }
@@ -77,6 +84,13 @@ let data: Awaited<ReturnType<typeof deskSponsorship>> = { sponsors: [], packages
 if (canRead && event && isConfigured()) {
   try { data = await deskSponsorship(db(), ctx, event.id); } catch (err) { console.error('[admin/sponsors] read', err); error = error ?? 'The sponsors could not be read just now.'; }
 }
+let applications: Awaited<ReturnType<typeof deskSponsorshipApplications>> = [];
+if (canRead && event && isConfigured()) {
+  try { applications = await deskSponsorshipApplications(db(), ctx, event.id); } catch (err) { console.error('[admin/sponsors] applications', err); }
+}
+const newApps = applications.filter((a) => a.status === 'new').length;
+const optLabel = (list: ReadonlyArray<{ value: string; label: string }>, v: string | null) => (v ? list.find((o) => o.value === v)?.label ?? v : null);
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 const publicHref = event ? (event.seriesCode === 'NKL' ? `/national-karate-league/${encodeURIComponent(event.code)}#sponsors` : `/events/${encodeURIComponent(event.code)}#sponsors`) : null;
 const drafts = data.sponsors.filter((s) => s.status === 'draft').length;
 const sponsorCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'sponsor');
@@ -103,6 +117,49 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
         <noscript><button class="btn" type="submit">Show</button></noscript>
         {publicHref && <a class="ss-link" href={publicHref} target="_blank" rel="noopener">See the event page →</a>}
       </form>
+
+      <section class="ss-card" id="applications" aria-labelledby="ss-app-h">
+        <h2 id="ss-app-h">Sponsorship applications {newApps > 0 && <span class="ss-count">{newApps} new</span>}</h2>
+        <p class="ss-muted">Sent from each package's own page{event?.seriesCode === 'NKL' ? <> (<a href={`/national-karate-league/${encodeURIComponent(event.code)}/sponsorship`} target="_blank" rel="noopener">the sponsorship page</a>)</> : ''}. Call or write to the applicant, then mark where it stands. Agreeing does not show anyone on the event page: add the sponsor below and press Publish when the agreement is signed.</p>
+        {applications.length === 0 ? <p class="ss-muted">No application yet.</p> : (
+          <ul class="ss-list" role="list">
+            {applications.map((ap) => (
+              <li id={`a-${ap.id}`}>
+                <div class="ss-item">
+                  <span class="ss-what"><strong>{ap.organisation}</strong> · {ap.packageTitle} · <span class="ss-mono">{ap.ref}</span> · {when(ap.createdAt)}</span>
+                  <span class:list={['ss-chip', ap.status === 'agreed' ? 'ss-on' : ap.status === 'new' ? 'ss-new' : 'ss-off']}>{STATUS_LABEL[ap.status]}</span>
+                </div>
+                <dl class="ss-dl">
+                  <div><dt>Contact</dt><dd>{ap.contactName}{ap.designation ? `, ${ap.designation}` : ''}</dd></div>
+                  <div><dt>Mobile</dt><dd><a href={`tel:${ap.phone}`}>{ap.phone}</a></dd></div>
+                  {ap.email && <div><dt>Email</dt><dd><a href={`mailto:${ap.email}?subject=${encodeURIComponent(`${ap.packageTitle} — ${ap.ref}`)}`}>{ap.email}</a></dd></div>}
+                  {ap.city && <div><dt>City</dt><dd>{ap.city}</dd></div>}
+                  {ap.website && <div><dt>Website</dt><dd><a href={ap.website} target="_blank" rel="noopener nofollow">{ap.website.replace(/^https:\/\//, '')}</a></dd></div>}
+                  {ap.industry && <div><dt>Industry</dt><dd>{ap.industry}</dd></div>}
+                  {ap.contribution && <div><dt>Sponsoring with</dt><dd>{optLabel(CONTRIBUTION_OPTIONS, ap.contribution)}</dd></div>}
+                  {ap.budget && <div><dt>Budget</dt><dd>{optLabel(BUDGET_OPTIONS, ap.budget)}</dd></div>}
+                  {ap.objectives.length > 0 && <div><dt>Wants</dt><dd>{ap.objectives.map((o) => optLabel(OBJECTIVE_OPTIONS, o)).join(', ')}</dd></div>}
+                  {ap.gstin && <div><dt>GSTIN</dt><dd class="ss-mono">{ap.gstin}</dd></div>}
+                  {ap.message && <div class="ss-dl-wide"><dt>Message</dt><dd>{ap.message}</dd></div>}
+                  {ap.officeNote && <div class="ss-dl-wide"><dt>Office note</dt><dd>{ap.officeNote}</dd></div>}
+                </dl>
+                {canWrite && (
+                  <form method="post" class="ss-appform">
+                    <input type="hidden" name="act" value="app-status" />
+                    <input type="hidden" name="id" value={ap.id} />
+                    <label class="ss-note">Note <span class="ss-opt">(optional)</span><input class="input" name="note" maxlength="1000" value={ap.officeNote ?? ''} placeholder="Called on 3 Dec; proposal sent" /></label>
+                    <span class="ss-acts">
+                      {ap.status !== 'in_discussion' && <button class="btn btn-sm" type="submit" name="status" value="in_discussion">In discussion</button>}
+                      {ap.status !== 'agreed' && <button class="btn btn-sm btn-primary" type="submit" name="status" value="agreed">Agreed</button>}
+                      {ap.status !== 'declined' && <button class="btn btn-sm btn-ghost" type="submit" name="status" value="declined">Declined</button>}
+                    </span>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section class="ss-card" aria-labelledby="ss-list-h">
         <h2 id="ss-list-h">Sponsors and partners {drafts > 0 && <span class="ss-count">{drafts} waiting to be published</span>}</h2>
@@ -193,7 +250,7 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
             {data.packages.map((p) => (
               <li id={`p-${p.id}`}>
                 <div class="ss-item">
-                  <span class="ss-what"><strong>{p.title}</strong> · {p.pricePaise != null ? bigRupees(p.pricePaise) : 'on request'}{p.slots ? ` · ${p.slots} available` : ''}</span>
+                  <span class="ss-what"><strong>{p.title}</strong> · {p.pricePaise != null ? bigRupees(p.pricePaise) : 'on request'}{p.slots ? ` · ${p.slots} available` : ''}{event?.seriesCode === 'NKL' && p.status === 'published' && <> · <a href={`/national-karate-league/${encodeURIComponent(event.code)}/sponsorship/${packageSlug(p.title)}`} target="_blank" rel="noopener">its page</a></>}</span>
                   <span class:list={['ss-chip', p.status === 'published' ? 'ss-on' : 'ss-off']}>{p.status === 'published' ? 'Shown' : 'Hidden'}</span>
                 </div>
                 {canWrite && (
@@ -402,6 +459,15 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
   .ss-chip { font-size: 0.76rem; font-weight: 600; padding: 0.15rem 0.6rem; border-radius: 999px; }
   .ss-on { background: rgba(46, 125, 50, 0.12); color: #1b5e20; }
   .ss-off { background: var(--c-surface-2, #ececf0); color: var(--c-muted, #555); }
+  .ss-new { background: rgba(196, 120, 0, 0.14); color: #7a4a00; }
+  .ss-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+  .ss-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 0.4rem 1rem; margin: 0.6rem 0 0; }
+  .ss-dl dt { font-size: 0.76rem; color: var(--c-muted, #595959); }
+  .ss-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .ss-dl-wide { grid-column: 1 / -1; }
+  .ss-dl-wide dd { white-space: pre-wrap; }
+  .ss-appform { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: end; margin-top: 0.6rem; }
+  .ss-note { flex: 1 1 18rem; display: grid; gap: 0.25rem; font-size: 0.85rem; }
   .ss-acts { display: flex; gap: 0.4rem; }
   .ss-acts form { margin: 0; }
   .ss-edit { margin-top: 0.5rem; }

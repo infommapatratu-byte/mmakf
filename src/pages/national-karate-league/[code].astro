@@ -2,14 +2,17 @@
 // /national-karate-league/<event code> — one NKL edition, from the register.
 // A fact the office has not confirmed reads "To be confirmed", and the
 // SportsEvent structured data is emitted only when the dates are confirmed,
-// with a place only when the venue is (brief, Parts 2 and 35).
+// with a place only when the venue or the city is (brief, Parts 2 and 35):
+// the confirmed venue, or else the confirmed city, never a proposed one.
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicEditionByCode, activePolicy, publicAwards, AWARD_KINDS } from '@/db/nkl';
 import { publicFeeList, findFee } from '@/db/public-fees';
 import { editionFaq } from '@/lib/nkl-faq';
-import { faqGraph } from '@/lib/seo';
+import { faqGraph, firstFitting, schemaPrice, ORG_ID, SITE_ORIGIN } from '@/lib/seo';
+import { CREST_ABSOLUTE } from '@/lib/brand';
+import { bigRupees, shortDateRange } from '@/lib/sponsors';
 import { formatMinor } from '@/lib/inr';
 import RegistrationFees from '@/components/RegistrationFees.astro';
 import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
@@ -86,8 +89,18 @@ const faq = v && found ? editionFaq({
   hasTeamCategories: (found.categories as any[]).some((c) => c.discipline === 'team_kata' || c.discipline === 'team_kumite'),
   fees, awards, pricing: board, counts,
 }) : [];
+// Sponsorship, answered where people ask about the edition (owner, 3 December 2026).
+const titlePkg = sponsorship.packages.find((p) => p.category === 'title');
+if (v && sponsorship.packages.length > 0) {
+  faq.push({
+    q: `How can a company sponsor ${editionName}?`,
+    a: `${editionName} offers ${titlePkg ? `a title sponsorship (${titlePkg.pricePaise != null ? bigRupees(titlePkg.pricePaise) : 'price on request'}), ` : ''}`
+      + `co-sponsorship, associate sponsorship and official partnerships in money or in kind. Each package has its own page with what it includes, how payment works and the application form: `
+      + `${SITE_ORIGIN}/national-karate-league/${encodeURIComponent(v.code)}/sponsorship.`,
+  });
+}
 const faqLd = faqGraph(faq);
-const when = v ? (v.facts.dates.confirmed ? v.facts.dates.value : v.facts.dates.proposed ? `proposed for ${v.facts.dates.proposed}` : 'dates to be announced') : '';
+const when = v ? (v.facts.dates.confirmed ? (shortDateRange(v.confirmedStart, v.confirmedEnd) ?? v.facts.dates.value) : v.facts.dates.proposed ? `proposed for ${v.facts.dates.proposed}` : 'dates to be announced') : '';
 const where = v ? (v.facts.city.confirmed ? `, ${v.facts.city.value}` : v.facts.city.proposed ? `, proposed in ${v.facts.city.proposed}` : '') : '';
 const STATUS: Record<string, string> = {
   published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
@@ -105,24 +118,50 @@ const limits = (c: any) => {
   if (c.teamSize) bits.push(`teams of ${c.teamSize}`);
   return bits.join(' · ');
 };
+// The confirmed city as an address: "Guwahati, Assam" → locality and region.
+const cityParts = v?.facts.city.confirmed ? String(v.facts.city.value).split(',').map((x) => x.trim()).filter(Boolean) : [];
+const address = cityParts.length ? { '@type': 'PostalAddress', addressLocality: cityParts[0], ...(cityParts[1] ? { addressRegion: cityParts.slice(1).join(', ') } : {}), addressCountry: 'IN' } : null;
+const editionUrl = v ? `${SITE_ORIGIN}/national-karate-league/${encodeURIComponent(v.code)}` : '';
+// Entry fees as offers: approved figures only, each the price of one entry, open while registration is.
+const offers = v ? fees.slice(0, 8).map((f) => ({
+  '@type': 'Offer',
+  name: f.label,
+  price: schemaPrice(f.amountPaise),
+  priceCurrency: 'INR',
+  url: `${SITE_ORIGIN}/enter/${encodeURIComponent(v.code)}`,
+  ...(v.registrationOpen ? { availability: 'https://schema.org/InStock' } : {}),
+  ...(v.registrationOpen && found!.event.registrationClosesAt ? { validThrough: new Date(found!.event.registrationClosesAt).toISOString() } : {}),
+})) : [];
 const jsonLd = v && v.confirmedStart ? {
   '@context': 'https://schema.org',
   '@type': 'SportsEvent',
   name: editionName,
+  description: `${editionName}, the national karate championship of the Modern Martial Arts Karate-Do Federation of India: ${found!.categories.length} kata and kumite categories in age groups and weight divisions.`,
   sport: 'Karate',
   startDate: v.confirmedStart,
   ...(v.confirmedEnd ? { endDate: v.confirmedEnd } : {}),
   eventStatus: 'https://schema.org/EventScheduled',
-  url: `https://www.mmakf.in/national-karate-league/${encodeURIComponent(v.code)}`,
-  organizer: { '@type': 'SportsOrganization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
-  ...(v.facts.venue.confirmed ? {
-    location: { '@type': 'Place', name: v.facts.venue.value, ...(v.facts.city.confirmed ? { address: { '@type': 'PostalAddress', addressLocality: v.facts.city.value, addressCountry: 'IN' } } : {}) },
-  } : {}),
+  eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+  image: [CREST_ABSOLUTE],
+  url: editionUrl,
+  organizer: { '@type': 'SportsOrganization', '@id': ORG_ID, name: 'Modern Martial Arts Karate-Do Federation of India', url: SITE_ORIGIN },
+  ...(v.facts.venue.confirmed
+    ? { location: { '@type': 'Place', name: v.facts.venue.value, ...(address ? { address } : {}) } }
+    : address ? { location: { '@type': 'Place', name: v.facts.city.value, address } } : {}),
+  ...(offers.length ? { offers } : {}),
+  ...(sponsorship.sponsors.length ? { sponsor: sponsorship.sponsors.map((sp) => ({ '@type': 'Organization', name: sp.name, ...(sp.website ? { url: sp.website } : {}) })) } : {}),
 } : null;
+// The title a results page shows: the edition, what it is and where.
+const cityShort = cityParts[0] ?? null;
+const pageTitle = v ? firstFitting([
+  ...(cityShort ? [`${editionName} — Karate Championship in ${cityShort}`] : []),
+  `${editionName} — National Karate Championship`,
+  `${editionName} — Registration, categories and awards`,
+]) : 'Edition not found — MMAKF';
 ---
 <Base
-  title={v ? `${editionName} — Registration, categories and awards` : 'Edition not found — MMAKF'}
-  description={v ? `${editionName}, MMAKF's national karate championship: ${when}${where}. ${STATUS[v.status] ?? v.status}: online registration for clubs, state teams and athletes, ${found!.categories.length} kata and kumite categories in WKF age groups and weight divisions, entry fees, awards and results.` : 'This NKL edition is not published.'}
+  title={pageTitle}
+  description={v ? `${editionName}, ${when}${where}: MMAKF's national karate championship. ${STATUS[v.status] ?? v.status}: ${found!.categories.length} kata and kumite categories in WKF age groups and weight divisions; athletes and teams enter online. Fees, awards, results and sponsorship.` : 'This NKL edition is not published.'}
   breadcrumbs={v ? [{ name: 'National Karate League', url: '/national-karate-league' }, { name: v.title, url: `/national-karate-league/${encodeURIComponent(v.code)}` }] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
   {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
@@ -224,7 +263,7 @@ const jsonLd = v && v.confirmedStart ? {
           )}
         </section>
 
-        <EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={editionName} show="sponsorship" />
+        <EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={editionName} show="sponsorship" leagueCode={v.code} />
 
         {policy && (
           <section aria-labelledby="pol-h">

@@ -46,3 +46,37 @@ export const sponsorshipPackages = pgTable('sponsorship_packages', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** An application for one of an event's sponsorships or partnerships (migration 0130). */
+export const sponsorshipApplications = pgTable('sponsorship_applications', {
+  id: serial('id').primaryKey(),
+  /** MMAKF-SPN-<year>-<n>, quoted to the applicant. */
+  ref: text('ref').notNull(),
+  eventId: integer('event_id').notNull().references(() => competitionEvents.id),
+  packageId: integer('package_id').references(() => sponsorshipPackages.id),
+  category: text('category').notNull(),
+  /** The package's name when the application was sent. */
+  packageTitle: text('package_title').notNull(),
+  organisation: text('organisation').notNull(),
+  contactName: text('contact_name').notNull(),
+  designation: text('designation'),
+  email: text('email'),
+  phone: text('phone').notNull(),
+  city: text('city'),
+  website: text('website'),
+  industry: text('industry'),
+  gstin: text('gstin'),
+  /** cash | in_kind | both */
+  contribution: text('contribution'),
+  /** src/lib/sponsors.ts BUDGET_OPTIONS key */
+  budget: text('budget'),
+  objectives: jsonb('objectives').notNull().default([]),
+  message: text('message'),
+  /** new | in_discussion | agreed | declined | withdrawn */
+  status: text('status').notNull().default('new'),
+  officeNote: text('office_note'),
+  decidedByUserId: integer('decided_by_user_id').references(() => users.id),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

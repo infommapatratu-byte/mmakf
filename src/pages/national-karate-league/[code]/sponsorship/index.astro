@@ -1,0 +1,231 @@
+---
+// /national-karate-league/<code>/sponsorship — every sponsorship an edition
+// offers, each with its own page (owner, 3 December 2026: "dedicated pages for
+// these sponsors, what they will get and the payment, and all the forms, and
+// dedicated SEO and GEO").
+//
+// Everything on it comes from the register: the packages and their prices are
+// the office's (src/db/sponsors.ts), a date or city is stated as fact only once
+// it is confirmed (src/db/nkl.ts), and no audience size or reach is claimed.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { publicEditionByCode } from '@/db/nkl';
+import { publicSponsorship, groupSponsors } from '@/db/sponsors';
+import {
+  categoryLabel, bigRupees, packageSlug, sponsorshipFaq, packageAvailability,
+  SPONSORSHIP_STEPS, SPONSOR_CATEGORIES, CATEGORY_SUITS, shortDateRange,
+} from '@/lib/sponsors';
+import { faqGraph, itemListGraph, firstFitting, clipText } from '@/lib/seo';
+
+export const prerender = false;
+
+const code = String(Astro.params.code ?? '');
+let found: Awaited<ReturnType<typeof publicEditionByCode>> = null;
+let sponsorship: Awaited<ReturnType<typeof publicSponsorship>> = { sponsors: [], packages: [] };
+try {
+  found = isConfigured() ? await publicEditionByCode(db(), code) : null;
+  if (found) sponsorship = await publicSponsorship(db(), found.event.id);
+} catch {
+  found = null;
+}
+const v = found?.view ?? null;
+const packages = sponsorship.packages;
+if (!v || packages.length === 0) Astro.response.status = 404;
+
+const editionName = v ? (v.editionLabel && !v.title.includes(v.editionLabel) ? `${v.title} ${v.editionLabel}` : v.title) : '';
+const esc = (t: string) => t.replace(/[&<>"']/g, '');
+const fact = (f: { confirmed: boolean; value: string | null; proposed: string | null }) =>
+  f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'To be confirmed';
+const dates = v?.facts.dates.confirmed ? (shortDateRange(v.confirmedStart, v.confirmedEnd) ?? v.facts.dates.value) : null;
+const city = v?.facts.city.confirmed ? v.facts.city.value : null;
+const base = v ? `/national-karate-league/${encodeURIComponent(v.code)}` : '/national-karate-league';
+const pageUrl = `${base}/sponsorship`;
+const pkgHref = (title: string) => `${pageUrl}/${packageSlug(title)}`;
+
+const sponsorKinds = new Set(SPONSOR_CATEGORIES.filter((c) => c.group === 'sponsor').map((c) => c.key));
+const lead = packages.filter((p) => sponsorKinds.has(p.category));
+const partners = packages.filter((p) => !sponsorKinds.has(p.category));
+const avail = (p: (typeof packages)[number]) => packageAvailability(p, sponsorship.sponsors);
+const priced = packages.filter((p) => p.pricePaise != null);
+const title = packages.find((p) => p.category === 'title');
+const groups = groupSponsors(sponsorship.sponsors);
+const categoryCount = found?.categories.length ?? 0;
+
+const faq = v ? sponsorshipFaq({
+  edition: editionName,
+  fromPaise: priced.length ? Math.min(...priced.map((p) => p.pricePaise!)) : null,
+  dates, city,
+}) : [];
+const faqLd = faqGraph(faq);
+const listLd = itemListGraph(packages.map((p) => ({ name: `${p.title} — ${editionName}`, url: pkgHref(p.title) })));
+
+const pageTitle = v ? firstFitting([
+  `Sponsor ${editionName} — Sponsorship packages`,
+  `${editionName} sponsorship packages`,
+  `${editionName} sponsorship`,
+]) : 'Sponsorship not found — MMAKF';
+const place = [city?.split(',')[0], dates].filter(Boolean).join(', ');
+const description = v ? clipText(
+  `Sponsor ${editionName}${place ? ` (${place})` : ''}: `
+  + `${title ? `title sponsorship ${title.pricePaise != null ? bigRupees(title.pricePaise) : 'on request'}, ` : ''}`
+  + `co-sponsor, associate and ${partners.length} official partnerships. What each includes and how to apply.`,
+  160) : 'This edition offers no sponsorship.';
+---
+<Base
+  title={pageTitle}
+  description={description}
+  breadcrumbs={v ? [
+    { name: 'National Karate League', url: '/national-karate-league' },
+    { name: editionName, url: base },
+    { name: 'Sponsorship', url: pageUrl },
+  ] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
+>
+  {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd).replace(/</g, '\\u003c')} />}
+  {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd).replace(/</g, '\\u003c')} />}
+  <PageHero
+    eyebrow={v ? `${esc(editionName)} · Sponsorship` : 'Sponsorship'}
+    title={v ? `Sponsor <em>${esc(editionName)}</em>` : 'No sponsorship here'}
+    lead={v ? `MMAKF's national karate championship${dates ? `, ${dates}` : ''}${city ? ` in ${city}` : ''}. Every package, what it includes, how payment works, and the form to apply.` : undefined}
+  />
+  <div class="container sp">
+    {v && packages.length > 0 ? (
+      <>
+        <section class="sp-facts" aria-labelledby="sp-facts-h">
+          <h2 id="sp-facts-h" class="sr-only">Key facts</h2>
+          <dl>
+            <div><dt>Championship</dt><dd><a href={base}>{editionName}</a></dd></div>
+            <div><dt>Organiser</dt><dd>Modern Martial Arts Karate-Do Federation of India (MMAKF)</dd></div>
+            <div><dt>Dates</dt><dd>{fact(v.facts.dates)}</dd></div>
+            <div><dt>City</dt><dd>{fact(v.facts.city)}</dd></div>
+            <div><dt>Venue</dt><dd>{fact(v.facts.venue)}</dd></div>
+            {categoryCount > 0 && <div><dt>Competition</dt><dd>{categoryCount} kata and kumite categories</dd></div>}
+            {title && <div><dt>Title sponsorship</dt><dd>{title.pricePaise != null ? bigRupees(title.pricePaise) : 'Price on request'}{avail(title).taken ? ' · taken' : avail(title).exclusive ? ' · one only' : ''}</dd></div>}
+            <div><dt>Packages</dt><dd>{lead.length} sponsorships and {partners.length} official partnerships</dd></div>
+          </dl>
+        </section>
+
+        {lead.length > 0 && (
+          <section aria-labelledby="sp-lead-h">
+            <h2 id="sp-lead-h">Sponsorships</h2>
+            <ul class="sp-cards" role="list">
+              {lead.map((p) => {
+                const a = avail(p);
+                return (
+                  <li class:list={['sp-card', { 'sp-top': p.category === 'title' }]}>
+                    <p class="sp-k">{categoryLabel(p.category)}{a.taken ? ' · taken' : a.exclusive ? ' · one only' : p.slots ? ` · ${p.slots} places` : ''}</p>
+                    <h3><a href={pkgHref(p.title)}>{p.title}</a></h3>
+                    <p class="sp-price">{p.pricePaise != null ? bigRupees(p.pricePaise) : 'Price on request'}</p>
+                    {p.benefits.length > 0 && <ul class="sp-ben">{p.benefits.slice(0, 3).map((b) => <li>{b}</li>)}</ul>}
+                    <a class={`btn ${p.category === 'title' ? 'btn-primary' : 'btn-ghost'} sp-go`} href={pkgHref(p.title)}>
+                      {a.taken ? 'See the package' : 'What you get and how to apply'}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {partners.length > 0 && (
+          <section aria-labelledby="sp-part-h">
+            <h2 id="sp-part-h">Official partnerships</h2>
+            <p class="sp-p">In money, in kind, or both: food, rooms, travel, media, medical cover, equipment and more, each agreed with the federation office.</p>
+            <ul class="sp-parts" role="list">
+              {partners.map((p) => {
+                const a = avail(p);
+                return (
+                  <li>
+                    <a href={pkgHref(p.title)}>
+                      <span class="sp-pt">{p.title}</span>
+                      <span class="sp-pp">{a.taken ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span>
+                      {CATEGORY_SUITS[p.category] && <span class="sp-ps">{CATEGORY_SUITS[p.category]}</span>}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {groups.length > 0 && (
+          <section aria-labelledby="sp-now-h">
+            <h2 id="sp-now-h">Sponsors and partners of {editionName}</h2>
+            <ul class="sp-logos" role="list">
+              {groups.flatMap((g) => g.sponsors.map((s) => (
+                <li>
+                  {s.logoUrl ? <img src={s.logoUrl} alt={s.name} loading="lazy" decoding="async" /> : <strong>{s.name}</strong>}
+                  <span>{categoryLabel(s.category)}</span>
+                </li>
+              )))}
+            </ul>
+          </section>
+        )}
+
+        <section aria-labelledby="sp-how-h" class="sp-box">
+          <h2 id="sp-how-h">How a sponsorship is agreed and paid</h2>
+          <ol class="sp-steps">
+            {SPONSORSHIP_STEPS.map((st) => <li><strong>{st.t}.</strong> {st.d}</li>)}
+          </ol>
+          <p class="sp-small">No payment is taken on these pages. Questions: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a>.</p>
+        </section>
+
+        {faq.length > 0 && (
+          <section aria-labelledby="sp-faq-h">
+            <h2 id="sp-faq-h">Questions about sponsoring {editionName}</h2>
+            <div class="sp-faq">{faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}</div>
+          </section>
+        )}
+
+        <p class="sp-back"><a href={base}>{editionName}: registration, categories and awards →</a></p>
+      </>
+    ) : (
+      <p class="sp-nf">This edition offers no sponsorship at the moment. <a href="/national-karate-league">See the National Karate League</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .sp { padding-bottom: 88px; }
+  .sp h2 { font-family: var(--font-display); font-size: 1.35rem; margin: 36px 0 12px; }
+  /* The site's sections are spaced for full-width bands; these sit in one column. */
+  .sp section { padding: 4px 0 20px; }
+  .sp-facts dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 28px 0 0; }
+  .sp-facts dl div { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--card); }
+  .sp-facts dt { color: var(--muted); font-size: .82rem; }
+  .sp-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .sp-facts dd a { text-decoration: underline; text-underline-offset: 3px; }
+  .sp-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+  .sp-card { display: flex; flex-direction: column; gap: 6px; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+  .sp-top { border-color: var(--gold-dim, #b08a3c); box-shadow: 0 0 0 1px var(--gold-dim, #b08a3c) inset; }
+  .sp-k { margin: 0; font-size: .74rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .sp-card h3 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; }
+  .sp-card h3 a { color: inherit; text-decoration: none; }
+  .sp-price { margin: 0; font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; color: var(--white); }
+  .sp-ben { margin: 4px 0 8px; padding-left: 1.1em; color: var(--off-white); line-height: 1.6; }
+  .sp-go { margin-top: auto; text-align: center; }
+  .sp-p { max-width: 70ch; line-height: 1.7; color: var(--off-white); }
+  .sp-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+  .sp-parts a { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); text-decoration: none; color: inherit; min-height: 44px; }
+  .sp-parts a:hover { border-color: var(--gold-dim, #b08a3c); }
+  .sp-pt { font-weight: 700; }
+  .sp-pp { color: var(--muted); white-space: nowrap; }
+  .sp-ps { grid-column: 1 / -1; color: var(--off-white); font-size: .9rem; line-height: 1.5; }
+  .sp-logos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px; }
+  .sp-logos li { display: grid; justify-items: center; gap: 6px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); min-width: 140px; }
+  .sp-logos img { max-height: 56px; max-width: 160px; object-fit: contain; }
+  .sp-logos span { font-size: .8rem; color: var(--muted); }
+  .sp .sp-box { margin-top: 32px; padding: 20px 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+  .sp-box h2 { margin-top: 0; }
+  .sp-steps { margin: 0; padding-left: 1.2em; line-height: 1.7; max-width: 72ch; }
+  .sp-steps li { margin-bottom: 6px; }
+  .sp-small { color: var(--muted); font-size: .9rem; margin: 12px 0 0; }
+  .sp-faq { display: grid; gap: 8px; }
+  .sp-faq details { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .sp-faq summary { cursor: pointer; padding: 12px 16px; min-height: 44px; font-weight: 600; }
+  .sp-faq details p { margin: 0; padding: 0 16px 14px; color: var(--off-white); line-height: 1.6; }
+  .sp-back { margin-top: 28px; }
+  .sp-back a { text-decoration: underline; text-underline-offset: 3px; }
+  .sp-nf { padding-top: 24px; }
+  .sp-nf a { text-decoration: underline; }
+</style>

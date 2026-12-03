@@ -4,13 +4,21 @@
 // Logos are shown as they are uploaded, on the page itself: the desk makes a
 // plain background transparent when the logo is added (/admin/sponsors).
 import { groupSponsors, type SponsorView, type PackageView } from '@/db/sponsors';
-import { categoryLabel, bigRupees, SPONSOR_CATEGORIES } from '@/lib/sponsors';
+import { categoryLabel, bigRupees, SPONSOR_CATEGORIES, packageSlug, packageAvailability } from '@/lib/sponsors';
 
-interface Props { sponsors: SponsorView[]; packages: PackageView[]; eventTitle: string; show?: 'sponsors' | 'sponsorship' }
-const { sponsors, packages, eventTitle, show } = Astro.props;
+interface Props {
+  sponsors: SponsorView[]; packages: PackageView[]; eventTitle: string; show?: 'sponsors' | 'sponsorship';
+  /** A league edition's code: each package then has its own page with the application form (owner, 3 December 2026). */
+  leagueCode?: string;
+}
+const { sponsors, packages, eventTitle, show, leagueCode } = Astro.props;
 const groups = groupSponsors(sponsors);
-// An enquiry is a conversation with the office (/support, /my/support when signed in), its subject filled in.
-const enquire = (title: string) => `/support?about=sponsorship&subject=${encodeURIComponent(`Sponsorship: ${title}, ${eventTitle}`)}`;
+const listHref = leagueCode ? `/national-karate-league/${encodeURIComponent(leagueCode)}/sponsorship` : null;
+// A league package has its own page (what it includes, payment, the form); any
+// other event's enquiry is a conversation with the office (/support), its subject filled in.
+const pageOf = (title: string) => (listHref ? `${listHref}/${packageSlug(title)}` : null);
+const enquire = (title: string) => (listHref ? `${listHref}/${packageSlug(title)}#apply` : `/support?about=sponsorship&subject=${encodeURIComponent(`Sponsorship: ${title}, ${eventTitle}`)}`);
+const taken = (p: PackageView) => packageAvailability(p, sponsors).taken;
 // Serving the event as a supplier: the partner application, by kind (src/db/event-ops.ts).
 const SERVE = [
   { kind: 'catering', label: 'Food and catering' },
@@ -54,16 +62,18 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
 {(show == null || show === 'sponsorship') && packages.length > 0 && (
   <section class="es es-offer" aria-labelledby="es-offer-h" id="sponsorship">
     <h2 id="es-offer-h">Sponsorship</h2>
-    <p class="es-lead-p">Put your brand on {eventTitle}: national championship karate, athletes from every state, and their families, coaches and clubs.</p>
+    <p class="es-lead-p">Put your brand on {eventTitle}: national championship karate, athletes from every state, and their families, coaches and clubs.{listHref && <> <a class="es-all" href={listHref}>Every package, what it includes, payment and the application form →</a></>}</p>
     {lead.length > 0 && (
       <ul class="es-pkgs" role="list">
         {lead.map((p) => (
           <li class:list={['es-pkg', { 'es-pkg-top': p.category === 'title' }]}>
             <p class="es-pkg-k">{categoryLabel(p.category)}{p.slots === 1 ? ' · one only' : p.slots ? ` · ${p.slots} available` : ''}</p>
-            <h3 class="es-pkg-t">{p.title}</h3>
-            <p class="es-price">{p.pricePaise != null ? bigRupees(p.pricePaise) : 'Price on request'}</p>
+            <h3 class="es-pkg-t">{pageOf(p.title) ? <a href={pageOf(p.title)!}>{p.title}</a> : p.title}</h3>
+            <p class="es-price">{taken(p) ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'Price on request'}</p>
             {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
-            <a class={`btn ${p.category === 'title' ? 'btn-primary' : 'btn-ghost'} es-go`} href={enquire(p.title)}>Enquire</a>
+            {taken(p)
+              ? (pageOf(p.title) && <a class="btn btn-ghost es-go" href={pageOf(p.title)!}>See the package</a>)
+              : <a class={`btn ${p.category === 'title' ? 'btn-primary' : 'btn-ghost'} es-go`} href={enquire(p.title)}>{listHref ? 'Apply' : 'Enquire'}</a>}
           </li>
         ))}
       </ul>
@@ -75,9 +85,11 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
           {partnerPkgs.map((p) => (
             <li>
               <details>
-                <summary><span>{p.title}</span><span class="es-pp">{p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span></summary>
+                <summary><span>{p.title}</span><span class="es-pp">{taken(p) ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span></summary>
                 {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
-                <a class="es-link" href={enquire(p.title)}>Enquire about the {p.title.replace(/^Official /, '').toLowerCase()} →</a>
+                {pageOf(p.title)
+                  ? <a class="es-link" href={taken(p) ? pageOf(p.title)! : enquire(p.title)}>{taken(p) ? 'See the package' : `Apply for the ${p.title.replace(/^Official /, '').toLowerCase()}`} →</a>
+                  : <a class="es-link" href={enquire(p.title)}>Enquire about the {p.title.replace(/^Official /, '').toLowerCase()} →</a>}
               </details>
             </li>
           ))}
@@ -120,6 +132,8 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
   .es-partners summary { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; cursor: pointer; font-weight: 600; color: var(--white); min-height: 44px; align-items: center; }
   .es-pp { font-weight: 500; font-size: .88rem; color: var(--muted); white-space: nowrap; }
   .es-link { display: inline-block; margin: 0 0 12px; font-size: .9rem; color: var(--red); }
+  .es-all { color: var(--red); text-decoration: underline; text-underline-offset: 3px; white-space: normal; }
+  .es-pkg-t a { color: inherit; text-decoration: none; }
   .es-serve p { margin: 0 0 10px; color: var(--off-white); max-width: 72ch; }
   .es-chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .es-chips a { text-decoration: none; }

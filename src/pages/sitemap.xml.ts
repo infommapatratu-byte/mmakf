@@ -377,6 +377,35 @@ async function nklRoutes(): Promise<string[]> {
   }
 }
 
+/**
+ * The sponsorship page of every public NKL edition that offers a package, and
+ * one page per published package (owner, 3 December 2026). One read of the
+ * editions and one of their packages.
+ */
+async function sponsorshipRoutes(): Promise<string[]> {
+  if (!isConfigured()) return [];
+  try {
+    const editions = (await seriesEditions(db())) as any[];
+    if (!editions.length) return [];
+    const { sponsorshipPackages } = await import('@/db/sponsors.schema');
+    const { packageSlug } = await import('@/lib/sponsors');
+    const { and, eq, inArray } = await import('drizzle-orm');
+    const rows: any[] = await db().select({ eventId: sponsorshipPackages.eventId, title: sponsorshipPackages.title })
+      .from(sponsorshipPackages)
+      .where(and(inArray(sponsorshipPackages.eventId, editions.map((e) => e.id)), eq(sponsorshipPackages.status, 'published')));
+    const out: string[] = [];
+    for (const e of editions) {
+      const mine = rows.filter((r) => r.eventId === e.id);
+      if (!mine.length) continue;
+      const base = `/national-karate-league/${encodeURIComponent(e.code)}/sponsorship`;
+      out.push(base, ...[...new Set(mine.map((r) => packageSlug(r.title)))].map((slug) => `${base}/${slug}`));
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function documentCodes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
@@ -420,6 +449,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/clubs/[slug]')) paths.push(...(await clubRoutes()));
   if (routes.includes('/karate/[state]')) paths.push(...(await stateRoutes()));
   if (routes.includes('/national-karate-league/[code]')) paths.push(...(await nklRoutes()));
+  if (routes.includes('/national-karate-league/[code]/sponsorship')) paths.push(...(await sponsorshipRoutes()));
   if (routes.includes('/knowledge/[slug]')) paths.push(...(await articleRoutes()));
   if (routes.includes('/styles/[slug]')) paths.push(...(await styleRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));

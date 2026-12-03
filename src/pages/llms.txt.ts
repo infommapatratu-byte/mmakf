@@ -40,6 +40,7 @@ const PAGES: Array<[string, string, string]> = [
   ['/directory', 'Directory', 'one search across faculty, officials, black belts, clubs, courses and fees'],
   ['/black-belts', 'Black belt register', 'dan grades awarded by the federation'],
   ['/verify', 'Verify a credential', 'check a membership ID or a grade certificate'],
+  ['/national-karate-league', 'National Karate League', 'MMAKF\'s national karate championship: each edition with its dates, categories, entry fees, awards, results and sponsorship'],
   ['/competitions', 'Competitions', 'championships and how to enter'],
   ['/rankings', 'Rankings', 'athlete rankings by discipline, age and weight'],
   ['/affiliation', 'Affiliation', 'how a club, school or institution affiliates'],
@@ -145,6 +146,44 @@ export const GET: APIRoute = async ({ site }) => {
         }
       }
     } catch { /* the shop is optional in this file */ }
+  }
+
+  // The National Karate League (owner, 3 December 2026: boost the league's
+  // search and answer-engine presence). Facts as the register holds them: a
+  // date or city the office has not confirmed is called proposed or "to be
+  // confirmed", and a sponsorship's price is stated only when the office set one.
+  if (database) {
+    try {
+      const { seriesEditions, publicEditionByCode } = await import('@/db/nkl');
+      const { publicSponsorship } = await import('@/db/sponsors');
+      const { bigRupees, packageSlug, categoryLabel } = await import('@/lib/sponsors');
+      const editions = ((await seriesEditions(database)) as any[]).slice(0, 3);
+      if (editions.length) {
+        out.push('## National Karate League (NKL)', '', 'The National Karate League is the national karate championship of MMAKF: kata and kumite, individual and team, in age groups and weight divisions, for athletes from academies and state teams across India. Entries are made online; every entry is checked for age, weight and grade against the member register.', '');
+        for (const ed of editions) {
+          const found = await publicEditionByCode(database, ed.code);
+          if (!found) continue;
+          const v = found.view;
+          const name = v.editionLabel && !v.title.includes(v.editionLabel) ? `${v.title} ${v.editionLabel}` : v.title;
+          const said = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
+          const page = `${base}/national-karate-league/${encodeURIComponent(v.code)}`;
+          out.push(`### ${name}`, '');
+          out.push(`- Page: ${page}`);
+          out.push(`- Dates: ${said(v.facts.dates)}`);
+          out.push(`- City: ${said(v.facts.city)}`);
+          out.push(`- Venue: ${said(v.facts.venue)}`);
+          out.push(`- Categories: ${found.categories.length} kata and kumite categories`);
+          out.push(`- Status: ${String(v.status).replace(/_/g, ' ')}${v.registrationOpen ? ` (register an athlete at ${base}/enter/${encodeURIComponent(v.code)}; a team at ${base}/compete/${encodeURIComponent(v.code)})` : ''}`);
+          const sp = await publicSponsorship(database, found.event.id);
+          if (sp.packages.length) {
+            out.push(`- Sponsorship: ${page}/sponsorship (what each package includes, how payment works, and the application form)`);
+            for (const pk of sp.packages) out.push(`  - [${pk.title}](${page}/sponsorship/${packageSlug(pk.title)}): ${pk.pricePaise != null ? bigRupees(pk.pricePaise) : 'price on request'}`);
+          }
+          if (sp.sponsors.length) out.push(`- Sponsors and partners: ${sp.sponsors.map((x) => `${x.name} (${categoryLabel(x.category)})`).join('; ')}`);
+          out.push('');
+        }
+      }
+    } catch { /* the rest of the file stands without it */ }
   }
 
   out.push('## Main pages', '');

@@ -44,6 +44,7 @@ import { premiumBatches, approvePremiumBatch } from './womens-premium';
 import { specialists } from './extras.schema';
 import { approveRate, DISCIPLINES } from './specialists';
 import { serviceProviders } from './event-ops.schema';
+import { newSponsorshipApplicationCount, newSponsorshipApplications } from './sponsorship-applications';
 import { legalWaiting, publishLegalDraft } from './legal-publish';
 import { pendingApprovals } from '@/lib/approvals';
 import { QUEUES, queueSummary, type QueueName } from '@/lib/queue';
@@ -336,6 +337,15 @@ function sources(): Source[] {
       count: (db) => n(db.select({ n: COUNT }).from(serviceProviders).where(eq(serviceProviders.status, 'applied'))),
       items: async (db, _p, limit, link) => (await db.select().from(serviceProviders).where(eq(serviceProviders.status, 'applied')).orderBy(asc(serviceProviders.id)).limit(limit)).map((r: any) => ({
         id: r.id, title: r.tradingName || r.legalName, at: null, detail: `${String(r.kind).replace(/_/g, ' ')} · ${r.city}`, href: link('/admin/event-ops'),
+      })),
+    },
+    {
+      key: 'sponsorship', group: 'Events', label: 'Sponsorship applications', icon: 'megaphone', path: '/admin/sponsors#applications',
+      visible: (p) => canAnywhere(p, 'competition:read'),
+      readFirst: 'A sponsorship is agreed in conversation: call or write to the applicant, then mark it on the sponsors desk.',
+      count: (db) => newSponsorshipApplicationCount(db),
+      items: async (db, _p, limit, link) => (await newSponsorshipApplications(db, limit)).map((r) => ({
+        id: r.id, title: r.organisation, at: r.createdAt, detail: `${r.packageTitle} · ${r.contactName} · ${r.phone}`, href: link(`/admin/sponsors?event=${r.eventId}#a-${r.id}`),
       })),
     },
     {

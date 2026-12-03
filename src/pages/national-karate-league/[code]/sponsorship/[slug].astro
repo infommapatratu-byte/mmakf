@@ -1,0 +1,356 @@
+---
+// /national-karate-league/<code>/sponsorship/<package> — one sponsorship of an
+// edition: what it includes, its price, how payment works, who holds it, and
+// the application form (owner, 3 December 2026).
+//
+// The package and its price are the office's (src/db/sponsors.ts). The form
+// records an application (src/db/sponsorship-applications.ts) and takes no
+// payment: the office replies, sends the proposal and the agreement, and
+// invoices once it is signed. Posted to this page, so it works without
+// JavaScript; a successful post answers 303 to a page showing the reference.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import LegalNote from '@/components/LegalNote.astro';
+import { isConfigured, db } from '@/db';
+import { publicEditionByCode } from '@/db/nkl';
+import { publicSponsorship } from '@/db/sponsors';
+import { submitSponsorshipApplication, SponsorshipApplicationError } from '@/db/sponsorship-applications';
+import {
+  categoryLabel, bigRupees, packageSlug, findPackageBySlug, sponsorshipFaq, packageAvailability,
+  SPONSORSHIP_STEPS, SPONSOR_CATEGORIES, CATEGORY_SUITS, CONTRIBUTION_OPTIONS, BUDGET_OPTIONS, OBJECTIVE_OPTIONS, shortDateRange,
+} from '@/lib/sponsors';
+import { faqGraph, firstFitting, clipText, schemaPrice, ORG_ID, SITE_ORIGIN } from '@/lib/seo';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+
+export const prerender = false;
+
+const code = String(Astro.params.code ?? '');
+const slug = String(Astro.params.slug ?? '');
+let found: Awaited<ReturnType<typeof publicEditionByCode>> = null;
+let sponsorship: Awaited<ReturnType<typeof publicSponsorship>> = { sponsors: [], packages: [] };
+try {
+  found = isConfigured() ? await publicEditionByCode(db(), code) : null;
+  if (found) sponsorship = await publicSponsorship(db(), found.event.id);
+} catch {
+  found = null;
+}
+const v = found?.view ?? null;
+const pkg = v ? findPackageBySlug(sponsorship.packages, slug) : null;
+// An old address ("p-12", or a title since renamed) goes to the package's own.
+if (v && pkg && packageSlug(pkg.title) !== slug.toLowerCase()) {
+  return Astro.redirect(`/national-karate-league/${encodeURIComponent(v.code)}/sponsorship/${packageSlug(pkg.title)}`, 301);
+}
+if (!v || !pkg) Astro.response.status = 404;
+
+const editionName = v ? (v.editionLabel && !v.title.includes(v.editionLabel) ? `${v.title} ${v.editionLabel}` : v.title) : '';
+const esc = (t: string) => t.replace(/[&<>"']/g, '');
+const fact = (f: { confirmed: boolean; value: string | null; proposed: string | null }) =>
+  f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'To be confirmed';
+const dates = v?.facts.dates.confirmed ? (shortDateRange(v.confirmedStart, v.confirmedEnd) ?? v.facts.dates.value) : null;
+const city = v?.facts.city.confirmed ? v.facts.city.value : null;
+const base = v ? `/national-karate-league/${encodeURIComponent(v.code)}` : '/national-karate-league';
+const listUrl = `${base}/sponsorship`;
+const pageUrl = pkg ? `${listUrl}/${packageSlug(pkg.title)}` : listUrl;
+const a = pkg ? packageAvailability(pkg, sponsorship.sponsors) : { exclusive: false, holders: [], taken: false };
+const price = pkg ? (pkg.pricePaise != null ? bigRupees(pkg.pricePaise) : 'Price on request') : '';
+const isPartner = pkg ? SPONSOR_CATEGORIES.find((c) => c.key === pkg.category)?.group === 'partner' : false;
+const categoryCount = found?.categories.length ?? 0;
+const disciplines = found ? [...new Set((found.categories as any[]).map((c) => c.discipline))] : [];
+const hasTeams = disciplines.some((d) => d === 'team_kata' || d === 'team_kumite');
+const others = sponsorship.packages.filter((p) => p.id !== pkg?.id);
+
+// ── The application ─────────────────────────────────────────────────────────
+const FIELDS = ['organisation', 'contactName', 'designation', 'phone', 'email', 'city', 'website', 'industry', 'contribution', 'budget', 'gstin', 'message'] as const;
+let values: Record<string, string> = {};
+let objectives: string[] = [];
+let error: string | null = null;
+let errorField: string | null = null;
+if (Astro.request.method === 'POST' && v && pkg && !a.taken && isConfigured()) {
+  const rl = await rateLimit(Astro.request, 'sponsorship-apply', 8, 3600);
+  const form = await readSubmission(Astro.request);
+  values = Object.fromEntries(FIELDS.map((k) => [k, String(form.get(k) ?? '')]));
+  objectives = form.getAll('objectives').map(String);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = 'Too many applications from this connection in an hour. Please try again later, or write to admin@mmakf.in.';
+  } else {
+    try {
+      const r = await submitSponsorshipApplication(db(), { ...values, objectives, eventId: found!.event.id, packageId: pkg.id } as any);
+      return Astro.redirect(`${pageUrl}?sent=${encodeURIComponent(r.ref)}#apply`, 303);
+    } catch (err: any) {
+      Astro.response.status = 400;
+      if (err instanceof SponsorshipApplicationError) { error = err.message; errorField = err.field ?? null; }
+      else { console.error('[sponsorship/apply] failed', err); error = 'The application could not be sent just now. Nothing was recorded; please try again, or write to admin@mmakf.in.'; }
+    }
+  }
+}
+const sentRaw = Astro.url.searchParams.get('sent') ?? '';
+const sent = /^MMAKF-SPN-\d{4}-\d{6}$/.test(sentRaw) ? sentRaw : null;
+
+// ── Search and answer engines ───────────────────────────────────────────────
+const faq = v && pkg ? sponsorshipFaq({ edition: editionName, packageTitle: pkg.title, pricePaise: pkg.pricePaise, slots: a.exclusive ? 1 : pkg.slots, dates, city }) : [];
+const faqLd = faqGraph(faq);
+const pageTitle = v && pkg ? firstFitting([
+  `${pkg.title} — ${editionName} sponsorship`,
+  `${pkg.title} — ${editionName}`,
+  `${pkg.title} — NKL sponsorship`,
+]) : 'Sponsorship not found — MMAKF';
+const description = v && pkg ? clipText(
+  `${pkg.title} of ${editionName}${dates ? ` (${dates}${city ? `, ${city.split(',')[0]}` : ''})` : ''}: ${a.taken ? 'taken for this edition' : price}. `
+  + `${pkg.benefits[0] ? `${pkg.benefits[0].replace(/\.$/, '')}. ` : ''}What you get, how payment works and the application form.`,
+  158) : 'This sponsorship is not offered.';
+const serviceLd = v && pkg ? {
+  '@context': 'https://schema.org',
+  '@type': 'Service',
+  name: `${pkg.title} — ${editionName}`,
+  serviceType: 'Sports event sponsorship',
+  description,
+  url: `${SITE_ORIGIN}${pageUrl}`,
+  provider: { '@type': 'SportsOrganization', '@id': ORG_ID, name: 'Modern Martial Arts Karate-Do Federation of India', url: SITE_ORIGIN },
+  areaServed: { '@type': 'Country', name: 'India' },
+  ...(pkg.benefits.length ? { hasOfferCatalog: { '@type': 'OfferCatalog', name: `What the ${pkg.title} includes`, itemListElement: pkg.benefits.map((b) => ({ '@type': 'Offer', itemOffered: { '@type': 'Service', name: b } })) } } : {}),
+  offers: {
+    '@type': 'Offer',
+    url: `${SITE_ORIGIN}${pageUrl}#apply`,
+    priceCurrency: 'INR',
+    ...(pkg.pricePaise != null ? { price: schemaPrice(pkg.pricePaise) } : {}),
+    ...(a.taken ? { availability: 'https://schema.org/SoldOut' } : a.exclusive ? { availability: 'https://schema.org/LimitedAvailability' } : {}),
+    seller: { '@id': ORG_ID },
+  },
+} : null;
+---
+<Base
+  title={pageTitle}
+  description={description}
+  breadcrumbs={v && pkg ? [
+    { name: 'National Karate League', url: '/national-karate-league' },
+    { name: editionName, url: base },
+    { name: 'Sponsorship', url: listUrl },
+    { name: pkg.title, url: pageUrl },
+  ] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
+>
+  {serviceLd && <script type="application/ld+json" set:html={JSON.stringify(serviceLd).replace(/</g, '\\u003c')} />}
+  {faqLd && <script type="application/ld+json" set:html={JSON.stringify(faqLd).replace(/</g, '\\u003c')} />}
+  <PageHero
+    eyebrow={v ? `${esc(editionName)} · Sponsorship` : 'Sponsorship'}
+    title={pkg ? esc(pkg.title) : 'Sponsorship not offered'}
+    lead={pkg ? (a.taken ? `Taken for ${editionName}.` : `${price}${a.exclusive ? ' · one only' : ''}. What you get, how payment works, and the form to apply.`) : undefined}
+  />
+  <div class="container pk">
+    {v && pkg ? (
+      <>
+        <section class="pk-facts" aria-labelledby="pk-facts-h">
+          <h2 id="pk-facts-h" class="sr-only">Key facts</h2>
+          <dl>
+            <div><dt>Package</dt><dd>{pkg.title}{isPartner ? ' · official partnership' : ''}</dd></div>
+            <div><dt>Price</dt><dd>{price}{pkg.pricePaise != null ? ', plus taxes as applicable' : ''}</dd></div>
+            <div><dt>Availability</dt><dd>{a.taken ? `Taken${a.holders.length ? `: ${a.holders.join(', ')}` : ''}` : a.exclusive ? 'One only, open' : pkg.slots ? `${pkg.slots} places` : 'Open'}</dd></div>
+            <div><dt>Championship</dt><dd><a href={base}>{editionName}</a></dd></div>
+            <div><dt>Dates</dt><dd>{fact(v.facts.dates)}</dd></div>
+            <div><dt>City</dt><dd>{fact(v.facts.city)}</dd></div>
+            <div><dt>Venue</dt><dd>{fact(v.facts.venue)}</dd></div>
+            <div><dt>Organiser</dt><dd>MMAKF, the Modern Martial Arts Karate-Do Federation of India</dd></div>
+          </dl>
+          {!a.taken && <p class="pk-cta"><a class="btn btn-primary" href="#apply">Apply for the {pkg.title}</a></p>}
+        </section>
+
+        <div class="pk-cols">
+          <div>
+            <section aria-labelledby="pk-get-h">
+              <h2 id="pk-get-h">What you get</h2>
+              {pkg.benefits.length > 0 ? (
+                <ul class="pk-ben">{pkg.benefits.map((b) => <li>{b}</li>)}</ul>
+              ) : (
+                <p>The federation office sends what this package includes with its proposal.</p>
+              )}
+              {CATEGORY_SUITS[pkg.category] && <p class="pk-suits"><strong>Who it suits:</strong> {CATEGORY_SUITS[pkg.category]}</p>}
+              {isPartner && <p class="pk-small">A partnership can be given in money, in kind, or both, as agreed with the office.</p>}
+            </section>
+
+            <section aria-labelledby="pk-ev-h">
+              <h2 id="pk-ev-h">The championship</h2>
+              <p class="pk-p">
+                {editionName} is MMAKF's national karate championship{categoryCount > 0 ? `: ${categoryCount} kata and kumite categories, ${hasTeams ? 'individual and team, ' : ''}in age groups and weight divisions` : ''}{dates ? `, ${dates}` : ''}{city ? `, in ${city}` : ''}. Athletes from academies and state teams across India enter online.
+              </p>
+              <p><a class="pk-link" href={base}>Categories, entry fees and awards of {editionName} →</a></p>
+            </section>
+
+            <section aria-labelledby="pk-pay-h" class="pk-box">
+              <h2 id="pk-pay-h">Price and payment</h2>
+              <p class="pk-price">{price}{pkg.pricePaise != null ? <span>, plus taxes as applicable</span> : null}</p>
+              <ol class="pk-steps">{SPONSORSHIP_STEPS.map((st) => <li><strong>{st.t}.</strong> {st.d}</li>)}</ol>
+              <p class="pk-small">No payment is taken on this page.</p>
+            </section>
+          </div>
+
+          <section id="apply" class="pk-apply" aria-labelledby="pk-apply-h">
+            {a.taken ? (
+              <>
+                <h2 id="pk-apply-h">Taken for this edition</h2>
+                <p>The {pkg.title} of {editionName} is held{a.holders.length ? ` by ${a.holders.join(', ')}` : ''}. Other packages are open:</p>
+                <p><a class="btn btn-primary" href={listUrl}>All sponsorship packages</a></p>
+              </>
+            ) : sent ? (
+              <div class="pk-sent" role="status">
+                <h2 id="pk-apply-h">Application received</h2>
+                <p>Your reference is <strong>{sent}</strong>. The federation office replies by telephone or email, confirms the package is available and sends the proposal and the agreement.</p>
+                <p class="pk-small">Questions meanwhile: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a>, quoting {sent}.</p>
+                <p><a class="pk-link" href={listUrl}>See the other packages →</a></p>
+              </div>
+            ) : (
+              <form method="post" class="pk-form" novalidate>
+                <h2 id="pk-apply-h">Apply for the {pkg.title}</h2>
+                <p class="pk-small">A few details about your company. The office replies; nothing is paid here.</p>
+                {error && <p class="pk-err" role="alert">{error}</p>}
+                <div class="pk-f">
+                  <label for="sa-org">Company or organisation <span aria-hidden="true">*</span></label>
+                  <input class="input" id="sa-org" name="organisation" required maxlength="160" autocomplete="organization" value={values.organisation ?? ''} aria-invalid={errorField === 'organisation' ? 'true' : undefined} autofocus={errorField === 'organisation'} />
+                </div>
+                <div class="pk-f2">
+                  <div class="pk-f">
+                    <label for="sa-name">Your name <span aria-hidden="true">*</span></label>
+                    <input class="input" id="sa-name" name="contactName" required maxlength="120" autocomplete="name" value={values.contactName ?? ''} aria-invalid={errorField === 'contactName' ? 'true' : undefined} autofocus={errorField === 'contactName'} />
+                  </div>
+                  <div class="pk-f">
+                    <label for="sa-role">Designation</label>
+                    <input class="input" id="sa-role" name="designation" maxlength="120" autocomplete="organization-title" value={values.designation ?? ''} />
+                  </div>
+                </div>
+                <div class="pk-f2">
+                  <div class="pk-f">
+                    <label for="sa-phone">Mobile <span aria-hidden="true">*</span></label>
+                    <input class="input" id="sa-phone" name="phone" type="tel" inputmode="tel" required maxlength="40" autocomplete="tel" value={values.phone ?? ''} aria-invalid={errorField === 'phone' ? 'true' : undefined} autofocus={errorField === 'phone'} />
+                  </div>
+                  <div class="pk-f">
+                    <label for="sa-email">Email</label>
+                    <input class="input" id="sa-email" name="email" type="email" inputmode="email" maxlength="254" autocomplete="email" value={values.email ?? ''} aria-invalid={errorField === 'email' ? 'true' : undefined} autofocus={errorField === 'email'} />
+                  </div>
+                </div>
+                <div class="pk-f2">
+                  <div class="pk-f">
+                    <label for="sa-city">City</label>
+                    <input class="input" id="sa-city" name="city" maxlength="100" autocomplete="address-level2" value={values.city ?? ''} />
+                  </div>
+                  <div class="pk-f">
+                    <label for="sa-web">Website</label>
+                    <input class="input" id="sa-web" name="website" maxlength="300" inputmode="url" autocomplete="url" value={values.website ?? ''} aria-invalid={errorField === 'website' ? 'true' : undefined} autofocus={errorField === 'website'} />
+                  </div>
+                </div>
+                <div class="pk-f">
+                  <label for="sa-ind">Industry</label>
+                  <input class="input" id="sa-ind" name="industry" maxlength="120" value={values.industry ?? ''} />
+                </div>
+                <div class="pk-f2">
+                  <div class="pk-f">
+                    <label for="sa-how">How you would sponsor</label>
+                    <select class="input" id="sa-how" name="contribution">
+                      <option value="">Choose…</option>
+                      {CONTRIBUTION_OPTIONS.map((o) => <option value={o.value} selected={values.contribution === o.value}>{o.label}</option>)}
+                    </select>
+                  </div>
+                  {pkg.pricePaise == null && (
+                    <div class="pk-f">
+                      <label for="sa-budget">Your budget, if you have one</label>
+                      <select class="input" id="sa-budget" name="budget">
+                        <option value="">Choose…</option>
+                        {BUDGET_OPTIONS.map((o) => <option value={o.value} selected={values.budget === o.value}>{o.label}</option>)}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <fieldset class="pk-checks">
+                  <legend>What you want from it</legend>
+                  {OBJECTIVE_OPTIONS.map((o) => (
+                    <label><input type="checkbox" name="objectives" value={o.value} checked={objectives.includes(o.value)} /> {o.label}</label>
+                  ))}
+                </fieldset>
+                <div class="pk-f">
+                  <label for="sa-gst">GSTIN, for the invoice</label>
+                  <input class="input" id="sa-gst" name="gstin" maxlength="20" autocapitalize="characters" value={values.gstin ?? ''} aria-invalid={errorField === 'gstin' ? 'true' : undefined} autofocus={errorField === 'gstin'} />
+                </div>
+                <div class="pk-f">
+                  <label for="sa-msg">Anything else</label>
+                  <textarea class="input" id="sa-msg" name="message" rows="4" maxlength="2000">{values.message ?? ''}</textarea>
+                </div>
+                <button class="btn btn-primary pk-send" type="submit">Send application</button>
+                <LegalNote kind="form" />
+              </form>
+            )}
+          </section>
+        </div>
+
+        {faq.length > 0 && (
+          <section aria-labelledby="pk-faq-h">
+            <h2 id="pk-faq-h">Questions about the {pkg.title}</h2>
+            <div class="pk-faq">{faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}</div>
+          </section>
+        )}
+
+        {others.length > 0 && (
+          <section aria-labelledby="pk-more-h">
+            <h2 id="pk-more-h">Other packages of {editionName}</h2>
+            <ul class="pk-more" role="list">
+              {others.map((p) => (
+                <li><a href={`${listUrl}/${packageSlug(p.title)}`}><span>{p.title}</span><span class="pk-mp">{packageAvailability(p, sponsorship.sponsors).taken ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span></a></li>
+              ))}
+            </ul>
+            <p><a class="pk-link" href={listUrl}>All sponsorship packages →</a></p>
+          </section>
+        )}
+      </>
+    ) : (
+      <p class="pk-nf">This sponsorship is not offered. <a href={listUrl}>See the sponsorship packages</a>.</p>
+    )}
+  </div>
+</Base>
+
+<style>
+  .pk { padding-bottom: 88px; }
+  .pk h2 { font-family: var(--font-display); font-size: 1.3rem; margin: 32px 0 12px; }
+  /* The site's sections are spaced for full-width bands; these sit in columns. */
+  .pk section { padding: 4px 0 16px; }
+  .pk-facts dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 28px 0 0; }
+  .pk-facts dl div { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--card); }
+  .pk-facts dt { color: var(--muted); font-size: .82rem; }
+  .pk-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+  .pk-facts dd a, .pk-link { text-decoration: underline; text-underline-offset: 3px; }
+  .pk-cta { margin: 14px 0 0; }
+  .pk-cta .btn { width: 100%; min-height: 48px; justify-content: center; }
+  @media (min-width: 980px) { .pk-cta { display: none; } }
+  .pk-cols { display: grid; gap: 8px 36px; align-items: start; }
+  @media (min-width: 980px) { .pk-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 440px); } .pk-apply { position: sticky; top: 92px; } }
+  .pk-ben { margin: 0; padding-left: 1.2em; line-height: 1.7; max-width: 66ch; }
+  .pk-ben li { margin-bottom: 6px; }
+  .pk-suits, .pk-p { max-width: 66ch; line-height: 1.7; color: var(--off-white); }
+  .pk-small { color: var(--muted); font-size: .9rem; }
+  .pk .pk-box { padding: 4px 22px 18px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); margin-top: 28px; }
+  .pk-price { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; color: var(--white); margin: 0 0 10px; }
+  .pk-price span { font-family: inherit; font-size: .95rem; font-weight: 500; color: var(--muted); }
+  .pk-steps { margin: 0; padding-left: 1.2em; line-height: 1.7; }
+  .pk-steps li { margin-bottom: 6px; }
+  .pk .pk-apply { margin-top: 32px; padding: 20px; border: 1px solid var(--gold-dim, #b08a3c); border-radius: 16px; background: var(--card); }
+  .pk-apply h2 { margin-top: 0; }
+  .pk-form { display: grid; gap: 12px; }
+  .pk-f { display: grid; gap: 4px; }
+  .pk-f label, .pk-checks legend { font-size: .86rem; font-weight: 600; color: var(--off-white); }
+  .pk-f .input { width: 100%; min-height: 46px; font-size: 16px; }
+  .pk-f textarea.input { min-height: 96px; }
+  .pk-f2 { display: grid; gap: 12px; }
+  @media (min-width: 560px) { .pk-f2 { grid-template-columns: 1fr 1fr; } }
+  .pk-checks { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .pk-checks label { display: flex; gap: 8px; align-items: center; min-height: 32px; font-size: .95rem; }
+  .pk-err { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fdecea; color: #8e1212; }
+  .pk-send { width: 100%; min-height: 50px; }
+  .pk-sent h2 { color: var(--white); }
+  .pk-faq { display: grid; gap: 8px; }
+  .pk-faq details { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .pk-faq summary { cursor: pointer; padding: 12px 16px; min-height: 44px; font-weight: 600; }
+  .pk-faq details p { margin: 0; padding: 0 16px 14px; color: var(--off-white); line-height: 1.6; }
+  .pk-more { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+  .pk-more a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); text-decoration: none; color: inherit; min-height: 44px; align-items: center; }
+  .pk-more a:hover { border-color: var(--gold-dim, #b08a3c); }
+  .pk-mp { color: var(--muted); white-space: nowrap; }
+  .pk-nf { padding-top: 24px; }
+  .pk-nf a { text-decoration: underline; }
+</style>

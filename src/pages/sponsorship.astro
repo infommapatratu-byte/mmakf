@@ -1,8 +1,8 @@
 ---
 // /sponsorship — "Sponsor an event" in the Registration Centre: the latest
-// public edition of the National Karate League, at its Sponsorship section
-// (src/components/EventSponsors.astro). With no edition published, a
-// conversation with the office about sponsorship.
+// public edition of the National Karate League's sponsorship page, where every
+// package has its own page and application form (owner, 3 December 2026).
+// With no edition published, a conversation with the office about sponsorship.
 import { isConfigured, db } from '@/db';
 import { seriesEditions } from '@/db/nkl';
 
@@ -12,6 +12,6 @@ try {
   if (isConfigured()) code = ((await seriesEditions(db())) as any[])[0]?.code ?? null;
 } catch { code = null; }
 return Astro.redirect(code
-  ? `/national-karate-league/${encodeURIComponent(code)}#sponsorship`
+  ? `/national-karate-league/${encodeURIComponent(code)}/sponsorship`
   : `/support?about=sponsorship&subject=${encodeURIComponent('Sponsoring an MMAKF event')}`, 302);
 ---

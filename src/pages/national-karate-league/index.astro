@@ -7,6 +7,7 @@ import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { seriesEditions, publicEdition } from '@/db/nkl';
+import { itemListGraph } from '@/lib/seo';
 
 export const prerender = false;
 
@@ -16,6 +17,9 @@ try {
 } catch {
   editions = [];
 }
+// The editions as a list a search or answer engine can read (rows already read).
+const editionName = (e: (typeof editions)[number]) => (e.editionLabel && !e.title.includes(e.editionLabel) ? `${e.title} ${e.editionLabel}` : e.title);
+const listLd = itemListGraph(editions.map((e) => ({ name: editionName(e), url: `/national-karate-league/${encodeURIComponent(e.code)}` })));
 const STATUS: Record<string, string> = {
   published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
   check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
@@ -24,9 +28,10 @@ const STATUS: Record<string, string> = {
 ---
 <Base
   title="National Karate League (NKL) — MMAKF karate championship"
-  description="The National Karate League, the national karate championship of MMAKF, the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team, in WKF age groups and weight divisions. Online registration for clubs, state teams and athletes; categories, entry fees, awards and results."
+  description="The National Karate League (NKL), the national karate championship of MMAKF, the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team. Online registration, categories, entry fees, awards, results and sponsorship."
   breadcrumbs={[{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
+  {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd).replace(/</g, '\\u003c')} />}
   <PageHero
     eyebrow="MMAKF competition"
     title={`National <em>Karate League</em>`}
@@ -71,6 +76,14 @@ const STATUS: Record<string, string> = {
       </p>
       <p class="nk-note">NKL rankings are MMAKF’s own league rankings.</p>
     </section>
+
+    {editions.length > 0 && (
+      <section class="nk-how" aria-labelledby="sp-h">
+        <h2 id="sp-h">Sponsor the league</h2>
+        <p class="nk-lead">Title sponsorship, co-sponsorship, associate sponsorship and official partnerships, in money or in kind. Each package has its own page with what it includes, how payment works and the application form.</p>
+        <p class="nk-actions"><a class="btn btn-ghost" href={`/national-karate-league/${encodeURIComponent(editions[0].code)}/sponsorship`}>Sponsorship of {editionName(editions[0])}</a></p>
+      </section>
+    )}
   </div>
 </Base>
 
