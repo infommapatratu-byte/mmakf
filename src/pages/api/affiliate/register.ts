@@ -15,6 +15,8 @@ import { beginPayment, OrderError } from '@/db/orders';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { levelByKey, affiliationFee, startAffiliationPayment, isAffiliationPaymentError } from '@/db/affiliation-payments';
+import { affiliationForm } from '@/data/affiliation-form';
+import { cleanDetails } from '@/lib/detail-fields';
 
 export const prerender = false;
 
@@ -31,6 +33,13 @@ export const POST: APIRoute = async ({ request }) => {
   const level = levelByKey(body?.level);
   if (!level) return json({ error: 'Choose what is affiliating.' }, 400);
 
+  // The level's own section (a club's chief instructor, a school's board, an
+  // association's office-bearers), sent as `ad.<level>.<field>`. Only the
+  // chosen level's questions are read; all of them are optional.
+  const form = affiliationForm(level.key);
+  const own = form ? cleanDetails(form.fields, body, `ad.${level.key}.`) : { details: {}, problems: [] };
+  if (own.problems.length) return json({ error: own.problems.join(' ') }, 400);
+
   const payload = {
     institutionName: String(body.name || '').trim(),
     institutionType: level.institutionType,
@@ -44,6 +53,7 @@ export const POST: APIRoute = async ({ request }) => {
     contactEmail: String(body.email || '').trim().toLowerCase(),
     contactPhone: String(body.phone || '').trim(),
     requirements: `Affiliation: ${level.label} (${level.feeCode}). Registration submitted online.`,
+    ...(Object.keys(own.details).length ? { affiliationDetails: own.details } : {}),
   };
   if (!payload.institutionName || !payload.contactEmail || !payload.contactName || !payload.city || !payload.stateName) {
     return json({ error: 'Name, city, state, responsible person and email are all needed.' }, 400);

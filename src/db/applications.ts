@@ -108,6 +108,13 @@ export function systemIntakeContext(requestId?: string | null): AuditContext {
 
 // ─── The twenty steps ───────────────────────────────────────────────────────
 
+/**
+ * The words a field or step uses for one kind of applicant. The key is an
+ * institution type from step one ('school', 'corporate', …) or 'globe' for an
+ * MMAKF Globe application from abroad; 'globe' is looked up first.
+ */
+type ByKind<T> = Readonly<Partial<Record<string, T>>>;
+
 export interface WizardField {
   name: string;
   label: string;
@@ -117,6 +124,11 @@ export interface WizardField {
   options?: Array<{ value: string; label: string }>;
   min?: number;
   max?: number;
+  /** Asked only of these kinds of applicant (see ByKind); absent = everyone. */
+  for?: readonly string[];
+  labelFor?: ByKind<string>;
+  helpFor?: ByKind<string>;
+  optionsFor?: ByKind<Array<{ value: string; label: string }>>;
 }
 
 export interface WizardStep {
@@ -125,6 +137,8 @@ export interface WizardStep {
   title: string;
   intro?: string;
   fields: WizardField[];
+  titleFor?: ByKind<string>;
+  introFor?: ByKind<string>;
 }
 
 const AGE_BAND_OPTIONS = [
@@ -143,6 +157,36 @@ const MODE_OPTIONS = [
   { value: 'hybrid', label: 'A combination' },
 ];
 
+// ─── What each kind of applicant is asked ───────────────────────────────────
+//
+// Owner, 3 December 2026: "all forms are also not containing the appropriate
+// sections". A school was asked for "total students or employees" and its
+// "role at the institution", and never for its board, its classes or when in
+// the school day karate could run. The twenty steps stay the same twenty, in
+// the same order (links to a step keep working); each kind of applicant now
+// gets its own words, and the questions that only it can answer. None of the
+// new questions is required: an enquiry is never blocked on them.
+
+const opt = (...pairs: Array<[string, string]>) => pairs.map(([value, label]) => ({ value, label }));
+
+const SCHOOL_CLASSES = opt(
+  ['pre_primary', 'Pre-primary (nursery to UKG)'],
+  ['primary', 'Primary (classes I to V)'],
+  ['middle', 'Middle (classes VI to VIII)'],
+  ['secondary', 'Secondary (classes IX and X)'],
+  ['senior_secondary', 'Senior secondary (classes XI and XII)'],
+);
+
+const GENERIC_FORMATS = opt(
+  ['regular_classes', 'Regular classes'],
+  ['self_defence', 'A self-defence course'],
+  ['camp', 'A camp'],
+  ['competition_coaching', 'Coaching for competition'],
+  ['workshop', 'A one-day workshop or demonstration'],
+);
+
+const GENERIC_TIMING = opt(['mornings', 'Mornings'], ['evenings', 'Evenings'], ['weekends', 'Weekends']);
+
 /**
  * The twenty steps, in order.
  *
@@ -156,6 +200,9 @@ const MODE_OPTIONS = [
 export const WIZARD_STEPS: readonly WizardStep[] = [
   {
     step: 1, key: 'identity', title: 'Your institution',
+    introFor: {
+      globe: 'MMAKF Globe: a programme with a university, college, school or training institute outside India, designed and run in collaboration with it.',
+    },
     fields: [
       { name: 'institutionName', label: 'Institution name', kind: 'text', required: true },
       { name: 'institutionType', label: 'Type of institution', kind: 'select', required: true, options: [
@@ -174,24 +221,108 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
   {
     step: 2, key: 'campus', title: 'Where the training would happen',
     fields: [
-      { name: 'campusName', label: 'Campus or branch name', kind: 'text' },
+      { name: 'campusName', label: 'Campus or branch name', kind: 'text',
+        labelFor: {
+          school: 'Branch name, if the school has more than one',
+          university: 'Campus or college name',
+          corporate: 'Office or site',
+          government: 'Unit, office or station',
+          club: 'Training hall or venue',
+        } },
       { name: 'addressLine', label: 'Address', kind: 'textarea' },
+      { name: 'country', label: 'Country', kind: 'text', for: ['globe'],
+        help: 'MMAKF Globe is for institutions outside India.' },
       { name: 'city', label: 'City or town', kind: 'text', required: true },
-      { name: 'stateName', label: 'State', kind: 'text', required: true },
-      { name: 'postcode', label: 'PIN code', kind: 'text' },
-      { name: 'campusCount', label: 'How many campuses would take part?', kind: 'number', min: 1 },
+      { name: 'stateName', label: 'State', kind: 'text', required: true,
+        labelFor: { globe: 'State, province or region' } },
+      { name: 'postcode', label: 'PIN code', kind: 'text', labelFor: { globe: 'Postal code' } },
+      { name: 'campusCount', label: 'How many campuses would take part?', kind: 'number', min: 1,
+        labelFor: {
+          school: 'How many branches would take part?',
+          university: 'How many campuses or colleges would take part?',
+          corporate: 'How many offices or sites would take part?',
+          government: 'How many units or stations would take part?',
+        } },
     ],
   },
   {
     step: 3, key: 'population', title: 'Your community',
+    titleFor: {
+      school: 'Your school', university: 'Your university or college', corporate: 'Your company',
+      government: 'Your department', ngo: 'Your organisation', club: 'Your club',
+    },
     intro: 'This helps size the programme. An estimate is fine.',
     fields: [
-      { name: 'populationCount', label: 'Total students or employees', kind: 'number', min: 0 },
+      { name: 'populationCount', label: 'Total students or employees', kind: 'number', min: 0,
+        labelFor: {
+          school: 'Students in the school', university: 'Students enrolled', corporate: 'Employees',
+          government: 'Personnel', ngo: 'People your organisation works with', club: 'Members now',
+          community: 'Members or residents',
+        } },
+      // School
+      { name: 'schoolBoard', label: 'Board', kind: 'select', for: ['school'], options: opt(
+        ['cbse', 'CBSE'], ['cisce', 'CISCE (ICSE and ISC)'], ['state', 'State board'],
+        ['ib', 'International Baccalaureate'], ['cambridge', 'Cambridge (CAIE)'], ['nios', 'NIOS'], ['other', 'Another board'],
+      ) },
+      { name: 'schoolClasses', label: 'Classes in the school', kind: 'multiselect', for: ['school'], options: SCHOOL_CLASSES },
+      { name: 'schoolGender', label: 'The school is', kind: 'select', for: ['school'], options: opt(
+        ['coed', 'Co-educational'], ['girls', 'A girls’ school'], ['boys', 'A boys’ school'],
+      ) },
+      // University or college
+      { name: 'universityKind', label: 'The institution is', kind: 'select', for: ['university'], options: opt(
+        ['university', 'A university'], ['affiliated_college', 'A college affiliated to a university'],
+        ['autonomous_college', 'An autonomous college'], ['institute', 'An institute (engineering, medical, management or other)'],
+        ['other', 'Something else'],
+      ) },
+      { name: 'affiliatedTo', label: 'Affiliating university, for a college', kind: 'text', for: ['university'] },
+      { name: 'hostelResidents', label: 'Students living on campus', kind: 'number', min: 0, for: ['university'] },
+      // Company
+      { name: 'industry', label: 'Industry', kind: 'text', for: ['corporate'] },
+      { name: 'workPattern', label: 'Working hours', kind: 'select', for: ['corporate'], options: opt(
+        ['office', 'Office hours'], ['shifts', 'Shifts'], ['mixed', 'Both, or hybrid'],
+      ) },
+      // Government
+      { name: 'governmentLevel', label: 'Level', kind: 'select', for: ['government'], options: opt(
+        ['central', 'Central government'], ['state', 'State government'], ['local', 'District or municipal'],
+        ['psu', 'Public sector undertaking'], ['other', 'Something else'],
+      ) },
+      { name: 'department', label: 'Ministry, department or force', kind: 'text', for: ['government'] },
+      // NGO or trust
+      { name: 'ngoRegistration', label: 'Registered as', kind: 'select', for: ['ngo'], options: opt(
+        ['trust', 'A trust'], ['society', 'A society'], ['section8', 'A Section 8 company'], ['other', 'Something else'],
+      ) },
+      { name: 'ngoServes', label: 'Who you work with', kind: 'multiselect', for: ['ngo'], options: opt(
+        ['children', 'Children'], ['girls_women', 'Girls and women'], ['youth', 'Young people'],
+        ['disability', 'People with disabilities'], ['community', 'The community at large'],
+      ) },
+      // Club
+      { name: 'currentStyle', label: 'Style taught now, if any', kind: 'text', for: ['club'] },
+      { name: 'clubCoaches', label: 'Coaches at the club now', kind: 'number', min: 0, for: ['club'] },
+      // Community
+      { name: 'communityKind', label: 'The organisation is', kind: 'select', for: ['community'], options: opt(
+        ['residential', 'A residential society'], ['centre', 'A community centre'],
+        ['cultural', 'A religious or cultural body'], ['youth', 'A youth group'], ['other', 'Something else'],
+      ) },
     ],
   },
   {
     step: 4, key: 'ages', title: 'Who would take part',
+    titleFor: { school: 'Which students would take part' },
     fields: [
+      { name: 'participatingClasses', label: 'Classes that would take part', kind: 'multiselect', for: ['school'], options: SCHOOL_CLASSES },
+      { name: 'participantGroups', label: 'Who would take part', kind: 'multiselect',
+        for: ['globe', 'university', 'corporate', 'government', 'ngo', 'community'],
+        optionsFor: {
+          globe: opt(['students', 'Students'], ['staff', 'Staff'], ['societies', 'Student societies and teams'], ['coaches', 'Instructors and officials to be trained']),
+          university: opt(['students', 'Students'], ['women_students', 'Women students (self-defence)'], ['staff', 'Faculty and staff'],
+            ['hostel', 'Hostel residents'], ['team', 'A sports team']),
+          corporate: opt(['employees', 'Employees'], ['women_employees', 'Women employees (self-defence)'], ['leadership', 'The leadership team'],
+            ['security', 'Security staff'], ['families', 'Employees’ children']),
+          government: opt(['personnel', 'Personnel'], ['trainees', 'Trainees or cadets'], ['women_personnel', 'Women personnel (self-defence)'],
+            ['families', 'Families of personnel']),
+          ngo: opt(['children', 'Children'], ['girls_women', 'Girls and women'], ['adults', 'Adults'], ['volunteers', 'Your staff and volunteers']),
+          community: opt(['children', 'Children'], ['girls_women', 'Girls and women'], ['adults', 'Adults'], ['seniors', 'Older people']),
+        } },
       { name: 'ageBands', label: 'Age groups', kind: 'multiselect', options: AGE_BAND_OPTIONS },
     ],
   },
@@ -199,19 +330,44 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     step: 5, key: 'participants', title: 'How many participants',
     fields: [
       { name: 'participantCount', label: 'Expected participants', kind: 'number', min: 1,
-        help: 'The number who would actually train, not the whole institution.' },
+        help: 'The number who would actually train, not the whole institution.',
+        labelFor: { school: 'Students who would train', corporate: 'Employees who would train', government: 'Personnel who would train' },
+        helpFor: {
+          school: 'The number who would actually train, not the whole school.',
+          corporate: 'The number who would actually train, not the whole company.',
+        } },
     ],
   },
   {
     step: 6, key: 'batches', title: 'Batches',
     fields: [
       { name: 'batchCount', label: 'How many separate batches?', kind: 'number', min: 1,
-        help: 'Leave blank if you would like MMAKF to advise.' },
+        help: 'Leave blank if you would like MMAKF to advise.',
+        helpFor: {
+          school: 'For example one batch for each class or section. Leave blank if you would like MMAKF to advise.',
+          corporate: 'For example one batch for each office or shift. Leave blank if you would like MMAKF to advise.',
+        } },
     ],
   },
   {
     step: 7, key: 'requirements', title: 'What you are looking for',
     fields: [
+      { name: 'programmeFormats', label: 'What kind of programme', kind: 'multiselect', options: GENERIC_FORMATS,
+        optionsFor: {
+          school: opt(['pe_period', 'Karate in the games or PE period'], ['extra_curricular', 'Before or after school (extra-curricular)'],
+            ['girls_self_defence', 'Self-defence for girls'], ['camp', 'A summer or winter camp'], ['workshop', 'A one-day workshop or demonstration']),
+          university: opt(['club', 'A club or sports activity'], ['elective', 'An elective or credit course (subject to the university’s approval)'],
+            ['women_self_defence', 'Self-defence for women students'], ['team', 'Preparing a team for competition'], ['workshop', 'A workshop']),
+          corporate: opt(['weekly', 'Weekly classes'], ['self_defence', 'A self-defence workshop'], ['wellness', 'A wellness programme'],
+            ['team_building', 'A team-building session'], ['security_training', 'Training for security staff']),
+          government: opt(['personnel_training', 'Training for personnel'], ['women_self_defence', 'Self-defence for women personnel'],
+            ['fitness', 'A fitness programme'], ['trainers', 'Training your own trainers']),
+        } },
+      { name: 'globeComponents', label: 'What the programme would include', kind: 'multiselect', for: ['globe'], options: opt(
+        ['syllabus', 'Shotokan karate, the graded syllabus'], ['club', 'A student club'], ['self_defence', 'Self-defence'],
+        ['wellbeing', 'Wellbeing and team building'], ['education', 'Coach and referee education'], ['certification', 'MMAKF certification'],
+      ) },
+      { name: 'localPartner', label: 'A local club, federation or organisation that would join in, if any', kind: 'text', for: ['globe'] },
       { name: 'requirements', label: 'Describe what you need', kind: 'textarea', required: true },
       { name: 'programTemplateSlug', label: 'A published programme, if one fits', kind: 'select' },
     ],
@@ -220,12 +376,24 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     step: 8, key: 'frequency', title: 'How often',
     fields: [
       { name: 'frequencyPerWeek', label: 'Sessions per week', kind: 'number', min: 1, max: 14 },
+      { name: 'timing', label: 'When the sessions could run', kind: 'multiselect', options: GENERIC_TIMING,
+        optionsFor: {
+          school: opt(['school_hours', 'During school hours'], ['before_school', 'Before school'], ['after_school', 'After school'],
+            ['saturdays', 'Saturdays'], ['holidays', 'In the holidays']),
+          university: opt(['early_morning', 'Early morning'], ['between_lectures', 'Between lectures'], ['evenings', 'Evenings'], ['weekends', 'Weekends']),
+          corporate: opt(['before_work', 'Before work'], ['lunch', 'At lunch'], ['after_work', 'After work'], ['weekends', 'Weekends'], ['shifts', 'Fitted to shifts']),
+          government: opt(['duty_hours', 'During duty hours'], ['off_duty', 'Before or after duty'], ['weekends', 'Weekends'], ['residential', 'A residential training block']),
+        } },
     ],
   },
   {
     step: 9, key: 'duration', title: 'For how long',
     fields: [
-      { name: 'durationWeeks', label: 'Duration in weeks', kind: 'number', min: 1 },
+      { name: 'durationWeeks', label: 'Duration in weeks', kind: 'number', min: 1,
+        helpFor: {
+          school: 'For the whole academic session, give its length in weeks.',
+          university: 'For a semester, give its length in weeks.',
+        } },
       { name: 'preferredStart', label: 'Preferred start date', kind: 'date' },
     ],
   },
@@ -239,7 +407,8 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     step: 11, key: 'infrastructure', title: 'Your facilities',
     intro: 'Karate needs a clear, safe floor. Tell us what you have.',
     fields: [
-      { name: 'hasHall', label: 'An indoor hall or covered space', kind: 'boolean' },
+      { name: 'hasHall', label: 'An indoor hall or covered space', kind: 'boolean',
+        labelFor: { school: 'A hall, activity room or covered ground' } },
       { name: 'hasMats', label: 'Mats', kind: 'boolean' },
       { name: 'hasChangingRooms', label: 'Changing rooms', kind: 'boolean' },
       { name: 'floorArea', label: 'Approximate floor area', kind: 'text' },
@@ -250,8 +419,11 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     step: 12, key: 'instructors', title: 'Instructors',
     fields: [
       { name: 'instructorsRequired', label: 'How many instructors do you expect to need?', kind: 'number', min: 1 },
+      { name: 'womanInstructor', label: 'A woman instructor for girls’ or women’s batches', kind: 'boolean' },
+      { name: 'verifiedInstructors', label: 'Instructors with police verification', kind: 'boolean', for: ['school', 'ngo'],
+        help: 'Many schools and organisations ask for it for anyone who works with children.' },
       { name: 'instructorRequirement', label: 'Any specific requirement', kind: 'textarea',
-        help: 'For example a female instructor for a girls-only batch, or a particular language.' },
+        help: 'For example a particular language, or a grade.' },
     ],
   },
   {
@@ -270,12 +442,27 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
   {
     step: 15, key: 'competition', title: 'Competition',
     fields: [
-      { name: 'wantsCompetition', label: 'Prepare participants for competition', kind: 'boolean' },
+      { name: 'wantsCompetition', label: 'Prepare participants for competition', kind: 'boolean',
+        labelFor: {
+          school: 'Prepare students for inter-school and open competitions',
+          university: 'Prepare a team for inter-university and open competitions',
+          corporate: 'Include a friendly competition within the company',
+          government: 'Prepare personnel for departmental and open competitions',
+        } },
     ],
   },
   {
     step: 16, key: 'special', title: 'Anything else',
     fields: [
+      { name: 'consentForms', label: 'MMAKF to provide consent and medical forms for parents', kind: 'boolean',
+        for: ['school', 'ngo', 'community', 'club'] },
+      { name: 'demonstration', label: 'A demonstration at one of your events', kind: 'boolean',
+        for: ['school', 'university', 'corporate'],
+        labelFor: {
+          school: 'A demonstration at the annual day or sports day',
+          university: 'A demonstration at the sports meet or college festival',
+          corporate: 'A demonstration at a company event',
+        } },
       { name: 'specialRequirements', label: 'Special requirements', kind: 'textarea',
         help: 'Accessibility, medical considerations, timings, anything we should know.' },
     ],
@@ -284,17 +471,33 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     step: 17, key: 'contact', title: 'Who we should speak to',
     fields: [
       { name: 'contactName', label: 'Full name', kind: 'text', required: true },
-      { name: 'contactRole', label: 'Role at the institution', kind: 'text' },
+      { name: 'contactRole', label: 'Role at the institution', kind: 'text',
+        labelFor: {
+          school: 'Role at the school', university: 'Role at the university or college', corporate: 'Role at the company',
+          government: 'Designation', ngo: 'Role at the organisation', club: 'Role at the club',
+        },
+        helpFor: {
+          globe: 'A department, sports office or student-affairs contact who can authorise the programme.',
+          school: 'For example principal, physical education teacher or sports coordinator.',
+          university: 'For example director of physical education, sports officer or dean of students.',
+          corporate: 'For example HR, wellness or administration.',
+        } },
       { name: 'contactEmail', label: 'Email', kind: 'email', required: true },
       { name: 'contactPhone', label: 'Telephone', kind: 'tel' },
     ],
   },
   {
     step: 18, key: 'decision', title: 'Who approves this',
+    titleFor: { school: 'Who approves this at the school', government: 'The sanctioning officer' },
     intro: 'If it is you, say so — it saves a round of emails.',
+    introFor: {
+      school: 'Usually the principal or the management. If it is you, say so — it saves a round of emails.',
+      corporate: 'Usually HR, administration or finance. If it is you, say so — it saves a round of emails.',
+      government: 'The officer who sanctions the programme. If it is you, say so — it saves a round of emails.',
+    },
     fields: [
       { name: 'decisionMakerName', label: 'Name', kind: 'text' },
-      { name: 'decisionMakerRole', label: 'Role', kind: 'text' },
+      { name: 'decisionMakerRole', label: 'Role', kind: 'text', labelFor: { government: 'Designation' } },
       { name: 'decisionMakerEmail', label: 'Email', kind: 'email' },
     ],
   },
@@ -303,6 +506,79 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
 ];
 
 export const TOTAL_STEPS = WIZARD_STEPS.length;
+
+/** The keys an applicant's words are looked up under: 'globe' first, then the institution type. */
+function kindKeys(answers: Record<string, unknown> | null | undefined): string[] {
+  const kind = String(answers?.institutionType ?? '');
+  return answers?.programme === 'globe' ? ['globe', kind] : [kind];
+}
+
+function pick<T>(byKind: ByKind<T> | undefined, keys: string[]): T | undefined {
+  if (!byKind) return undefined;
+  for (const k of keys) if (byKind[k] !== undefined) return byKind[k];
+  return undefined;
+}
+
+/**
+ * One step as this applicant sees it: the questions for their kind of
+ * institution, in its words. The page, the review, the validation and the
+ * office's view all go through here, so they always agree on what was asked.
+ */
+export function stepFor(step: WizardStep, answers: Record<string, unknown> | null | undefined): WizardStep {
+  const keys = kindKeys(answers);
+  return {
+    step: step.step,
+    key: step.key,
+    title: pick(step.titleFor, keys) ?? step.title,
+    intro: pick(step.introFor, keys) ?? step.intro,
+    fields: step.fields
+      .filter((f) => !f.for || f.for.some((k) => keys.includes(k)))
+      .map((f) => ({
+        name: f.name, kind: f.kind, required: f.required, min: f.min, max: f.max,
+        label: pick(f.labelFor, keys) ?? f.label,
+        help: pick(f.helpFor, keys) ?? f.help,
+        options: pick(f.optionsFor, keys) ?? f.options,
+      })),
+  };
+}
+
+export function stepsFor(answers: Record<string, unknown> | null | undefined): WizardStep[] {
+  return WIZARD_STEPS.map((s) => stepFor(s, answers));
+}
+
+/** Answers that columnsFromPayload() files in a column of their own. */
+const ANSWERS_WITH_A_COLUMN = new Set([
+  'institutionType', 'institutionName', 'campusName', 'addressLine', 'city', 'postcode', 'stateName',
+  'populationCount', 'participantCount', 'batchCount', 'campusCount', 'ageBands', 'requirements',
+  'frequencyPerWeek', 'durationWeeks', 'mode', 'hasHall', 'hasMats', 'hasChangingRooms', 'floorArea',
+  'infrastructureNotes', 'instructorRequirement', 'instructorsRequired', 'wantsAssessment', 'wantsGrading',
+  'wantsCertification', 'wantsCompetition', 'specialRequirements', 'contactName', 'contactRole',
+  'contactEmail', 'contactPhone', 'decisionMakerName', 'decisionMakerRole', 'decisionMakerEmail',
+  'preferredStart', 'programTemplateSlug',
+]);
+
+/**
+ * The answers with no column of their own (a school's board and classes, a
+ * company's working hours, a Globe applicant's country, the website), with the
+ * label the applicant saw. The stored payload keeps them; the office reads
+ * them from here.
+ */
+export function kindSpecificAnswers(payload: Record<string, unknown> | null | undefined): Array<{ label: string; value: string }> {
+  if (!payload) return [];
+  const out: Array<{ label: string; value: string }> = [];
+  if (payload.programme === 'globe') out.push({ label: 'Programme', value: 'MMAKF Globe (an institution outside India)' });
+  for (const raw of WIZARD_STEPS) {
+    for (const f of stepFor(raw, payload).fields) {
+      if (ANSWERS_WITH_A_COLUMN.has(f.name)) continue;
+      const v = payload[f.name];
+      if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) continue;
+      const label = (x: unknown) => f.options?.find((o) => o.value === String(x))?.label ?? String(x);
+      const value = Array.isArray(v) ? v.map(label).join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : label(v);
+      out.push({ label: f.label, value });
+    }
+  }
+  return out;
+}
 
 export function stepByKey(key: string): WizardStep | null {
   return WIZARD_STEPS.find((s) => s.key === key) ?? null;
@@ -326,7 +602,8 @@ function isBlank(v: unknown): boolean {
 export function validateSubmission(payload: Record<string, unknown>): FieldProblem[] {
   const problems: FieldProblem[] = [];
 
-  for (const step of WIZARD_STEPS) {
+  // Only what this applicant was asked, against the options they were shown.
+  for (const step of stepsFor(payload)) {
     for (const f of step.fields) {
       const v = payload[f.name];
 
@@ -380,6 +657,15 @@ export function validateSubmission(payload: Record<string, unknown>): FieldProbl
       message: `You have said ${part} participants out of a community of ${pop}. One of those is probably a typing slip.`,
       step: 5,
     });
+  }
+
+  // MMAKF Globe is the programme for institutions outside India; an Indian
+  // institution applies through the ordinary form, which prices it in India.
+  if (payload.programme === 'globe') {
+    const country = String(payload.country ?? '').trim().toLowerCase();
+    if (!country || country === 'india' || country === 'bharat') {
+      problems.push({ field: 'country', message: 'MMAKF Globe is for institutions outside India. Name the country, or start an ordinary application for an institution in India.', step: 2 });
+    }
   }
 
   return problems;

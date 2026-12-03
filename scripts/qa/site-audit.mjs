@@ -1,7 +1,8 @@
 // Production audit (read-only): every sitemap URL answers; one page per route
 // template is opened in a real browser at phone, tablet and desktop widths for
-// console errors, failed requests, broken images, sideways scrolling and
-// duplicate ids; every internal link found on those pages is followed and its
+// console errors, failed requests, broken images, sideways scrolling,
+// duplicate ids and controls whose click lands on something else (an invisible
+// layer over them); every internal link found on those pages is followed and its
 // status recorded. Nothing is submitted, bought or registered.
 //
 // Run: npm i --no-save playwright && npx playwright install chromium
@@ -77,6 +78,24 @@ for (const vp of viewports) {
         const anchors = [...document.querySelectorAll('a[href]')].map((a) => ({ href: a.getAttribute('href'), text: (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) }));
         return { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, dup, broken, nested, anchors };
       });
+      // Does a click land on what it says? Playwright's own hit test (a
+      // trial click never clicks) for every visible control in the page body.
+      // Owner, 3 December 2026: "Start a school application" opened MMAKF
+      // Globe, because the closed menu's links lay invisible over the page.
+      const covered = [];
+      const controls = page.locator('main a[href]:visible, main button:visible, main summary:visible');
+      const nControls = Math.min(await controls.count(), 150);
+      for (let i = 0; i < nControls; i++) {
+        const el = controls.nth(i);
+        try { await el.click({ trial: true, timeout: 1200 }); }
+        catch (e) {
+          const hit = String(e.message).match(/<[^>]+>[^\n]*?intercepts pointer events/);
+          if (!hit) continue;
+          const label = ((await el.textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+          covered.push(`"${label}" <- ${hit[0].slice(0, 100)}`);
+        }
+      }
+      m.covered = [...new Set(covered)];
       if (vp.w === 1366) for (const a of m.anchors) {
         if (!a.href || /^(mailto:|tel:|javascript:|#)/.test(a.href)) continue;
         let abs; try { abs = new URL(a.href, u); } catch { continue; }
@@ -90,6 +109,7 @@ for (const vp of viewports) {
       if (m.dup.length) issues.push(`duplicate ids: ${m.dup.slice(0, 5).join(', ')}`);
       if (m.broken.length) issues.push(`broken images: ${m.broken.slice(0, 3).join(', ')}`);
       if (m.nested) issues.push(`nested clickable elements: ${m.nested}`);
+      if (m.covered.length) issues.push(`clicks land elsewhere: ${m.covered.slice(0, 4).join(', ')}`);
       if (errors.length) issues.push(`console: ${[...new Set(errors)].slice(0, 3).join(' | ')}`);
       if (failed.length) issues.push(`requests: ${[...new Set(failed)].slice(0, 3).join(' | ')}`);
       if (issues.length) findings.push({ vp: `${vp.w}x${vp.h}`, url: u, issues });

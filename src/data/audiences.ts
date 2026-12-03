@@ -248,7 +248,7 @@ export const AUDIENCES: Audience[] = [
     seoTitle: 'MMAKF Globe — karate programmes for universities and schools worldwide',
     seoDescription:
       'Shotokan karate, self-defence, wellbeing and team-building programmes for universities, colleges, schools and training institutes around the world, run in collaboration with each institution by the Modern Martial Arts Karate-Do Federation of India.',
-    action: { href: '/learn/apply?audience=university', label: 'Propose an MMAKF Globe collaboration' },
+    action: { href: '/learn/apply?audience=university&programme=globe', label: 'Propose an MMAKF Globe collaboration' },
     sections: [
       {
         heading: 'What an MMAKF Globe programme is made of',

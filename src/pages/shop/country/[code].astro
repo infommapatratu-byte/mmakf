@@ -62,7 +62,7 @@ const ld = country ? [{ '@context': 'https://schema.org', '@type': 'FAQPage', ma
   noindex={!country}
 >
   {ld && <script type="application/ld+json" set:html={JSON.stringify(ld).replace(/</g, '\\u003c')} />}
-  <section class="cp">
+  <section class="ctry">
     <div class="container">
       {!country ? (
         <><h1 class="cp-h1">Online orders for this country are not open</h1><p class="body-txt">Contact the <a href="/contact">federation office</a> for a quotation, or see <a href="/shop">the shop</a>.</p></>
@@ -85,7 +85,7 @@ const ld = country ? [{ '@context': 'https://schema.org', '@type': 'FAQPage', ma
   </section>
 </Base>
 <style>
-  .cp { padding: 26px 0 48px; }
+  .ctry { padding: 26px 0 48px; }
   .cp-h1 { font-size: clamp(1.6rem, 4vw, 2.3rem); margin: 6px 0 12px; }
   .cp-h2 { font-size: 1.2rem; margin: 28px 0 10px; }
   .cp-lead { max-width: 75ch; line-height: 1.6; }

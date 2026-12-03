@@ -14,6 +14,7 @@ import { isConfigured, db } from '@/db';
 import { publicFeeList, priceText, type PublicFee } from '@/db/public-fees';
 import { levelsWithFees, levelByKey, levelByFeeCode } from '@/db/affiliation-payments';
 import { paymentStatusReport } from '@/lib/payments';
+import { affiliationForm } from '@/data/affiliation-form';
 
 export const prerender = false;
 
@@ -23,10 +24,13 @@ const levels = levelsWithFees(list).map((l) => ({
   ...l,
   payNow: l.payable && pay.ready,
   price: annual(l.fee),
+  // Each level's own words and questions (src/data/affiliation-form.ts).
+  form: affiliationForm(l.key),
 }));
 const chosen = levelByKey(Astro.url.searchParams.get('level'))?.key
   ?? levelByFeeCode(Astro.url.searchParams.get('fee'))?.key
   ?? null;
+const chosenForm = affiliationForm(chosen);
 
 function annual(fee: PublicFee | null): string {
   if (!fee || fee.amountPaise == null) return 'Fee to be confirmed';
@@ -72,7 +76,8 @@ const faqLd = {
           {levels.map((l) => (
             <label class="af-level">
               <input type="radio" name="level" value={l.key} required checked={chosen === l.key}
-                data-pay={l.payNow ? '1' : '0'} data-price={l.price} data-label={l.label} />
+                data-pay={l.payNow ? '1' : '0'} data-price={l.price} data-label={l.label}
+                data-name-label={l.form?.nameLabel} data-contact-label={l.form?.contactLabel} />
               <span class="af-level-body">
                 <span class="af-level-name">{l.label}</span>
                 <span class:list={['af-level-price', { tbc: !l.fee || l.fee.amountPaise == null }]}>{l.price}</span>
@@ -83,7 +88,7 @@ const faqLd = {
 
         <div class="af-grid">
           <div class="af-field af-span">
-            <label class="input-label" for="af-name">Name of the club or institution</label>
+            <label class="input-label" for="af-name" id="af-name-label">{chosenForm?.nameLabel ?? 'Name of the club or institution'}</label>
             <input class="input" id="af-name" name="name" required maxlength="180" autocomplete="organization" />
           </div>
           <div class="af-field">
@@ -99,7 +104,7 @@ const faqLd = {
             <input class="input" id="af-address" name="address" maxlength="240" autocomplete="street-address" />
           </div>
           <div class="af-field af-span">
-            <label class="input-label" for="af-contact">Responsible person</label>
+            <label class="input-label" for="af-contact" id="af-contact-label">{chosenForm?.contactLabel ?? 'Responsible person'}</label>
             <input class="input" id="af-contact" name="contactName" required maxlength="120" autocomplete="name" />
           </div>
           <div class="af-field">
@@ -111,6 +116,42 @@ const faqLd = {
             <input class="input" type="tel" id="af-phone" name="phone" maxlength="20" autocomplete="tel" inputmode="tel" />
           </div>
         </div>
+
+        {/* Each level's own section: a club's chief instructor and students, a
+            school's board and principal, an association's office-bearers.
+            Only the chosen level's section is shown and sent; every question
+            in it is optional. */}
+        {levels.filter((l) => l.form).map((l) => (
+          <fieldset class="af-more" data-level-fields={l.key} hidden={chosen !== l.key} disabled={chosen !== l.key}>
+            <legend class="af-legend">{l.form!.heading} <span class="af-opt">(optional)</span></legend>
+            <div class="af-grid">
+              {l.form!.fields.map((f) => {
+                const id = `ad-${l.key}-${f.name}`;
+                const name = `ad.${l.key}.${f.name}`;
+                return (
+                  <div class:list={['af-field', { 'af-span': f.kind === 'text' && (f.max ?? 200) > 100 }]}>
+                    <label class="input-label" for={id}>{f.label}</label>
+                    {f.kind === 'select' ? (
+                      <select class="input" id={id} name={name} aria-describedby={f.help ? `${id}-help` : undefined}>
+                        <option value="">Choose…</option>
+                        {(f.options ?? []).map((o) => <option value={o.value}>{o.label}</option>)}
+                      </select>
+                    ) : (
+                      <input class="input" id={id} name={name}
+                        type={f.kind === 'number' ? 'number' : 'text'}
+                        inputmode={f.kind === 'number' ? 'numeric' : undefined}
+                        min={f.kind === 'number' ? 0 : undefined}
+                        max={f.kind === 'number' ? f.max : undefined}
+                        maxlength={f.kind === 'text' ? (f.max ?? 200) : undefined}
+                        aria-describedby={f.help ? `${id}-help` : undefined} />
+                    )}
+                    {f.help && <p class="af-help" id={`${id}-help`}>{f.help}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
 
         <p class="af-summary" id="af-summary" aria-live="polite">Choose what is affiliating to see the fee.</p>
         <p class="af-error" id="af-error" role="alert" hidden></p>
@@ -153,8 +194,24 @@ const faqLd = {
   const chosen = () => form?.querySelector<HTMLInputElement>('input[name="level"]:checked') ?? null;
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
+  const nameLabel = document.getElementById('af-name-label');
+  const contactLabel = document.getElementById('af-contact-label');
+
+  // The chosen level's own section is shown and sent; the others are hidden
+  // and disabled, so their answers are never posted.
+  function showLevel(key: string | null) {
+    form?.querySelectorAll<HTMLFieldSetElement>('fieldset[data-level-fields]').forEach((fs) => {
+      const on = fs.dataset.levelFields === key;
+      fs.hidden = !on;
+      fs.disabled = !on;
+    });
+  }
+
   function refresh() {
     const c = chosen();
+    showLevel(c?.value ?? null);
+    if (nameLabel) nameLabel.textContent = c?.dataset.nameLabel || 'Name of the club or institution';
+    if (contactLabel) contactLabel.textContent = c?.dataset.contactLabel || 'Responsible person';
     if (!c) { summary.textContent = 'Choose what is affiliating to see the fee.'; submit.textContent = 'Apply'; return; }
     const payNow = c.dataset.pay === '1';
     const price = c.dataset.price || '';
@@ -239,6 +296,9 @@ const faqLd = {
   @media (min-width: 640px) { .af-grid { grid-template-columns: 1fr 1fr; } .af-span { grid-column: 1 / -1; } }
   .af-field .input { width: 100%; min-height: 46px; font-size: 16px; }
   .af-opt { color: var(--muted); font-weight: 400; }
+  .af-more { border: 0; border-top: 1px solid var(--border); padding: 16px 0 0; margin: 18px 0 0; }
+  .af-more[hidden] { display: none; }
+  .af-help { color: var(--muted); font-size: .84rem; margin: 4px 0 0; }
   .af-summary { margin: 18px 0 10px; padding: 12px 14px; border-left: 3px solid var(--gold); background: var(--bg-2); border-radius: 6px; }
   .af-error { color: var(--red-2, #b3261e); margin: 0 0 10px; }
   .af-submit { width: 100%; min-height: 52px; font-size: 1rem; }

@@ -51,7 +51,8 @@ import ErrorState from '@/components/states/ErrorState.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
-import { applicationDetail, isApplicationError } from '@/db/applications';
+import { applicationDetail, isApplicationError, kindSpecificAnswers } from '@/db/applications';
+import { affiliationAnswers, affiliationForm } from '@/data/affiliation-form';
 import { applicationPayments, levelByKey } from '@/db/affiliation-payments';
 import { formatMinor } from '@/lib/inr';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
@@ -95,6 +96,16 @@ const app = detail?.application ?? null;
 // An affiliation application carries its level in the stored payload; its
 // first-year fee is paid against the application (src/db/affiliation-payments.ts).
 const affLevel = app ? levelByKey((app.payload as any)?.affiliationLevel) : null;
+// What only this kind of applicant was asked (a school's board and classes, a
+// company's working hours, a Globe applicant's country), from the stored payload.
+const ownAnswers = app ? [
+  ...kindSpecificAnswers(app.payload as Record<string, unknown> | null),
+  // An affiliation application's own section (src/data/affiliation-form.ts).
+  ...affiliationAnswers(app.payload as Record<string, unknown> | null),
+] : [];
+// A state association is filed as a 'club' audience; its own heading says what it is.
+const ownHeading = affiliationForm((app?.payload as any)?.affiliationLevel)?.heading
+  ?? `About the ${({ school: 'school', university: 'university or college', corporate: 'company', government: 'department', ngo: 'organisation', club: 'club', community: 'community' } as Record<string, string>)[app?.audience ?? ''] ?? 'institution'}`;
 const affPayments: any[] = affLevel ? await applicationPayments(db(), app.id).catch(() => []) : [];
 const ORDER_STATE: Record<string, string> = {
   paid: 'Paid', fulfilled: 'Paid', awaiting_payment: 'Awaiting payment', expired: 'Not completed',
@@ -280,6 +291,20 @@ const paletteEntity = app ? { kind: 'application' as const, id: app.id, label: a
           ))}
         </dl>
       </section>
+
+      {ownAnswers.length > 0 && (
+        <section class="ap-sec" aria-labelledby="ap-own">
+          <h2 class="ap-h2" id="ap-own">{ownHeading}</h2>
+          <dl class="ap-facts">
+            {ownAnswers.map((r) => (
+              <div>
+                <dt>{r.label}</dt>
+                <dd>{r.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
       {infraRows.length > 0 && (
         <section class="ap-sec" aria-labelledby="ap-infra">

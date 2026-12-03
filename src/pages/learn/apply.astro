@@ -34,11 +34,13 @@
 
 import Base from '@/layouts/Base.astro';
 import { isConfigured, db } from '@/db';
-import { WIZARD_STEPS, TOTAL_STEPS, validateSubmission, draftPayload, type WizardStep } from '@/db/applications';
+import { WIZARD_STEPS, TOTAL_STEPS, validateSubmission, draftPayload, stepFor, stepsFor, type WizardStep } from '@/db/applications';
 import { submitApplicationRequest, statusFor } from '@/pages/api/learn/application';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import { programTemplates } from '@/db/operations.schema';
+import { and, eq } from 'drizzle-orm';
 
 export const prerender = false;
 
@@ -79,8 +81,14 @@ if (Astro.request.method === 'POST') {
   // answer given on the nineteen other steps.
   const existing = ref && accessToken ? await loadDraft(ref, accessToken) : null;
   const merged: Record<string, unknown> = { ...(existing ?? {}) };
+  // Carried from /mmakf-globe on the first step: an institution abroad.
+  if (form.get('programme') === 'globe' && !merged.programme) merged.programme = 'globe';
 
-  const stepDef = WIZARD_STEPS.find((s) => s.step === submittedStep);
+  // The fields this applicant was shown on that step (their kind of
+  // institution decides which), so a box that was never on the page is not
+  // recorded as an unticked "no".
+  const rawStep = WIZARD_STEPS.find((s) => s.step === submittedStep);
+  const stepDef = rawStep ? stepFor(rawStep, merged) : undefined;
   for (const field of stepDef?.fields ?? []) {
     if (field.kind === 'multiselect') {
       merged[field.name] = form.getAll(field.name).map(String).filter(Boolean);
@@ -210,30 +218,53 @@ if (audienceParam && !saved.institutionType
     && institutionTypeOptions.some((o) => o.value === audienceParam)) {
   saved.institutionType = audienceParam;
 }
+const programmeParam = url.searchParams.get('programme') === 'globe' ? 'globe' : null;
+if (programmeParam && !saved.programme) saved.programme = programmeParam;
 
-const current: WizardStep = WIZARD_STEPS.find((s) => s.step === step) ?? WIZARD_STEPS[0];
+// Every step as this applicant sees it: their kind of institution decides the
+// questions and the words (stepFor in src/db/applications.ts).
+const mySteps = stepsFor(saved);
+const current: WizardStep = mySteps.find((s) => s.step === step) ?? mySteps[0];
 const problemFor = (name: string) => problems.find((p) => p.field === name)?.message ?? null;
 // The first control on this step with a problem. It takes focus when the page
 // loads (`autofocus`, which needs no script) so a keyboard or screen-reader user
 // lands on the thing to fix rather than back at the top of a long page.
-const firstErrorField = current.fields.find((f) => problemFor(f.name))?.name ?? null;
+// "A published programme, if one fits" lists the federation's published
+// programmes for this kind of institution. It used to be a drop-down with
+// nothing in it; with none published, the question is not asked.
+let programmeOptions: Array<{ value: string; label: string }> = [];
+if (current.fields.some((f) => f.name === 'programTemplateSlug') && isConfigured()
+    && institutionTypeOptions.some((o) => o.value === saved.institutionType)) {
+  try {
+    const rows = await db().select({ slug: programTemplates.slug, title: programTemplates.title })
+      .from(programTemplates)
+      .where(and(eq(programTemplates.status, 'published'), eq(programTemplates.audience, String(saved.institutionType) as any)));
+    programmeOptions = rows.map((r) => ({ value: r.slug, label: r.title }));
+  } catch { programmeOptions = []; }
+}
+const shownFields = current.fields.flatMap((f) =>
+  f.name !== 'programTemplateSlug' ? [f] : programmeOptions.length ? [{ ...f, options: programmeOptions }] : []);
+const firstErrorField = shownFields.find((f) => problemFor(f.name))?.name ?? null;
 const isReview = current.key === 'review';
 const isSubmit = current.key === 'submit';
 const outstanding = isSubmit || isReview ? validateSubmission(saved) : [];
 
 const pct = Math.round((step / TOTAL_STEPS) * 100);
-const answered = WIZARD_STEPS.flatMap((s) => s.fields)
+const answered = mySteps.flatMap((s) => s.fields)
   .filter((f) => {
     const v = saved[f.name];
     return v !== undefined && v !== null && String(v).trim() !== '' && !(Array.isArray(v) && v.length === 0);
   });
 
-function displayValue(name: string): string {
-  const v = saved[name];
+// The answer in the words of the choice the applicant picked ("CBSE", "At our
+// premises"), not its stored code.
+function displayValue(f: WizardStep['fields'][number]): string {
+  const v = saved[f.name];
+  const word = (x: unknown) => f.options?.find((o) => o.value === String(x))?.label ?? String(x);
   if (v === undefined || v === null || v === '') return '—';
-  if (Array.isArray(v)) return v.length ? v.join(', ') : '—';
+  if (Array.isArray(v)) return v.length ? v.map(word).join(', ') : '—';
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-  return String(v);
+  return word(v);
 }
 ---
 
@@ -281,6 +312,7 @@ function displayValue(name: string): string {
         {ref && <input type="hidden" name="ref" value={ref} />}
         {accessToken && <input type="hidden" name="k" value={accessToken} />}
         {audienceParam && <input type="hidden" name="audience" value={audienceParam} />}
+        {programmeParam && <input type="hidden" name="programme" value={programmeParam} />}
 
         <h1 class="display-2 wiz-title">{current.title}</h1>
         {current.intro && <p class="wiz-intro">{current.intro}</p>}
@@ -290,7 +322,7 @@ function displayValue(name: string): string {
             <p class="wiz-intro">
               Check what you have entered. Use the step links to change anything.
             </p>
-            {WIZARD_STEPS.filter((s) => s.fields.length > 0).map((s) => (
+            {mySteps.filter((s) => s.fields.length > 0).map((s) => (
               <div class="rev-block">
                 <h2 class="rev-h">
                   <span class="rev-n">{String(s.step).padStart(2, '0')}</span>
@@ -298,10 +330,10 @@ function displayValue(name: string): string {
                   <a class="rev-edit" href={`${h('/learn/apply')}?ref=${encodeURIComponent(ref ?? '')}&k=${encodeURIComponent(accessToken ?? '')}&step=${s.step}`}>Change</a>
                 </h2>
                 <dl class="rev-dl">
-                  {s.fields.map((f) => (
+                  {s.fields.filter((f) => f.name !== 'programTemplateSlug' || displayValue(f) !== '—').map((f) => (
                     <div class="rev-row">
                       <dt>{f.label}</dt>
-                      <dd class={displayValue(f.name) === '—' ? 'rev-empty' : ''}>{displayValue(f.name)}</dd>
+                      <dd class={displayValue(f) === '—' ? 'rev-empty' : ''}>{displayValue(f)}</dd>
                     </div>
                   ))}
                 </dl>
@@ -341,9 +373,9 @@ function displayValue(name: string): string {
           </section>
         )}
 
-        {current.fields.length > 0 && (
+        {shownFields.length > 0 && (
           <div class="wiz-fields">
-            {current.fields.map((f) => {
+            {shownFields.map((f) => {
               const err = problemFor(f.name);
               const value = saved[f.name];
               const id = `f-${f.name}`;

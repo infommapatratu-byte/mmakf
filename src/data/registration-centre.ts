@@ -99,13 +99,18 @@ export const REGISTRATION_CATEGORIES: readonly RegistrationCategory[] = [
   {
     key: 'institutions',
     title: 'Institutions & Media',
-    summary: 'Schools, colleges, universities, companies, institutions abroad and the press.',
+    summary: 'Schools, colleges, companies, public bodies, NGOs, institutions abroad and the press.',
     types: [
-      { key: 'school', label: 'School', detail: 'Karate in your school, and school affiliation.', href: '/karate-for-schools' },
-      { key: 'university', label: 'College or university', detail: 'Karate on your campus, and college affiliation.', href: '/karate-for-universities' },
-      { key: 'company', label: 'Company', detail: 'Wellbeing, self-defence and team-building programmes for your people.', href: '/karate-for-corporates' },
-      { key: 'globe', label: 'Institution abroad (MMAKF Globe)', detail: 'Universities, schools and institutes outside India, in collaboration.', href: '/mmakf-globe' },
-      { key: 'institution', label: 'Other institution', detail: 'Affiliate another kind of institution.', href: '/affiliate-register?level=institution' },
+      // Register opens the form itself (owner, 3 December 2026: "application
+      // for school ... not to form"); each form asks that kind of applicant
+      // its own questions (WIZARD_STEPS, src/db/applications.ts).
+      { key: 'school', label: 'School', detail: 'Karate in your school: the school application form.', href: '/learn/apply?audience=school' },
+      { key: 'university', label: 'College or university', detail: 'Karate on your campus: the college and university application form.', href: '/learn/apply?audience=university' },
+      { key: 'company', label: 'Company', detail: 'Wellbeing, self-defence and team-building programmes for your people: the company application form.', href: '/learn/apply?audience=corporate' },
+      { key: 'government', label: 'Government or public body', detail: 'Training for personnel, trainees and women’s self-defence: the public-sector application form.', href: '/learn/apply?audience=government' },
+      { key: 'ngo', label: 'NGO, trust or community', detail: 'Classes and self-defence for the people you work with.', href: '/learn/apply?audience=ngo' },
+      { key: 'globe', label: 'Institution abroad (MMAKF Globe)', detail: 'Universities, schools and institutes outside India, in collaboration: the MMAKF Globe application.', href: '/learn/apply?audience=university&programme=globe' },
+      { key: 'institution', label: 'Affiliate a school, college or institution', detail: 'Affiliation with MMAKF: choose the kind of institution, then its own questions and the first year’s fee.', href: '/affiliate-register' },
       { key: 'media', label: 'Media accreditation', detail: 'Journalists, photographers, videographers and broadcasters covering MMAKF events.', href: '/partners/apply?kind=media' },
     ],
   },

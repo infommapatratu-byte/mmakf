@@ -61,6 +61,8 @@ import { rateLimit } from '@/lib/ratelimit';
 import type { Role, ScopeType } from '@/lib/rbac';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import { roleDetails } from '@/data/role-details';
+import { cleanDetails, detailAnswers } from '@/lib/detail-fields';
 
 export const prerender = false;
 
@@ -138,20 +140,35 @@ if (Astro.request.method === 'POST') {
 
         const note = String(form.get('evidenceNote') ?? '').trim();
         const links = String(form.get('evidenceLinks') ?? '').trim();
-        const evidence: Record<string, unknown> = {};
-        if (note) evidence.note = note;
-        if (links) evidence.links = links.split(/[\s,]+/).filter(Boolean).slice(0, 20);
 
-        const result = await applyForRole(db(), ctx, {
-          requestedRole,
-          scopeType,
-          scopeId,
-          evidence: Object.keys(evidence).length ? evidence : null,
-        });
-        banner = {
-          tone: 'ok',
-          text: `Application ${result.ref} has been filed for ${requestedRole}. It confers nothing until MMAKF decides it. ${REVIEW_TURNAROUND_NOT_SET}`,
-        };
+        // The role's own section (src/data/role-details.ts), posted as
+        // `rd.<ROLE>.<field>`. Only the requested role's questions are read,
+        // and each answer is filed under the question's own label.
+        const own = roleDetails(requestedRole);
+        const prefix = `rd.${requestedRole}.`;
+        const posted = Object.fromEntries((own?.fields ?? []).map((f) => [prefix + f.name, form.get(prefix + f.name)]));
+        const cleaned = own ? cleanDetails(own.fields, posted, prefix) : { details: {}, problems: [] };
+
+        if (cleaned.problems.length) {
+          banner = { tone: 'bad', text: `${cleaned.problems.join(' ')} Nothing has been filed.` };
+          Astro.response.status = 400;
+        } else {
+          const evidence: Record<string, unknown> = {};
+          for (const a of detailAnswers(own?.fields ?? [], cleaned.details)) evidence[a.label] = a.value;
+          if (note) evidence.note = note;
+          if (links) evidence.links = links.split(/[\s,]+/).filter(Boolean).slice(0, 20);
+
+          const result = await applyForRole(db(), ctx, {
+            requestedRole,
+            scopeType,
+            scopeId,
+            evidence: Object.keys(evidence).length ? evidence : null,
+          });
+          banner = {
+            tone: 'ok',
+            text: `Application ${result.ref} has been filed for ${requestedRole}. It confers nothing until MMAKF decides it. ${REVIEW_TURNAROUND_NOT_SET}`,
+          };
+        }
       } else if (intent === 'withdraw') {
         const id = Number(form.get('applicationId'));
         await withdrawApplication(db(), ctx, id, String(form.get('reason') ?? '').trim() || null);
@@ -504,6 +521,44 @@ const conferred = new Map<Role, string[]>(
               </p>
             </div>
 
+            {/* Each role's own questions (src/data/role-details.ts). The
+                section for the role chosen above is shown by CSS alone (the
+                page has no script); a browser without :has() shows every
+                section, each saying which role it is for. All optional. */}
+            {APPLICABLE_ROLES.map((r) => {
+              const d = roleDetails(r);
+              return d && (
+                <fieldset class="join-more" data-role-details={r}>
+                  <legend class="input-label">{d.heading} <span class="opt">(optional)</span></legend>
+                  <p class="field-help join-more-for">For an application as {r.toLowerCase()}.</p>
+                  {d.fields.map((f) => {
+                    const id = `rd-${r}-${f.name}`;
+                    const name = `rd.${r}.${f.name}`;
+                    return (
+                      <div class="join-field">
+                        <label class="input-label" for={id}>{f.label}</label>
+                        {f.kind === 'select' ? (
+                          <select class="input" id={id} name={name} aria-describedby={f.help ? `${id}-help` : undefined}>
+                            <option value="">Choose…</option>
+                            {(f.options ?? []).map((o) => <option value={o.value}>{o.label}</option>)}
+                          </select>
+                        ) : (
+                          <input class="input" id={id} name={name}
+                            type={f.kind === 'number' ? 'number' : 'text'}
+                            inputmode={f.kind === 'number' ? 'numeric' : undefined}
+                            min={f.kind === 'number' ? 0 : undefined}
+                            max={f.kind === 'number' ? f.max : undefined}
+                            maxlength={f.kind === 'text' ? (f.max ?? 200) : undefined}
+                            aria-describedby={f.help ? `${id}-help` : undefined} />
+                        )}
+                        {f.help && <p class="field-help" id={`${id}-help`}>{f.help}</p>}
+                      </div>
+                    );
+                  })}
+                </fieldset>
+              );
+            })}
+
             <div class="join-field">
               <label class="input-label" for="ap-note">Evidence <span class="opt">(optional)</span></label>
               <textarea
@@ -769,6 +824,21 @@ const conferred = new Map<Role, string[]>(
     </div>
   </section>
 </Base>
+
+<style is:global>
+  /* The role application shows only the chosen role's own section. Global
+     because the rule looks through :has() at the role select's options. */
+  .join-more { border: 0; padding: 0; margin: 0 0 6px; min-width: 0; }
+  @supports selector(:has(*)) {
+    .join-more, .join-more-for { display: none; }
+    .join-form:has(#ap-role option[value="INSTRUCTOR"]:checked) .join-more[data-role-details="INSTRUCTOR"],
+    .join-form:has(#ap-role option[value="EXAMINER"]:checked) .join-more[data-role-details="EXAMINER"],
+    .join-form:has(#ap-role option[value="REFEREE"]:checked) .join-more[data-role-details="REFEREE"],
+    .join-form:has(#ap-role option[value="JUDGE"]:checked) .join-more[data-role-details="JUDGE"],
+    .join-form:has(#ap-role option[value="ATHLETE"]:checked) .join-more[data-role-details="ATHLETE"],
+    .join-form:has(#ap-role option[value="MEMBER"]:checked) .join-more[data-role-details="MEMBER"] { display: block; }
+  }
+</style>
 
 <style>
   .bg2 { background: var(--bg-2); }

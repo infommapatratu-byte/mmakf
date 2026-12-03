@@ -834,7 +834,7 @@ const orgSchema = {
            unusable one-handed. */
         .nav-item { display: block; }
         .nav-sub {
-          position: static; opacity: 1; visibility: visible; transform: none;
+          position: static; opacity: 1; visibility: inherit; transform: none;
           background: none; border: 0; box-shadow: none;
           padding: 0 0 6px 14px; min-width: 0;
           border-left: 2px solid var(--border);
@@ -1016,11 +1016,23 @@ const orgSchema = {
       }
       .nav-links .nav-item > a:hover, .nav-links .nav-item > a:focus-visible { color: var(--red, #8b1a1a); }
       .nav-links a.active::after { display: none; }
+      /* `inherit`, never `visible`: a child set to visible shows through a
+         hidden parent. With `visible` here every group's links stayed live,
+         at opacity 0, over the page whenever the panel was closed, so a click
+         on "Start a school application" landed on "MMAKF Globe" or "For
+         schools" (owner, 3 December 2026: "it's taking to many other places").
+         The closed panel also takes no clicks at all, whatever a rule inside
+         it says, and a sticky :hover on a phone cannot reopen a group. */
       .nav-links .nav-sub {
-        position: static; opacity: 1; visibility: visible; transform: none;
+        position: static; opacity: 1; visibility: inherit; transform: none;
         background: none; border: 0; border-left: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
         padding: 0; margin: 0; min-width: 0;
+        transition: none;
       }
+      .nav-links:not(.open) .nav-sub,
+      .nav-links:not(.open) .nav-item:hover > .nav-sub,
+      .nav-links:not(.open) .nav-item:focus-within > .nav-sub { visibility: hidden; transition: visibility 0s .18s; }
+      .nav-links:not(.open), .nav-links:not(.open) * { pointer-events: none; }
       .nav-links .nav-sub a {
         display: block; padding: 6px 0; border: 0; opacity: 1;
         font-family: inherit; font-size: .98rem; letter-spacing: 0; text-transform: none;
