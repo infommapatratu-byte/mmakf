@@ -27,12 +27,17 @@ import { defineMiddleware } from 'astro:middleware';
 import { isSameOrigin, isJsonContentType } from '@/lib/origin';
 import { surfaceForHost, rewriteTarget, type Surface } from '@/lib/surface';
 import { ALIAS_HOSTS } from '@/lib/domains';
+import { isKinHost, kinRewrite, kinRedirectFromMmakf, kinPublicPath, KIN_PREFIX } from '@/lib/kin';
 import { hasSessionCookie } from '@/lib/session-cookie';
 
 declare global {
   namespace App {
     interface Locals {
       surface: Surface;
+      /** Which institution the host asked for: MMAKF, or Karate India Network (karate.net.in). */
+      brand?: 'mmakf' | 'kin';
+      /** Set on a KIN request's first middleware pass; rewrites re-run the middleware. */
+      kinRouted?: boolean;
     }
   }
 }
@@ -101,6 +106,30 @@ export const onRequest = defineMiddleware(async (context, next) => {
     });
   }
 
+  // ── Which institution was asked for (owner, 3 December 2026) ─────────────
+  //
+  // karate.net.in is Karate India Network's own website, served from the same
+  // deployment (src/lib/kin.ts). Its page paths are rewritten into the route
+  // group src/pages/kin/** below, after the CSRF checks, exactly as the
+  // surfaces are. On an MMAKF host the route group is not served: /kin/** goes
+  // to the same page on karate.net.in, so neither institution's pages appear
+  // under the other's name and no internal path is ever public.
+  const kin = isKinHost(forwardedHost);
+  if (!kin && (url.pathname === KIN_PREFIX || url.pathname.startsWith(`${KIN_PREFIX}/`))) {
+    return new Response(null, { status: 301, headers: { Location: kinRedirectFromMmakf(url.pathname, url.search), 'Cache-Control': 'no-store' } });
+  }
+  // On KIN's own host the route group is internal too: a typed /kin/course is
+  // sent to /course. Only the FIRST pass of this middleware sees the address
+  // the visitor typed: every rewrite (ours below, and a page's own
+  // Astro.rewrite('/kin/404')) re-runs it with the internal path, and Astro's
+  // originPathname is overwritten on each nested rewrite, so it cannot tell.
+  // locals survive rewrites, so the first pass marks the request.
+  if (kin && !context.locals.kinRouted && (url.pathname === KIN_PREFIX || url.pathname.startsWith(`${KIN_PREFIX}/`))) {
+    return new Response(null, { status: 301, headers: { Location: `${kinPublicPath(url.pathname)}${url.search}`, 'Cache-Control': 'no-store' } });
+  }
+  if (kin) context.locals.kinRouted = true;
+  context.locals.brand = kin ? 'kin' : 'mmakf';
+
   // ── Which of the three surfaces was asked for ────────────────────────────
   //
   // Decided from the Host header and put on locals, so a page never has to
@@ -123,10 +152,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // navigation to render from it is harmless: the worst a forged value achieves
   // is the wrong menu, and every page re-checks its own authority regardless.
   const publicHost = request.headers.get('x-forwarded-host') || url.host;
-  const surface = surfaceForHost(publicHost);
+  // Karate India Network is a public website with its own route group; it has no surfaces of MMAKF's.
+  const surface = kin ? 'public' : surfaceForHost(publicHost);
   context.locals.surface = surface;
 
-  const target = rewriteTarget(surface, url.pathname);
+  const target = kin ? kinRewrite(url.pathname) : rewriteTarget(surface, url.pathname);
 
   // THE REWRITE HAPPENS LAST, AND ONLY THROUGH HERE.
   //

@@ -1,0 +1,31 @@
+---
+// karate.net.in/partnerships/<type> — one kind of partnership.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinBlocks from '@/components/kin/KinBlocks.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_PARTNERSHIPS } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const page = KIN_PARTNERSHIPS.find((p) => p.slug === String(Astro.params.type ?? ''));
+if (!page) return Astro.rewrite('/kin/404');
+const path = `/partnerships/${page.slug}`;
+const form = await kinEnquiryPost(Astro, 'partnership', { path, topic: path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Partnerships', url: '/partnerships' }, { name: page.title, url: path }];
+---
+<KinLayout title={page.title} description={page.description} path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Partnerships" title={page.title} lead={page.lead} crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Propose a partnership</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <KinBlocks page={page} />
+      <div class="k-section">
+        <KinEnquiry kind="partnership" state={form} topic={path} heading="Propose a partnership" intro="Partnerships are agreed in writing; partners are named on this site only once confirmed." orgLabel="Organisation" orgRequired />
+      </div>
+      <p class="k-small k-muted"><a href="/partnerships">All kinds of partnership</a></p>
+    </div>
+  </div>
+</KinLayout>

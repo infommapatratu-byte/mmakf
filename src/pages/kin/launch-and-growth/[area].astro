@@ -1,0 +1,34 @@
+---
+// karate.net.in/launch-and-growth/<area> — launch, growth or professionalisation.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_GROWTH } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const g = KIN_GROWTH.find((x) => x.key === String(Astro.params.area ?? ''));
+if (!g) return Astro.rewrite('/kin/404');
+const path = `/launch-and-growth/${g.key}`;
+const form = await kinEnquiryPost(Astro, 'launch', { path, topic: g.key });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Launch & Growth', url: '/launch-and-growth' }, { name: g.title, url: path }];
+---
+<KinLayout title={`${g.title} — Karate academy development`} description={g.description} path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Launch & Growth" title={g.title} lead={g.lead} crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Request a consultation</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols-2">
+        {g.services.map((s) => <div class="k-tile"><h3>{s.t}</h3><p>{s.d}</p></div>)}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2">
+    <div class="k-wrap k-narrow">
+      <KinEnquiry kind="launch" state={form} topic={g.key} heading="Request a consultation" intro="Tell us where you are and what you want to do. Any fee for detailed work is agreed with you first." orgLabel="Academy or organisation (if any)" />
+      <p class="k-small k-muted" style="margin-top:20px">Other stages: {KIN_GROWTH.filter((x) => x.key !== g.key).map((x, i) => <>{i > 0 && ' · '}<a href={`/launch-and-growth/${x.key}`}>{x.title}</a></>)}</p>
+    </div>
+  </section>
+</KinLayout>

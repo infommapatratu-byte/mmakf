@@ -65,6 +65,15 @@ export const ROLES = [
   'INSTITUTION_ADMIN',
   'INSTITUTION_COORDINATOR',
   'PARENT',
+
+  // ── Karate India Network (owner, 3 December 2026) ────────────────────────
+  // The second institution served from this deployment, on karate.net.in. Its
+  // own roles, so that an MMAKF administrator does NOT gain KIN access by
+  // holding MMAKF authority ("An MMAKF administrator must not automatically
+  // gain unrestricted Karate India Network access unless explicitly
+  // authorised"). SUPER_ADMIN holds both, to switch between institutions.
+  'KIN_ADMIN',
+  'KIN_STAFF',
 ] as const;
 
 export type Role = (typeof ROLES)[number];
@@ -337,7 +346,11 @@ export type Action =
   // must not be exposed to ordinary administrators, and for this purpose a
   // federation administrator is an ordinary administrator.
   | 'hr:read' | 'hr:write'
-  | 'medical:read' | 'medical:write';
+  | 'medical:read' | 'medical:write'
+  // Karate India Network: its enquiries, applications and content. Held by
+  // KIN_ADMIN, KIN_STAFF and SUPER_ADMIN only; NATIONAL_FULL withholds it, so
+  // FEDERATION_ADMIN is not a KIN administrator.
+  | 'kin:read' | 'kin:write';
 
 export interface Binding {
   role: Role;
@@ -499,6 +512,8 @@ const GRANTS: Record<Role, Action[]> = {
     // and NATIONAL_FULL's continued silence on 'hiring:*', which keeps a
     // FEDERATION_ADMIN from minting the role to read the data through it.
     'hiring:read', 'hiring:write', 'hiring:decide',
+    // The second institution (Karate India Network): the root switches between both.
+    'kin:read', 'kin:write',
   ],
 
   // Operational national administration — no safeguarding case access.
@@ -989,6 +1004,11 @@ const GRANTS: Record<Role, Action[]> = {
     'support:read', 'support:write',
     'notification:read',
   ],
+
+  // Karate India Network. Nothing of MMAKF's: a KIN administrator works KIN's
+  // enquiries and content and reads no MMAKF register.
+  KIN_ADMIN: ['kin:read', 'kin:write'],
+  KIN_STAFF: ['kin:read'],
 };
 
 // ─── The staff grade (src/lib/staff-ladder.ts) ──────────────────────────────
@@ -1173,6 +1193,9 @@ const RESTRICTED_ROLES: Role[] = [
   'RECRUITER',
   'HIRING_APPROVER',
   'HIRING_AUDITOR',
+  // Another institution's authority is conferred by the root only.
+  'KIN_ADMIN',
+  'KIN_STAFF',
 ];
 
 /** Does a binding's scope contain the scope a new binding is being made in? */

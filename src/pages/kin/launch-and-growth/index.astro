@@ -1,0 +1,43 @@
+---
+// karate.net.in/launch-and-growth — academy development: launch, growth and
+// professionalisation, with a consultation request.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_GROWTH } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+import { KIN_ORIGIN, KIN } from '@/lib/kin';
+
+export const prerender = false;
+const path = '/launch-and-growth';
+const form = await kinEnquiryPost(Astro, 'launch', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Launch & Growth', url: path }];
+const serviceLd = {
+  '@context': 'https://schema.org', '@type': 'Service', name: 'Karate academy launch and growth support', serviceType: 'Business consulting',
+  url: `${KIN_ORIGIN}${path}`, areaServed: { '@type': 'Country', name: 'India' }, provider: { '@type': 'Organization', '@id': `${KIN_ORIGIN}/#organization`, name: KIN.name },
+};
+---
+<KinLayout title="Launch & Growth — Karate academy development" description="Support for establishing, growing and professionalising Karate academies: feasibility, planning, instructors, curriculum, operations, retention and administration." path={path} breadcrumbs={crumbs} jsonLd={[serviceLd]}>
+  <KinPageHead eyebrow="Launch & Growth" title="Build an academy that lasts" lead="For people and organisations establishing a Karate academy, academies ready to grow, and those raising their standards of operation." crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Request a consultation</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols">
+        {KIN_GROWTH.map((g) => (
+          <a class="k-tile" href={`/launch-and-growth/${g.key}`}>
+            <h3>{g.title}</h3>
+            <p>{g.description}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2">
+    <div class="k-wrap k-narrow">
+      <KinEnquiry kind="launch" state={form} heading="Request a consultation" intro="Tell us where you are and what you want to do. A consultation is arranged once we have read it; any fee for detailed work is agreed with you first." topicOptions={KIN_GROWTH.map((g) => ({ value: g.key, label: g.title }))} topicLabel="Stage" orgLabel="Academy or organisation (if any)" />
+      <p class="k-small k-muted" style="margin-top:20px">Karate India Network does not offer franchises or promise revenue. Advice is based on your plan and location.</p>
+    </div>
+  </section>
+</KinLayout>

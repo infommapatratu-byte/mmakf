@@ -1,0 +1,32 @@
+---
+// karate.net.in/education — programmes with schools, colleges and universities.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_EDUCATION } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const path = '/education';
+const form = await kinEnquiryPost(Astro, 'education', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Education', url: path }];
+---
+<KinLayout title="Karate for schools, colleges and universities" description="Karate India Network programmes for schools, colleges and universities: regular Karate, after-school programmes, self-defence, clubs, competitions and athlete development." path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Education" title="Karate in education" lead="Programmes planned with each institution, within its timetable and its safeguarding policy." crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire for your institution</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols">
+        {KIN_EDUCATION.map((e) => <a class="k-tile" href={`/education/${e.slug}`}><h3>{e.title}</h3><p>{e.description}</p></a>)}
+      </div>
+      <p class="k-small k-muted" style="margin-top:24px">See also <a href="/course/educational">educational programmes</a> and <a href="/affiliation/school">affiliation for schools</a>.</p>
+    </div>
+  </div>
+  <section class="k-band k-paper2">
+    <div class="k-wrap k-narrow">
+      <KinEnquiry kind="education" state={form} heading="Enquire for your institution" intro="Tell us about your institution and what you have in mind. We reply with a proposal for the institution to consider." topicOptions={KIN_EDUCATION.map((e) => ({ value: `/education/${e.slug}`, label: e.title }))} topicLabel="Institution type" orgLabel="Name of the institution" orgRequired />
+    </div>
+  </section>
+</KinLayout>

@@ -577,6 +577,9 @@ describe('WCAG 2.4.6 — every surface has a top-level heading', () => {
     // repeat it. Listed here only because the assertion above proves it really
     // does render one.
     { tag: 'EmployeeShell', file: 'src/components/EmployeeShell.astro' },
+    // Karate India Network's inner-page head (karate.net.in): breadcrumbs,
+    // eyebrow and the page's h1.
+    { tag: 'KinPageHead', file: 'src/components/kin/KinPageHead.astro' },
   ];
 
   for (const c of HEADING_COMPONENTS) {
@@ -596,7 +599,7 @@ describe('WCAG 2.4.6 — every surface has a top-level heading', () => {
   const onlyRedirects = (f: string) => {
     const src = read(f);
     const parts = src.split(/^---\s*$/m);
-    return /return Astro\.redirect\(/.test(parts[1] ?? '') && (parts[2] ?? '').trim() === '';
+    return /return Astro\.(redirect|rewrite)\(/.test(parts[1] ?? '') && (parts[2] ?? '').trim() === '';
   };
   const surfaces = TEMPLATES.filter(
     (f) => f.startsWith('src/pages/') && !f.endsWith('404.astro') && !(f.endsWith('.astro') && onlyRedirects(f)),

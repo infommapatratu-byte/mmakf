@@ -1,0 +1,31 @@
+---
+// karate.net.in/we/contact — a general enquiry, recorded on the KIN desk.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
+
+export const prerender = false;
+const path = '/we/contact';
+const form = await kinEnquiryPost(Astro, 'contact', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'We', url: '/we' }, { name: 'Contact', url: path }];
+const topics = [
+  { value: 'programmes', label: 'Programmes' }, { value: 'affiliation', label: 'Affiliation' }, { value: 'corporate', label: 'Corporate' },
+  { value: 'education', label: 'Schools, colleges and universities' }, { value: 'events', label: 'Events' }, { value: 'partnerships', label: 'Partnerships' },
+  { value: 'media', label: 'Media' }, { value: 'other', label: 'Something else' },
+];
+const contactLd = { '@context': 'https://schema.org', '@type': 'ContactPage', name: 'Contact Karate India Network', url: `${KIN_ORIGIN}${path}`, about: { '@id': `${KIN_ORIGIN}/#organization` } };
+---
+<KinLayout title="Contact" description="Contact Karate India Network about programmes, affiliation, corporate services, education, events, partnerships or media." path={path} breadcrumbs={crumbs} jsonLd={[contactLd]}>
+  <KinPageHead eyebrow="We" title="Contact" lead="Write to us, or use the form. Every message is recorded and answered by the office." crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <p>Email: <a href={`mailto:${KIN.email}`}>{KIN.email}</a></p>
+      <div class="k-section">
+        <KinEnquiry kind="contact" state={form} heading="Send a message" topicOptions={topics} topicLabel="About" messageLabel="Your message" />
+      </div>
+    </div>
+  </div>
+</KinLayout>

@@ -1,0 +1,33 @@
+---
+// karate.net.in/affiliation — every affiliation category and the process.
+// No fee is stated: fees are charged only once approved for a category.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
+
+export const prerender = false;
+const people = KIN_AFFILIATIONS.filter((a) => ['individual', 'athlete', 'instructor', 'coach'].includes(a.key));
+const orgs = KIN_AFFILIATIONS.filter((a) => !people.includes(a));
+---
+<KinLayout title="Affiliation" description="Affiliation with Karate India Network for individuals, athletes, instructors, coaches, academies, clubs, dojos, districts, states, schools, colleges, universities, institutions and companies." path="/affiliation" breadcrumbs={[{ name: 'Affiliation', url: '/affiliation' }]}>
+  <KinPageHead eyebrow="Affiliation" title="A structured place in the network" lead="For people and organisations who want to be part of Karate India Network: choose your category to see who it is for, what it involves and how to apply." crumbs={[{ name: 'Affiliation', url: '/affiliation' }]} />
+  <div class="k-band">
+    <div class="k-wrap">
+      <h2>For people</h2>
+      <div class="k-cols-2" style="margin-bottom:48px">
+        {people.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p></a>)}
+      </div>
+      <h2>For organisations</h2>
+      <div class="k-cols-2">
+        {orgs.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p></a>)}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2" aria-labelledby="k-af-how">
+    <div class="k-wrap k-narrow">
+      <h2 id="k-af-how">How affiliation works</h2>
+      <ol class="k-steps">{KIN_AFFILIATION_STEPS.map((s) => <li><strong>{s.t}.</strong> {s.d}</li>)}</ol>
+      <p class="k-note">Affiliation fees are published for each category once approved. No fee is asked for before then.</p>
+    </div>
+  </section>
+</KinLayout>

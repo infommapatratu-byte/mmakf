@@ -1,0 +1,38 @@
+---
+// karate.net.in/network — the directory. It lists only verified people and
+// organisations who asked to be listed; nobody is copied in from elsewhere,
+// so until the first listing is verified the page says so plainly.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const path = '/network';
+const form = await kinEnquiryPost(Astro, 'network', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Network', url: path }];
+const rules = [
+  'Only people and organisations who ask to be listed appear.',
+  'Every listing is verified by the office before it is published.',
+  'A listing shows only what its owner agreed to show. Children are never listed with contact details.',
+  'A listing can be corrected or removed at any time on request.',
+];
+---
+<KinLayout title="Network directory" description="The Karate India Network directory of verified athletes, instructors, coaches, academies and institutions who have asked to be listed." path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Network" title="The network directory" lead="Athletes, instructors, coaches, technical officials, academies, institutions and partners who have joined the network and asked to be listed." crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Ask to be listed</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <section class="k-section">
+        <h2>How listings work</h2>
+        <ul class="k-checks">{rules.map((r) => <li>{r}</li>)}</ul>
+      </section>
+      <p class="k-note">The first listings are being verified. They appear here once checked; no one is listed without their agreement.</p>
+      <div class="k-section">
+        <KinEnquiry kind="network" state={form} heading="Ask to be listed" intro="Tell us who you are. The office verifies the details before anything is published." orgLabel="Academy, club or organisation (if any)" />
+      </div>
+    </div>
+  </div>
+</KinLayout>

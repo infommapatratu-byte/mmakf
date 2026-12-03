@@ -1,0 +1,31 @@
+---
+// karate.net.in/events/results — where certified results are published. No
+// result is shown here unless its event has certified it.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { isConfigured, db } from '@/db';
+import { seriesEditions, publicEdition } from '@/db/nkl';
+
+export const prerender = false;
+let editions: Array<ReturnType<typeof publicEdition>> = [];
+try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).map(publicEdition) : []; } catch (err) { console.error('[kin/results]', err); }
+const crumbs = [{ name: 'Events', url: '/events' }, { name: 'Results', url: '/events/results' }];
+---
+<KinLayout title="Karate results" description="Where to find the certified results of the Karate events listed on Karate India Network." path="/events/results" breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Events" title="Results" lead="Results are published by each event once its officials have certified them." crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <p>Every result shown for an event comes from the event's own certified records. Where an event has not yet taken place, or its results are not yet certified, no result is shown.</p>
+      {editions.length > 0 ? (
+        <section class="k-section">
+          <h2>Events and their results pages</h2>
+          <ul class="k-index">
+            {editions.map((e) => <li><a href={`https://www.mmakf.in/national-karate-league/${encodeURIComponent(e.code)}`} rel="noopener">{e.title}{e.editionLabel && !e.title.includes(e.editionLabel) ? ` ${e.editionLabel}` : ''}</a> <span class="k-small k-muted">· organised by MMAKF</span></li>)}
+          </ul>
+        </section>
+      ) : (
+        <p class="k-note">No event listed here has published results yet.</p>
+      )}
+    </div>
+  </div>
+</KinLayout>

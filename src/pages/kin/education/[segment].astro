@@ -1,0 +1,34 @@
+---
+// karate.net.in/education/<schools|colleges|universities>.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinBlocks from '@/components/kin/KinBlocks.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_EDUCATION } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const page = KIN_EDUCATION.find((p) => p.slug === String(Astro.params.segment ?? ''));
+if (!page) return Astro.rewrite('/kin/404');
+const path = `/education/${page.slug}`;
+const form = await kinEnquiryPost(Astro, 'education', { path, topic: path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Education', url: '/education' }, { name: page.title, url: path }];
+---
+<KinLayout title={page.title} description={page.description} path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Education" title={page.title} lead={page.lead} crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire for your institution</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <KinBlocks page={page} />
+      <section class="k-section">
+        <h2>Safeguarding</h2>
+        <p>Programmes follow the institution's safeguarding policy. Children's contact details are held only by the institution and the programme office, and are never published.</p>
+      </section>
+      <div class="k-section">
+        <KinEnquiry kind="education" state={form} topic={path} heading="Enquire for your institution" intro="We reply with a proposal for the institution to consider." orgLabel="Name of the institution" orgRequired />
+      </div>
+    </div>
+  </div>
+</KinLayout>

@@ -45,6 +45,11 @@
 const TRUSTED_HOSTS = new Set([
   'mmakf.in',
   'www.mmakf.in',
+  // Karate India Network, served from this deployment (src/lib/kin.ts): its
+  // own forms post to its own pages, so its origin is the federation's own.
+  'karate.net.in',
+  'www.karate.net.in',
+  'kin.localhost',
   'learn.mmakf.in',
   'admin.mmakf.in',
   // The workforce surface. Added with it — a surface missing from this list has

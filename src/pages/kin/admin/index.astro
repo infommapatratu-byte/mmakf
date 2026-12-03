@@ -1,0 +1,165 @@
+---
+// karate.net.in/admin — the Karate India Network enquiries desk. Reading needs
+// 'kin:read' (KIN_STAFF, KIN_ADMIN, SUPER_ADMIN); changing needs 'kin:write'
+// (KIN_ADMIN, SUPER_ADMIN). An MMAKF role alone — FEDERATION_ADMIN included —
+// gives no access here, and the session cookie is karate.net.in's own, so an
+// MMAKF sign-in never carries across. Every change is audited.
+import KinLayout from '@/layouts/KinLayout.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import {
+  deskKinEnquiries, updateKinEnquiry, KinEnquiryError, KIN_ENQUIRY_KINDS, KIN_STATUSES, KIN_KIND_LABEL, KIN_STATUS_LABEL, KIN_DETAIL_FIELDS,
+  type KinEnquiryView,
+} from '@/db/kin-enquiries';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+const principal = identity?.principal ?? null;
+if (!principal) return Astro.redirect('/sign-in?next=/admin', 303);
+const canRead = canAnywhere(principal, 'kin:read');
+const canWrite = canAnywhere(principal, 'kin:write');
+if (!canRead) Astro.response.status = 403;
+const ctx = { principal, ip: clientIp(Astro.request), authority: 'user', reason: 'KIN enquiries desk' } as any;
+
+const pick = (v: string | null, list: readonly string[]) => (v && list.includes(v) ? v : null);
+const kind = pick(Astro.url.searchParams.get('kind'), KIN_ENQUIRY_KINDS);
+const status = pick(Astro.url.searchParams.get('status'), KIN_STATUSES);
+const before = Number(Astro.url.searchParams.get('before')) || null;
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 120) || null;
+let error: string | null = null;
+
+const link = (extra: Record<string, string | number | null> = {}) => {
+  const q = new URLSearchParams();
+  const all = { kind, status, ...extra };
+  for (const [k, v] of Object.entries(all)) if (v !== null && v !== undefined && v !== '') q.set(k, String(v));
+  const s = q.toString();
+  return `/admin${s ? `?${s}` : ''}`;
+};
+
+if (Astro.request.method === 'POST') {
+  if (!canWrite) { Astro.response.status = 403; error = 'Your account can read this desk but not change it.'; }
+  else {
+    const rl = await rateLimit(Astro.request, 'kin-desk', 240, 3600);
+    if (!rl.ok) { Astro.response.status = 429; error = 'Too many changes in an hour. Try again shortly.'; }
+    else {
+      const f = await readSubmission(Astro.request);
+      try {
+        const r = await updateKinEnquiry(db(), ctx, Number(f.get('id')), {
+          status: String(f.get('status') ?? ''),
+          note: f.has('note') ? String(f.get('note') ?? '') : undefined,
+          assignToMe: f.get('assign') === '1',
+        });
+        return Astro.redirect(`${link({ done: `${r.ref} saved.` })}#e-${r.id}`, 303);
+      } catch (err) {
+        Astro.response.status = 400;
+        if (err instanceof KinEnquiryError) error = err.message;
+        else { console.error('[kin/admin] update', err); error = 'That change could not be saved. Nothing was changed.'; }
+      }
+    }
+  }
+}
+
+let desk: { rows: KinEnquiryView[]; next: number | null; counts: Record<string, number> } = { rows: [], next: null, counts: {} };
+if (canRead) {
+  try { desk = await deskKinEnquiries(db(), ctx, { kind, status, before }); }
+  catch (err) { console.error('[kin/admin] desk', err); error = error ?? 'The desk could not be read just now.'; }
+}
+const total = Object.values(desk.counts).reduce((a, b) => a + b, 0);
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const detailRows = (e: KinEnquiryView) => KIN_DETAIL_FIELDS[e.kind].flatMap((f) => {
+  const raw = e.details[f.name];
+  if (raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && raw.length === 0)) return [];
+  const label = (v: unknown) => (f.options?.find((o) => o.value === v)?.label ?? String(v));
+  return [{ label: f.label, value: Array.isArray(raw) ? raw.map(label).join(', ') : label(raw) }];
+});
+---
+<KinLayout title="Enquiries desk" description="Karate India Network enquiries desk." path="/admin" noindex>
+  <section class="k-band k-band-tight">
+    <div class="k-wrap">
+      <p class="k-eyebrow">Karate India Network · Office</p>
+      <h1>Enquiries</h1>
+      {!canRead && (
+        <div class="k-note" role="alert">
+          <p>Your account has no access to the Karate India Network desk. Access is given by a super administrator, as a KIN administrator or KIN staff role.</p>
+          <form method="post" action="/api/auth/logout" data-kin-signout style="margin-top:12px"><button class="k-btn-line" type="submit">Sign out</button></form>
+        </div>
+      )}
+      {notice && <p class="k-success" role="status">{notice}</p>}
+      {error && <p class="k-error" role="alert">{error}</p>}
+      {canRead && (
+        <>
+          <nav class="k-filter" aria-label="By status">
+            <a href={link({ status: null })} aria-current={!status ? 'page' : undefined}>All ({total})</a>
+            {KIN_STATUSES.map((s) => <a href={link({ status: s })} aria-current={status === s ? 'page' : undefined}>{KIN_STATUS_LABEL[s]} ({desk.counts[s] ?? 0})</a>)}
+          </nav>
+          <form method="get" action="/admin" class="k-inline">
+            {status && <input type="hidden" name="status" value={status} />}
+            <label for="d-kind">Form</label>
+            <select class="k-input" id="d-kind" name="kind">
+              <option value="">Every form</option>
+              {KIN_ENQUIRY_KINDS.map((k) => <option value={k} selected={kind === k}>{KIN_KIND_LABEL[k]}</option>)}
+            </select>
+            <button class="k-btn-line" type="submit">Show</button>
+          </form>
+          {desk.rows.length === 0 && <p class="k-note">Nothing here{kind || status ? ' with these filters' : ' yet'}.</p>}
+          <ol class="k-desk">
+            {desk.rows.map((e) => (
+              <li id={`e-${e.id}`}>
+                <details open={e.status === 'new'}>
+                  <summary>
+                    <span class="k-desk-ref">{e.ref}</span>
+                    <span class="k-desk-who">{e.organisation ? `${e.organisation} · ${e.contactName}` : e.contactName}</span>
+                    <span class="k-desk-meta">{KIN_KIND_LABEL[e.kind]} · {when(e.createdAt)} · <strong>{KIN_STATUS_LABEL[e.status]}</strong>{e.assignedUserId === principal.userId ? ' · yours' : ''}</span>
+                  </summary>
+                  <dl class="k-facts">
+                    {e.topic && <div><dt>About</dt><dd>{e.topic.startsWith('/') ? <a href={e.topic}>{e.topic}</a> : e.topic}</dd></div>}
+                    {e.designation && <div><dt>Designation</dt><dd>{e.designation}</dd></div>}
+                    {e.email && <div><dt>Email</dt><dd><a href={`mailto:${e.email}?subject=${encodeURIComponent(`Your enquiry ${e.ref}`)}`}>{e.email}</a></dd></div>}
+                    {e.phone && <div><dt>Telephone</dt><dd><a href={`tel:${e.phone}`}>{e.phone}</a></dd></div>}
+                    {(e.city || e.state) && <div><dt>Place</dt><dd>{[e.city, e.state].filter(Boolean).join(', ')}</dd></div>}
+                    {detailRows(e).map((d) => <div><dt>{d.label}</dt><dd>{d.value}</dd></div>)}
+                    {e.sourcePath && <div><dt>Sent from</dt><dd>{e.sourcePath}</dd></div>}
+                  </dl>
+                  {e.message && <blockquote class="k-quote">{e.message}</blockquote>}
+                  {canWrite ? (
+                    <form method="post" class="k-form k-desk-form">
+                      <input type="hidden" name="id" value={e.id} />
+                      <div class="k-form-2">
+                        <div class="k-field">
+                          <label for={`st-${e.id}`}>Status</label>
+                          <select class="k-input" id={`st-${e.id}`} name="status">
+                            {KIN_STATUSES.map((s) => <option value={s} selected={e.status === s}>{KIN_STATUS_LABEL[s]}</option>)}
+                          </select>
+                        </div>
+                        <label class="k-checkset" style="align-self:end"><input type="checkbox" name="assign" value="1" checked={e.assignedUserId === principal.userId} /> Mine to answer</label>
+                      </div>
+                      <div class="k-field">
+                        <label for={`nt-${e.id}`}>Office note (not shown to the enquirer)</label>
+                        <textarea class="k-input" id={`nt-${e.id}`} name="note" rows="2" maxlength="2000">{e.officeNote ?? ''}</textarea>
+                      </div>
+                      <div><button class="k-btn" type="submit">Save</button></div>
+                    </form>
+                  ) : (e.officeNote && <p class="k-small"><strong>Office note:</strong> {e.officeNote}</p>)}
+                </details>
+              </li>
+            ))}
+          </ol>
+          {desk.next && <p><a class="k-btn-line" href={link({ before: desk.next })}>Older enquiries</a></p>}
+          <form method="post" action="/api/auth/logout" data-kin-signout style="margin-top:40px"><button class="k-btn-line" type="submit">Sign out</button></form>
+        </>
+      )}
+    </div>
+    <script is:inline>
+      document.querySelectorAll('form[data-kin-signout]').forEach(function (f) {
+        f.addEventListener('submit', function (e) {
+          e.preventDefault();
+          fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(function () { location.assign('/sign-in'); });
+        });
+      });
+    </script>
+  </section>
+</KinLayout>

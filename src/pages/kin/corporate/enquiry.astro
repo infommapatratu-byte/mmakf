@@ -1,0 +1,25 @@
+---
+// karate.net.in/corporate/enquiry — the corporate proposal request, with the
+// questions a proposal needs (src/db/kin-enquiries.ts KIN_DETAIL_FIELDS.corporate).
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_CORPORATE } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const path = '/corporate/enquiry';
+const form = await kinEnquiryPost(Astro, 'corporate', { path });
+if (form instanceof Response) return form;
+const topics = KIN_CORPORATE.filter((p) => !['csr', 'sponsorship', 'partnerships'].includes(p.slug)).map((p) => ({ value: `/corporate/${p.slug}`, label: p.title }));
+const crumbs = [{ name: 'Corporate', url: '/corporate' }, { name: 'Ask for a proposal', url: path }];
+---
+<KinLayout title="Corporate enquiry — ask for a proposal" description="Ask Karate India Network for a corporate programme proposal: Karate, workplace self-defence, wellness, leadership or corporate sport for your organisation." path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Corporate" title="Ask for a proposal" lead="A few questions about your organisation and what you want to achieve. We reply with a written proposal; nothing is charged before you accept it." crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <KinEnquiry kind="corporate" state={form} heading="Your organisation" topicOptions={topics} topicLabel="Main interest" orgLabel="Company or organisation" orgRequired />
+      <p class="k-small k-muted" style="margin-top:24px">For CSR, sponsorship or a partnership, use the form on <a href="/corporate/csr">CSR</a>, <a href="/corporate/sponsorship">sponsorship</a> or <a href="/corporate/partnerships">partnerships</a>.</p>
+    </div>
+  </div>
+</KinLayout>

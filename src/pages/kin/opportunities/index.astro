@@ -1,0 +1,32 @@
+---
+// karate.net.in/opportunities — approved opportunities only. None is listed
+// until the office approves it; until then people can register interest.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const path = '/opportunities';
+const form = await kinEnquiryPost(Astro, 'opportunity', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Opportunities', url: path }];
+const kinds = ['Careers', 'Instructor opportunities', 'Coaching opportunities', 'Technical officials', 'Internships', 'Scholarships', 'Volunteering'];
+---
+<KinLayout title="Opportunities" description="Careers, instructor and coaching opportunities, technical officials, internships, scholarships and volunteering with Karate India Network, listed once approved." path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Opportunities" title="Opportunities" lead="Careers, instructor and coaching roles, internships, scholarships and volunteering." crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Register your interest</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <section class="k-section">
+        <h2>What is listed here</h2>
+        <ul class="k-checks">{kinds.map((k) => <li>{k}</li>)}</ul>
+      </section>
+      <p class="k-note">No opportunity is open on this site at the moment. Each one is listed here once the office has approved it, with its terms. Register your interest and we will tell you when one suits you.</p>
+      <div class="k-section">
+        <KinEnquiry kind="opportunity" state={form} heading="Register your interest" intro="Tell us what you do and what you are looking for." />
+      </div>
+    </div>
+  </div>
+</KinLayout>

@@ -1,0 +1,147 @@
+---
+// karate.net.in — Karate India Network's homepage (owner's specification of
+// 3 December 2026, "Homepage"). Events come from the one event register: the
+// National Karate League, organised by MMAKF, is shown with a link to its
+// official pages ("Karate India Network may promote NKL and link to its
+// official platform"); no event record is duplicated.
+import KinLayout from '@/layouts/KinLayout.astro';
+import { KIN } from '@/lib/kin';
+import { KIN_CATEGORIES } from '@/data/kin/programmes';
+import { isConfigured, db } from '@/db';
+import { seriesEditions, publicEdition } from '@/db/nkl';
+
+export const prerender = false;
+
+let editions: Array<ReturnType<typeof publicEdition>> = [];
+try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).slice(0, 2).map(publicEdition) : []; } catch { editions = []; }
+const fact = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
+
+const pillars = [
+  { t: 'Learn', d: 'Courses and professional development, from a first class to instructor education.', href: '/course' },
+  { t: 'Connect', d: 'Affiliation and participation in the network for people and organisations.', href: '/affiliation' },
+  { t: 'Participate', d: 'Championships, leagues, camps, seminars and events.', href: '/events' },
+  { t: 'Develop', d: 'Corporate, educational and institutional programmes.', href: '/corporate' },
+];
+const people = ['Students and practitioners', 'Athletes and competitors', 'Instructors and coaches', 'Academies and dojos', 'Technical officials', 'Educational institutions', 'Corporate organisations', 'Partners and contributors'];
+---
+<KinLayout title="Karate India Network — Karate India. Move forward." description="Karate India Network: a national-facing institutional network bringing together Karate learning, training, progression, instructors, academies, organisations, events and development programmes." path="/">
+  <section class="k-hero" aria-labelledby="k-hero-h">
+    <div class="k-wrap k-hero-grid">
+      <div class="k-hero-text">
+        <p class="k-eyebrow">Karate India Network</p>
+        <h1 id="k-hero-h">Karate India.<br /><em>Move forward.</em></h1>
+        <p class="k-lead">A national-facing institutional network bringing together Karate learning, training, progression, instructors, academies, organisations, events and development programmes.</p>
+        <div class="k-actions">
+          <a class="k-btn" href="/course">Explore programmes</a>
+          <a class="k-btn k-btn-line" href="/affiliation">Affiliation</a>
+        </div>
+      </div>
+      <div class="k-hero-photo">
+        <img src="/media/kin/kin-school.jpg" alt="An instructor leading a self-defence session for school students outdoors" width="1000" height="632" fetchpriority="high" />
+      </div>
+    </div>
+  </section>
+
+  <section class="k-band k-white" aria-labelledby="k-intro-h">
+    <div class="k-wrap k-split">
+      <div>
+        <p class="k-eyebrow">The institution</p>
+        <h2 id="k-intro-h">An institution built around the practice of Karate.</h2>
+      </div>
+      <div>
+        <p class="k-lead" style="color:var(--k-text)">{KIN.positioning}</p>
+        <p>Karate develops through people and the organisations around them: the student and the teacher, the academy and the school, the official and the event, the company and the community. Karate India Network connects them, with programmes for each, a structured way to take part, and the institutional support that lets Karate grow well.</p>
+        <p class="k-muted"><strong>{KIN.principle}</strong></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="k-band" aria-labelledby="k-pillars-h">
+    <div class="k-wrap">
+      <p class="k-eyebrow">Four pillars</p>
+      <h2 id="k-pillars-h">Learn. Connect. Participate. Develop.</h2>
+      <div class="k-cols" style="margin-top:32px">
+        {pillars.map((p) => (
+          <a class="k-pillar" href={p.href} style="text-decoration:none">
+            <h3>{p.t}</h3>
+            <p class="k-muted">{p.d}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="k-band k-dark" aria-labelledby="k-people-h">
+    <div class="k-wrap k-split">
+      <div>
+        <p class="k-eyebrow">The ecosystem</p>
+        <h2 id="k-people-h">The people Karate India Network serves</h2>
+        <p class="k-lead">Everyone whose work or practice touches Karate has a place: as a learner, a teacher, an organisation or a partner.</p>
+      </div>
+      <ul class="k-index" style="columns:2 220px">
+        {people.map((p) => <li style="border-color:var(--k-line-dark)">{p}</li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section class="k-band" aria-labelledby="k-paths-h">
+    <div class="k-wrap">
+      <p class="k-eyebrow">Programme pathways</p>
+      <h2 id="k-paths-h">Programmes for every stage and every organisation</h2>
+      <div class="k-cols-2" style="margin-top:24px">
+        {KIN_CATEGORIES.map((c) => (
+          <a class="k-tile" href={`/course/${c.key}`}>
+            <h3>{c.title}</h3>
+            <p>{c.strap}</p>
+          </a>
+        ))}
+      </div>
+      <p style="margin-top:24px"><a href="/course">All programmes →</a></p>
+    </div>
+  </section>
+
+  <section class="k-band k-paper2" aria-labelledby="k-growth-h">
+    <div class="k-wrap k-cols-2">
+      <div>
+        <p class="k-eyebrow">Launch & Growth</p>
+        <h2 id="k-growth-h">Establish, grow and professionalise an academy</h2>
+        <p>Support for people opening a Karate academy and for academies ready to grow: feasibility, planning, instructors, curriculum, administration, partnerships and governance.</p>
+        <p><a class="k-btn k-btn-line" href="/launch-and-growth">Launch & Growth</a></p>
+      </div>
+      <div>
+        <p class="k-eyebrow">Corporate</p>
+        <h2>Karate for organisations and their people</h2>
+        <p>Employee Karate, workplace self-defence, wellness, leadership and corporate sport, with partnerships, sponsorship and community collaboration for organisations that want to support Karate.</p>
+        <p><a class="k-btn k-btn-line" href="/corporate">Corporate</a></p>
+      </div>
+    </div>
+  </section>
+
+  {editions.length > 0 && (
+    <section class="k-band" aria-labelledby="k-events-h">
+      <div class="k-wrap">
+        <p class="k-eyebrow">Events</p>
+        <h2 id="k-events-h">Upcoming events</h2>
+        <div class="k-cols-2" style="margin-top:20px">
+          {editions.map((e) => (
+            <a class="k-tile" href={`https://www.mmakf.in/national-karate-league/${encodeURIComponent(e.code)}`} rel="noopener">
+              <h3>{e.title}{e.editionLabel && !e.title.includes(e.editionLabel) ? ` ${e.editionLabel}` : ''}</h3>
+              <p>{fact(e.facts.dates)} · {fact(e.facts.city)}. Organised by MMAKF; registration and details on its official site.</p>
+            </a>
+          ))}
+        </div>
+        <p style="margin-top:20px"><a href="/events">All events →</a></p>
+      </div>
+    </section>
+  )}
+
+  <section class="k-band k-dark" aria-labelledby="k-close-h">
+    <div class="k-wrap" style="text-align:center">
+      <h2 id="k-close-h" style="font-size:clamp(2rem,5vw,3.4rem)">Learn.<br />Develop.<br /><span style="color:var(--k-yellow)">Move forward.</span></h2>
+      <div class="k-actions" style="justify-content:center">
+        <a class="k-btn" href="/course">Find a programme</a>
+        <a class="k-btn k-btn-line" href="/we/contact">Contact us</a>
+      </div>
+    </div>
+  </section>
+</KinLayout>

@@ -1,0 +1,41 @@
+---
+// karate.net.in/course — the complete programme catalogue, by family.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN_CATEGORIES, programmesIn, programmePath } from '@/data/kin/programmes';
+import { KIN_ORIGIN } from '@/lib/kin';
+
+export const prerender = false;
+const listLd = {
+  '@context': 'https://schema.org', '@type': 'ItemList', name: 'Karate India Network programmes',
+  itemListElement: KIN_CATEGORIES.flatMap((c) => programmesIn(c.key)).map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.title, url: `${KIN_ORIGIN}${programmePath(p)}` })),
+};
+---
+<KinLayout title="All programmes" description="Every Karate India Network programme: individual, performance, professional, educational, corporate and institutional Karate programmes, each with its own page." path="/course" breadcrumbs={[{ name: 'Course', url: '/course' }]} jsonLd={[listLd]}>
+  <KinPageHead eyebrow="Course" title="Programmes" lead="Six families of programmes, from a first Karate class to the development of whole institutions. Each programme has its own page with what it covers, who it is for and how to enquire." crumbs={[{ name: 'Course', url: '/course' }]} />
+  <div class="k-band">
+    <div class="k-wrap">
+      <nav aria-label="Programme families" style="margin-bottom:40px">
+        <ul class="k-index">
+          {KIN_CATEGORIES.map((c) => <li><a href={`#${c.key}`}>{c.title}</a> <span class="k-muted k-small">· {programmesIn(c.key).length} programmes</span></li>)}
+          <li><a href="/launch-and-growth">Launch & Growth</a> <span class="k-muted k-small">· academy development</span></li>
+        </ul>
+      </nav>
+      {KIN_CATEGORIES.map((c) => (
+        <section id={c.key} class="k-section" aria-labelledby={`h-${c.key}`} style="scroll-margin-top:96px">
+          <div class="k-split" style="margin-bottom:12px">
+            <div>
+              <h2 id={`h-${c.key}`}><a href={`/course/${c.key}`} style="text-decoration:none">{c.title}</a></h2>
+              <p class="k-muted">{c.strap}</p>
+            </div>
+            <ul class="k-index">
+              {programmesIn(c.key).map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}
+            </ul>
+          </div>
+          <hr class="k-rule" />
+        </section>
+      ))}
+      <p class="k-note">Fees, durations and any certification are published on a programme's page once approved. Until then, every programme page has an enquiry form.</p>
+    </div>
+  </div>
+</KinLayout>

@@ -1,0 +1,151 @@
+---
+// Karate India Network's page frame (karate.net.in): its own head, header,
+// mega menus, footer and design system (src/styles/kin.css). Nothing of
+// MMAKF's layout, styles or branding is loaded here ("Do not display MMAKF
+// branding when visiting karate.net.in").
+//
+// Every URL it writes is a public KIN path on the canonical origin
+// https://www.karate.net.in (src/lib/kin.ts). Server-rendered; the only script
+// closes an open menu with Escape, and every menu works without it.
+import '@/styles/kin.css';
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
+import { KIN_NAV, KIN_FOOTER } from '@/data/kin/site';
+
+export interface Crumb { name: string; url: string }
+interface Props {
+  title: string;
+  description: string;
+  /** The public path of this page, e.g. "/course/individual". */
+  path: string;
+  noindex?: boolean;
+  breadcrumbs?: Crumb[];
+  jsonLd?: Array<Record<string, unknown> | null>;
+  ogImage?: string;
+}
+const { title, description, path, noindex = false, breadcrumbs = [], jsonLd = [], ogImage } = Astro.props;
+const canonical = `${KIN_ORIGIN}${path === '/' ? '/' : path.replace(/\/$/, '')}`;
+const fullTitle = title.includes(KIN.name) || title.includes(KIN.short) ? title : `${title} — ${KIN.name}`;
+const share = ogImage && /^https:\/\//.test(ogImage) ? ogImage : KIN.shareImage;
+const section = '/' + (path.split('/')[1] ?? '');
+// The organisation, the same entity on every page (its own @id, never MMAKF's).
+const orgLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  '@id': `${KIN_ORIGIN}/#organization`,
+  name: KIN.name,
+  alternateName: KIN.short,
+  url: KIN_ORIGIN,
+  logo: `${KIN_ORIGIN}${KIN.icon512}`,
+  email: KIN.email,
+  description: KIN.positioning,
+  contactPoint: [{ '@type': 'ContactPoint', contactType: 'enquiries', email: KIN.email, areaServed: 'IN', availableLanguage: ['en', 'hi'] }],
+};
+const crumbLd = breadcrumbs.length ? {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [{ name: 'Home', url: '/' }, ...breadcrumbs].map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: `${KIN_ORIGIN}${c.url === '/' ? '/' : c.url}` })),
+} : null;
+const graphs = [path === '/' ? orgLd : null, crumbLd, ...jsonLd].filter(Boolean);
+const year = new Date().getFullYear();
+---
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex, follow" />}
+    <meta name="theme-color" content="#15130f" />
+    <link rel="icon" type="image/png" sizes="32x32" href={KIN.icon32} />
+    <link rel="icon" type="image/png" sizes="192x192" href={KIN.icon192} />
+    <link rel="apple-touch-icon" href={KIN.icon192} />
+    <meta property="og:site_name" content={KIN.name} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={share} />
+    <meta property="og:locale" content="en_IN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={share} />
+    {graphs.map((g) => <script type="application/ld+json" set:html={JSON.stringify(g).replace(/</g, '\\u003c')} />)}
+  </head>
+  <body class="kin">
+    <a class="k-skip" href="#k-main">Skip to content</a>
+    <header class="k-head">
+      <div class="k-wrap k-head-in">
+        <a class="k-brand" href="/" aria-label={`${KIN.name}, home`}>
+          <img src={KIN.logo} alt="" width="34" height="40" />
+          <span class="k-brand-name">Karate India<small>Network</small></span>
+        </a>
+        <nav class="k-nav" aria-label="Main">
+          <ul>
+            {KIN_NAV.filter((i) => i.href !== '/').map((item) => (
+              <li class="k-item">
+                <a class="k-top" href={item.href} aria-current={section === item.href ? 'page' : undefined}>{item.label}</a>
+                {item.links && (
+                  <div class="k-dd">
+                    <ul>
+                      {item.links.map((l) => <li><a href={l.href}>{l.label}{l.note && <span>{l.note}</span>}</a></li>)}
+                    </ul>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          <a class="k-search" href="/search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>Search</a>
+        </nav>
+        <details class="k-mnav">
+          <summary>Menu</summary>
+          <div class="k-mpanel">
+            <p><a class="k-btn" href="/search">Search Karate India</a></p>
+            {KIN_NAV.map((item) => (
+              <>
+                <h2><a href={item.href}>{item.label}</a></h2>
+                {item.links && <ul>{item.links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>}
+              </>
+            ))}
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <main id="k-main">
+      <slot />
+    </main>
+
+    <footer class="k-foot">
+      <div class="k-wrap">
+        <div class="k-foot-grid">
+          <div class="k-foot-brand">
+            <img src={KIN.logo} alt={KIN.name} width="44" height="52" loading="lazy" />
+            <p><strong style="color:var(--k-on-dark)">{KIN.name}</strong><br />{KIN.principle}</p>
+            <p><a href={`mailto:${KIN.email}`}>{KIN.email}</a></p>
+          </div>
+          {KIN_FOOTER.map((col) => (
+            <div>
+              <h2>{col.heading}</h2>
+              <ul>{col.links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>
+            </div>
+          ))}
+        </div>
+        <div class="k-foot-base">
+          <span>© {year} {KIN.name}</span>
+          <span><a href="/search">Search</a> · <a href="/we/contact">Contact</a></span>
+        </div>
+      </div>
+    </footer>
+    <script>
+      // Escape closes the open phone menu; everything else is plain HTML.
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        document.querySelectorAll<HTMLDetailsElement>('details.k-mnav[open]').forEach((d) => { d.open = false; d.querySelector('summary')?.focus(); });
+        (document.activeElement as HTMLElement | null)?.closest('.k-item') && (document.activeElement as HTMLElement).blur();
+      });
+    </script>
+  </body>
+</html>

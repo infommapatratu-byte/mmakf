@@ -1,0 +1,83 @@
+// Karate India Network's robots.txt, sitemap and llms.txt (served by
+// src/pages/kin/robots.txt.ts, sitemap.xml.ts and llms.txt.ts). All three are
+// built from the same in-memory page lists the site's search uses
+// (src/data/kin/pages.ts): no database query, so a crawler costs nothing.
+// They state only what the site states: no fees, counts or recognitions.
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
+import { KIN_ALL_PAGES, KIN_NOINDEX } from '@/data/kin/pages';
+import { KIN_CATEGORIES, programmesIn } from '@/data/kin/programmes';
+import { KIN_CORPORATE, KIN_AFFILIATIONS, KIN_GROWTH, KIN_EDUCATION, KIN_PARTNERSHIPS } from '@/data/kin/sections';
+
+export function renderKinRobots(): string {
+  return [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /sign-in',
+    'Disallow: /search',
+    'Disallow: /api/',
+    '',
+    `Sitemap: ${KIN_ORIGIN}/sitemap.xml`,
+    '',
+  ].join('\n');
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function kinSitemapPaths(): string[] {
+  const seen = new Set<string>();
+  for (const p of KIN_ALL_PAGES) if (!KIN_NOINDEX.has(p.path)) seen.add(p.path);
+  return [...seen];
+}
+
+export function renderKinSitemap(): string {
+  const urls = kinSitemapPaths().map((path) => `  <url><loc>${esc(KIN_ORIGIN + (path === '/' ? '/' : path))}</loc></url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
+}
+
+export function renderKinLlms(): string {
+  const u = (p: string) => `${KIN_ORIGIN}${p}`;
+  const lines: string[] = [
+    `# ${KIN.name}`,
+    '',
+    `> ${KIN.positioning}`,
+    '',
+    `${KIN.headline} ${KIN.principle}`,
+    '',
+    'Fees, programme durations and any certification are published on each page once approved; where a page does not state them, they have not been approved yet. Karate India Network does not claim government recognition or statutory status.',
+    '',
+    '## Programmes',
+    '',
+    ...KIN_CATEGORIES.map((c) => `- [${c.title}](${u(`/course/${c.key}`)}): ${c.strap}. ${programmesIn(c.key).length} programmes.`),
+    '',
+    '## Corporate division',
+    '',
+    ...KIN_CORPORATE.map((p) => `- [${p.title}](${u(`/corporate/${p.slug}`)}): ${p.description}`),
+    '',
+    '## Affiliation',
+    '',
+    ...KIN_AFFILIATIONS.map((a) => `- [${a.title}](${u(`/affiliation/${a.key}`)}): ${a.description}`),
+    '',
+    '## Launch & Growth (academy development)',
+    '',
+    ...KIN_GROWTH.map((g) => `- [${g.title}](${u(`/launch-and-growth/${g.key}`)}): ${g.description}`),
+    '',
+    '## Education',
+    '',
+    ...KIN_EDUCATION.map((e) => `- [${e.title}](${u(`/education/${e.slug}`)}): ${e.description}`),
+    '',
+    '## Partnerships',
+    '',
+    ...KIN_PARTNERSHIPS.map((p) => `- [${p.title}](${u(`/partnerships/${p.slug}`)}): ${p.description}`),
+    '',
+    '## More',
+    '',
+    `- [Events](${u('/events')}): confirmed Karate events only.`,
+    `- [Network directory](${u('/network')}): verified people and organisations who asked to be listed.`,
+    `- [Opportunities](${u('/opportunities')}): listed once approved.`,
+    `- [We are Karate India](${u('/we')})`,
+    `- [Contact](${u('/we/contact')}): ${KIN.email}`,
+    '',
+  ];
+  return lines.join('\n');
+}

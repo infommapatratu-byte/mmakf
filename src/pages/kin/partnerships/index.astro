@@ -1,0 +1,32 @@
+---
+// karate.net.in/partnerships — the kinds of partnership, and a proposal form.
+// Partners are named only once confirmed: no logos or names are shown here.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_PARTNERSHIPS } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const path = '/partnerships';
+const form = await kinEnquiryPost(Astro, 'partnership', { path });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Partnerships', url: path }];
+---
+<KinLayout title="Partnerships" description="Partnerships with Karate India Network: corporate, institutional, equipment, technology, education, sports development, healthcare, hospitality, media, public-sector and international." path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Partnerships" title="Work with us" lead="Organisations that share our aims can work with Karate India Network on programmes, events, research and community development." crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Propose a partnership</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols">
+        {KIN_PARTNERSHIPS.map((p) => <a class="k-tile" href={`/partnerships/${p.slug}`}><h3>{p.title}</h3><p>{p.description}</p></a>)}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2">
+    <div class="k-wrap k-narrow">
+      <KinEnquiry kind="partnership" state={form} heading="Propose a partnership" intro="Tell us who you are and what you propose. Partnerships are agreed in writing; partners are named on this site only once confirmed." topicOptions={KIN_PARTNERSHIPS.map((p) => ({ value: `/partnerships/${p.slug}`, label: p.title }))} topicLabel="Kind of partnership" orgLabel="Organisation" orgRequired />
+    </div>
+  </section>
+</KinLayout>

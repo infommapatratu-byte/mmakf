@@ -1,0 +1,41 @@
+---
+// karate.net.in/we — We are Karate India.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN } from '@/lib/kin';
+import { KIN_VALUES, KIN_WORK } from '@/data/kin/sections';
+
+export const prerender = false;
+const crumbs = [{ name: 'We', url: '/we' }];
+const more = [
+  { t: 'Mission', href: '/we/mission' },
+  { t: 'Principles', href: '/we/principles' },
+  { t: 'Our work', href: '/we/our-work' },
+  { t: 'Governance', href: '/we/governance' },
+  { t: 'Contact', href: '/we/contact' },
+];
+---
+<KinLayout title="We are Karate India" description={KIN.positioning.slice(0, 158)} path="/we" breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="We" title="We are Karate India" lead={KIN.positioning} crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap">
+      <p class="k-statement">{KIN.principle}</p>
+      <h2 style="margin-top:48px">Our work</h2>
+      <div class="k-cols">
+        {KIN_WORK.map((w) => <a class="k-tile" href={w.href}><h3>{w.t}</h3><p>{w.d}</p></a>)}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2">
+    <div class="k-wrap k-cols-2">
+      <div>
+        <h2>What we hold to</h2>
+        <ul class="k-checks">{KIN_VALUES.map((v) => <li><strong>{v.t}.</strong> {v.d}</li>)}</ul>
+      </div>
+      <nav aria-label="About Karate India Network">
+        <h2>More about us</h2>
+        <ul class="k-index">{more.map((m) => <li><a href={m.href}>{m.t}</a></li>)}</ul>
+      </nav>
+    </div>
+  </section>
+</KinLayout>

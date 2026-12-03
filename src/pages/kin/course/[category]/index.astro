@@ -1,0 +1,39 @@
+---
+// karate.net.in/course/<family> — one programme family.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { categoryByKey, programmesIn, programmePath } from '@/data/kin/programmes';
+
+export const prerender = false;
+const key = String(Astro.params.category ?? '');
+const c = categoryByKey(key);
+if (!c) return Astro.rewrite('/kin/404');
+const list = programmesIn(c.key);
+---
+<KinLayout title={c.title} description={`${c.title} from Karate India Network: ${c.strap.toLowerCase()}. ${list.length} programmes, each with its own page.`} path={`/course/${c.key}`} breadcrumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }]}>
+  <KinPageHead eyebrow="Course" title={c.title} lead={c.intro} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }]} />
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols-2">
+        {list.map((p) => (
+          <a class="k-tile" href={programmePath(p)}>
+            <h3>{p.title}</h3>
+            <p>{p.summary}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2" aria-labelledby="k-how-h">
+    <div class="k-wrap k-cols-2">
+      <div>
+        <h2 id="k-how-h">How these programmes run</h2>
+        <ul class="k-checks">{c.delivery.map((d) => <li>{d}</li>)}</ul>
+      </div>
+      <div>
+        <h2>Safety</h2>
+        <ul class="k-checks">{c.safety.map((d) => <li>{d}</li>)}</ul>
+      </div>
+    </div>
+  </section>
+</KinLayout>

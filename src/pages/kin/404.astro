@@ -1,0 +1,29 @@
+---
+// Karate India Network's own "not found" page: a missing karate.net.in page
+// never shows MMAKF's 404.
+import KinLayout from '@/layouts/KinLayout.astro';
+export const prerender = false;
+Astro.response.status = 404;
+---
+<KinLayout title="Page not found" description="This page is not on Karate India Network." path="/404" noindex>
+  <section class="k-band">
+    <div class="k-wrap k-narrow">
+      <p class="k-eyebrow">Not found</p>
+      <h1>This page is not here.</h1>
+      <p class="k-lead">The address may have changed. Try a search, or start from one of these.</p>
+      <form method="get" action="/search" class="k-form" style="margin:24px 0" role="search">
+        <label class="k-sr" for="nf-q">Search</label>
+        <input class="k-input" id="nf-q" name="q" type="search" placeholder="Search programmes, services and pages" />
+        <div><button class="k-btn" type="submit">Search</button></div>
+      </form>
+      <ul class="k-index">
+        <li><a href="/course">Programmes</a></li>
+        <li><a href="/affiliation">Affiliation</a></li>
+        <li><a href="/corporate">Corporate</a></li>
+        <li><a href="/events">Events</a></li>
+        <li><a href="/we">Who we are</a></li>
+        <li><a href="/we/contact">Contact</a></li>
+      </ul>
+    </div>
+  </section>
+</KinLayout>

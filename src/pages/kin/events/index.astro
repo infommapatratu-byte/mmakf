@@ -1,0 +1,63 @@
+---
+// karate.net.in/events — confirmed events only, read from the same event
+// records as the league pages (one indexed query; nothing is invented). The
+// ?type= filter narrows the list; every filtered view canonicalises to /events.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { isConfigured, db } from '@/db';
+import { seriesEditions, publicEdition } from '@/db/nkl';
+import { KIN_ORIGIN } from '@/lib/kin';
+
+export const prerender = false;
+const TYPES = [
+  { key: 'championships', label: 'Championships' },
+  { key: 'leagues', label: 'Leagues' },
+  { key: 'camps', label: 'Camps' },
+  { key: 'seminars', label: 'Seminars' },
+  { key: 'workshops', label: 'Workshops' },
+  { key: 'corporate', label: 'Corporate events' },
+] as const;
+const want = String(Astro.url.searchParams.get('type') ?? '');
+const type = TYPES.find((t) => t.key === want) ?? null;
+
+let editions: Array<ReturnType<typeof publicEdition>> = [];
+let unavailable = false;
+try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).map(publicEdition) : []; } catch (err) { console.error('[kin/events]', err); unavailable = true; }
+// The league is both a league and a series of championships.
+const listed = !type || type.key === 'leagues' || type.key === 'championships' ? editions : [];
+const fact = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
+const leagueUrl = (code: string) => `https://www.mmakf.in/national-karate-league/${encodeURIComponent(code)}`;
+const eventsLd = listed.filter((e) => e.confirmedStart).map((e) => ({
+  '@context': 'https://schema.org', '@type': 'SportsEvent', name: e.title, startDate: e.confirmedStart, url: leagueUrl(e.code),
+  sport: 'Karate', eventStatus: 'https://schema.org/EventScheduled',
+  ...(e.facts.city.confirmed ? { location: { '@type': 'Place', name: e.facts.venue.confirmed ? e.facts.venue.value : e.facts.city.value, address: { '@type': 'PostalAddress', addressLocality: e.facts.city.value, addressCountry: 'IN' } } } : {}),
+}));
+const crumbs = [{ name: 'Events', url: '/events' }];
+---
+<KinLayout title={type ? `${type.label} — Karate events` : 'Karate events'} description="Karate championships, leagues, camps, seminars, workshops and corporate events. Only confirmed events are listed, with their dates and venues as they are confirmed." path="/events" breadcrumbs={crumbs} jsonLd={eventsLd}>
+  <KinPageHead eyebrow="Events" title={type ? type.label : 'Events'} lead="Championships, leagues, camps, seminars and workshops. Only confirmed events are listed here." crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap">
+      <nav aria-label="Kinds of event" class="k-filter">
+        <a href="/events" aria-current={!type ? 'page' : undefined}>All</a>
+        {TYPES.map((t) => <a href={`/events?type=${t.key}`} rel="nofollow" aria-current={type?.key === t.key ? 'page' : undefined}>{t.label}</a>)}
+      </nav>
+      {unavailable && <p class="k-error" role="status">The events list could not be read just now. Please try again shortly.</p>}
+      {!unavailable && listed.length === 0 && (
+        <p class="k-note">No {type ? type.label.toLowerCase() : 'events'} are announced at the moment. Events appear here once their organisers confirm them.</p>
+      )}
+      {listed.length > 0 && (
+        <div class="k-cols-2">
+          {listed.map((e) => (
+            <a class="k-tile" href={leagueUrl(e.code)} rel="noopener">
+              <h3>{e.title}{e.editionLabel && !e.title.includes(e.editionLabel) ? ` ${e.editionLabel}` : ''}</h3>
+              <p>{fact(e.facts.dates)} · {fact(e.facts.city)}{e.facts.venue.confirmed ? ` · ${e.facts.venue.value}` : ''}.</p>
+              <p class="k-small k-muted">Organised by MMAKF; registration and details on its official site.</p>
+            </a>
+          ))}
+        </div>
+      )}
+      <p class="k-small k-muted" style="margin-top:28px"><a href="/events/results">Results</a> · To hold an event with us, <a href="/partnerships">propose a partnership</a>.</p>
+    </div>
+  </div>
+</KinLayout>

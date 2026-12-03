@@ -1,8 +1,8 @@
 // Owner, 30 November 2026: "things which [are] bought, any courses or any
 // things, [don't] come in [the] cart; all courses are not wired". Courses and
 // fees now go into the same basket as the shop, and are paid in one order at
-// /checkout; and the federation's second domain, karate.net.in, sends every
-// page to www.mmakf.in.
+// /checkout. (karate.net.in sent every page to www.mmakf.in until 3 December
+// 2026; it is now Karate India Network's own site.)
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
@@ -77,11 +77,14 @@ describe('courses and fees in the basket', () => {
   });
 });
 
-describe('one address', () => {
-  it('karate.net.in and www.karate.net.in send every page to the same path on www.mmakf.in', () => {
-    expect([...ALIAS_HOSTS]).toEqual(['karate.net.in', 'www.karate.net.in']);
+describe('karate.net.in is its own site', () => {
+  // Owner's specification, 3 December 2026: "Do not redirect karate.net.in to
+  // mmakf.in." The 30 November redirect is gone; KIN hosts render Karate India
+  // Network (tests/kin-site.test.ts). Preview *.vercel.app hosts still redirect.
+  it('no host is an alias of www.mmakf.in any more, and KIN hosts are detected before the surfaces', () => {
+    expect([...ALIAS_HOSTS]).toEqual([]);
     const mw = readFileSync('src/middleware.ts', 'utf8');
+    expect(mw).toContain('const kin = isKinHost(forwardedHost);');
     expect(mw).toContain("(forwardedHost.endsWith('.vercel.app') || ALIAS_HOSTS.has(forwardedHost)) &&");
-    expect(mw).toContain('Location: `https://www.mmakf.in${url.pathname}${url.search}`');
   });
 });

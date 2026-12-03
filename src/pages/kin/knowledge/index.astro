@@ -1,0 +1,23 @@
+---
+// karate.net.in/knowledge — the knowledge centre. Articles are published only
+// after a named reviewer approves them, so until the first is published the
+// page stays out of search engines (src/data/kin/pages.ts KIN_NOINDEX).
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN_KNOWLEDGE_TOPICS } from '@/data/kin/sections';
+
+export const prerender = false;
+const crumbs = [{ name: 'Knowledge', url: '/knowledge' }];
+---
+<KinLayout title="Knowledge centre" description="The Karate India Network knowledge centre: fundamentals, kata, kumite, coaching, sports science, athlete development and academy administration." path="/knowledge" breadcrumbs={crumbs} noindex>
+  <KinPageHead eyebrow="Knowledge" title="Knowledge centre" lead="Reviewed material on Karate practice, coaching, sports science and the running of academies." crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <section class="k-section">
+        <h2>Subjects</h2>
+        <ul class="k-checks k-two">{KIN_KNOWLEDGE_TOPICS.map((t) => <li>{t}</li>)}</ul>
+      </section>
+      <p class="k-note">Articles appear here once a qualified reviewer has checked them. Until then, each programme page sets out what it covers: start from <a href="/course">the programmes</a>.</p>
+    </div>
+  </div>
+</KinLayout>

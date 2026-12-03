@@ -152,6 +152,17 @@ export const EXCLUSIONS: Record<string, string> = {
  * publishes records the federation did not agree to publish in bulk.
  */
 export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
+  // Karate India Network (karate.net.in) has its own sitemap; none of its
+  // routes is ever part of MMAKF's (classifyRoute excludes /kin/**).
+  '/kin/[...rest]': "NOT expanded: Karate India Network's own 404 for any other karate.net.in address. Nothing to list.",
+  '/kin/course/[category]': "NOT expanded here: a Karate India Network programme family, served only on karate.net.in. KIN's own sitemap (src/lib/kin-seo.ts) lists every family from KIN_CATEGORIES in src/data/kin/programmes.ts.",
+  '/kin/course/[category]/[slug]': "NOT expanded here: a Karate India Network programme page, served only on karate.net.in. KIN's own sitemap (src/lib/kin-seo.ts) lists every programme from KIN_PROGRAMMES: a fixed, editorial set about programmes, not people.",
+  '/kin/corporate/[page]': "NOT expanded here: a Karate India Network corporate service, served only on karate.net.in and listed in KIN's own sitemap from KIN_CORPORATE (src/data/kin/sections.ts).",
+  '/kin/affiliation/[category]': "NOT expanded here: a Karate India Network affiliation category, served only on karate.net.in and listed in KIN's own sitemap from KIN_AFFILIATIONS.",
+  '/kin/launch-and-growth/[area]': "NOT expanded here: a Karate India Network academy-development area, served only on karate.net.in and listed in KIN's own sitemap from KIN_GROWTH.",
+  '/kin/education/[segment]': "NOT expanded here: Karate India Network's schools, colleges or universities page, served only on karate.net.in and listed in KIN's own sitemap from KIN_EDUCATION.",
+  '/kin/partnerships/[type]': "NOT expanded here: a Karate India Network partnership type, served only on karate.net.in and listed in KIN's own sitemap from KIN_PARTNERSHIPS. No partner is named on these pages.",
+  '/kin/we/[page]': "NOT expanded here: a Karate India Network institution page, served only on karate.net.in. KIN's own sitemap lists mission, principles and our work; governance and people stay out until the office confirms their facts (KIN_NOINDEX).",
   '/events/[code]': 'One page per event on the register from publication onwards (src/db/event-registrations.ts): what, when, where and registration. Expanded from the events the public can see; a draft is a 404 and is never listed.',
   '/support/c/[token]': 'NOT expanded: one guest’s support conversation, opened only with its secret link. Private by nature, served with noindex and no-store.',
   '/accreditation/[token]': 'NOT expanded: one person’s event credential, opened only with the unguessable token in its QR code (src/db/event-ops.ts). It names a person, so it is never listed and is served with noindex.',
@@ -314,6 +325,11 @@ export type RouteKind = 'public' | 'private' | 'excluded' | 'dynamic' | 'unclass
 /** Why a route is or is not advertised. The reason travels with the verdict so
  *  the endpoint can be debugged without reading this file. */
 export function classifyRoute(route: string): { kind: RouteKind; reason: string } {
+  // Karate India Network's route group: served on karate.net.in, with its own
+  // sitemap (src/pages/kin/sitemap.xml.ts), and never part of MMAKF's.
+  if (route === '/kin' || route.startsWith('/kin/')) {
+    return { kind: 'excluded', reason: 'Karate India Network, served on karate.net.in with its own sitemap (src/lib/kin.ts).' };
+  }
   if (isPrivatePath(route)) {
     return { kind: 'private', reason: 'Inside a private area; advertising the URL advertises the surface.' };
   }

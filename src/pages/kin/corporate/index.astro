@@ -1,0 +1,47 @@
+---
+// karate.net.in/corporate — the corporate division: what an organisation can
+// ask for, how a proposal is made, and the enquiry form.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN_CORPORATE } from '@/data/kin/sections';
+import { KIN_ORIGIN, KIN } from '@/lib/kin';
+
+export const prerender = false;
+const steps = [
+  { t: 'Enquiry', d: 'Tell us your locations, the number of people and what you want the programme to achieve.' },
+  { t: 'Conversation', d: 'We call to understand working patterns, premises and any constraints.' },
+  { t: 'Proposal', d: 'A written proposal: schedule, instructors, reporting and cost.' },
+  { t: 'Agreement', d: 'Nothing is charged until you accept a proposal.' },
+  { t: 'Delivery and reports', d: 'Sessions run as agreed, with participation reported back to you.' },
+];
+const serviceLd = {
+  '@context': 'https://schema.org', '@type': 'Service', name: 'Corporate Karate and workplace programmes',
+  serviceType: 'Corporate training', url: `${KIN_ORIGIN}/corporate`, areaServed: { '@type': 'Country', name: 'India' },
+  provider: { '@type': 'Organization', '@id': `${KIN_ORIGIN}/#organization`, name: KIN.name },
+  hasOfferCatalog: { '@type': 'OfferCatalog', name: 'Corporate services', itemListElement: KIN_CORPORATE.map((p) => ({ '@type': 'Offer', itemOffered: { '@type': 'Service', name: p.title, url: `${KIN_ORIGIN}/corporate/${p.slug}` } })) },
+};
+---
+<KinLayout title="Corporate Karate, self-defence and wellness programmes" description="Corporate Karate, workplace self-defence, wellness, leadership, corporate sport, CSR, partnerships and sponsorship from Karate India Network, proposed for your organisation." path="/corporate" breadcrumbs={[{ name: 'Corporate', url: '/corporate' }]} jsonLd={[serviceLd]}>
+  <KinPageHead eyebrow="Corporate division" title="Karate for organisations and their people" lead="Programmes planned around your locations, working hours and aims: Karate, workplace self-defence, wellness, leadership, corporate sport, CSR, partnerships and sponsorship." crumbs={[{ name: 'Corporate', url: '/corporate' }]}>
+    <div class="k-actions"><a class="k-btn" href="/corporate/enquiry">Ask for a proposal</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap">
+      <div class="k-cols-2">
+        {KIN_CORPORATE.map((p) => (
+          <a class="k-tile" href={`/corporate/${p.slug}`}>
+            <h3>{p.title}</h3>
+            <p>{p.description}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  </div>
+  <section class="k-band k-paper2" aria-labelledby="k-cp-how">
+    <div class="k-wrap k-narrow">
+      <h2 id="k-cp-how">How a corporate programme is agreed</h2>
+      <ol class="k-steps">{steps.map((s) => <li><strong>{s.t}.</strong> {s.d}</li>)}</ol>
+      <p class="k-actions"><a class="k-btn" href="/corporate/enquiry">Ask for a proposal</a> <a class="k-btn-line" href="/course/corporate">Corporate programmes</a></p>
+    </div>
+  </section>
+</KinLayout>

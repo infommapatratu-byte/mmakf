@@ -1,0 +1,82 @@
+---
+// karate.net.in/course/<family>/<programme> — one programme, with every
+// section the specification lists and a real enquiry form. Fees, durations
+// and certification are stated only once approved; until then the page says so.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { categoryByKey, programmeBy, programmePath, relatedTo } from '@/data/kin/programmes';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
+
+export const prerender = false;
+const c = categoryByKey(String(Astro.params.category ?? ''));
+const p = c ? programmeBy(c.key, String(Astro.params.slug ?? '')) : null;
+if (!c || !p) return Astro.rewrite('/kin/404');
+const path = programmePath(p);
+const form = await kinEnquiryPost(Astro, 'programme', { path, topic: path });
+if (form instanceof Response) return form;
+const related = relatedTo(p);
+const courseLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Course',
+  name: p.title,
+  description: p.summary,
+  url: `${KIN_ORIGIN}${path}`,
+  provider: { '@type': 'Organization', '@id': `${KIN_ORIGIN}/#organization`, name: KIN.name, url: KIN_ORIGIN },
+  audience: { '@type': 'Audience', audienceType: p.participants },
+  teaches: p.objectives,
+  inLanguage: 'en-IN',
+};
+const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: c.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) };
+const sections = [
+  ['overview', 'Overview'], ['participants', 'Who it is for'], ['objectives', 'Learning objectives'], ['curriculum', 'Curriculum'],
+  ['delivery', 'Delivery'], ['assessment', 'Assessment'], ['outcomes', 'Expected outcomes'], ['equipment', 'Equipment'],
+  ['safety', 'Safety'], ['fees', 'Fees and duration'], ['enquiry', 'Enquire'], ['faq', 'Questions'],
+];
+---
+<KinLayout title={`${p.title} — ${c.title.replace(/ programmes$/, '')} programme`} description={p.summary} path={path}
+  breadcrumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]} jsonLd={[courseLd, faqLd]}>
+  <KinPageHead eyebrow={c.title} title={p.title} lead={p.summary} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire about this programme</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-split k-split-toc">
+      <nav class="k-toc" aria-label="On this page">
+        <ul>{sections.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ul>
+      </nav>
+      <div class="k-narrow">
+        <section id="overview" class="k-section"><h2>Overview</h2><p>{p.summary}</p></section>
+        <section id="participants" class="k-section">
+          <h2>Who it is for</h2>
+          <dl class="k-facts">
+            <div><dt>Intended participants</dt><dd>{p.participants}</dd></div>
+            <div><dt>Eligibility</dt><dd>{p.eligibility}</dd></div>
+          </dl>
+        </section>
+        <section id="objectives" class="k-section"><h2>Learning objectives</h2><ul class="k-checks">{p.objectives.map((x) => <li>{x}</li>)}</ul></section>
+        <section id="curriculum" class="k-section"><h2>Curriculum</h2><ol>{p.curriculum.map((x) => <li>{x}</li>)}</ol></section>
+        <section id="delivery" class="k-section"><h2>Delivery</h2><ul class="k-checks">{c.delivery.map((x) => <li>{x}</li>)}</ul></section>
+        <section id="assessment" class="k-section"><h2>Assessment</h2><p>{c.assessment}</p></section>
+        <section id="outcomes" class="k-section"><h2>Expected outcomes</h2><ul class="k-checks">{p.outcomes.map((x) => <li>{x}</li>)}</ul></section>
+        <section id="equipment" class="k-section"><h2>Equipment</h2><ul class="k-checks">{c.equipment.map((x) => <li>{x}</li>)}</ul></section>
+        <section id="safety" class="k-section"><h2>Safety</h2><ul class="k-checks">{c.safety.map((x) => <li>{x}</li>)}</ul></section>
+        <section id="fees" class="k-section">
+          <h2>Fees and duration</h2>
+          <p class="k-note">Fees, the programme's duration and any certificate it carries are published here once approved. Until then, send an enquiry: we reply with the arrangements available for you, and nothing is charged before you agree.</p>
+        </section>
+        <div class="k-section"><KinEnquiry kind="programme" state={form} topic={path} heading={`Enquire about ${p.title}`} intro="Tell us who would take part and where. We reply with the options available." /></div>
+        <section id="faq" class="k-section k-faq">
+          <h2>Questions</h2>
+          {c.faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}
+        </section>
+        {related.length > 0 && (
+          <section class="k-section">
+            <h2>Related programmes</h2>
+            <ul class="k-index">{related.map((r) => <li><a href={programmePath(r)}>{r.title}</a></li>)}</ul>
+          </section>
+        )}
+      </div>
+    </div>
+  </div>
+</KinLayout>

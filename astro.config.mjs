@@ -89,6 +89,9 @@ export default defineConfig({
       { protocol: 'https', hostname: 'mmakf.in' },
       { protocol: 'https', hostname: '**.mmakf.in' },
       { protocol: 'https', hostname: '**.vercel.app' },
+      // Karate India Network (src/lib/kin.ts): its forms post to karate.net.in.
+      { protocol: 'https', hostname: 'karate.net.in' },
+      { protocol: 'https', hostname: '**.karate.net.in' },
     ],
   },
 

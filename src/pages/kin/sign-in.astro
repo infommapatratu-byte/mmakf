@@ -1,0 +1,88 @@
+---
+// karate.net.in/sign-in — staff sign-in for the Karate India Network desk.
+// Accounts only (no shared password). It posts to the same /api/auth/login,
+// which sets a cookie for karate.net.in alone. An account told to change its
+// password does so here, then signs in again.
+import KinLayout from '@/layouts/KinLayout.astro';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store');
+const raw = Astro.url.searchParams.get('next') ?? '/admin';
+// Only a path on this site: never "//host" or a full URL.
+const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
+---
+<KinLayout title="Sign in" description="Staff sign-in for Karate India Network." path="/sign-in" noindex>
+  <section class="k-band">
+    <div class="k-wrap" style="max-width:460px">
+      <p class="k-eyebrow">Karate India Network · Office</p>
+      <h1>Sign in</h1>
+      <p class="k-muted">For Karate India Network staff, with your own account.</p>
+      <form id="kin-signin" class="k-form" data-next={next} novalidate>
+        <p class="k-error" role="alert" hidden></p>
+        <p class="k-success" role="status" hidden></p>
+        <div class="k-field">
+          <label for="si-email">Email</label>
+          <input class="k-input" id="si-email" name="email" type="email" autocomplete="username" required maxlength="254" />
+        </div>
+        <div class="k-field">
+          <label for="si-pw">Password</label>
+          <input class="k-input" id="si-pw" name="password" type="password" autocomplete="current-password" required maxlength="200" />
+        </div>
+        <div class="k-field" data-change hidden>
+          <label for="si-new">New password</label>
+          <input class="k-input" id="si-new" name="newPassword" type="password" autocomplete="new-password" maxlength="200" />
+        </div>
+        <div class="k-field" data-change hidden>
+          <label for="si-new2">New password again</label>
+          <input class="k-input" id="si-new2" name="newPassword2" type="password" autocomplete="new-password" maxlength="200" />
+        </div>
+        <div><button class="k-btn" type="submit">Sign in</button></div>
+      </form>
+      <noscript><p class="k-note">Signing in needs JavaScript switched on.</p></noscript>
+      <script is:inline>
+        (function () {
+          var f = document.getElementById('kin-signin');
+          if (!f) return;
+          var err = f.querySelector('.k-error'), ok = f.querySelector('.k-success'), btn = f.querySelector('button');
+          var changing = false;
+          function say(el, text) { err.hidden = true; ok.hidden = true; if (el) { el.textContent = text; el.hidden = false; } }
+          function post(url, body) {
+            return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
+              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); });
+          }
+          f.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var email = f.email.value.trim(), password = f.password.value;
+            if (!email || !password) { say(err, 'Enter your email and password.'); return; }
+            btn.disabled = true;
+            if (changing) {
+              var n1 = f.newPassword.value, n2 = f.newPassword2.value;
+              if (!n1 || n1 !== n2) { say(err, 'Type the same new password twice.'); btn.disabled = false; return; }
+              post('/api/auth/change-password', { currentPassword: password, newPassword: n1 }).then(function (r) {
+                if (r.ok && r.j.ok) {
+                  changing = false; f.password.value = ''; f.newPassword.value = ''; f.newPassword2.value = '';
+                  f.querySelectorAll('[data-change]').forEach(function (x) { x.hidden = true; });
+                  btn.textContent = 'Sign in';
+                  say(ok, 'Password changed. Sign in with the new password.');
+                } else { say(err, r.j.error || 'The password could not be changed.'); }
+              }).catch(function () { say(err, 'Could not reach the server. Try again.'); }).finally(function () { btn.disabled = false; });
+              return;
+            }
+            post('/api/auth/login', { email: email, password: password }).then(function (r) {
+              if (r.ok && r.j.ok && r.j.mustChangePassword) {
+                changing = true;
+                f.querySelectorAll('[data-change]').forEach(function (x) { x.hidden = false; });
+                btn.textContent = 'Set new password';
+                say(ok, 'This account must set a new password before going on.');
+                f.newPassword.focus();
+              } else if (r.ok && r.j.ok) {
+                location.assign(f.dataset.next || '/admin');
+                return;
+              } else { say(err, r.j.error || 'Sign-in failed.'); }
+            }).catch(function () { say(err, 'Could not reach the server. Try again.'); }).finally(function () { btn.disabled = false; });
+          });
+        })();
+      </script>
+    </div>
+  </section>
+</KinLayout>

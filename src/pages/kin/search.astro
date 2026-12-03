@@ -1,0 +1,34 @@
+---
+// karate.net.in/search — a plain search over every KIN page, held in memory
+// (src/data/kin/pages.ts). No database query; kept out of search engines.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { searchKin } from '@/data/kin/pages';
+
+export const prerender = false;
+const q = String(Astro.url.searchParams.get('q') ?? '').slice(0, 100).trim();
+const results = q.length >= 2 ? searchKin(q) : [];
+const crumbs = [{ name: 'Search', url: '/search' }];
+---
+<KinLayout title={q ? `Search: ${q}` : 'Search'} description="Search Karate India Network programmes, services, events and pages." path="/search" breadcrumbs={crumbs} noindex>
+  <KinPageHead eyebrow="Search" title="Search" crumbs={crumbs} />
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <form method="get" action="/search" class="k-form" role="search">
+        <label for="k-q">Search programmes, services and pages</label>
+        <input class="k-input" id="k-q" name="q" type="search" value={q} maxlength="100" autofocus={!q} />
+        <div><button class="k-btn" type="submit">Search</button></div>
+      </form>
+      {q.length === 1 && <p class="k-muted" style="margin-top:20px">Type at least two letters.</p>}
+      {q.length >= 2 && (
+        <section class="k-section" aria-live="polite">
+          <h2>{results.length === 0 ? `Nothing found for "${q}"` : `${results.length} result${results.length === 1 ? '' : 's'} for "${q}"`}</h2>
+          {results.length === 0 && <p>Try a shorter word, or browse <a href="/course">programmes</a>, <a href="/corporate">corporate</a> or <a href="/affiliation">affiliation</a>.</p>}
+          <ol class="k-results">
+            {results.map((r) => <li><a href={r.path}>{r.title}</a> <span class="k-small k-muted">· {r.section}</span><p class="k-small">{r.description}</p></li>)}
+          </ol>
+        </section>
+      )}
+    </div>
+  </div>
+</KinLayout>

@@ -1,0 +1,42 @@
+---
+// karate.net.in/affiliation/<category> — one affiliation category: purpose,
+// eligibility, benefits, requirements, documents, the process and the
+// application. An organisation's application must name the organisation.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
+import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+
+export const prerender = false;
+const a = KIN_AFFILIATIONS.find((x) => x.key === String(Astro.params.category ?? ''));
+if (!a) return Astro.rewrite('/kin/404');
+const path = `/affiliation/${a.key}`;
+const isOrg = !['individual', 'athlete', 'instructor', 'coach'].includes(a.key);
+const form = await kinEnquiryPost(Astro, 'affiliation', { path, topic: a.key, orgRequired: isOrg });
+if (form instanceof Response) return form;
+const crumbs = [{ name: 'Affiliation', url: '/affiliation' }, { name: a.title, url: path }];
+const others = KIN_AFFILIATIONS.filter((x) => x.key !== a.key);
+---
+<KinLayout title={a.title} description={a.description} path={path} breadcrumbs={crumbs}>
+  <KinPageHead eyebrow="Affiliation" title={a.title} lead={a.purpose} crumbs={crumbs}>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Apply for affiliation</a></div>
+  </KinPageHead>
+  <div class="k-band">
+    <div class="k-wrap k-narrow">
+      <section class="k-section"><h2>Eligibility</h2><ul class="k-checks">{a.eligibility.map((x) => <li>{x}</li>)}</ul></section>
+      <section class="k-section"><h2>What it gives you</h2><ul class="k-checks">{a.benefits.map((x) => <li>{x}</li>)}</ul></section>
+      <section class="k-section"><h2>Requirements</h2><ul class="k-checks">{a.requirements.map((x) => <li>{x}</li>)}</ul></section>
+      <section class="k-section"><h2>Documents</h2><ul class="k-checks">{a.documents.map((x) => <li>{x}</li>)}</ul><p class="k-small k-muted">Do not send documents with this form. The office asks for them, through a secure channel, once it has your application.</p></section>
+      <section class="k-section"><h2>The process</h2><ol class="k-steps">{KIN_AFFILIATION_STEPS.map((s) => <li><strong>{s.t}.</strong> {s.d}</li>)}</ol></section>
+      <section class="k-section"><h2>Fees</h2><p class="k-note">The affiliation fee for this category is published here once approved. Nothing is charged before then.</p></section>
+      <div class="k-section">
+        <KinEnquiry kind="affiliation" state={form} topic={a.key} heading={`Apply: ${a.title.toLowerCase()}`} intro="The office reviews every application and replies with the next step." orgLabel={isOrg ? 'Name of the organisation' : 'Club or academy you train with (if any)'} orgRequired={isOrg} showDesignation={isOrg} />
+      </div>
+      <section class="k-section">
+        <h2>Other categories</h2>
+        <ul class="k-index">{others.map((x) => <li><a href={`/affiliation/${x.key}`}>{x.title}</a></li>)}</ul>
+      </section>
+    </div>
+  </div>
+</KinLayout>

@@ -22,11 +22,22 @@ const routes = files('src/pages', /\.(astro|ts|js)$/).map((f) => {
   r = r.replace(/\/index$/, '') || '/';
   return r;
 }).filter((r) => !r.split('/').some((s) => s.startsWith('_')));
-const patterns = routes.map((r) => new RegExp('^' + r
+const toPattern = (r: string) => new RegExp('^' + r
   .replace(/[.+^$()|]/g, '\\$&')
   .replace(/\/\[\.\.\.[^\]]+\]/g, '(?:/.*)?')
-  .replace(/\[[^\]]+\]/g, '[^/]+') + '/?$'));
-const resolves = (path: string) => patterns.some((re) => re.test(path)) || (existsSync(join('public', path)) && statSync(join('public', path)).isFile());
+  .replace(/\[[^\]]+\]/g, '[^/]+') + '/?$');
+const patterns = routes.map(toPattern);
+const publicFile = (path: string) => existsSync(join('public', path)) && statSync(join('public', path)).isFile();
+const resolves = (path: string) => patterns.some((re) => re.test(path)) || publicFile(path);
+// Karate India Network (karate.net.in): its pages live under src/pages/kin and
+// are served at the root of their own host, so "/course" there is /kin/course.
+// Its catch-all 404 is left out, or it would make every KIN link "resolve".
+const kinPatterns = routes.filter((r) => (r === '/kin' || r.startsWith('/kin/')) && !r.includes('[...')).map(toPattern);
+const resolvesKin = (path: string) => kinPatterns.some((re) => re.test(path === '/' ? '/kin' : `/kin${path}`)) || publicFile(path);
+const isKinSource = (f: string) => {
+  const p = f.replace(/\\/g, '/');
+  return p.startsWith('src/pages/kin/') || p.startsWith('src/components/kin/') || p === 'src/layouts/KinLayout.astro';
+};
 
 describe('internal links lead somewhere', () => {
   it('every literal href in pages, components and layouts names a route or a public file', () => {
@@ -37,10 +48,30 @@ describe('internal links lead somewhere', () => {
       for (const m of text.matchAll(/href="(\/[^"#?{}\s]*)/g)) {
         const path = m[1].replace(/\/$/, '') || '/';
         if (path.startsWith('/api/') || path.startsWith('/_') || path.startsWith('//')) continue;
-        if (!resolves(path)) broken.push(`${f.replace(/\\/g, '/')}: ${m[1]}`);
+        if (!(isKinSource(f) ? resolvesKin(path) : resolves(path))) broken.push(`${f.replace(/\\/g, '/')}: ${m[1]}`);
       }
     }
     expect(broken).toEqual([]);
+  });
+
+  it('every Karate India Network menu entry, data link and related programme names a KIN route', () => {
+    const broken: string[] = [];
+    for (const f of files('src/data/kin', /\.ts$/)) {
+      const text = readFileSync(f, 'utf8');
+      for (const m of text.matchAll(/(?:href|path): '(\/[^'#?{}\s]*)/g)) {
+        const path = m[1].replace(/\/$/, '') || '/';
+        if (!resolvesKin(path)) broken.push(`${f.replace(/\\/g, '/')}: ${m[1]}`);
+      }
+      for (const m of text.matchAll(/related: \[([^\]]*)\]/g)) {
+        for (const r of m[1].matchAll(/'(\/[^']+)'/g)) if (!resolvesKin(r[1])) broken.push(`${f.replace(/\\/g, '/')}: related ${r[1]}`);
+      }
+    }
+    expect(broken).toEqual([]);
+  });
+
+  it('the KIN check is not vacuous: a made-up KIN path does not resolve', () => {
+    expect(resolvesKin('/course')).toBe(true);
+    expect(resolvesKin('/no-such-kin-page')).toBe(false);
   });
 
   it('every menu entry names a route', () => {

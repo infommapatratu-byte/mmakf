@@ -1,0 +1,23 @@
+---
+// The dark head of an inner Karate India Network page: breadcrumbs, eyebrow,
+// title and lead.
+import type { Crumb } from '@/layouts/KinLayout.astro';
+interface Props { eyebrow?: string; title: string; lead?: string; crumbs?: Crumb[] }
+const { eyebrow, title, lead, crumbs = [] } = Astro.props;
+---
+<header class="k-pagehead">
+  <div class="k-wrap">
+    {crumbs.length > 0 && (
+      <nav class="k-crumbs" aria-label="Breadcrumb">
+        <ol>
+          <li><a href="/">Home</a></li>
+          {crumbs.map((c, i) => <li>{i === crumbs.length - 1 ? <span aria-current="page">{c.name}</span> : <a href={c.url}>{c.name}</a>}</li>)}
+        </ol>
+      </nav>
+    )}
+    {eyebrow && <p class="k-eyebrow">{eyebrow}</p>}
+    <h1>{title}</h1>
+    {lead && <p class="k-lead">{lead}</p>}
+    <slot />
+  </div>
+</header>

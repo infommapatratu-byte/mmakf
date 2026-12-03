@@ -1,0 +1,131 @@
+---
+// A Karate India Network enquiry or application form: the shared fields,
+// the kind's own questions (src/db/kin-enquiries.ts KIN_DETAIL_FIELDS) and a
+// consent box. Posts to its own page (src/lib/kin-enquiry-page.ts); with the
+// reference shown once it is recorded.
+import { KIN_DETAIL_FIELDS, type KinEnquiryKind, type KinOption } from '@/db/kin-enquiries';
+import type { KinFormState } from '@/lib/kin-enquiry-page';
+import { KIN } from '@/lib/kin';
+
+interface Props {
+  kind: KinEnquiryKind;
+  state: KinFormState;
+  heading: string;
+  intro?: string;
+  /** A fixed topic (sent hidden), or a choice of topics. */
+  topic?: string;
+  topicOptions?: KinOption[];
+  topicLabel?: string;
+  /** Show the organisation field, with this label. */
+  orgLabel?: string | null;
+  orgRequired?: boolean;
+  showDesignation?: boolean;
+  messageLabel?: string;
+}
+const { kind, state, heading, intro, topic, topicOptions, topicLabel = 'About', orgLabel = null, orgRequired = false, showDesignation = !!orgLabel, messageLabel = 'Anything else we should know' } = Astro.props;
+const v = (k: string) => { const x = state.values[k]; return Array.isArray(x) ? '' : (x ?? ''); };
+const many = (k: string) => { const x = state.values[k]; return Array.isArray(x) ? x : []; };
+const bad = (k: string) => (state.field === k ? 'true' : undefined);
+const fields = KIN_DETAIL_FIELDS[kind];
+const id = (k: string) => `ke-${kind}-${k}`;
+---
+<section class="k-enquiry" id="enquiry" aria-labelledby={id('h')}>
+  {state.sent ? (
+    <div class="k-success" role="status">
+      <h2 id={id('h')} style="font-size:1.5rem">Thank you. We have your enquiry.</h2>
+      <p>Your reference is <strong>{state.sent}</strong>. Karate India Network will reply by telephone or email. Please quote the reference if you write to <a href={`mailto:${KIN.email}`}>{KIN.email}</a>.</p>
+    </div>
+  ) : (
+    <form method="post" class="k-form" novalidate>
+      <h2 id={id('h')}>{heading}</h2>
+      {intro && <p class="k-muted">{intro}</p>}
+      {state.error && <p class="k-error" role="alert">{state.error}</p>}
+      {topic && <input type="hidden" name="topic" value={topic} />}
+      {!topic && topicOptions && (
+        <div class="k-field">
+          <label for={id('topic')}>{topicLabel}</label>
+          <select class="k-input" id={id('topic')} name="topic">
+            <option value="">Choose…</option>
+            {topicOptions.map((o) => <option value={o.value} selected={v('topic') === o.value}>{o.label}</option>)}
+          </select>
+        </div>
+      )}
+      {orgLabel && (
+        <div class="k-field">
+          <label for={id('org')}>{orgLabel}{orgRequired && <span class="k-req" aria-hidden="true"> *</span>}</label>
+          <input class="k-input" id={id('org')} name="organisation" maxlength="160" autocomplete="organization" value={v('organisation')} aria-invalid={bad('organisation')} autofocus={state.field === 'organisation'} />
+        </div>
+      )}
+      <div class="k-form-2">
+        <div class="k-field">
+          <label for={id('name')}>Your name<span class="k-req" aria-hidden="true"> *</span></label>
+          <input class="k-input" id={id('name')} name="contactName" maxlength="120" autocomplete="name" value={v('contactName')} aria-invalid={bad('contactName')} autofocus={state.field === 'contactName'} />
+        </div>
+        {showDesignation && (
+          <div class="k-field">
+            <label for={id('role')}>Designation</label>
+            <input class="k-input" id={id('role')} name="designation" maxlength="120" autocomplete="organization-title" value={v('designation')} />
+          </div>
+        )}
+      </div>
+      <div class="k-form-2">
+        <div class="k-field">
+          <label for={id('phone')}>Mobile</label>
+          <input class="k-input" id={id('phone')} name="phone" type="tel" inputmode="tel" maxlength="40" autocomplete="tel" value={v('phone')} aria-invalid={bad('phone')} autofocus={state.field === 'phone'} />
+        </div>
+        <div class="k-field">
+          <label for={id('email')}>Email</label>
+          <input class="k-input" id={id('email')} name="email" type="email" inputmode="email" maxlength="254" autocomplete="email" value={v('email')} aria-invalid={bad('email')} autofocus={state.field === 'email'} />
+        </div>
+      </div>
+      <p class="k-hint k-small k-muted" style="margin-top:-8px">A mobile number or an email address, so that we can reply.</p>
+      <div class="k-form-2">
+        <div class="k-field">
+          <label for={id('city')}>City</label>
+          <input class="k-input" id={id('city')} name="city" maxlength="100" autocomplete="address-level2" value={v('city')} />
+        </div>
+        <div class="k-field">
+          <label for={id('state')}>State</label>
+          <input class="k-input" id={id('state')} name="state" maxlength="100" autocomplete="address-level1" value={v('state')} />
+        </div>
+      </div>
+      {fields.length > 0 && (
+        <div class="k-form-2">
+          {fields.map((f) => (
+            f.kind === 'multi' ? (
+              <fieldset class="k-checkset" style="grid-column:1/-1">
+                <legend>{f.label}</legend>
+                {(f.options ?? []).map((o) => <label><input type="checkbox" name={f.name} value={o.value} checked={many(f.name).includes(o.value)} /> {o.label}</label>)}
+              </fieldset>
+            ) : (
+              <div class="k-field">
+                <label for={id(f.name)}>{f.label}</label>
+                {f.kind === 'select' ? (
+                  <select class="k-input" id={id(f.name)} name={f.name} aria-invalid={bad(f.name)}>
+                    <option value="">Choose…</option>
+                    {(f.options ?? []).map((o) => <option value={o.value} selected={v(f.name) === o.value}>{o.label}</option>)}
+                  </select>
+                ) : (
+                  <input class="k-input" id={id(f.name)} name={f.name}
+                    type={f.kind === 'number' ? 'number' : f.kind === 'date' ? 'date' : 'text'}
+                    inputmode={f.kind === 'number' ? 'numeric' : undefined} min={f.kind === 'number' ? 0 : undefined}
+                    maxlength={f.kind === 'text' ? (f.max ?? 200) : undefined} value={v(f.name)} aria-invalid={bad(f.name)} />
+                )}
+                {f.hint && <p class="k-hint">{f.hint}</p>}
+              </div>
+            )
+          ))}
+        </div>
+      )}
+      <div class="k-field">
+        <label for={id('msg')}>{messageLabel}</label>
+        <textarea class="k-input" id={id('msg')} name="message" rows="5" maxlength="3000">{v('message')}</textarea>
+      </div>
+      <label class="k-checkset" style="display:flex;gap:10px;align-items:flex-start">
+        <input type="checkbox" name="consent" value="yes" checked={v('consent') === 'yes'} aria-invalid={bad('consent')} />
+        <span>Karate India Network may use these details to reply to this enquiry. They are not shared or published.<span class="k-req" aria-hidden="true"> *</span></span>
+      </label>
+      <div><button class="k-btn" type="submit">Send</button></div>
+    </form>
+  )}
+</section>

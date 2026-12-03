@@ -1,0 +1,25 @@
+---
+// The body of a Karate India Network content page (src/data/kin/sections.ts
+// KinPage): its blocks, its note and the programmes it relates to.
+import type { KinPage } from '@/data/kin/sections';
+import { KIN_PROGRAMMES, programmePath } from '@/data/kin/programmes';
+interface Props { page: KinPage }
+const { page } = Astro.props;
+const related = (page.related ?? [])
+  .map((path) => KIN_PROGRAMMES.find((p) => programmePath(p) === path))
+  .filter((p): p is NonNullable<typeof p> => Boolean(p));
+---
+{page.blocks.map((b) => (
+  <section class="k-section">
+    <h2>{b.heading}</h2>
+    {b.body && <p>{b.body}</p>}
+    {b.points && <ul class="k-checks">{b.points.map((x) => <li>{x}</li>)}</ul>}
+  </section>
+))}
+{page.note && <p class="k-note">{page.note}</p>}
+{related.length > 0 && (
+  <section class="k-section">
+    <h2>Related programmes</h2>
+    <ul class="k-index">{related.map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}</ul>
+  </section>
+)}

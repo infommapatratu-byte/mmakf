@@ -75,6 +75,8 @@ export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; r
   { group: 'National leadership', key: 'technical_director', label: 'Technical Director', role: 'TECHNICAL_DIRECTOR', scope: ['national'], hint: 'Technical standards, gradings.' },
   { group: 'National leadership', key: 'federation_admin', label: 'Federation administrator', role: 'FEDERATION_ADMIN', scope: ['national'], hint: 'Runs the federation\'s operations.' },
   { group: 'National leadership', key: 'super_admin', label: 'Super administrator (all access)', role: 'SUPER_ADMIN', scope: ['national'], hint: 'Everything, including conferring every role. Only a super administrator can create this.' },
+  { group: 'Karate India Network', key: 'kin_admin', label: 'KIN administrator', role: 'KIN_ADMIN', scope: ['national'], hint: 'Runs the Karate India Network desk at karate.net.in/admin. Only a super administrator can create this.' },
+  { group: 'Karate India Network', key: 'kin_staff', label: 'KIN staff (read-only)', role: 'KIN_STAFF', scope: ['national'], hint: 'Reads the Karate India Network desk; changes nothing. Only a super administrator can create this.' },
   { group: 'Client institutions', key: 'institution_admin', label: 'Institution administrator', role: 'INSTITUTION_ADMIN', scope: ['institution'], hint: 'A school, college or company: its programmes and invoices.' },
   { group: 'Client institutions', key: 'institution_coordinator', label: 'Institution coordinator', role: 'INSTITUTION_COORDINATOR', scope: ['institution'], hint: 'Day-to-day contact for an institution.' },
 ];
