@@ -223,6 +223,8 @@ function isHeld(code: string, label: string): boolean {
 
 function actionFor(code: string, kind: string, label: string, courses: Map<string, { slug: string; title: string }>): FeeAction {
   if (code.startsWith('delivery.')) return { kind: 'none' };
+  // A sponsorship's confirmation is paid against an application, on the package's own page (src/db/sponsorship-applications.ts).
+  if (code.startsWith('sponsorship.')) return { kind: 'link', href: '/sponsorship', label: 'Sponsorship packages' };
   if (kind === 'course') {
     const c = courses.get(code);
     return c ? { kind: 'course', href: `/courses/${c.slug}`, title: c.title } : { kind: 'pay', perMonth: false, prepay: true };

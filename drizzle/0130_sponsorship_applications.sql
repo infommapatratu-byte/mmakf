@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS "sponsorship_applications" (
   "event_id" integer NOT NULL REFERENCES "competition_events"("id"),
   "package_id" integer REFERENCES "sponsorship_packages"("id"),
   "category" text NOT NULL,
+  -- In a partner category (food, hotel, travel...): the official partner, a
+  -- co-sponsor or an associate of that category (owner, 3 December 2026).
+  "tier" text CHECK ("tier" IS NULL OR "tier" IN ('official', 'co_sponsor', 'associate')),
   "package_title" text NOT NULL,
   "organisation" text NOT NULL,
   "contact_name" text NOT NULL,
@@ -27,6 +30,9 @@ CREATE TABLE IF NOT EXISTS "sponsorship_applications" (
   "budget" text,
   "objectives" jsonb NOT NULL DEFAULT '[]'::jsonb,
   "message" text,
+  -- The applicant's own key to their application: it opens the confirmation
+  -- payment (src/db/sponsorship-applications.ts). Random; never shown to anyone else.
+  "access_token" text,
   "status" text NOT NULL DEFAULT 'new' CHECK ("status" IN ('new', 'in_discussion', 'agreed', 'declined', 'withdrawn')),
   "office_note" text,
   "decided_by_user_id" integer REFERENCES "users"("id"),
@@ -35,4 +41,10 @@ CREATE TABLE IF NOT EXISTS "sponsorship_applications" (
   "updated_at" timestamp with time zone NOT NULL DEFAULT now()
 );--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "sponsorship_applications_event_idx" ON "sponsorship_applications" ("event_id", "status");--> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "sponsorship_applications_phone_idx" ON "sponsorship_applications" ("phone", "package_id");
+CREATE INDEX IF NOT EXISTS "sponsorship_applications_phone_idx" ON "sponsorship_applications" ("phone", "package_id");--> statement-breakpoint
+-- A published sponsor's level inside its category: the official partner (or
+-- NULL, as every sponsor published before this), a co-sponsor or an associate.
+-- "We can have associate and co-sponsor in each category" (owner, 3 December 2026).
+ALTER TABLE "event_sponsors" ADD COLUMN IF NOT EXISTS "tier" text;--> statement-breakpoint
+ALTER TABLE "event_sponsors" DROP CONSTRAINT IF EXISTS "event_sponsors_tier_check";--> statement-breakpoint
+ALTER TABLE "event_sponsors" ADD CONSTRAINT "event_sponsors_tier_check" CHECK ("tier" IS NULL OR "tier" IN ('official', 'co_sponsor', 'associate'));

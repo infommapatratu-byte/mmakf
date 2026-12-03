@@ -15,13 +15,19 @@ import { eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import { createPerson } from '../src/db/federation';
 import { createEvent, transitionEvent, sanctionEvent, addCategory } from '../src/db/competition';
-import { savePackage, saveSponsor, setSponsorStatus, publicSponsorship } from '../src/db/sponsors';
+import { savePackage, saveSponsor, setSponsorStatus, publicSponsorship, groupSponsors } from '../src/db/sponsors';
 import { sponsorshipApplications } from '../src/db/sponsors.schema';
 import {
   submitSponsorshipApplication, setSponsorshipApplicationStatus, deskSponsorshipApplications,
   newSponsorshipApplicationCount, normalisePhone, SponsorshipApplicationError,
+  confirmationFee, startSponsorshipConfirmation, confirmationPayments, CONFIRMATION_FEE_CODE,
 } from '../src/db/sponsorship-applications';
-import { packageSlug, findPackageBySlug, isExclusive, packageAvailability, sponsorshipFaq, shortDateRange, CATEGORY_SUITS, SPONSOR_CATEGORIES } from '../src/lib/sponsors';
+import { ensureFeesOnSale } from '../src/db/fee-register';
+import { publicFeeList, findFee } from '../src/db/public-fees';
+import {
+  packageSlug, findPackageBySlug, isExclusive, packageAvailability, sponsorshipFaq, shortDateRange, sponsorLabel,
+  sponsorshipSteps, confirmationApplies, canApply, CATEGORY_SUITS, SPONSOR_CATEGORIES,
+} from '../src/lib/sponsors';
 import { DYNAMIC_ROUTE_POLICY, classifyRoute } from '../src/lib/seo';
 import type { Principal } from '../src/lib/rbac';
 
@@ -86,7 +92,7 @@ describe('who holds a package', () => {
   it('is taken once a published sponsor holds an exclusive package, and not before', () => {
     const food = { category: 'food', slots: null, benefits: ['The only official food partner of the edition'] };
     expect(packageAvailability(food, []).taken).toBe(false);
-    expect(packageAvailability(food, [{ category: 'food', name: 'Caterer' }])).toEqual({ exclusive: true, holders: ['Caterer'], taken: true });
+    expect(packageAvailability(food, [{ category: 'food', name: 'Caterer' }])).toEqual({ exclusive: true, holders: ['Caterer'], taken: true, tiersOpen: ['co_sponsor', 'associate'] });
     const associate = { category: 'associate', slots: 3, benefits: [] };
     expect(packageAvailability(associate, [{ category: 'associate', name: 'A' }]).taken).toBe(false);
     expect(packageAvailability(associate, [{ category: 'associate', name: 'A' }, { category: 'associate', name: 'B' }, { category: 'associate', name: 'C' }]).taken).toBe(true);
@@ -111,7 +117,8 @@ describe('an application from a package page', () => {
     expect(first.created).toBe(true);
     expect(first.ref).toMatch(/^MMAKF-SPN-2026-\d{6}$/);
     const again = await submitSponsorshipApplication(db, input, new Date(NOW.getTime() + 60_000));
-    expect(again).toEqual({ ref: first.ref, created: false });
+    expect(again).toEqual({ ref: first.ref, created: false, accessToken: first.accessToken });
+    expect(first.accessToken).toMatch(/^[A-Za-z0-9_-]{30,}$/);
     const [row] = await db.select().from(sponsorshipApplications).where(eq(sponsorshipApplications.ref, first.ref));
     expect(row).toMatchObject({ organisation: 'Example Industries Ltd', phone: '+919876543210', email: 'asha@example.com', gstin: '20ABCDE1234F1Z5', status: 'new', packageTitle: 'Title Sponsor', category: 'title' });
     expect(row.objectives).toEqual(['visibility', 'csr']);
@@ -149,12 +156,96 @@ describe('an application from a package page', () => {
     expect((await publicSponsorship(db, eventId)).sponsors).toEqual([]);
   });
 
-  it('a published holder makes an exclusive package taken on its page', async () => {
+  it('a published official partner takes the official place; co-sponsors and associates of the category stay open', async () => {
     const sp = await saveSponsor(db, ctx(national), { eventId, name: 'Example Caterers', category: 'food' });
     await setSponsorStatus(db, ctx(national), sp.id, 'published');
     const pub = await publicSponsorship(db, eventId);
     const food = pub.packages.find((p) => p.category === 'food')!;
-    expect(packageAvailability(food, pub.sponsors)).toMatchObject({ taken: true, holders: ['Example Caterers'] });
+    const a = packageAvailability(food, pub.sponsors);
+    expect(a).toMatchObject({ taken: true, holders: ['Example Caterers'], tiersOpen: ['co_sponsor', 'associate'] });
+    expect(canApply(a)).toBe(true);
+    const base = { eventId, packageId: foodId, organisation: 'Second Caterer', contactName: 'Mira', phone: '9876522222' };
+    await expect(submitSponsorshipApplication(db, { ...base, tier: 'official' }, NOW)).rejects.toMatchObject({ field: 'tier' });
+    await expect(submitSponsorshipApplication(db, { ...base }, NOW)).rejects.toMatchObject({ field: 'tier' });
+    const ok = await submitSponsorshipApplication(db, { ...base, tier: 'co_sponsor' }, NOW);
+    const [row] = await db.select().from(sponsorshipApplications).where(eq(sponsorshipApplications.ref, ok.ref));
+    expect(row.tier).toBe('co_sponsor');
+    // A co-sponsor of the category published beside the official partner does not take the official place.
+    const co = await saveSponsor(db, ctx(national), { eventId, name: 'Snack Co', category: 'food', tier: 'co_sponsor' });
+    await setSponsorStatus(db, ctx(national), co.id, 'published');
+    const pub2 = await publicSponsorship(db, eventId);
+    expect(pub2.sponsors.find((x) => x.name === 'Snack Co')!.tier).toBe('co_sponsor');
+    expect(packageAvailability(food, pub2.sponsors).holders).toEqual(['Example Caterers']);
+    const groups = groupSponsors(pub2.sponsors).filter((g) => g.category === 'food');
+    expect(groups.map((g) => [sponsorLabel(g.category, g.tier), g.sponsors.map((x) => x.name)])).toEqual([['Food Partner', ['Example Caterers']], ['Food Co-Sponsor', ['Snack Co']]]);
+  });
+
+  it('a lead package (title, co-sponsor, associate) has no level, whatever the form sends', async () => {
+    const r = await submitSponsorshipApplication(db, { eventId, packageId: titleId, organisation: 'Lead Brand', contactName: 'Kiran', phone: '9876533333', tier: 'associate' }, NOW);
+    const [row] = await db.select().from(sponsorshipApplications).where(eq(sponsorshipApplications.ref, r.ref));
+    expect(row.tier).toBeNull();
+    const sp = await saveSponsor(db, ctx(national), { eventId, name: 'Lead Brand', category: 'title', tier: 'co_sponsor' });
+    expect(sp.tier).toBeNull();
+  });
+});
+
+describe('levels inside a partner category', () => {
+  it('names each level the way the page heads it', () => {
+    expect(sponsorLabel('food', null)).toBe('Food Partner');
+    expect(sponsorLabel('food', 'official')).toBe('Food Partner');
+    expect(sponsorLabel('food', 'co_sponsor')).toBe('Food Co-Sponsor');
+    expect(sponsorLabel('hospitality', 'associate')).toBe('Hotel and Hospitality Associate');
+    expect(sponsorLabel('title', 'associate')).toBe('Title Sponsor');
+  });
+});
+
+describe('the confirmation payment (owner, 3 December 2026: 4,50,000, the rest invoiced)', () => {
+  it('puts sponsorship.confirmation on sale at ₹4,50,000, payable only from a package page', async () => {
+    await ensureFeesOnSale(db, NOW);
+    expect(await confirmationFee(db, NOW)).toBe(4_50_000 * 100);
+    const list = await publicFeeList(db);
+    const fee = findFee(list, CONFIRMATION_FEE_CODE)!;
+    expect(fee.amountPaise).toBe(4_50_000 * 100);
+    expect(fee.action).toMatchObject({ kind: 'link', href: '/sponsorship' });
+  });
+
+  it('adds a confirmation step and adjusts the invoice; not offered where the package costs no more', () => {
+    const steps = sponsorshipSteps(4_50_000 * 100);
+    expect(steps[1].t).toBe('Confirm with ₹4,50,000');
+    expect(steps.map((x) => x.d).join(' ')).toMatch(/less the ₹4,50,000 paid/);
+    expect(sponsorshipSteps(null).some((x) => /Confirm/.test(x.t))).toBe(false);
+    expect(confirmationApplies(null, 4_50_000 * 100)).toBe(true);
+    expect(confirmationApplies(20_00_00_000 * 100, 4_50_000 * 100)).toBe(true);
+    expect(confirmationApplies(3_00_000 * 100, 4_50_000 * 100)).toBe(false);
+    expect(confirmationApplies(null, null)).toBe(false);
+    const faq = sponsorshipFaq({ edition: 'NKL 2027', packageTitle: 'Title Sponsor', pricePaise: 20_00_00_000 * 100, confirmationPaise: 4_50_000 * 100 });
+    expect(faq.find((f) => /confirmation\?$/.test(f.q))!.a).toMatch(/refunded in full/);
+  });
+
+  it('opens an order priced by the server for the holder of the key, once', async () => {
+    const app = await submitSponsorshipApplication(db, { eventId, packageId: titleId, organisation: 'Confirming Brand', contactName: 'Dev', phone: '9876544444' }, NOW);
+    await expect(startSponsorshipConfirmation(db, app.ref, 'wrong-key-wrong-key')).rejects.toMatchObject({ code: 'not_found' });
+    const { order, application } = await startSponsorshipConfirmation(db, app.ref, app.accessToken);
+    expect(order.totalPaise).toBe(4_50_000 * 100);
+    expect(application.ref).toBe(app.ref);
+    const [line] = await db.select().from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
+    expect(line).toMatchObject({ feeCode: CONFIRMATION_FEE_CODE, refType: 'sponsorship_application', refId: application.id });
+    // Paid (as the provider's confirmation records it): shown to the office, and not opened again.
+    await db.update(s.orders).set({ status: 'paid', paidAt: NOW }).where(eq(s.orders.id, order.id));
+    expect((await confirmationPayments(db, [application.id])).get(application.id)).toMatchObject({ orderNo: order.orderNo, amountPaise: 4_50_000 * 100 });
+    await expect(startSponsorshipConfirmation(db, app.ref, app.accessToken)).rejects.toMatchObject({ code: 'already_paid' });
+    const desk = await deskSponsorshipApplications(db, ctx(national), eventId);
+    expect(desk.find((x) => x.ref === app.ref)!.confirmation).toMatchObject({ orderNo: order.orderNo });
+  });
+
+  it('is not opened for a package that costs no more than the confirmation, or a closed application', async () => {
+    const small = await savePackage(db, ctx(national), { eventId, category: 'associate', title: 'Associate Sponsor Small', price: '3 lakh', benefits: 'Your logo' });
+    const app = await submitSponsorshipApplication(db, { eventId, packageId: small.id, organisation: 'Small Brand', contactName: 'Ana', phone: '9876555555' }, NOW);
+    await expect(startSponsorshipConfirmation(db, app.ref, app.accessToken)).rejects.toMatchObject({ code: 'not_offered' });
+    const big = await submitSponsorshipApplication(db, { eventId, packageId: titleId, organisation: 'Declined Brand', contactName: 'Raj', phone: '9876566666' }, NOW);
+    const [row] = await db.select().from(sponsorshipApplications).where(eq(sponsorshipApplications.ref, big.ref));
+    await setSponsorshipApplicationStatus(db, ctx(national), row.id, 'declined');
+    await expect(startSponsorshipConfirmation(db, big.ref, big.accessToken)).rejects.toMatchObject({ code: 'closed' });
   });
 });
 

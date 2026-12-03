@@ -68,6 +68,9 @@ export function bigRupees(paise: number): string {
   return `₹${r.toLocaleString('en-IN')}`;
 }
 
+/** "₹4,50,000": an amount to pay, written out in full in the Indian way. */
+export const exactRupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+
 /** "20 crore", "2.5 crore", "75 lakh", "50000" or "₹20,00,00,000" typed by the office → paise; null when it is not a sum. */
 export function parseBigRupees(input: unknown): number | null {
   const t = String(input ?? '').toLowerCase().replace(/[₹,\s]|rs\.?|inr/g, '');
@@ -216,6 +219,8 @@ export interface SponsorshipFaqInput {
   fromPaise?: number | null;
   dates?: string | null;
   city?: string | null;
+  /** The confirmation amount, when it is offered for this package. */
+  confirmationPaise?: number | null;
 }
 
 /** The questions a prospective sponsor asks, answered from the record. */
@@ -238,10 +243,19 @@ export function sponsorshipFaq(i: SponsorshipFaqInput): Array<{ q: string; a: st
     q: `How do I sponsor ${i.edition}?`,
     a: 'Send the application form on the package’s page. The federation office replies, sends the proposal and the agreement, and invoices you once the agreement is signed. You can also write to admin@mmakf.in.',
   });
+  const c = i.confirmationPaise != null ? exactRupees(i.confirmationPaise) : null;
   out.push({
     q: 'How is a sponsorship paid?',
-    a: 'Against the federation’s invoice, after the agreement is signed: by bank transfer, or online where the invoice offers it. Taxes are as applicable. The receipt is issued when the payment is confirmed.',
+    a: c
+      ? `${c} online to confirm, when you apply or later from the link you are given; the rest against the federation’s invoice once the agreement is signed, less the ${c}: by bank transfer, or online where the invoice offers it. Taxes are as applicable. Each receipt is issued when the payment is confirmed.`
+      : 'Against the federation’s invoice, after the agreement is signed: by bank transfer, or online where the invoice offers it. Taxes are as applicable. The receipt is issued when the payment is confirmed.',
   });
+  if (c) {
+    out.push({
+      q: `What is the ${c} confirmation?`,
+      a: `The amount that confirms your sponsorship, paid online. It is part of the sponsorship, adjusted against your invoice, not an extra charge. If the federation cannot confirm your sponsorship, the ${c} is refunded in full.`,
+    });
+  }
   out.push({
     q: 'Can we sponsor in kind instead of money?',
     a: 'Yes. Food, rooms, travel, equipment, medical cover, media and other goods or services can make up a partnership, agreed with the federation office.',
@@ -266,20 +280,75 @@ export function isExclusive(p: { slots: number | null; benefits: string[] }): bo
   return p.slots === 1 || p.benefits.some((b) => /^the only official\b/i.test(b.trim()));
 }
 
+// ─── Levels inside a partner category (owner, 3 December 2026) ────────────
+//
+// "We can have associate and co-sponsor in each category." A partner category
+// (food, hotel, travel, media, ...) has its official partner, one only, and
+// beside it co-sponsors and associates of that category. The title,
+// co-sponsor and associate packages are levels already and have none.
+
+export const PARTNER_TIERS = [
+  { key: 'official', label: 'Official partner', note: 'one only' },
+  { key: 'co_sponsor', label: 'Co-Sponsor', note: '' },
+  { key: 'associate', label: 'Associate', note: '' },
+] as const;
+export type PartnerTier = typeof PARTNER_TIERS[number]['key'];
+export const isPartnerTier = (t: unknown): t is PartnerTier => PARTNER_TIERS.some((x) => x.key === t);
+
+/** A partner category (food, hotel, travel...), as against the title, co-sponsor and associate packages. */
+export const isPartnerCategory = (category: string) => SPONSOR_CATEGORIES.find((c) => c.key === category)?.group === 'partner';
+
+/** "Food Co-Sponsor", "Hotel and Hospitality Associate", "Food Partner": a sponsor's place, as the page heads it. */
+export function sponsorLabel(category: string, tier: string | null | undefined): string {
+  const base = categoryLabel(category);
+  if (!isPartnerCategory(category) || !tier || tier === 'official') return base;
+  const stem = base.replace(/ Partner$/, '');
+  return `${stem} ${tier === 'co_sponsor' ? 'Co-Sponsor' : 'Associate'}`;
+}
+
+/** The order of levels inside a category: the official partner first. */
+export const tierOrder = (tier: string | null | undefined) => (tier === 'co_sponsor' ? 1 : tier === 'associate' ? 2 : 0);
+
 /**
- * Who holds a package now: the published sponsors in its category. An
- * exclusive package with a holder, or a package whose slots are all held, is
- * taken; its page says so and takes no application.
+ * Who holds a package now. In a partner category only the official partner
+ * holds the package itself (a published sponsor of that category with no
+ * level, or 'official'); co-sponsors and associates sit beside it, and their
+ * places stay open. An exclusive package with an official holder, or a package
+ * whose slots are all held, is taken at its own level.
  */
 export function packageAvailability(
   p: { category: string; slots: number | null; benefits: string[] },
-  sponsors: Array<{ category: string; name: string }>,
-): { exclusive: boolean; holders: string[]; taken: boolean } {
-  const holders = sponsors.filter((s) => s.category === p.category).map((s) => s.name);
+  sponsors: Array<{ category: string; name: string; tier?: string | null }>,
+): { exclusive: boolean; holders: string[]; taken: boolean; tiersOpen: PartnerTier[] } {
+  const holders = sponsors.filter((s) => s.category === p.category && (!s.tier || s.tier === 'official')).map((s) => s.name);
   const exclusive = isExclusive(p);
   const taken = holders.length > 0 && (exclusive || (p.slots != null && holders.length >= p.slots));
-  return { exclusive, holders, taken };
+  const tiersOpen: PartnerTier[] = isPartnerCategory(p.category)
+    ? PARTNER_TIERS.map((t) => t.key).filter((k) => k !== 'official' || !taken)
+    : [];
+  return { exclusive, holders, taken, tiersOpen };
 }
+
+/** Whether anything about a package can still be applied for: its own place, or a level beside it. */
+export const canApply = (a: { taken: boolean; tiersOpen: PartnerTier[] }) => !a.taken || a.tiersOpen.length > 0;
+
+/**
+ * The steps from application to the brand going live. With a confirmation
+ * amount in force (owner, 3 December 2026: "they can submit 4,50,000 for the
+ * confirmation, rest in the mentioned invoice"), confirming is the second step.
+ */
+export function sponsorshipSteps(confirmationPaise: number | null): Array<{ t: string; d: string }> {
+  const steps: Array<{ t: string; d: string }> = [...SPONSORSHIP_STEPS];
+  if (confirmationPaise == null) return steps;
+  const amount = exactRupees(confirmationPaise);
+  steps.splice(1, 0, { t: `Confirm with ${amount}`, d: `Pay ${amount} online to confirm your sponsorship. It is adjusted against your invoice.` });
+  steps[4] = { t: 'Invoice for the rest', d: `Once the agreement is signed, the federation invoices the rest, less the ${amount} paid. Pay by bank transfer, or online where the invoice offers it. Taxes are as applicable and shown on the invoice.` };
+  return steps;
+}
+
+/** The confirmation is offered unless the package's own stated price is no more than it. */
+export const confirmationApplies = (pricePaise: number | null, confirmationPaise: number | null) =>
+  confirmationPaise != null && (pricePaise == null || pricePaise > confirmationPaise);
 
 /** "2027-04-09", "2027-04-11" → "9–11 April 2027": a date range the way it is said. */
 export function shortDateRange(start: string | null | undefined, end?: string | null): string | null {

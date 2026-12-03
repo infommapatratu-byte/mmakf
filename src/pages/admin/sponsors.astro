@@ -16,7 +16,8 @@ import { readSubmission } from '@/lib/form-intake';
 import { rateLimit } from '@/lib/ratelimit';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { sponsorableEvents, deskSponsorship, saveSponsor, setSponsorStatus, deleteSponsor, savePackage, SponsorError } from '@/db/sponsors';
-import { SPONSOR_CATEGORIES, categoryLabel, bigRupees, packageSlug, CONTRIBUTION_OPTIONS, BUDGET_OPTIONS, OBJECTIVE_OPTIONS } from '@/lib/sponsors';
+import { SPONSOR_CATEGORIES, categoryLabel, bigRupees, packageSlug, sponsorLabel, PARTNER_TIERS, CONTRIBUTION_OPTIONS, BUDGET_OPTIONS, OBJECTIVE_OPTIONS } from '@/lib/sponsors';
+import { formatMinor } from '@/lib/inr';
 import { deskSponsorshipApplications, setSponsorshipApplicationStatus, SponsorshipApplicationError, STATUS_LABEL } from '@/db/sponsorship-applications';
 
 export const prerender = false;
@@ -48,7 +49,7 @@ if (Astro.request.method === 'POST' && isConfigured() && event) {
   else if (!canWrite || !identity || identity.shared) { Astro.response.status = 403; error = 'Changing sponsors needs competition:write, on your own account. Nothing was changed.'; }
   else {
     try {
-      const fields = Object.fromEntries(['id', 'name', 'category', 'logoUrl', 'website', 'tagline', 'sortOrder', 'title', 'price', 'benefits', 'slots', 'status'].map((k) => [k, get(k)]));
+      const fields = Object.fromEntries(['id', 'name', 'category', 'tier', 'logoUrl', 'website', 'tagline', 'sortOrder', 'title', 'price', 'benefits', 'slots', 'status'].map((k) => [k, get(k)]));
       if (act === 'save-sponsor') {
         const r = await saveSponsor(db(), ctx, { ...fields, eventId: event.id });
         return Astro.redirect(self(`&done=${encodeURIComponent(`${r.name} saved${r.status === 'draft' ? ' as a draft. Press Publish to show it on the event page.' : '.'}`)}#s-${r.id}`), 303);
@@ -126,11 +127,13 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
             {applications.map((ap) => (
               <li id={`a-${ap.id}`}>
                 <div class="ss-item">
-                  <span class="ss-what"><strong>{ap.organisation}</strong> · {ap.packageTitle} · <span class="ss-mono">{ap.ref}</span> · {when(ap.createdAt)}</span>
+                  <span class="ss-what"><strong>{ap.organisation}</strong> · {ap.packageTitle}{ap.tier && ap.tier !== 'official' ? <> · <strong>{sponsorLabel(ap.category, ap.tier)}</strong></> : ''} · <span class="ss-mono">{ap.ref}</span> · {when(ap.createdAt)}</span>
+                  {ap.confirmation && <span class="ss-chip ss-on">Confirmation paid {formatMinor(ap.confirmation.amountPaise).replace(/\.00$/, '')}</span>}
                   <span class:list={['ss-chip', ap.status === 'agreed' ? 'ss-on' : ap.status === 'new' ? 'ss-new' : 'ss-off']}>{STATUS_LABEL[ap.status]}</span>
                 </div>
                 <dl class="ss-dl">
                   <div><dt>Contact</dt><dd>{ap.contactName}{ap.designation ? `, ${ap.designation}` : ''}</dd></div>
+                  <div><dt>Confirmation</dt><dd>{ap.confirmation ? `Paid ${when(ap.confirmation.paidAt)}, order ${ap.confirmation.orderNo}. Adjust it against the invoice.` : 'Not paid online'}</dd></div>
                   <div><dt>Mobile</dt><dd><a href={`tel:${ap.phone}`}>{ap.phone}</a></dd></div>
                   {ap.email && <div><dt>Email</dt><dd><a href={`mailto:${ap.email}?subject=${encodeURIComponent(`${ap.packageTitle} — ${ap.ref}`)}`}>{ap.email}</a></dd></div>}
                   {ap.city && <div><dt>City</dt><dd>{ap.city}</dd></div>}
@@ -169,7 +172,7 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
               <li id={`s-${sp.id}`}>
                 <div class="ss-item">
                   <span class="ss-logo">{sp.logoUrl ? <img src={sp.logoUrl} alt="" loading="lazy" /> : <b>{sp.name}</b>}</span>
-                  <span class="ss-what"><strong>{sp.name}</strong> · {categoryLabel(sp.category)}{sp.website && <> · <a href={sp.website} target="_blank" rel="noopener">website</a></>}</span>
+                  <span class="ss-what"><strong>{sp.name}</strong> · {sponsorLabel(sp.category, sp.tier)}{sp.website && <> · <a href={sp.website} target="_blank" rel="noopener">website</a></>}</span>
                   <span class:list={['ss-chip', sp.status === 'published' ? 'ss-on' : 'ss-off']}>{sp.status === 'published' ? 'On the event page' : 'Draft'}</span>
                   {canWrite && (
                     <span class="ss-acts">
@@ -190,6 +193,9 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
                           <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key} selected={c.key === sp.category}>{c.label}</option>)}</optgroup>
                           <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key} selected={c.key === sp.category}>{c.label}</option>)}</optgroup>
                         </select>
+                      </label>
+                      <label>Level in a partner category
+                        <select class="input" name="tier">{PARTNER_TIERS.map((t) => <option value={t.key} selected={(sp.tier ?? 'official') === t.key}>{t.label}{t.note ? ` (${t.note})` : ''}</option>)}</select>
                       </label>
                       <label>Website <span class="ss-opt">(optional)</span><input class="input" name="website" maxlength="300" value={sp.website ?? ''} placeholder="https://" /></label>
                       <label>One line under the logo <span class="ss-opt">(optional)</span><input class="input" name="tagline" maxlength="140" value={sp.tagline ?? ''} /></label>
@@ -224,6 +230,9 @@ const partnerCats = SPONSOR_CATEGORIES.filter((c) => c.group === 'partner');
                 <optgroup label="Sponsors">{sponsorCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
                 <optgroup label="Partners">{partnerCats.map((c) => <option value={c.key}>{c.label}</option>)}</optgroup>
               </select>
+            </label>
+            <label>Level in a partner category
+              <select class="input" name="tier">{PARTNER_TIERS.map((t) => <option value={t.key}>{t.label}{t.note ? ` (${t.note})` : ''}</option>)}</select>
             </label>
             <label>Website <span class="ss-opt">(optional)</span><input class="input" name="website" maxlength="300" placeholder="https://" /></label>
             <label>One line under the logo <span class="ss-opt">(optional)</span><input class="input" name="tagline" maxlength="140" /></label>

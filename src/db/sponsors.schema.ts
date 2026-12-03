@@ -12,6 +12,8 @@ export const eventSponsors = pgTable('event_sponsors', {
   name: text('name').notNull(),
   /** src/lib/sponsors.ts SPONSOR_CATEGORIES. */
   category: text('category').notNull(),
+  /** In a partner category: official (or null), co_sponsor or associate (migration 0130). */
+  tier: text('tier'),
   /** /media/... or https; a transparent-background image (the admin desk removes a plain background on upload). */
   logoUrl: text('logo_url'),
   website: text('website'),
@@ -55,6 +57,8 @@ export const sponsorshipApplications = pgTable('sponsorship_applications', {
   eventId: integer('event_id').notNull().references(() => competitionEvents.id),
   packageId: integer('package_id').references(() => sponsorshipPackages.id),
   category: text('category').notNull(),
+  /** In a partner category: official, co_sponsor or associate; null for the title, co-sponsor and associate packages. */
+  tier: text('tier'),
   /** The package's name when the application was sent. */
   packageTitle: text('package_title').notNull(),
   organisation: text('organisation').notNull(),
@@ -72,6 +76,8 @@ export const sponsorshipApplications = pgTable('sponsorship_applications', {
   budget: text('budget'),
   objectives: jsonb('objectives').notNull().default([]),
   message: text('message'),
+  /** The applicant's own key: it opens the confirmation payment. */
+  accessToken: text('access_token'),
   /** new | in_discussion | agreed | declined | withdrawn */
   status: text('status').notNull().default('new'),
   officeNote: text('office_note'),

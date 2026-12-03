@@ -10,7 +10,7 @@ import * as s from './schema';
 import { eventSponsors, sponsorshipPackages } from './sponsors.schema';
 import { writeAudit, type AuditContext } from './federation';
 import { assertCanAnywhere } from '../lib/rbac';
-import { isSponsorCategory, categoryOrder, safeLogoUrl, safeWebsite, parseBigRupees } from '../lib/sponsors';
+import { isSponsorCategory, categoryOrder, safeLogoUrl, safeWebsite, parseBigRupees, isPartnerCategory, isPartnerTier, tierOrder } from '../lib/sponsors';
 
 type DB = any;
 
@@ -21,13 +21,13 @@ export class SponsorError extends Error {
   }
 }
 
-export interface SponsorView { id: number; name: string; category: string; logoUrl: string | null; website: string | null; tagline: string | null; sortOrder: number; status: string }
+export interface SponsorView { id: number; name: string; category: string; tier: string | null; logoUrl: string | null; website: string | null; tagline: string | null; sortOrder: number; status: string }
 export interface PackageView { id: number; category: string; title: string; pricePaise: number | null; benefits: string[]; slots: number | null; sortOrder: number; status: string }
 
 const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 const sponsorView = (r: any): SponsorView => ({
-  id: r.id, name: r.name, category: r.category, logoUrl: r.logoUrl ?? null, website: r.website ?? null, tagline: r.tagline ?? null,
+  id: r.id, name: r.name, category: r.category, tier: r.tier ?? null, logoUrl: r.logoUrl ?? null, website: r.website ?? null, tagline: r.tagline ?? null,
   sortOrder: Number(r.sortOrder) || 0, status: r.status,
 });
 const packageView = (r: any): PackageView => ({
@@ -35,7 +35,7 @@ const packageView = (r: any): PackageView => ({
   benefits: Array.isArray(r.benefits) ? r.benefits.filter((b: unknown) => typeof b === 'string') : [],
   slots: r.slots ?? null, sortOrder: Number(r.sortOrder) || 0, status: r.status,
 });
-const bySponsorOrder = (a: SponsorView, b: SponsorView) => categoryOrder(a.category) - categoryOrder(b.category) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+const bySponsorOrder = (a: SponsorView, b: SponsorView) => categoryOrder(a.category) - categoryOrder(b.category) || tierOrder(a.tier) - tierOrder(b.tier) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
 const byPackageOrder = (a: PackageView, b: PackageView) => a.sortOrder - b.sortOrder || categoryOrder(a.category) - categoryOrder(b.category);
 
 // ─── Public ──────────────────────────────────────────────────────────────────
@@ -49,13 +49,14 @@ export async function publicSponsorship(db: DB, eventId: number): Promise<{ spon
   return { sponsors: sponsors.map(sponsorView).sort(bySponsorOrder), packages: packages.map(packageView).sort(byPackageOrder) };
 }
 
-/** Published sponsors grouped by category, title sponsor first. */
-export function groupSponsors(sponsors: SponsorView[]): Array<{ category: string; sponsors: SponsorView[] }> {
-  const out: Array<{ category: string; sponsors: SponsorView[] }> = [];
+/** Published sponsors grouped by category and level, title sponsor first; a category's official partner before its co-sponsors and associates. */
+export function groupSponsors(sponsors: SponsorView[]): Array<{ category: string; tier: string | null; sponsors: SponsorView[] }> {
+  const out: Array<{ category: string; tier: string | null; sponsors: SponsorView[] }> = [];
+  const levelOf = (sp: SponsorView) => (isPartnerCategory(sp.category) && sp.tier && sp.tier !== 'official' ? sp.tier : null);
   for (const sp of [...sponsors].sort(bySponsorOrder)) {
     const last = out[out.length - 1];
-    if (last && last.category === sp.category) last.sponsors.push(sp);
-    else out.push({ category: sp.category, sponsors: [sp] });
+    if (last && last.category === sp.category && last.tier === levelOf(sp)) last.sponsors.push(sp);
+    else out.push({ category: sp.category, tier: levelOf(sp), sponsors: [sp] });
   }
   return out;
 }
@@ -104,7 +105,11 @@ export async function saveSponsor(db: DB, ctx: AuditContext, input: Record<strin
   if (siteRaw && !website) throw new SponsorError('invalid', 'The website must be an https address, for example https://example.com.');
   const tagline = text(input.tagline, 140) || null;
   const sortOrder = Math.max(0, Math.min(999, Math.round(Number(input.sortOrder) || 0)));
-  const values = { eventId, name, category, logoUrl, website, tagline, sortOrder, updatedAt: new Date() };
+  // A level inside a partner category: official (stored as null), co-sponsor or associate.
+  const tierRaw = text(input.tier, 20);
+  if (tierRaw && !isPartnerTier(tierRaw)) throw new SponsorError('invalid', 'Choose the official partner, co-sponsor or associate.');
+  const tier = isPartnerCategory(category) && tierRaw && tierRaw !== 'official' ? tierRaw : null;
+  const values = { eventId, name, category, tier, logoUrl, website, tagline, sortOrder, updatedAt: new Date() };
 
   const id = Number(input.id);
   if (Number.isInteger(id) && id > 0) {

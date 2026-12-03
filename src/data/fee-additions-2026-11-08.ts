@@ -97,6 +97,13 @@ export const FEE_ADDITIONS: FeeMasterRow[] = [
   extra('02 Academy Courses', 'course.shotokan.03b-nidan-to-sandan.extra-class', 'Course 03B – Nidan to Sandan: extra class or hour', 160, '₹69,000 over 432 classes (12 a month for the published minimum of 3 years).'),
   extra('02 Academy Courses', 'course.shotokan.advanced-black-belt.extra-class', 'Complete Advanced Black Belt: extra class or hour', 160, '₹1,15,000 over 720 classes (12 a month for the published minimum of 5 years).'),
   extra('02 Academy Courses', 'programme.yellow-belt.3-months.extra-class', 'Yellow Belt training: extra class or hour', 125, '₹4,500 over 36 classes (12 a month for 3 months).'),
+  // Owner, 3 December 2026: "it should go [by] invoice, but they can submit
+  // 4,50,000 for the confirmation, rest in the mentioned invoice". Paid from a
+  // sponsorship package's page (src/db/sponsorship-applications.ts), never from
+  // the fee list (src/db/public-fees.ts actionFor), and adjusted against the
+  // sponsorship invoice.
+  { group: '08 Tournaments & Events', code: 'sponsorship.confirmation', label: 'Sponsorship confirmation (adjusted against the sponsorship invoice)', kind: 'other', amountPaise: rs(450000), status: 'proposed',
+    notes: 'Owner, 3 December 2026: paid online to confirm a sponsorship or partnership applied for on its package page; the rest of the sponsorship is invoiced, less this amount.' },
 ];
 
 function extra(group: FeeGroup, code: string, label: string, rupees: number, ratio: string): FeeMasterRow {

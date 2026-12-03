@@ -4,7 +4,7 @@
 // Logos are shown as they are uploaded, on the page itself: the desk makes a
 // plain background transparent when the logo is added (/admin/sponsors).
 import { groupSponsors, type SponsorView, type PackageView } from '@/db/sponsors';
-import { categoryLabel, bigRupees, SPONSOR_CATEGORIES, packageSlug, packageAvailability } from '@/lib/sponsors';
+import { categoryLabel, bigRupees, SPONSOR_CATEGORIES, packageSlug, packageAvailability, sponsorLabel, canApply } from '@/lib/sponsors';
 
 interface Props {
   sponsors: SponsorView[]; packages: PackageView[]; eventTitle: string; show?: 'sponsors' | 'sponsorship';
@@ -18,7 +18,16 @@ const listHref = leagueCode ? `/national-karate-league/${encodeURIComponent(leag
 // other event's enquiry is a conversation with the office (/support), its subject filled in.
 const pageOf = (title: string) => (listHref ? `${listHref}/${packageSlug(title)}` : null);
 const enquire = (title: string) => (listHref ? `${listHref}/${packageSlug(title)}#apply` : `/support?about=sponsorship&subject=${encodeURIComponent(`Sponsorship: ${title}, ${eventTitle}`)}`);
-const taken = (p: PackageView) => packageAvailability(p, sponsors).taken;
+const avail = (p: PackageView) => packageAvailability(p, sponsors);
+// Fully taken: nothing left to apply for (a partner category keeps its co-sponsor and associate places).
+const taken = (p: PackageView) => !canApply(avail(p));
+// The price line: a partner category whose official place is held says so, and that its other levels are open.
+const priceLine = (p: PackageView, onRequest: string) => {
+  const a = avail(p);
+  if (!canApply(a)) return 'Taken';
+  if (a.taken) return 'Co-sponsor and associate open';
+  return p.pricePaise != null ? bigRupees(p.pricePaise) : onRequest;
+};
 // Serving the event as a supplier: the partner application, by kind (src/db/event-ops.ts).
 const SERVE = [
   { kind: 'catering', label: 'Food and catering' },
@@ -40,7 +49,7 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
     <h2 id="es-h">Sponsors and partners</h2>
     {groups.map((g) => (
       <div class:list={['es-group', { 'es-lead': g.category === 'title' || g.category === 'co_sponsor' }]}>
-        <h3 class="es-cat">{categoryLabel(g.category)}{g.sponsors.length > 1 && !/s$/.test(categoryLabel(g.category)) ? 's' : ''}</h3>
+        <h3 class="es-cat">{sponsorLabel(g.category, g.tier)}{g.sponsors.length > 1 && !/s$/.test(sponsorLabel(g.category, g.tier)) ? 's' : ''}</h3>
         <ul class="es-logos" role="list">
           {g.sponsors.map((sp) => {
             const inner = sp.logoUrl
@@ -69,7 +78,7 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
           <li class:list={['es-pkg', { 'es-pkg-top': p.category === 'title' }]}>
             <p class="es-pkg-k">{categoryLabel(p.category)}{p.slots === 1 ? ' · one only' : p.slots ? ` · ${p.slots} available` : ''}</p>
             <h3 class="es-pkg-t">{pageOf(p.title) ? <a href={pageOf(p.title)!}>{p.title}</a> : p.title}</h3>
-            <p class="es-price">{taken(p) ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'Price on request'}</p>
+            <p class="es-price">{priceLine(p, 'Price on request')}</p>
             {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
             {taken(p)
               ? (pageOf(p.title) && <a class="btn btn-ghost es-go" href={pageOf(p.title)!}>See the package</a>)
@@ -85,7 +94,7 @@ const partnerPkgs = packages.filter((p) => !sponsorKinds.has(p.category));
           {partnerPkgs.map((p) => (
             <li>
               <details>
-                <summary><span>{p.title}</span><span class="es-pp">{taken(p) ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span></summary>
+                <summary><span>{p.title}</span><span class="es-pp">{priceLine(p, 'On request')}</span></summary>
                 {p.benefits.length > 0 && <ul class="es-ben">{p.benefits.map((b) => <li>{b}</li>)}</ul>}
                 {pageOf(p.title)
                   ? <a class="es-link" href={taken(p) ? pageOf(p.title)! : enquire(p.title)}>{taken(p) ? 'See the package' : `Apply for the ${p.title.replace(/^Official /, '').toLowerCase()}`} →</a>

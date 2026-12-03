@@ -12,9 +12,10 @@ import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { publicEditionByCode } from '@/db/nkl';
 import { publicSponsorship, groupSponsors } from '@/db/sponsors';
+import { confirmationFee } from '@/db/sponsorship-applications';
 import {
-  categoryLabel, bigRupees, packageSlug, sponsorshipFaq, packageAvailability,
-  SPONSORSHIP_STEPS, SPONSOR_CATEGORIES, CATEGORY_SUITS, shortDateRange,
+  categoryLabel, bigRupees, packageSlug, sponsorshipFaq, packageAvailability, canApply, sponsorLabel,
+  sponsorshipSteps, exactRupees, SPONSOR_CATEGORIES, CATEGORY_SUITS, shortDateRange,
 } from '@/lib/sponsors';
 import { faqGraph, itemListGraph, firstFitting, clipText } from '@/lib/seo';
 
@@ -29,6 +30,9 @@ try {
 } catch {
   found = null;
 }
+// The confirmation amount in force (owner, 3 December 2026: 4,50,000), or null.
+let confirmPaise: number | null = null;
+if (found) { try { confirmPaise = await confirmationFee(db()); } catch { confirmPaise = null; } }
 const v = found?.view ?? null;
 const packages = sponsorship.packages;
 if (!v || packages.length === 0) Astro.response.status = 404;
@@ -55,8 +59,20 @@ const categoryCount = found?.categories.length ?? 0;
 const faq = v ? sponsorshipFaq({
   edition: editionName,
   fromPaise: priced.length ? Math.min(...priced.map((p) => p.pricePaise!)) : null,
-  dates, city,
+  dates, city, confirmationPaise: confirmPaise,
 }) : [];
+if (v && partners.length) {
+  faq.splice(1, 0, {
+    q: 'Can more than one company sponsor the same category?',
+    a: 'Yes. Each official partnership (food, hotel, travel, media and the rest) has one official partner, and beside it co-sponsors and associates of that category. Choose the level on the package’s application form.',
+  });
+}
+// Fully taken: nothing left to apply for. A partner category keeps its co-sponsor and associate places.
+const status = (p: (typeof packages)[number]) => {
+  const a = avail(p);
+  return !canApply(a) ? 'Taken' : a.taken ? 'Co-sponsor and associate open' : null;
+};
+const steps = sponsorshipSteps(confirmPaise);
 const faqLd = faqGraph(faq);
 const listLd = itemListGraph(packages.map((p) => ({ name: `${p.title} — ${editionName}`, url: pkgHref(p.title) })));
 
@@ -101,6 +117,7 @@ const description = v ? clipText(
             <div><dt>Venue</dt><dd>{fact(v.facts.venue)}</dd></div>
             {categoryCount > 0 && <div><dt>Competition</dt><dd>{categoryCount} kata and kumite categories</dd></div>}
             {title && <div><dt>Title sponsorship</dt><dd>{title.pricePaise != null ? bigRupees(title.pricePaise) : 'Price on request'}{avail(title).taken ? ' · taken' : avail(title).exclusive ? ' · one only' : ''}</dd></div>}
+            {confirmPaise != null && <div><dt>To confirm</dt><dd>{exactRupees(confirmPaise)} online, adjusted against the invoice</dd></div>}
             <div><dt>Packages</dt><dd>{lead.length} sponsorships and {partners.length} official partnerships</dd></div>
           </dl>
         </section>
@@ -130,7 +147,7 @@ const description = v ? clipText(
         {partners.length > 0 && (
           <section aria-labelledby="sp-part-h">
             <h2 id="sp-part-h">Official partnerships</h2>
-            <p class="sp-p">In money, in kind, or both: food, rooms, travel, media, medical cover, equipment and more, each agreed with the federation office.</p>
+            <p class="sp-p">In money, in kind, or both: food, rooms, travel, media, medical cover, equipment and more, each agreed with the federation office. Every category has its official partner (one only) and, beside it, co-sponsors and associates.</p>
             <ul class="sp-parts" role="list">
               {partners.map((p) => {
                 const a = avail(p);
@@ -138,7 +155,7 @@ const description = v ? clipText(
                   <li>
                     <a href={pkgHref(p.title)}>
                       <span class="sp-pt">{p.title}</span>
-                      <span class="sp-pp">{a.taken ? 'Taken' : p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request'}</span>
+                      <span class="sp-pp">{status(p) ?? (p.pricePaise != null ? bigRupees(p.pricePaise) : 'On request')}</span>
                       {CATEGORY_SUITS[p.category] && <span class="sp-ps">{CATEGORY_SUITS[p.category]}</span>}
                     </a>
                   </li>
@@ -155,7 +172,7 @@ const description = v ? clipText(
               {groups.flatMap((g) => g.sponsors.map((s) => (
                 <li>
                   {s.logoUrl ? <img src={s.logoUrl} alt={s.name} loading="lazy" decoding="async" /> : <strong>{s.name}</strong>}
-                  <span>{categoryLabel(s.category)}</span>
+                  <span>{sponsorLabel(s.category, s.tier)}</span>
                 </li>
               )))}
             </ul>
@@ -165,9 +182,9 @@ const description = v ? clipText(
         <section aria-labelledby="sp-how-h" class="sp-box">
           <h2 id="sp-how-h">How a sponsorship is agreed and paid</h2>
           <ol class="sp-steps">
-            {SPONSORSHIP_STEPS.map((st) => <li><strong>{st.t}.</strong> {st.d}</li>)}
+            {steps.map((st) => <li><strong>{st.t}.</strong> {st.d}</li>)}
           </ol>
-          <p class="sp-small">No payment is taken on these pages. Questions: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a>.</p>
+          <p class="sp-small">{confirmPaise != null ? `Only the ${exactRupees(confirmPaise)} confirmation is paid online, after applying; if the federation cannot confirm a sponsorship, it is refunded in full. ` : 'No payment is taken on these pages. '}Questions: <a href="mailto:admin@mmakf.in">admin@mmakf.in</a>.</p>
         </section>
 
         {faq.length > 0 && (
