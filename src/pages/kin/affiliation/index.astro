@@ -1,13 +1,20 @@
 ---
 // karate.net.in/affiliation — every affiliation category and the process.
-// No fee is stated: fees are charged only once approved for a category.
+// Each category shows its approved annual fee (src/lib/kin-fees.ts), read live.
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
+import { isConfigured, db } from '@/db';
+import { publicFeeList } from '@/db/public-fees';
+import { kinAffiliationFee } from '@/lib/kin-fees';
+import { rupees as formatMinor } from '@/db/public-fees';
 
 export const prerender = false;
 const people = KIN_AFFILIATIONS.filter((a) => ['individual', 'athlete', 'instructor', 'coach'].includes(a.key));
 const orgs = KIN_AFFILIATIONS.filter((a) => !people.includes(a));
+let feeList = null;
+try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
+const feeText = (key: string) => { const f = kinAffiliationFee(feeList, key); return f != null ? `${formatMinor(f)} a year` : 'Fee being set'; };
 ---
 <KinLayout title="Affiliation" description="Affiliation with Karate India Network for individuals, athletes, instructors, coaches, academies, clubs, dojos, districts, states, schools, colleges, universities, institutions and companies." path="/affiliation" breadcrumbs={[{ name: 'Affiliation', url: '/affiliation' }]}>
   <KinPageHead eyebrow="Affiliation" title="A structured place in the network" lead="For people and organisations who want to be part of Karate India Network: choose your category to see who it is for, what it involves and how to apply." crumbs={[{ name: 'Affiliation', url: '/affiliation' }]} />
@@ -15,11 +22,11 @@ const orgs = KIN_AFFILIATIONS.filter((a) => !people.includes(a));
     <div class="k-wrap">
       <h2>For people</h2>
       <div class="k-cols-2" style="margin-bottom:48px">
-        {people.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p></a>)}
+        {people.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p><p class="k-small k-fee-line">{feeText(a.key)}</p></a>)}
       </div>
       <h2>For organisations</h2>
       <div class="k-cols-2">
-        {orgs.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p></a>)}
+        {orgs.map((a) => <a class="k-tile" href={`/affiliation/${a.key}`}><h3>{a.title}</h3><p>{a.description}</p><p class="k-small k-fee-line">{feeText(a.key)}</p></a>)}
       </div>
     </div>
   </div>
@@ -27,7 +34,7 @@ const orgs = KIN_AFFILIATIONS.filter((a) => !people.includes(a));
     <div class="k-wrap k-narrow">
       <h2 id="k-af-how">How affiliation works</h2>
       <ol class="k-steps">{KIN_AFFILIATION_STEPS.map((s) => <li><strong>{s.t}.</strong> {s.d}</li>)}</ol>
-      <p class="k-note">Affiliation fees are published for each category once approved. No fee is asked for before then.</p>
+      <p class="k-note">Each category shows its annual fee. A fee is paid only after the office has reviewed the application; nothing is charged when you apply.</p>
     </div>
   </section>
 </KinLayout>

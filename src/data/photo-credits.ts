@@ -64,6 +64,36 @@ export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
     licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0/de/',
     sourceUrl: 'https://commons.wikimedia.org/wiki/File:Karate_2011_EM_und_Karate_Team_027.JPG',
   },
+  // Openly licensed training photographs chosen for Karate India Network's
+  // homepage (3 December 2026). Resized (the class photo also cropped to the
+  // people); shared under the same licence.
+  'kihon-kiai-dojo': {
+    src: '/media/commons/kihon-kiai-musha-dojo.jpg',
+    srcset: '/media/commons/kihon-kiai-musha-dojo-640.jpg 640w, /media/commons/kihon-kiai-musha-dojo-960.jpg 960w, /media/commons/kihon-kiai-musha-dojo-1200.jpg 1200w, /media/commons/kihon-kiai-musha-dojo.jpg 1600w',
+    caption: 'Kihon with kiai: a dojo class of black and coloured belts, Musha Dojo, La Paz',
+    author: 'Norkiña',
+    licence: 'CC BY-SA 4.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Karate,_pr%C3%A1ctica_de_Kihon_(t%C3%A9cnicas_b%C3%A1sicas)_y_Kiai_en_Musha_Dojo.jpg",
+  },
+  'instructor-blocks-dojo': {
+    src: '/media/commons/instructor-blocks-musha-dojo.jpg',
+    srcset: '/media/commons/instructor-blocks-musha-dojo-640.jpg 640w, /media/commons/instructor-blocks-musha-dojo-960.jpg 960w, /media/commons/instructor-blocks-musha-dojo-1200.jpg 1200w, /media/commons/instructor-blocks-musha-dojo.jpg 1600w',
+    caption: 'A black-belt instructor leading a class in blocking technique, Musha Dojo, La Paz',
+    author: 'Norkiña',
+    licence: 'CC BY-SA 4.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Karate,_entrenamiento_t%C3%A9cnico_de_Uke_(bloqueos)_y_Kihon_en_Musha_Dojo,.jpg",
+  },
+  'summer-camp-2017': {
+    src: '/media/commons/okinawa-karate-summer-camp-2017.jpg',
+    srcset: '/media/commons/okinawa-karate-summer-camp-2017-640.jpg 640w, /media/commons/okinawa-karate-summer-camp-2017-960.jpg 960w, /media/commons/okinawa-karate-summer-camp-2017-1200.jpg 1200w, /media/commons/okinawa-karate-summer-camp-2017.jpg 1600w',
+    caption: 'Summer training camp of Okinawa karate and kobudo, 2017',
+    author: 'Cfokk',
+    licence: 'CC BY-SA 4.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    sourceUrl: "https://commons.wikimedia.org/wiki/File:Letn%C3%AD_sout%C5%99ed%C4%9Bn%C3%AD_Okinawa_Karate_a_Kobudo_%C4%8CFOKK_2017_02.jpg",
+  },
 };
 
 /** Does the licence ask for the author to be credited? CC0 does not. */

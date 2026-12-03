@@ -9,6 +9,7 @@ import { KIN } from '@/lib/kin';
 import { KIN_CATEGORIES } from '@/data/kin/programmes';
 import { isConfigured, db } from '@/db';
 import { seriesEditions, publicEdition } from '@/db/nkl';
+import { PHOTO_CREDITS, needsCredit } from '@/data/photo-credits';
 
 export const prerender = false;
 
@@ -16,17 +17,24 @@ let editions: Array<ReturnType<typeof publicEdition>> = [];
 try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).slice(0, 2).map(publicEdition) : []; } catch { editions = []; }
 const fact = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
 
+// Photographs: openly licensed ones from src/data/photo-credits.ts (credited
+// at the foot of the page) and the institution's own school session.
+const P = PHOTO_CREDITS;
+const hero = P['kihon-kiai-dojo'];
+const own = { src: '/media/kin/kin-school.jpg', srcset: undefined as string | undefined };
 const pillars = [
-  { t: 'Learn', d: 'Courses and professional development, from a first class to instructor education.', href: '/course' },
-  { t: 'Connect', d: 'Affiliation and participation in the network for people and organisations.', href: '/affiliation' },
-  { t: 'Participate', d: 'Championships, leagues, camps, seminars and events.', href: '/events' },
-  { t: 'Develop', d: 'Corporate, educational and institutional programmes.', href: '/corporate' },
+  { t: 'Learn', d: 'Courses and professional development, from a first class to instructor education.', href: '/course', img: P['instructor-blocks-dojo'], alt: 'A black-belt instructor leading a class in blocking technique' },
+  { t: 'Connect', d: 'Affiliation and participation in the network for people and organisations.', href: '/affiliation', img: P['summer-camp-2017'], alt: 'Karateka from many clubs training together at a summer camp' },
+  { t: 'Participate', d: 'Championships, leagues, camps, seminars and events.', href: '/events', img: P['jka-world-cup-2024'], alt: 'Two karateka facing each other in a kumite final' },
+  { t: 'Develop', d: 'Corporate, educational and institutional programmes.', href: '/corporate', img: own, alt: 'An instructor leading a self-defence session for school students outdoors' },
 ];
+const credits = [hero, ...pillars.map((p) => p.img)].filter((c: any) => c && 'author' in c && needsCredit(c)) as Array<typeof hero>;
 const people = ['Students and practitioners', 'Athletes and competitors', 'Instructors and coaches', 'Academies and dojos', 'Technical officials', 'Educational institutions', 'Corporate organisations', 'Partners and contributors'];
 ---
 <KinLayout title="Karate India Network — Karate India. Move forward." description="Karate India Network: a national-facing institutional network bringing together Karate learning, training, progression, instructors, academies, organisations, events and development programmes." path="/">
-  <section class="k-hero" aria-labelledby="k-hero-h">
-    <div class="k-wrap k-hero-grid">
+  <section class="k-hero k-hero-full" aria-labelledby="k-hero-h">
+    <img class="k-hero-bg" src={hero.src} srcset={hero.srcset} sizes="100vw" alt="A karate class of black and coloured belts doing kihon with a shout of kiai" width="1600" height="767" fetchpriority="high" />
+    <div class="k-wrap k-hero-inner">
       <div class="k-hero-text">
         <p class="k-eyebrow">Karate India Network</p>
         <h1 id="k-hero-h">Karate India.<br /><em>Move forward.</em></h1>
@@ -35,9 +43,6 @@ const people = ['Students and practitioners', 'Athletes and competitors', 'Instr
           <a class="k-btn" href="/course">Explore programmes</a>
           <a class="k-btn k-btn-line" href="/affiliation">Affiliation</a>
         </div>
-      </div>
-      <div class="k-hero-photo">
-        <img src="/media/kin/kin-school.jpg" alt="An instructor leading a self-defence session for school students outdoors" width="1000" height="632" fetchpriority="high" />
       </div>
     </div>
   </section>
@@ -60,11 +65,11 @@ const people = ['Students and practitioners', 'Athletes and competitors', 'Instr
     <div class="k-wrap">
       <p class="k-eyebrow">Four pillars</p>
       <h2 id="k-pillars-h">Learn. Connect. Participate. Develop.</h2>
-      <div class="k-cols" style="margin-top:32px">
+      <div class="k-pcards">
         {pillars.map((p) => (
-          <a class="k-pillar" href={p.href} style="text-decoration:none">
-            <h3>{p.t}</h3>
-            <p class="k-muted">{p.d}</p>
+          <a class="k-pcard" href={p.href}>
+            <img src={p.img.src} srcset={p.img.srcset} sizes="(max-width: 860px) 100vw, 25vw" alt={p.alt} loading="lazy" decoding="async" width="640" height="457" />
+            <span class="k-pcard-body"><span class="k-pcard-t">{p.t}</span><span class="k-pcard-d">{p.d}</span></span>
           </a>
         ))}
       </div>
@@ -144,4 +149,7 @@ const people = ['Students and practitioners', 'Athletes and competitors', 'Instr
       </div>
     </div>
   </section>
+  {credits.length > 0 && (
+    <p class="k-wrap k-credits">Photographs: {credits.map((c, i) => <>{i > 0 && ' · '}<a href={c.sourceUrl} rel="nofollow noopener">{c.caption}</a>, {c.author}, <a href={c.licenceUrl ?? undefined} rel="license nofollow noopener">{c.licence}</a></>)}. Resized, and the first cropped, for this site.</p>
+  )}
 </KinLayout>

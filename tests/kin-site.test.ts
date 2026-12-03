@@ -254,3 +254,51 @@ describe('the pages exist for every menu section', () => {
     expect(programmeBy(first.category, 'no-such-programme')).toBeFalsy();
   });
 });
+
+describe('affiliation fees and homepage photographs (owner, 3 December 2026)', () => {
+  it('every KIN affiliation fee comes from a real fee-register code, and no figure is written in KIN code', async () => {
+    const { KIN_AFFILIATION_FEE_CODES } = await import('../src/lib/kin-fees');
+    const { FEE_MASTER } = await import('../src/data/fee-master-2026');
+    const { FEE_ADDITIONS, FEE_AWAITING_FIGURE } = await import('../src/data/fee-additions-2026-11-08');
+    const known = new Set<string>([...FEE_MASTER.map((f: any) => f.code), ...FEE_ADDITIONS.map((f: any) => f.code), ...FEE_AWAITING_FIGURE.map((f: any) => f.code)]);
+    const { KIN_AFFILIATIONS } = await import('../src/data/kin/sections');
+    for (const a of KIN_AFFILIATIONS) expect(Object.hasOwn(KIN_AFFILIATION_FEE_CODES, a.key), a.key).toBe(true);
+    for (const [k, code] of Object.entries(KIN_AFFILIATION_FEE_CODES)) if (code) expect(known.has(code), `${k} → ${code}`).toBe(true);
+    // Individual and athlete affiliation have only a range on record, never a fee.
+    expect(KIN_AFFILIATION_FEE_CODES.individual).toBeNull();
+    expect(KIN_AFFILIATION_FEE_CODES.athlete).toBeNull();
+    // Comments may carry a date; the code itself carries no amount.
+    expect(readFileSync('src/lib/kin-fees.ts', 'utf8').replace(/^\s*\/\/.*$/gm, '')).not.toMatch(/₹|\b\d{4,}\b/);
+  });
+
+  it('a category with no approved figure shows no fee', async () => {
+    const { kinAffiliationFee } = await import('../src/lib/kin-fees');
+    const list: any = { groups: [{ fees: [
+      { code: 'affiliation.club-dojo.annual', amountPaise: 500000, state: 'payable' },
+      { code: 'affiliation.academy.annual', amountPaise: null, state: 'to_be_confirmed' },
+    ] }] };
+    expect(kinAffiliationFee(list, 'club')).toBe(500000);
+    expect(kinAffiliationFee(list, 'dojo')).toBe(500000);
+    expect(kinAffiliationFee(list, 'academy')).toBeNull();
+    expect(kinAffiliationFee(list, 'individual')).toBeNull();
+    expect(kinAffiliationFee(null, 'club')).toBeNull();
+  });
+
+  it('every homepage photograph exists, with a licence and a credit where the licence asks for one', async () => {
+    const { PHOTO_CREDITS, needsCredit } = await import('../src/data/photo-credits');
+    const home = readFileSync('src/pages/kin/index.astro', 'utf8');
+    const keys = [...home.matchAll(/P\['([a-z0-9-]+)'\]/g)].map((m) => m[1]);
+    expect(keys.length).toBeGreaterThanOrEqual(4);
+    for (const k of keys) {
+      const c = (PHOTO_CREDITS as any)[k];
+      expect(c, k).toBeTruthy();
+      expect(() => readFileSync(join('public', c.src))).not.toThrow();
+      for (const part of (c.srcset ?? '').split(',').map((x: string) => x.trim().split(' ')[0]).filter(Boolean)) expect(() => readFileSync(join('public', part)), part).not.toThrow();
+      expect(c.licence).toMatch(/^(CC0|CC BY(-SA)? [234]\.0)/);
+      if (needsCredit(c)) { expect(c.author.length).toBeGreaterThan(1); expect(c.sourceUrl).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/); }
+    }
+    expect(home).toMatch(/class="[^"]*\bk-credits\b/);
+    // Never a photograph whose banners or certificates carry another body's name.
+    expect(home).not.toMatch(/kin-championship|kin-grading|championship-medal-ceremony|grading-certificate-ceremony/);
+  });
+});

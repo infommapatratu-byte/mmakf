@@ -137,7 +137,7 @@ export interface KinAffiliation {
 export const KIN_AFFILIATION_STEPS = [
   { t: 'Application', d: 'Submit the application form for your category.' },
   { t: 'Documents', d: 'Provide the documents listed for your category.' },
-  { t: 'Payment, where applicable', d: 'Fees are charged only once the office has approved them for your category.' },
+  { t: 'Payment', d: 'The annual fee shown for your category is paid once the office has reviewed your application.' },
   { t: 'Verification', d: 'The office checks your documents and, where relevant, your instructors and premises.' },
   { t: 'Approval', d: 'You are told the decision and its reasons.' },
   { t: 'Digital certificate', d: 'An approved affiliation receives a digital certificate that anyone can verify.' },

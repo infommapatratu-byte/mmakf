@@ -7,6 +7,11 @@ import KinPageHead from '@/components/kin/KinPageHead.astro';
 import KinEnquiry from '@/components/kin/KinEnquiry.astro';
 import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
 import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
+import { isConfigured, db } from '@/db';
+import { publicFeeList } from '@/db/public-fees';
+import { kinAffiliationFee } from '@/lib/kin-fees';
+import { rupees as formatMinor } from '@/db/public-fees';
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
 
 export const prerender = false;
 const a = KIN_AFFILIATIONS.find((x) => x.key === String(Astro.params.category ?? ''));
@@ -17,8 +22,16 @@ const form = await kinEnquiryPost(Astro, 'affiliation', { path, topic: a.key, or
 if (form instanceof Response) return form;
 const crumbs = [{ name: 'Affiliation', url: '/affiliation' }, { name: a.title, url: path }];
 const others = KIN_AFFILIATIONS.filter((x) => x.key !== a.key);
+let feeList = null;
+try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
+const fee = kinAffiliationFee(feeList, a.key);
+const serviceLd = {
+  '@context': 'https://schema.org', '@type': 'Service', name: a.title, description: a.description, url: `${KIN_ORIGIN}${path}`,
+  provider: { '@type': 'Organization', '@id': `${KIN_ORIGIN}/#organization`, name: KIN.name }, areaServed: { '@type': 'Country', name: 'India' },
+  ...(fee != null ? { offers: { '@type': 'Offer', price: String(Math.round(fee / 100)), priceCurrency: 'INR', url: `${KIN_ORIGIN}${path}` } } : {}),
+};
 ---
-<KinLayout title={a.title} description={a.description} path={path} breadcrumbs={crumbs}>
+<KinLayout title={a.title} description={a.description} path={path} breadcrumbs={crumbs} jsonLd={[serviceLd]}>
   <KinPageHead eyebrow="Affiliation" title={a.title} lead={a.purpose} crumbs={crumbs}>
     <div class="k-actions"><a class="k-btn" href="#enquiry">Apply for affiliation</a></div>
   </KinPageHead>
@@ -29,7 +42,12 @@ const others = KIN_AFFILIATIONS.filter((x) => x.key !== a.key);
       <section class="k-section"><h2>Requirements</h2><ul class="k-checks">{a.requirements.map((x) => <li>{x}</li>)}</ul></section>
       <section class="k-section"><h2>Documents</h2><ul class="k-checks">{a.documents.map((x) => <li>{x}</li>)}</ul><p class="k-small k-muted">Do not send documents with this form. The office asks for them, through a secure channel, once it has your application.</p></section>
       <section class="k-section"><h2>The process</h2><ol class="k-steps">{KIN_AFFILIATION_STEPS.map((s) => <li><strong>{s.t}.</strong> {s.d}</li>)}</ol></section>
-      <section class="k-section"><h2>Fees</h2><p class="k-note">The affiliation fee for this category is published here once approved. Nothing is charged before then.</p></section>
+      <section class="k-section">
+        <h2>Fee</h2>
+        {fee != null
+          ? <p class="k-fee"><strong>{formatMinor(fee)}</strong> a year. It is paid only after the office has reviewed your application and told you the next step; nothing is charged when you apply.</p>
+          : <p class="k-note">The fee for this category is being set and is published here once approved. Nothing is charged before then.</p>}
+      </section>
       <div class="k-section">
         <KinEnquiry kind="affiliation" state={form} topic={a.key} heading={`Apply: ${a.title.toLowerCase()}`} intro="The office reviews every application and replies with the next step." orgLabel={isOrg ? 'Name of the organisation' : 'Club or academy you train with (if any)'} orgRequired={isOrg} showDesignation={isOrg} />
       </div>
