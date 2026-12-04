@@ -30,6 +30,7 @@ const filtered = Boolean(q || (category && counts[category]));
 const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '';
 
 const LIBRARY = [
+  { href: '/martial-arts', title: 'Martial arts directory', text: 'Guides to karate, judo, taekwondo, wushu and more, with sources and class questions.' },
   { href: '/belt-system', title: 'Belts and syllabus', text: 'Every grade from white belt to tenth Dan, and what each examination asks.' },
   { href: '/kata', title: 'Kata library', text: 'The Shotokan kata, move by move.' },
   { href: '/shotokan/techniques', title: 'Techniques', text: 'Strikes, kicks, blocks and their key points.' },
@@ -46,14 +47,15 @@ const title = q ? `“${q}” in the Knowledge Centre` : category && counts[cate
 
 <Base
   title={`${title} — MMAKF`}
-  description="Articles on Shotokan karate written by federation instructors and reviewed before publication, with their references, plus the federation's syllabus, kata, technique and terminology library."
+  description="Source-backed articles on martial arts, training, equipment and competition, alongside the MMAKF Shotokan technical library."
   breadcrumbs={[{ name: 'Knowledge Centre', url: '/knowledge' }]}
   feed={{ title: 'MMAKF Knowledge Centre', href: '/knowledge/feed.xml' }}
+  noindex={filtered}
 >
   <PageHero
     eyebrow="Learn"
     title="Knowledge <em>Centre</em>"
-    lead="Articles by federation instructors, each checked by a second reviewer and published with its references, and the federation's own reference library."
+    lead="A growing library about martial arts, training, equipment and competition. Articles carry their references; web research imports stay in draft until a named editor checks their facts, sources and rights."
   />
 
   <div class="container kc">
@@ -61,6 +63,7 @@ const title = q ? `“${q}” in the Knowledge Centre` : category && counts[cate
       <a class="btn btn-primary" href="/knowledge/write">Write for the Knowledge Centre</a>
       <a class="btn btn-ghost" href="/knowledge/feed.xml">RSS feed</a>
       <a class="btn btn-ghost" href="/styles">Karate styles</a>
+      <a class="btn btn-ghost" href="/martial-arts">Martial arts directory</a>
       <ShareButton title="MMAKF Knowledge Centre" text="Reviewed articles on karate, with their references" />
     </div>
     <form class="kc-search" method="get" action="/knowledge" role="search">

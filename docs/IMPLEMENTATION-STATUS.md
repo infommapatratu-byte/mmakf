@@ -1,5 +1,11 @@
 # Implementation status
 
+> **Historical snapshot.** This inventory was last reconciled in August and
+> September 2026. It predates the current checkout and must not be used as a
+> current feature, test, migration, or production-state report. See
+> [CURRENT-STATE.md](CURRENT-STATE.md) and re-check the source before acting on
+> any item below.
+
 **Honest accounting, updated 14 August 2026.**
 
 This file exists because the question was asked directly — *"have you implemented

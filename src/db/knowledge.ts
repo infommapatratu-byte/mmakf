@@ -45,12 +45,16 @@ export const isKnowledgeError = (e: unknown): e is KnowledgeError =>
   e instanceof KnowledgeError || (e as any)?.name === 'KnowledgeError';
 
 export const KNOWLEDGE_CATEGORIES: Array<{ key: string; label: string }> = [
+  { key: 'discipline', label: 'Martial arts and disciplines' },
   { key: 'technique', label: 'Techniques and kihon' },
   { key: 'kata', label: 'Kata' },
   { key: 'kumite', label: 'Kumite and competition' },
   { key: 'grading', label: 'Belts and grading' },
   { key: 'training', label: 'Training and conditioning' },
   { key: 'safety', label: 'Safety and safeguarding' },
+  { key: 'equipment', label: 'Equipment and buying guides' },
+  { key: 'rules', label: 'Rules and competition' },
+  { key: 'culture', label: 'Culture and traditions' },
   { key: 'history', label: 'History and tradition' },
   { key: 'parents', label: 'For parents' },
   { key: 'coaching', label: 'For coaches' },
@@ -61,7 +65,7 @@ export const categoryLabel = (key: string | null | undefined) =>
 
 /** What the reviewer confirms before approving. Shown beside the approve button. */
 export const REVIEW_CHECKLIST = [
-  'Every factual claim is supported by a listed reference, or is the federation’s own published rule.',
+  'Every factual claim is supported by a listed reference, or is the federation’s own published rule; no source text or image is reused without permission.',
   'No medical, psychological or injury-treatment claim; health matters point the reader to a qualified professional.',
   'No promise of employment, earnings, selection, or a qualification the federation does not award (no degrees; an MMAKF grade is not a WKF, SGFI or SAI licence).',
   'The author’s name and stated credentials are accurate.',
@@ -250,11 +254,11 @@ async function submitArticleUnchecked(db: DB, ctx: AuditContext, id: number, now
   if (reasons.length) throw new KnowledgeError('incomplete', `Before review the article needs ${reasons.join(', ')}.`);
   const submittedBy = ctx.principal?.userId ?? null;
 
-  if (!autoModerationOn()) {
+  if (row.editorialReviewRequired || !autoModerationOn()) {
     const [updated] = await db.update(k.knowledgeArticles)
       .set({ status: 'in_review', submittedAt: now, submittedByUserId: submittedBy, updatedAt: now, moderation: null })
       .where(eq(k.knowledgeArticles.id, row.id)).returning();
-    await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'update', newValue: { event: 'submitted', slug: row.slug } });
+    await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: row.id, action: 'update', newValue: { event: row.editorialReviewRequired ? 'research_import_submitted_for_human_review' : 'submitted', slug: row.slug } });
     return updated;
   }
 
@@ -322,7 +326,8 @@ async function writePublishedCopy(db: DB, row: any, refs: any[], reviewer: { use
     status: 'published', reviewNotes: null,
     publishedTitle: row.title, publishedSummary: row.summary, publishedBodyMarkdown: row.bodyMarkdown,
     publishedCategory: row.category, publishedAuthorName: row.authorName, publishedAuthorCredentials: row.authorCredentials,
-    publishedReferences: published, reviewerUserId: reviewer.userId, reviewerName: reviewer.name,
+    publishedReferences: published, publishedSourceProvenance: row.sourceProvenance ?? null,
+    reviewerUserId: reviewer.userId, reviewerName: reviewer.name,
     firstPublishedAt: row.firstPublishedAt ?? now, revisedAt: now, withdrawnAt: null, withdrawnReason: null, updatedAt: now,
     submittedAt: row.submittedAt ?? now, submittedByUserId: row.submittedByUserId ?? null,
     autoPublished: reviewer.userId == null, ...(moderation ? { moderation } : {}),
@@ -550,16 +555,24 @@ export const isLive = (row: { status: string; publishedBodyMarkdown: string | nu
   row.status !== 'withdrawn' && row.publishedBodyMarkdown != null;
 
 /** Every article for the office, newest change first, with what each needs next. */
-export async function editorList(db: DB, principal: Principal | null, limit = 300) {
+export async function editorList(db: DB, principal: Principal | null, opts: { limit?: number; offset?: number; q?: string | null } = {}) {
   assertCanAnywhere(principal, 'content:write');
+  const q = String(opts.q ?? '').trim().slice(0, 100);
+  const where = q
+    ? ilike(k.knowledgeArticles.title, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`)
+    : undefined;
   const rows = await db.select({
     id: k.knowledgeArticles.id, slug: k.knowledgeArticles.slug, title: k.knowledgeArticles.title,
     category: k.knowledgeArticles.category, status: k.knowledgeArticles.status, authorName: k.knowledgeArticles.authorName,
     authorUserId: k.knowledgeArticles.authorUserId, submittedByUserId: k.knowledgeArticles.submittedByUserId,
     updatedAt: k.knowledgeArticles.updatedAt, revisedAt: k.knowledgeArticles.revisedAt,
     publishedBodyMarkdown: sql<boolean>`${k.knowledgeArticles.publishedBodyMarkdown} is not null`,
+    editorialReviewRequired: k.knowledgeArticles.editorialReviewRequired,
+    sourceProvenance: k.knowledgeArticles.sourceProvenance,
     reviewNotes: k.knowledgeArticles.reviewNotes,
-  }).from(k.knowledgeArticles).orderBy(desc(k.knowledgeArticles.updatedAt)).limit(Math.min(Math.max(1, limit), 500));
+  }).from(k.knowledgeArticles).where(where)
+    .orderBy(desc(k.knowledgeArticles.updatedAt), desc(k.knowledgeArticles.id))
+    .limit(Math.min(Math.max(1, opts.limit ?? 100), 200)).offset(Math.max(0, opts.offset ?? 0));
   const me = principal?.userId ?? null;
   const mayPublish = canAnywhere(principal, 'content:publish');
   return rows.map((r: any) => ({
@@ -567,6 +580,16 @@ export async function editorList(db: DB, principal: Principal | null, limit = 30
     live: r.status !== 'withdrawn' && Boolean(r.publishedBodyMarkdown),
     reviewableByMe: mayPublish && r.status === 'in_review' && me != null && me !== r.authorUserId && me !== r.submittedByUserId,
   }));
+}
+
+export async function editorArticleCount(db: DB, principal: Principal | null, query?: string | null): Promise<number> {
+  assertCanAnywhere(principal, 'content:write');
+  const q = String(query ?? '').trim().slice(0, 100);
+  const where = q
+    ? ilike(k.knowledgeArticles.title, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`)
+    : undefined;
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(k.knowledgeArticles).where(where);
+  return Number(row?.n ?? 0);
 }
 
 /** The editor's view of one article: the working copy, its references, and the live copy if any. */
@@ -594,6 +617,7 @@ export interface PublicArticle {
   authorName: string; authorCredentials: string | null; reviewerName: string | null;
   firstPublishedAt: Date | null; revisedAt: Date | null;
   references: Array<{ title: string; url: string | null; publisher: string | null; note: string | null }>;
+  sourceProvenance: { format?: string; packId?: string; sourceCheckedAt?: string; rightsBasis?: string; sourceCount?: number } | null;
 }
 
 const toPublic = (r: any): PublicArticle => ({
@@ -601,6 +625,7 @@ const toPublic = (r: any): PublicArticle => ({
   bodyMarkdown: r.publishedBodyMarkdown, authorName: r.publishedAuthorName, authorCredentials: r.publishedAuthorCredentials ?? null,
   reviewerName: r.reviewerName ?? null, firstPublishedAt: r.firstPublishedAt ?? null, revisedAt: r.revisedAt ?? null,
   references: Array.isArray(r.publishedReferences) ? r.publishedReferences : [],
+  sourceProvenance: r.publishedSourceProvenance && typeof r.publishedSourceProvenance === 'object' ? r.publishedSourceProvenance : null,
 });
 
 const liveWhere = and(isNotNull(k.knowledgeArticles.publishedBodyMarkdown), ne(k.knowledgeArticles.status, 'withdrawn'));
@@ -629,9 +654,9 @@ export async function publicArticles(db: DB, opts: { category?: string | null; q
 }
 
 /** Live article addresses, for the sitemap. */
-export async function liveArticleSlugs(db: DB, limit = 1000): Promise<string[]> {
+export async function liveArticleSlugs(db: DB, limit = 45_000): Promise<string[]> {
   const rows = await db.select({ slug: k.knowledgeArticles.slug }).from(k.knowledgeArticles).where(liveWhere)
-    .orderBy(asc(k.knowledgeArticles.slug)).limit(limit);
+    .orderBy(asc(k.knowledgeArticles.slug)).limit(Math.min(Math.max(1, limit), 45_000));
   return rows.map((r: any) => r.slug);
 }
 

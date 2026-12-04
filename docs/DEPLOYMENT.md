@@ -1,5 +1,12 @@
 # DEPLOYMENT
 
+> **Historical deployment notes.** Environment names, provider setup, framework
+> versions, branch state, and production status below have not been reconciled
+> with the current deployment. Verify them against `package.json`,
+> `astro.config.mjs`, `scripts/deploy.ps1`, and the Vercel project before using
+> these instructions. The source-level snapshot is in
+> [CURRENT-STATE.md](CURRENT-STATE.md).
+
 How MMAKF is deployed, every environment variable it reads, and the exact sequence for taking the
 federation system live.
 

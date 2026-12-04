@@ -33,7 +33,8 @@
     "videos:discover": "node scripts/discover-videos.mjs",
     "videos:check": "node scripts/check-video-links.mjs",
     "library:status": "node scripts/seed-technical-library.mjs --status",
-    "library:seed": "node scripts/seed-technical-library.mjs"
+    "library:seed": "node scripts/seed-technical-library.mjs",
+    "knowledge:import": "node scripts/import-knowledge.mjs"
   },
   "dependencies": {
     "@astrojs/vercel": "^11.0.22",

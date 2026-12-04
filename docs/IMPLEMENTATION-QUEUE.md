@@ -1,9 +1,13 @@
 # Implementation queue
 
+> **Historical queue.** Last updated 5 September 2026; items below may already
+> be implemented or superseded. Use [CURRENT-STATE.md](CURRENT-STATE.md) for
+> repository boundaries and verify each proposed task against the source.
+
 What to build next, in order, and why that order. **Updated 5 September 2026.**
 
-Read [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md) first — it says what
-exists. This file says what does not, and what each item unblocks.
+The historical status and queue below are retained as project history, not as
+an authoritative current backlog.
 
 > **A warning about this file, earned on 5 September 2026.** It had drifted in
 > BOTH directions. Item 1 was recorded as unbuilt and had shipped; item 3 named

@@ -1,0 +1,33 @@
+{
+  "format": "mmakf-knowledge-import/v1",
+  "packId": "judo-class-starter",
+  "sourceCheckedAt": "2026-12-04",
+  "records": [
+    {
+      "slug": "what-to-expect-at-a-first-judo-class",
+      "title": "What to expect at a first judo class",
+      "category": "discipline",
+      "summary": "A sourced, beginner-friendly guide to class structure, partner practice, rules and what to ask before buying a judo uniform.",
+      "bodyMarkdown": "Judo practice varies by club, instructor and age group. A first visit is a chance to learn how that school teaches, what equipment it expects and how it introduces partner work. Speak to the coach before the session if the student has a question about contact or access.\n\n# How a class may be structured\n\nMany classes combine movement preparation, technical instruction, partner drills and, for students who are ready, controlled randori. The exact balance changes between schools. Ask whether beginners follow a separate introduction, how students are paired, and whether live practice is optional. A student should be able to stop a drill and ask for help.\n\n# Breakfalls and partner practice\n\nJudo includes throwing practice, so learning how to fall is an important early skill. A qualified instructor chooses a suitable progression and practice surface. Do not try to copy a throw or breakfall from a video without coaching.\n\n# Uniform and equipment\n\nA judo uniform is often called a judogi, but the school may lend one for a trial session or specify a uniform later. Ask what is required before buying. Competition uniforms may have additional fit and approval rules; those are not necessarily needed for ordinary beginner classes. Keep nails short, arrive in clean clothing and follow the club’s mat hygiene instructions.\n\n# Questions worth asking\n\nAsk who teaches the class, which organization or rules the club follows, what beginners do in their first month, and when the student may join partner practice. If the goal is competition, request the current rules for the exact event and division.\n\nJudo’s training format and competition system are described by the International Judo Federation. These references support the broad context in this guide; the local instructor remains the source for that club’s schedule, uniform policy and beginner progression.",
+      "authorName": "MMAKF Editorial Team",
+      "rights": {
+        "basis": "original-synthesis",
+        "statement": "Original editorial summary; facts are cited and no source text, photographs or illustrations are reproduced."
+      },
+      "references": [
+        {
+          "title": "History and culture of judo",
+          "publisher": "International Judo Federation",
+          "url": "https://ijf.org/page/history-and-culture/2/history",
+          "note": "Background on judo as a method of education and its practice formats."
+        },
+        {
+          "title": "Judo techniques",
+          "publisher": "International Judo Federation",
+          "url": "https://judo.ijf.org/",
+          "note": "Official technique reference."
+        }
+      ]
+    }
+  ]
+}

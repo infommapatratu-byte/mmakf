@@ -92,6 +92,28 @@ describe('the engine decides', () => {
     expect(ok.autoPublished).toBe(false);
     expect(ok.reviewerName).toBe('Shihan Kavita Rao');
   });
+
+  it('keeps web research imports behind a named review even when the automatic check is on', async () => {
+    const importBody = Array.from({ length: 12 }, (_, i) =>
+      `Research-import verification paragraph ${i + 1}: this distinct source-backed draft explains the evidence, identifies what a named editor should verify, and records that a citation is not a permission to copy another publisher’s writing or images.`
+    ).join(PARAGRAPH_BREAK);
+    const a = await write('Judo class research import', importBody);
+    await db.update(k.knowledgeArticles).set({
+      editorialReviewRequired: true,
+      sourceProvenance: { format: 'mmakf-knowledge-import/v1', packId: 'judo-pack', sourceCheckedAt: '2026-12-04', rightsBasis: 'original-synthesis', sourceCount: 2 },
+    }).where(eq(k.knowledgeArticles.id, a.id));
+
+    const submitted = await memberSubmitArticle(db, { principal: writer }, a.id);
+    expect(submitted.status).toBe('in_review');
+    expect(submitted.autoPublished).toBe(false);
+    expect(submitted.moderation).toBeNull();
+    expect(await publicArticle(db, a.slug)).toBeNull();
+
+    const approved = await approveArticle(db, { principal: reviewer }, a.id, { checked: true });
+    expect(approved.status).toBe('published');
+    expect(approved.autoPublished).toBe(false);
+    expect((await publicArticle(db, a.slug))?.sourceProvenance).toMatchObject({ packId: 'judo-pack', sourceCount: 2 });
+  });
 });
 
 describe('readers report, and enough reports take an article down', () => {

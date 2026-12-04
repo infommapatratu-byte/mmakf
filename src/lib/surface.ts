@@ -324,6 +324,7 @@ export const PUBLIC_NAV: NavItem[] = [
       // Karate is more than Shotokan: every major style, each profile published
       // only after a named reviewer approves it (src/db/styles.ts).
       { href: '/styles', label: 'Karate styles', note: 'Gōjū-ryū, Shitō-ryū, Wadō-ryū, Kyokushin and more' },
+      { href: '/martial-arts', label: 'Martial arts directory', note: 'Karate, judo, taekwondo, wushu and traditions from around the world' },
       { href: '/encyclopaedia', label: 'Encyclopaedia', note: 'Every technique, kata, kumite principle and term, A to Z' },
       { href: '/shotokan/kihon', label: 'Kihon library', note: 'Stances, punches, blocks, strikes and kicks' },
       // FOUR PAGES THAT WERE BUILT AND LINKED FROM NOWHERE.

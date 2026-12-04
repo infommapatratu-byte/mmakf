@@ -35,6 +35,7 @@ import { classifyRoute, renderSitemap, routeFromPageFile, SITE_ORIGIN } from '@/
 import { AUDIENCES } from '@/data/audiences';
 import { TECHNIQUES, SYSTEMS, CONCEPTS } from '@/data/shotokan';
 import { KATA } from '@/data/kata';
+import { MARTIAL_ARTS } from '@/data/martial-arts';
 import { isConfigured, db } from '@/db';
 import { publishableClubs } from '@/db/clubs';
 import { publishedDocuments, PRIVACY_NOTICE_CODE, TERMS_CODE } from '@/db/public-documents';
@@ -351,7 +352,9 @@ async function styleRoutes(): Promise<string[]> {
 async function articleRoutes(): Promise<string[]> {
   if (!isConfigured()) return [];
   try {
-    return (await liveArticleSlugs(db())).map((slug) => `/knowledge/${slug}`);
+    // The sitemap endpoint enforces Google's 50,000 URL limit. Reserve space
+    // for every other published section and list up to 45,000 reviewed articles.
+    return (await liveArticleSlugs(db(), 45_000)).map((slug) => `/knowledge/${slug}`);
   } catch {
     return [];
   }
@@ -451,6 +454,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/national-karate-league/[code]')) paths.push(...(await nklRoutes()));
   if (routes.includes('/national-karate-league/[code]/sponsorship')) paths.push(...(await sponsorshipRoutes()));
   if (routes.includes('/knowledge/[slug]')) paths.push(...(await articleRoutes()));
+  if (routes.includes('/martial-arts/[slug]')) paths.push(...MARTIAL_ARTS.map((art) => `/martial-arts/${art.slug}`));
   if (routes.includes('/styles/[slug]')) paths.push(...(await styleRoutes()));
   if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));

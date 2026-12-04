@@ -1,5 +1,10 @@
 # PROJECT-CONTEXT — read this first
 
+> **Historical project context.** Production configuration, repository state,
+> versions, and outstanding work in this document were recorded earlier and
+> may no longer be current. See [CURRENT-STATE.md](CURRENT-STATE.md); verify
+> service state directly before making operational decisions.
+
 **If you are picking this project up with no memory of previous conversations, start here.**
 This file, and the documents it points to, are the source of truth. Chat history is not.
 

@@ -1,168 +1,82 @@
-# MMAKF — Modern Martial Arts Karate-Do Federation of India
+# MMAKF digital platform
 
-The official website + admin panel for **MMAKF**.
+The official website and operating platform for the Modern Martial Arts
+Karate-Do Federation of India. It includes public federation and training
+surfaces, member and unit portals, competition and course workflows, the shop,
+and staff administration.
 
-- **Established:** 1983
-- **Style:** Shotokan Karate (Tiger Lee lineage)
-- **Headquarters:** Patratu, Jharkhand, India
-- **Grandmaster:** Shihan Pramod Kumar Pathak (VI Dan)
-- **Affiliation:** WKF International Pathway
+## Stack
 
-Built with **Astro** + **Vercel** + **Vercel KV**. Bold black/red/gold martial-arts identity, structured like the modern Bharat-tech ecosystem (italic-emphasis headings, status pills, restrained voice).
+- Astro 7, server rendered on Vercel
+- Node.js 22
+- PostgreSQL for federation records (`DATABASE_URL`)
+- Redis for editable public content and rate limits (optional locally)
+- Drizzle ORM and SQL migrations in `drizzle/`
 
----
-
-## What's inside
-
-```
-src/
-├── pages/
-│   ├── index.astro        # Homepage (hero → contact)
-│   ├── about.astro        # Story, dojo kun, lineage, leadership, achievements
-│   ├── programs.astro     # All training programs + methodology
-│   ├── facilities.astro   # Dojo facilities & safety standards
-│   ├── schedule.astro     # Weekly timetable + dojo etiquette
-│   ├── belt-system.astro  # Kyu/Dan grading + kata syllabus
-│   ├── events.astro       # Tournaments, gradings, seminars + news
-│   ├── gallery.astro      # Filterable gallery
-│   ├── shop.astro         # Equipment & merchandise with category filter
-│   ├── faq.astro          # Accordion FAQ
-│   ├── contact.astro      # Contact cards + map + enrolment form
-│   ├── affiliation.astro  # Dojo charters, officials certification, branch network
-│   ├── admin/
-│   │   └── index.astro    # Password-gated admin (login + dashboard)
-│   └── api/
-│       ├── data.ts        # GET all content
-│       ├── data/[key].ts  # POST single content key (admin only)
-│       ├── enroll.ts      # POST enrol lead from public form
-│       └── auth/
-│           ├── login.ts   # Admin login
-│           └── logout.ts  # Admin logout
-├── components/
-│   ├── PageHero.astro     # Shared sub-page header (kanji watermark)
-│   ├── EnrollCTA.astro    # Reusable free-trial CTA + form
-│   ├── Icon.astro         # Inline SVG icon set
-│   ├── Crest.astro        # Federation crest
-│   └── ListPanel.astro    # Generic list editor for admin
-├── layouts/
-│   └── Base.astro         # Site shell, nav, footer, PWA hook
-├── lib/
-│   ├── storage.ts         # Upstash Redis → in-memory fallback
-│   └── auth.ts            # HMAC-signed cookie session
-├── data/
-│   └── seed.ts            # Default federation content (16 editable keys)
-└── styles/
-    └── global.css         # Black / crimson / antique-gold design tokens
-
-public/
-├── manifest.webmanifest   # PWA install metadata
-├── sw.js                  # Service worker (offline support)
-└── robots.txt
-```
-
----
+The app is split between public pages in `src/pages/`, server endpoints in
+`src/pages/api/`, shared domain logic in `src/lib/` and `src/db/`, and the shared
+visual system in `src/styles/`. `src/middleware.ts` routes requests to the
+appropriate federation, learning, administration, and Karate India Network
+surface.
 
 ## Local development
 
-```bash
-npm install
+Use Node 22 (`nvm use` when nvm is installed). Copy `.env.example` to
+`.env.local` and add only the local credentials you need. Do not put production
+credentials in a local environment.
+
+```powershell
+npm ci
 npm run dev
 ```
 
-- Public site: http://localhost:4321
-- Admin:       http://localhost:4321/admin
-- Default password (dev): `mmakf2025`
+The public site starts at `http://localhost:4321`. Without a local Postgres
+database, database-backed pages report that the register is not configured;
+they do not invent records. Without Redis, editable editorial data falls back
+to seed data and in-memory storage, which resets when the server restarts.
 
-In dev mode without Vercel KV configured, the storage layer keeps data **in memory** — restarting the server resets to seed data. That's fine for development; production runs against KV.
+To use a local database, set `DATABASE_URL` to that database, set
+`DATABASE_CA_CERT` only when its TLS certificate requires it, then inspect the
+migration plan before applying it:
 
----
-
-## Deployment to Vercel
-
-### 1. Push to GitHub
-
-```bash
-git init
-git add .
-git commit -m "Initial MMAKF site"
-git remote add origin git@github.com:YOUR_USERNAME/mmakf.git
-git push -u origin main
+```powershell
+npm run db:status
+npm run db:migrate
 ```
 
-### 2. Create the Vercel project
+Never point local development or preview environments at the production
+database.
 
-1. Go to **https://vercel.com/new** and import the repo.
-2. Framework will auto-detect as **Astro**. Leave defaults.
-3. **Do not deploy yet** — set up KV first.
+## Useful commands
 
-### 3. Add Upstash Redis (data store)
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the local Astro server |
+| `npm run build` | Build the Vercel deployment; production builds apply pending migrations |
+| `npm test` | Run the Vitest suite |
+| `npm run db:status` | Show pending database migrations |
+| `npm run db:verify` | Verify migration state |
+| `npm run backup` | Create a database backup for the configured database |
+| `npm run links:check` | Check repository links |
 
-Vercel KV was retired in late 2024 and replaced by the Upstash Redis marketplace integration. The setup is similar:
+## Configuration
 
-1. On your Vercel project page, open the **Storage** tab.
-2. Click **Browse Marketplace** → choose **Upstash Redis** → **Connect**.
-3. Vercel will walk you through creating an Upstash account (or connecting an existing one) and provisioning a free Redis database in the region closest to your project.
-4. When it completes, Vercel auto-injects `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` into your project's environment variables.
+`.env.example` lists common local variables without configured values. Production
+credentials belong in the Vercel project environment.
+Provider setup, migration, backup, and recovery details are documented in
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and
+[`docs/BACKUP-RESTORE.md`](docs/BACKUP-RESTORE.md); check the current source
+before applying older operational notes.
 
-### 4. Set admin env vars
+## Project notes
 
-In **Settings → Environment Variables**, add:
+- [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md) describes the checked-in
+  architecture and the limits of what can be inferred from source.
+- [`docs/QA-AUDIT-2026-11-30.md`](docs/QA-AUDIT-2026-11-30.md) records the most
+  recent broad public-site audit in this repository.
+- `docs/` contains domain specifications and historical implementation notes.
+  Production configuration and external records must be verified in their
+  respective systems; repository documentation alone does not establish live
+  state.
 
-| Variable | Value | Environments |
-|---|---|---|
-| `ADMIN_PASSWORD` | (choose a strong password) | Production, Preview |
-| `ADMIN_SESSION_SECRET` | (run `openssl rand -base64 32`) | Production, Preview |
-
-### 5. Deploy
-
-Click **Deploy**. First deploy seeds default content. After that, edit everything in `/admin`.
-
-### 6. Custom domain
-
-In **Settings → Domains**, add `www.mmakf.in` and `mmakf.in`. Point your DNS A/CNAME records as Vercel instructs. SSL is automatic.
-
----
-
-## Admin guide
-
-`/admin` is password-gated. Once signed in, you can edit:
-
-- **Federation Profile** — name, tagline, address, UPI, contact details
-- **Leadership** — office bearers and senseis
-- **Programs** — training programs and fees
-- **Schedule** — weekly class timetable
-- **Events** — upcoming tournaments and gradings
-- **News** — announcements
-- **Facilities** — dojo facilities on /facilities
-- **FAQs** — questions on /faq
-- **Gallery** — items on /gallery
-- **Syllabus** — grading requirements on /belt-system
-- **Branches** — federation network on /affiliation
-- **Shop Products** — equipment and merch
-- **Achievements** — institutional recognition
-- **Testimonials** — words from warriors
-- **Enrolment Leads** — captured from the public form
-
-All edits write to Vercel KV and reflect on the public site on next load (60s edge cache).
-
----
-
-## Tech notes
-
-- **Astro** server-rendered output (`output: 'server'`) so that `/api/*` and admin auth work on Vercel's serverless functions.
-- **Storage** uses Upstash Redis (Vercel marketplace integration). The same `storage.ts` falls back to an in-memory map for local development — no separate code paths to maintain.
-- **Auth** uses a signed cookie (HMAC-SHA256) — no JWT library, no database session table. The signing secret is the `ADMIN_SESSION_SECRET` env var.
-- **PWA** is enabled — the service worker caches the home page and static assets for offline use. Admin and API are excluded from cache.
-- **Edge caching** — `/api/data` is cached at the edge for 5 minutes. Trigger a redeploy or wait the TTL to see admin changes on the public site immediately; otherwise the public site picks them up on the next cache miss.
-
----
-
-## Changing styles
-
-All design tokens live in `src/styles/global.css` under `:root`. Swap `--red`, `--gold`, `--bg` and the entire site re-themes.
-
-The signature display heading style (`.display-1`, `.display-2`) uses Oswald for the bulk of the text and Cormorant Garamond *italic* for emphasis words — change either font in the `@import` at the top of `global.css` and across `--font-display` / `--font-accent` tokens.
-
----
-
-© MMAKF · Made in Bharat with discipline.
+MMAKF · Patratu, Jharkhand, India

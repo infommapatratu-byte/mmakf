@@ -196,7 +196,8 @@ body {
   background: var(--bg);
   color: var(--white);
   font-family: var(--font-body);
-  font-size: 15.5px;
+  /* Respect the visitor's root size; this defaults to 16px in most browsers. */
+  font-size: 1rem;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

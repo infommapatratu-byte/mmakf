@@ -54,7 +54,7 @@ export const PRIVATE_PREFIXES = ['/admin', '/api', '/my', '/portal', '/employee'
  * Directories under src/pages whose contents are public. Declaring these is
  * what makes an undeclared directory an error rather than a silent publication.
  */
-export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge', '/styles', '/national-karate-league', '/compete', '/partners', '/specialists'] as const;
+export const PUBLIC_SECTIONS = ['/athlete', '/people', '/learn', '/training', '/kata', '/start', '/shotokan', '/clubs', '/courses', '/affiliation', '/karate', '/documents', '/knowledge', '/styles', '/martial-arts', '/national-karate-league', '/compete', '/partners', '/specialists'] as const;
 
 /**
  * Public URLs that exist and are deliberately NOT advertised, with the reason.
@@ -184,6 +184,7 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
   '/national-karate-league/[code]/sponsorship/[slug]': 'Expanded from the published sponsorship_packages of every public NKL edition: one page per package, with what it includes, its price or "on request", how payment works and the application form. A hidden package answers 404 and is never advertised; a package held by a published sponsor still has its page, saying so.',
   '/karate/[state]': 'Expanded from statesWithClubs() in src/db/state-pages.ts: one page per state with at least one CURRENT affiliated dojo or club, built from the public register, which carries no address, telephone or email. A state with no current club has no page (404) and is never advertised: an empty state page is a thin page to a search engine and a broken promise to a parent.',
   '/knowledge/[slug]': 'Expanded from liveArticleSlugs() in src/db/knowledge.ts: every Knowledge Centre article whose approved copy is live. A draft, an article under review or a withdrawn one answers 404 and is never advertised; an article is live only after a second person reviewed it.',
+  '/martial-arts/[slug]': 'Expanded from MARTIAL_ARTS in src/data/martial-arts.ts: a fixed set of original discipline guides with primary-source links. Search and filter query strings are navigation and are noindex; a guide is listed only while its editorial record exists.',
   '/kata/[slug]': 'Expanded from KATA in src/data/kata.ts. These are the twenty-six kata pages — the federation\'s most search-valuable technical content, and the reason a student looking up "Bassai Dai" finds MMAKF at all. They went unadvertised for as long as this route had no policy here: a dynamic route contributes nothing to the sitemap without one, which is the safe default and was the wrong outcome. The set is fixed, editorial and about the sport rather than about any person, which is what makes expanding it safe.',
   '/shotokan/techniques/[slug]': 'Expanded from TECHNIQUES in src/data/shotokan. These are the technique reference pages — substantive editorial content about public martial-arts knowledge, and exactly the kind of page §45 asks to be indexable. The set is small, fixed and editorial, with no register of real people behind it, which is what makes expanding it safe.',
   '/shotokan/kumite/[slug]': 'Expanded from SYSTEMS and CONCEPTS in src/data/shotokan, for the same reason as the technique pages: fixed, editorial, and about the sport rather than about any person.',
@@ -380,8 +381,13 @@ export function renderSitemap(paths: string[], origin: string = SITE_ORIGIN): st
     if (!p || !p.startsWith('/') || isPrivatePath(p) || isDynamicRoute(p)) continue;
     seen.add(p);
   }
-  const locs = [...seen]
-    .sort()
+  const sorted = [...seen].sort();
+  // Search engines accept at most 50,000 URLs in one sitemap. The article
+  // reader advertises up to 45,000 of its own; this last guard keeps the full
+  // document valid as the rest of the site grows.
+  if (sorted.length > 50_000) console.warn(`[sitemap] ${sorted.length} public URLs qualify; this file advertises the first 50,000. Split the sitemap before publishing more.`);
+  const locs = sorted
+    .slice(0, 50_000)
     .map((p) => `  <url><loc>${xmlEscape(base + p)}</loc></url>`)
     .join('\n');
   return (

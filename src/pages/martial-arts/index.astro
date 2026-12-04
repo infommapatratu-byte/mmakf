@@ -1,0 +1,129 @@
+---
+// Cross-discipline directory. Search/filter variants are navigation, not extra
+// pages; only the fixed, sourced discipline records are indexable.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { MARTIAL_ARTS, MARTIAL_ART_FAMILY, type MartialArtsEntry } from '@/data/martial-arts';
+
+export const prerender = false;
+
+const q = String(Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80);
+const familyValues = ['striking', 'grappling', 'mixed', 'traditional'] as const;
+const requestedFamily = String(Astro.url.searchParams.get('family') ?? '');
+const family = familyValues.includes(requestedFamily as any) ? requestedFamily as MartialArtsEntry['family'] : '';
+const matches = MARTIAL_ARTS.filter((a) => {
+  const haystack = `${a.name} ${a.origin} ${a.summary} ${a.focus.join(' ')}`.toLowerCase();
+  return (!q || haystack.includes(q.toLowerCase())) && (!family || a.family === family);
+});
+const families = [...new Set(MARTIAL_ARTS.map((a) => a.family))];
+const params = (values: Record<string, string>) => {
+  const p = new URLSearchParams({ ...(q ? { q } : {}), ...(family ? { family } : {}), ...values });
+  for (const [key, value] of p.entries()) if (!value) p.delete(key);
+  const s = p.toString();
+  return `/martial-arts${s ? `?${s}` : ''}`;
+};
+const directorySchema = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  name: 'Martial arts directory',
+  description: 'An evidence-led guide to karate and martial arts from around the world, with source links and practical questions for choosing a class.',
+  url: 'https://www.mmakf.in/martial-arts',
+  mainEntity: {
+    '@type': 'ItemList',
+    itemListElement: MARTIAL_ARTS.map((a, index) => ({ '@type': 'ListItem', position: index + 1, name: a.name, url: `https://www.mmakf.in/martial-arts/${a.slug}` })),
+  },
+};
+---
+
+<Base
+  title={q ? `Martial arts matching “${q}” — MMAKF` : 'Martial arts encyclopedia: styles, training and gear — MMAKF'}
+  description="Explore karate, judo, taekwondo, wushu, jiu-jitsu, wrestling, boxing, Muaythai and Indian martial traditions. Compare training formats, find credible sources and know what to ask before buying equipment."
+  breadcrumbs={[{ name: 'Martial arts', url: '/martial-arts' }]}
+  noindex={!!q || !!family}
+>
+  <script type="application/ld+json" set:html={JSON.stringify(directorySchema).replace(/</g, '\\u003c')} />
+  <PageHero
+    eyebrow="The martial arts directory"
+    title="Many arts. <em>Clearer choices.</em>"
+    lead="Start with a useful overview, see what a class actually involves, and check the sources. This is a growing directory across martial arts—not a ranking of which one is best."
+  />
+
+  <div class="container ma-directory">
+    <section class="ma-intro" aria-labelledby="ma-intro-h">
+      <h2 id="ma-intro-h">Choose by the kind of practice you want</h2>
+      <p>Some arts focus on striking, some on grappling, and many traditional schools hold several purposes together. Class format, contact, coaching and local rules matter as much as a style name. Try a class and ask before buying specialist kit.</p>
+      <a class="ma-karate-link" href="/encyclopaedia"><span>Explore the detailed karate A–Z</span><span>Shotokan techniques, kata, kumite and terminology</span></a>
+    </section>
+
+    <form class="ma-controls" method="get" action="/martial-arts" role="search">
+      <label for="ma-q">Find a martial art</label>
+      <div class="ma-search-row">
+        <input id="ma-q" name="q" type="search" value={q} maxlength="80" placeholder="Try judo, Kerala, grappling…" />
+        {family && <input type="hidden" name="family" value={family} />}
+        <button class="btn btn-primary" type="submit">Search</button>
+      </div>
+    </form>
+
+    <nav class="ma-filters" aria-label="Filter by practice type">
+      <a href={params({ family: '' })} aria-current={!family ? 'page' : undefined}>All {MARTIAL_ARTS.length}</a>
+      {families.map((f) => <a href={params({ family: f })} aria-current={family === f ? 'page' : undefined}>{MARTIAL_ART_FAMILY[f]} <span>{MARTIAL_ARTS.filter((a) => a.family === f).length}</span></a>)}
+    </nav>
+
+    <p class="ma-result-count" aria-live="polite">{matches.length} of {MARTIAL_ARTS.length} guides{q ? ` matching “${q}”` : ''}</p>
+    {matches.length ? (
+      <ul class="ma-grid">
+        {matches.map((art) => (
+          <li>
+            <a class="ma-card" href={`/martial-arts/${art.slug}`}>
+              <span class="ma-card-kicker">{MARTIAL_ART_FAMILY[art.family]} · {art.origin}</span>
+              <h2>{art.name}</h2>
+              <p>{art.summary}</p>
+              <span class="ma-card-topics">{art.focus.join(' · ')}</span>
+              <span class="ma-card-link">Read the guide</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <div class="ma-empty"><h2>No guide matches yet</h2><p>Try a broader term, or clear the filter. The directory adds disciplines when we can document them with useful, checkable sources.</p><a class="btn btn-ghost" href="/martial-arts">Show all guides</a></div>
+    )}
+
+    <aside class="ma-promise" aria-labelledby="ma-promise-h">
+      <h2 id="ma-promise-h">A recommendation should help you decide</h2>
+      <p>We don’t rank a style as “best” or ask you to buy a complete kit before you have tried a class. Start with a coach, a trial session and the equipment that coach says you need for that activity.</p>
+    </aside>
+  </div>
+</Base>
+
+<style>
+  .ma-directory { display: grid; gap: 1.25rem; padding-block: 1.5rem 5rem; }
+  .ma-intro { display: grid; gap: .6rem; max-width: 76ch; }
+  .ma-intro h2 { margin: 0; font-family: var(--font-display); font-size: 1.45rem; }
+  .ma-intro p { margin: 0; color: var(--muted); line-height: 1.7; }
+  .ma-karate-link { display: grid; gap: .18rem; margin-top: .5rem; padding: 1rem 1.15rem; border: 1px solid var(--border); border-left: 3px solid var(--gold-2, #b08d3c); border-radius: 8px; text-decoration: none; max-width: 640px; }
+  .ma-karate-link span:first-child { font-weight: 700; }
+  .ma-karate-link span:last-child { color: var(--muted); font-size: .92rem; }
+  .ma-controls { display: grid; gap: .5rem; max-width: 740px; margin-top: .6rem; }
+  .ma-controls label { font-weight: 650; }
+  .ma-search-row { display: flex; gap: .6rem; }
+  .ma-search-row input { flex: 1; min-width: 0; min-height: 46px; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
+  .ma-filters { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .ma-filters a { min-height: 36px; display: inline-flex; gap: .4rem; align-items: center; padding: .35rem .8rem; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; font-size: .9rem; }
+  .ma-filters a[aria-current=page] { border-color: var(--gold-2, #b08d3c); font-weight: 700; }
+  .ma-filters span { color: var(--muted); font-size: .8rem; }
+  .ma-result-count { margin: 0; color: var(--muted); font-size: .9rem; }
+  .ma-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+  .ma-card { display: flex; flex-direction: column; gap: .65rem; height: 100%; box-sizing: border-box; padding: 1.25rem; border: 1px solid var(--border); border-radius: 12px; background: var(--card, transparent); color: inherit; text-decoration: none; transition: border-color .15s ease, transform .15s ease; }
+  .ma-card:hover, .ma-card:focus-visible { border-color: var(--gold-2, #b08d3c); transform: translateY(-2px); }
+  .ma-card-kicker { color: var(--muted); font-size: .78rem; letter-spacing: .045em; text-transform: uppercase; }
+  .ma-card h2 { margin: 0; font: 700 1.35rem/1.2 var(--font-display); }
+  .ma-card p { margin: 0; color: var(--muted); font-size: .96rem; line-height: 1.6; }
+  .ma-card-topics { margin-top: auto; color: var(--muted); font-size: .84rem; line-height: 1.5; }
+  .ma-card-link { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+  .ma-empty { padding: 1.5rem; border: 1px solid var(--border); border-radius: 12px; }
+  .ma-empty h2, .ma-promise h2 { font-family: var(--font-display); margin: 0 0 .5rem; }
+  .ma-empty p, .ma-promise p { color: var(--muted); line-height: 1.65; max-width: 72ch; }
+  .ma-promise { margin-top: 1.25rem; padding: 1.25rem 1.4rem; border-radius: 12px; background: var(--bg-2, rgba(127,127,127,.08)); }
+  .ma-promise p { margin: .4rem 0 0; }
+  @media (prefers-reduced-motion: reduce) { .ma-card { transition: none; } .ma-card:hover, .ma-card:focus-visible { transform: none; } }
+</style>

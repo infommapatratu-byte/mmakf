@@ -26,6 +26,8 @@ if (!article) Astro.response.status = 404;
 const day = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;
 const html = article ? renderMarkdownLite(article.bodyMarkdown, { embeds: true }) : '';
 const revisedLater = article?.revisedAt && article.firstPublishedAt && article.revisedAt.getTime() - article.firstPublishedAt.getTime() > 60_000;
+const sourceCheckedAt = typeof article?.sourceProvenance?.sourceCheckedAt === 'string' ? article.sourceProvenance.sourceCheckedAt : null;
+const sourceCount = typeof article?.sourceProvenance?.sourceCount === 'number' ? article.sourceProvenance.sourceCount : null;
 const jsonLd = article ? {
   '@context': 'https://schema.org',
   '@type': 'Article',
@@ -83,6 +85,8 @@ const jsonLd = article ? {
             </ol>
           </section>
         )}
+
+        {sourceCheckedAt && <p class="ka-sourced">Research sources last checked {sourceCheckedAt}{sourceCount ? ` · ${sourceCount} cited sources` : ''}. This is an original editorial summary; the linked sources remain the authority for current rules and details.</p>}
 
         <p class="ka-foot">Articles in the Knowledge Centre are written by federation instructors and members and checked against the federation's editorial rules before publication. They are for learning and do not replace instruction from a qualified coach or advice from a doctor.</p>
 
@@ -154,6 +158,7 @@ const jsonLd = article ? {
   .ka-refs ol { padding-left: 1.4em; display: grid; gap: 6px; line-height: 1.6; }
   .ka-refs a { text-decoration: underline; overflow-wrap: anywhere; }
   .ka-note { color: var(--muted); }
+  .ka-sourced { margin-top: 14px; color: var(--muted); font-size: .86rem; line-height: 1.55; }
   .ka-foot { margin-top: 32px; font-size: .88rem; color: var(--muted); line-height: 1.6; }
   .ka-report { margin-top: 18px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
   .ka-report summary { cursor: pointer; font-weight: 600; font-size: .92rem; min-height: 32px; display: flex; align-items: center; }

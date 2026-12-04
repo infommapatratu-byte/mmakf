@@ -34,6 +34,11 @@ export const knowledgeArticles = pgTable('knowledge_articles', {
   // The moderation engine's last result, and whether it published this copy (migration 0075).
   moderation: jsonb('moderation'),
   autoPublished: boolean('auto_published').notNull().default(false),
+  // Bulk web research must always wait for a named editor, even when the
+  // automatic check would otherwise publish ordinary member submissions.
+  editorialReviewRequired: boolean('editorial_review_required').notNull().default(false),
+  sourceProvenance: jsonb('source_provenance'),
+  publishedSourceProvenance: jsonb('published_source_provenance'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

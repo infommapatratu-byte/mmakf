@@ -1,5 +1,10 @@
 # MMAKF Ops Runbook
 
+> **Historical runbook.** This document still contains instructions for the
+> retired Redis-only site and its old shared-password setup. Verify every
+> command and production claim against the current code and service before
+> following it. See [CURRENT-STATE.md](CURRENT-STATE.md).
+
 *For the site maintainer. Spec references: docs/MASTER-SPEC.md §14.*
 
 ## Environments

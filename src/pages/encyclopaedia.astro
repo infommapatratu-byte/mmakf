@@ -30,12 +30,13 @@ const link = (over: Record<string, string>) => {
 
 <Base
   title={q ? `“${q}” — MMAKF Karate encyclopaedia` : 'Karate encyclopaedia: techniques, kata, kumite and terms — MMAKF'}
-  description="The MMAKF Shotokan library as one encyclopaedia: every technique, kata, kumite principle and Japanese term, A to Z, with search."
+  description="Explore MMAKF’s detailed Shotokan A–Z, then browse an evidence-led directory of martial arts from around the world."
+  noindex={!!q || !!kind}
 >
   <PageHero
     eyebrow="Encyclopaedia"
     title={`Karate, <em class="r">A to Z</em>.`}
-    lead="Every technique, kata, kumite principle and Japanese term in the MMAKF library, in one place."
+    lead="The detailed Shotokan reference library: techniques, kata, kumite principles and Japanese terms. For other martial arts, browse the cross-discipline directory."
   />
 
   <section class="container en-wrap">
@@ -90,7 +91,7 @@ const link = (over: Record<string, string>) => {
       </section>
     )}
 
-    <p class="en-more">More: <a href="/styles">Karate styles</a> · <a href="/knowledge">Knowledge Centre</a> · <a href="/shotokan/videos">Videos</a></p>
+    <p class="en-more">More: <a href="/martial-arts">Martial arts directory</a> · <a href="/styles">Karate styles</a> · <a href="/knowledge">Knowledge Centre</a> · <a href="/shotokan/videos">Videos</a></p>
   </section>
 </Base>
 

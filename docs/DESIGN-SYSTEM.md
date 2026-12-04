@@ -1,4 +1,10 @@
-# DESIGN-SYSTEM — the system that is actually in the code
+# DESIGN-SYSTEM — a historical record of the system
+
+> **Historical design audit.** The findings and token values below were last
+> checked against an earlier tree. Use `src/styles/global.css` and
+> `src/styles/a11y.css` for current values; the design guide at
+> [`domains/design-system.md`](domains/design-system.md) also needs to be
+> reconciled before its details are treated as current.
 
 **This document records what exists.** It is not a proposal. Every token value, every font size and
 every state below was read out of `src/styles/global.css`, `src/styles/a11y.css`,
