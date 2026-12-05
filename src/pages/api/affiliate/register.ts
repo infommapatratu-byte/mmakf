@@ -14,6 +14,7 @@ import { submitApplication, ApplicationError } from '@/db/applications';
 import { beginPayment, OrderError } from '@/db/orders';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
+import { isUndeliverableEmail, UNDELIVERABLE_EMAIL_MESSAGE } from '@/lib/email-domains';
 import { levelByKey, affiliationFee, startAffiliationPayment, isAffiliationPaymentError } from '@/db/affiliation-payments';
 import { affiliationForm } from '@/data/affiliation-form';
 import { cleanDetails } from '@/lib/detail-fields';
@@ -30,6 +31,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (!isConfigured()) return json({ error: 'Affiliate registration is not available on this deployment.' }, 503);
   let body: any;
   try { body = await request.json(); } catch { return json({ error: 'Invalid request.' }, 400); }
+  if (isUndeliverableEmail(body?.email)) return json({ error: UNDELIVERABLE_EMAIL_MESSAGE, field: 'email' }, 400);
   const level = levelByKey(body?.level);
   if (!level) return json({ error: 'Choose what is affiliating.' }, 400);
 

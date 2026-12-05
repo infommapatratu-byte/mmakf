@@ -14,6 +14,7 @@ import { isConfigured, db } from '@/db';
 import { createOrder, beginPayment, OrderError, expectedCharge } from '@/db/orders';
 import { activeProvider, providerById, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
+import { isUndeliverableEmail, UNDELIVERABLE_EMAIL_MESSAGE } from '@/lib/email-domains';
 import { clientIp, identify } from '@/lib/session';
 import { users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
@@ -40,6 +41,10 @@ const ALLOWED_KINDS = new Set([
 export const POST: APIRoute = async ({ request, url }) => {
   const rl = await rateLimit(request, 'checkout', 10, 60);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
+  // A person retrying a payment makes a few orders an hour; a script making
+  // test orders makes many (owner, 5 December 2026).
+  const rlHour = await rateLimit(request, 'checkout-hour', 30, 3600);
+  if (!rlHour.ok) return tooManyRequests(rlHour.retryAfterSeconds);
 
   // §70: report the real state rather than rendering a checkout that cannot work.
   if (!isConfigured()) {
@@ -57,6 +62,9 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.lines)) {
     return json({ error: 'Invalid request' }, 400);
   }
+  // An address at a reserved test domain (probe@example.com) can never get a
+  // receipt: such an order is a probe, refused before an order number is taken.
+  if (isUndeliverableEmail(body.email)) return json({ error: UNDELIVERABLE_EMAIL_MESSAGE, code: 'undeliverable_email', field: 'email' }, 400);
 
   const country = typeof body.country === 'string' && /^[A-Za-z]{2}$/.test(body.country) ? body.country.toUpperCase() : 'IN';
   const abroad = country !== 'IN';

@@ -99,6 +99,12 @@ export const GET: APIRoute = async ({ request }) => {
   });
   // Paid course enrolments the webhook did not get to (interrupted, retried).
   await step(report, 'courseActivation', () => activatePaidCourseEnrolments(db()));
+  // Unpaid orders past their 45-minute hold are expired and their stock
+  // released here, every five minutes, not only by the 03:00 UTC reconcile:
+  // an abandoned or test checkout (owner, 5 December 2026) must not hold stock
+  // or sit in the order list as live for a day. A payment that still arrives
+  // later completes the order all the same (confirmPayment marks it paid).
+  await step(report, 'ordersExpired', async () => (await import('@/db/orders')).expireStaleOrders(db()));
   // Shop: the one reminder a buyer asked for on an unpaid order, only when the
   // office has switched automatic reminders on (src/db/shop-merch.ts).
   await step(report, 'shopReminders', async () => (await import('@/db/shop-merch')).runReminders(db()));
