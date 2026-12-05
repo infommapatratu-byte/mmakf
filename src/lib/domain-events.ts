@@ -969,6 +969,15 @@ export const EVENT_TYPES = {
     consumers: ['notifications'],
     means: 'A consequential act was requested and is waiting for a second person.',
   },
+  // The office's activity alerts (owner, 5 December 2026). Delivered by
+  // src/db/office-alerts.ts straight to office accounts; offered to the
+  // notifications consumer so the topic is a real, pushable one.
+  OFFICE_ACTIVITY: {
+    floor: 'official', publicFields: [],
+    payload: ['count'],
+    consumers: ['notifications'],
+    means: 'Something new for the office: an order, a payment, an application, an enquiry or a ticket.',
+  },
   APPROVAL_GRANTED: {
     floor: 'official', publicFields: [],
     means: 'One person agreed to a request under two-person control.',

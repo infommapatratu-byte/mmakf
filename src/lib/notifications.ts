@@ -72,6 +72,9 @@ export const NOTIFIABLE = {
   AFFILIATION_EXPIRING:{ audience: 'unit',    essential: true,  title: 'Your affiliation is due for renewal' },
   CASE_ACKNOWLEDGED:   { audience: 'subject', essential: true,  title: 'Your report has been received' },
   APPROVAL_REQUESTED:  { audience: 'approvers', essential: true, title: 'An approval is waiting for you' },
+  // The office's activity alerts (src/db/office-alerts.ts), pushed straight to
+  // office accounts every five minutes. Essential, so a preference never mutes them.
+  OFFICE_ACTIVITY:     { audience: 'office', essential: true, title: 'New activity for the office' },
   // ESSENTIAL, and not a preference anybody may switch off: somebody is
   // otherwise going to a dojo for a class that is not happening. The audience
   // is 'booked' — the people who actually hold a place on that occurrence,
@@ -1370,6 +1373,15 @@ async function resolveRecipients(db: DB, event: any, audience: string): Promise<
         .select({ personId: s.users.personId })
         .from(s.users)
         .where(inArray(s.users.id, userIds as number[]));
+      return people.map((p: any) => p.personId).filter(Boolean);
+    }
+    case 'office': {
+      // The federation's office accounts (src/db/office-alerts.ts OFFICE_ROLES.mmakf).
+      const rows = await db.select({ userId: s.roleBindings.userId }).from(s.roleBindings)
+        .where(and(inArray(s.roleBindings.role, ['SUPER_ADMIN', 'FEDERATION_ADMIN']), eq(s.roleBindings.status, 'active')));
+      const userIds = [...new Set(rows.map((r: any) => r.userId))];
+      if (!userIds.length) return [];
+      const people = await db.select({ personId: s.users.personId }).from(s.users).where(inArray(s.users.id, userIds as number[]));
       return people.map((p: any) => p.personId).filter(Boolean);
     }
     default:

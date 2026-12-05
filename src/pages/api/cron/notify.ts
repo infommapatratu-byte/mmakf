@@ -105,6 +105,9 @@ export const GET: APIRoute = async ({ request }) => {
   // or sit in the order list as live for a day. A payment that still arrives
   // later completes the order all the same (confirmPayment marks it paid).
   await step(report, 'ordersExpired', async () => (await import('@/db/orders')).expireStaleOrders(db()));
+  // Tell the office about every new order, payment, application, enquiry and
+  // ticket: one push and one email per run (owner, 5 December 2026).
+  await step(report, 'officeAlerts', async () => (await import('@/db/office-alerts')).runOfficeAlerts(db()));
   // Shop: the one reminder a buyer asked for on an unpaid order, only when the
   // office has switched automatic reminders on (src/db/shop-merch.ts).
   await step(report, 'shopReminders', async () => (await import('@/db/shop-merch')).runReminders(db()));

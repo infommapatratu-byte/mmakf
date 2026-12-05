@@ -69,6 +69,8 @@ export const COMMS_POLICY: Record<string, CommsRule> = {
   ENTITLEMENT_EXPIRING: ROUTINE,
   AFFILIATION_EXPIRING: ROUTINE,
   APPROVAL_REQUESTED: ROUTINE,
+  // Office alerts go by push and one digest email (src/db/office-alerts.ts), never WhatsApp.
+  OFFICE_ACTIVITY: { cls: 'routine', whatsapp: false, email: false, waCategory: 'UTILITY', priority: 'low' },
   MARKETPLACE_ORDER_PLACED: ROUTINE,
   MARKETPLACE_ORDER_SHIPPED: ROUTINE,
   MARKETPLACE_ORDER_DELIVERED: ROUTINE,

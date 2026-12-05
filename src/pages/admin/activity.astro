@@ -1,0 +1,63 @@
+---
+// /admin/activity — everything new for the office, newest first: orders and
+// payments, applications, enquiries, registrations, entries and tickets
+// (src/db/office-alerts.ts). The same items are pushed to office accounts and
+// emailed to the office mailbox every five minutes. Karate India Network's
+// enquiries appear only for those who may read KIN's desk.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { recentOfficeAlerts } from '@/db/office-alerts';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+const principal = identity?.principal ?? null;
+const canRead = Boolean(principal && canAnywhere(principal, 'audit:read'));
+const includeKin = Boolean(principal && canAnywhere(principal, 'kin:read'));
+let alerts: Awaited<ReturnType<typeof recentOfficeAlerts>> = [];
+let error: string | null = null;
+if (canRead) {
+  try { alerts = await recentOfficeAlerts(db(), { includeKin }); }
+  catch (err) { console.error('[admin/activity]', err); error = 'The activity list could not be read just now.'; }
+}
+const when = (d: Date | string) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const link = (u: string | null) => (!u ? null : u.startsWith('http') ? u : h(u));
+---
+<AdminShell
+  title="Activity"
+  requires="audit:read"
+  intro="Everything new for the office, newest first. Each item is also pushed to office accounts' devices and emailed to the office mailbox, within five minutes."
+  header={{ breadcrumbs: [{ name: 'Office', url: h('/admin') }, { name: 'Activity', url: h('/admin/activity') }] }}
+>
+  {error && <p class="act-bad" role="alert">{error}</p>}
+  {canRead && !error && alerts.length === 0 && <p class="act-empty">Nothing new yet. Orders, payments, applications, enquiries and tickets appear here as they come in.</p>}
+  {alerts.length > 0 && (
+    <ol class="act-list">
+      {alerts.map((a) => (
+        <li>
+          <time datetime={new Date(a.createdAt).toISOString()}>{when(a.occurredAt)}</time>
+          <span class="act-title">{link(a.url) ? <a href={link(a.url)!}>{a.title}</a> : a.title}</span>
+          {a.scope === 'kin' && <span class="act-tag">KIN</span>}
+        </li>
+      ))}
+    </ol>
+  )}
+  <p class="act-note">To get these as notifications on your phone or computer, open <a href="/my/devices">your devices</a> on that phone or computer and switch notifications on.</p>
+</AdminShell>
+
+<style>
+  .act-list { list-style: none; padding: 0; margin: 0; }
+  .act-list li { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 4px 14px; padding: 12px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.08); align-items: baseline; }
+  .act-list time { color: #555; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+  .act-title { overflow-wrap: anywhere; }
+  .act-tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; background: #15130f; color: #f9d90d; padding: 2px 6px; border-radius: 4px; }
+  .act-empty, .act-note { color: #555; }
+  .act-note { margin-top: 24px; font-size: 0.9rem; }
+  .act-bad { color: #a40000; }
+  @media (max-width: 560px) { .act-list li { grid-template-columns: minmax(0, 1fr) auto; } .act-list time { grid-column: 1 / -1; } }
+</style>
