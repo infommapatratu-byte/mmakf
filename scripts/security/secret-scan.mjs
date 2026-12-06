@@ -38,7 +38,8 @@ const allowed = (file, text) => allow.some((a) => a.file === file && text.includ
 const files = execFileSync('git', ['ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean);
 const findings = [];
 for (const file of files) {
-  if (BINARY.test(file) || file === 'package-lock.json') continue;
+  // The allowlist holds the known fixtures themselves, by definition.
+  if (BINARY.test(file) || file === 'package-lock.json' || file === 'scripts/security/secret-scan-allow.json') continue;
   let text;
   try { text = readFileSync(file, 'utf8'); } catch { continue; }
   if (text.length > 5_000_000) continue;
