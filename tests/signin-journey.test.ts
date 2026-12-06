@@ -89,12 +89,15 @@ describe('signing in after a password reset', () => {
     if (process.env.NODE_ENV === 'production') expect(setCookie).toMatch(/Secure/i);
   });
 
-  it('the cookie is a real session: the next request is recognised as that administrator', async () => {
+  it('the cookie is a real session, but a super administrator without two-step sign-in holds nothing yet', async () => {
     const identity = await identify(cookie);
     expect(identity).toBeTruthy();
     expect(identity!.shared).toBe(false);
-    expect(canAnywhere(identity!.principal, 'feeframework:publish')).toBe(true);
-    expect(canAnywhere(identity!.principal, 'content:write')).toBe(true);
+    // Owner's security directive, 6 December 2026: privileged roles need two-step
+    // sign-in; until it is set up the role's permissions are withheld on the server.
+    expect(identity!.principal.mfaSetupRequired).toBe(true);
+    expect(canAnywhere(identity!.principal, 'feeframework:publish')).toBe(false);
+    expect(canAnywhere(identity!.principal, 'content:write')).toBe(false);
   });
 
   it('the password change completes and clears the must-change flag', async () => {
@@ -146,5 +149,36 @@ describe('a deployment address sends people to the real site', () => {
     expect(src).toMatch(/endsWith\('\.vercel\.app'\)/);
     expect(src).toMatch(/https:\/\/www\.mmakf\.in\$\{url\.pathname\}\$\{url\.search\}/);
     expect(src).toMatch(/!url\.pathname\.startsWith\('\/api\/'\)/);
+  });
+});
+
+describe('two-step sign-in, from the owner security directive of 6 December 2026', () => {
+  it('once set up, a password alone is refused, a code is accepted once, and the administrator holds the role again', async () => {
+    const { startMfaEnrolment, confirmMfaEnrolment } = await import('../src/db/mfa-accounts');
+    const { totp } = await import('../src/lib/mfa');
+    const db = (await import('../src/db')).db();
+    const [u] = await db.select().from(s.users).where(eq(s.users.email, EMAIL));
+    const e = await startMfaEnrolment(db, u.id);
+    const recovery = (await confirmMfaEnrolment(db, u.id, totp(e.secret))).recoveryCodes;
+    expect(recovery).toHaveLength(10);
+
+    const noCode = await (LOGIN as any)({ request: req('/api/auth/login', { email: EMAIL, password: NEW_PW }) });
+    expect(noCode.status).toBe(401);
+    expect((await noCode.json()).mfaRequired).toBe(true);
+    expect(noCode.headers.get('set-cookie')).toBeNull();
+
+    const replay = await (LOGIN as any)({ request: req('/api/auth/login', { email: EMAIL, password: NEW_PW, otp: totp(e.secret) }) });
+    expect(replay.status).toBe(401);
+
+    const ok = await (LOGIN as any)({ request: req('/api/auth/login', { email: EMAIL, password: NEW_PW, otp: totp(e.secret, new Date(Date.now() + 30_000)) }) });
+    expect(ok.status).toBe(200);
+    const identity = await identify(cookieFrom(ok));
+    expect(identity!.principal.mfaSetupRequired).toBeFalsy();
+    expect(canAnywhere(identity!.principal, 'feeframework:publish')).toBe(true);
+
+    const withRecovery = await (LOGIN as any)({ request: req('/api/auth/login', { email: EMAIL, password: NEW_PW, otp: recovery[0] }) });
+    expect(withRecovery.status).toBe(200);
+    const again = await (LOGIN as any)({ request: req('/api/auth/login', { email: EMAIL, password: NEW_PW, otp: recovery[0] }) });
+    expect(again.status).toBe(401);
   });
 });

@@ -1,0 +1,26 @@
+---
+// /my/security — two-step sign-in for the signed-in account (src/db/mfa-accounts.ts).
+// Privileged accounts must set it up before their administrator access works.
+import Base from '@/layouts/Base.astro';
+import MfaSetup from '@/components/MfaSetup.astro';
+import { identify } from '@/lib/session';
+import { isConfigured, db } from '@/db';
+import { mfaStatus } from '@/db/mfa-accounts';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/my?next=/my/security', 303);
+const status = await mfaStatus(db(), identity.principal.userId);
+---
+<Base title="Two-step sign-in — MMAKF" description="Protect your MMAKF account with two-step sign-in.">
+  <div class="mfa-page">
+    <h1>Two-step sign-in</h1>
+    <MfaSetup status={status} signInHref="/my" />
+  </div>
+</Base>
+
+<style>
+  .mfa-page { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  .mfa-page h1 { margin: 0 0 18px; }
+</style>

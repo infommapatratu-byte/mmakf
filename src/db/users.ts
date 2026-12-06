@@ -15,6 +15,7 @@
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import * as s from './schema';
 import { bindingGrades } from './staff-grades.schema';
+import { roleNeedsMfa } from './mfa-accounts';
 import * as o from './operations.schema';
 import * as e from './engagement.schema';
 import { hashPassword, verifyPassword, needsRehash, equalizeTiming, passwordProblem } from '@/lib/password';
@@ -197,6 +198,13 @@ export async function resolvePrincipal(
     } catch { /* table not migrated yet: no grades exist */ }
   }
 
+  // Two-step sign-in (src/db/mfa-accounts.ts). A role that requires it gives
+  // nothing until the account has set it up: its permissions are withheld
+  // here, on the server, so every page and API refuses alike. The account
+  // can still sign in and reach /my/security to set it up.
+  if (!row.mfaEnrolledAt && bindings.some((b) => roleNeedsMfa(b.role))) {
+    return { userId: row.id, label: row.email, bindings: bindings.filter((b) => !roleNeedsMfa(b.role)), mfaSetupRequired: true };
+  }
   return { userId: row.id, label: row.email, bindings };
 }
 

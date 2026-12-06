@@ -108,6 +108,9 @@ export const GET: APIRoute = async ({ request }) => {
   // Tell the office about every new order, payment, application, enquiry and
   // ticket: one push and one email per run (owner, 5 December 2026).
   await step(report, 'officeAlerts', async () => (await import('@/db/office-alerts')).runOfficeAlerts(db()));
+  // The security watch: many failed sign-ins from one network or against one
+  // account become an incident that alerts the office (src/db/security-events.ts).
+  await step(report, 'securityWatch', async () => (await import('@/db/security-events')).watchSecurityEvents(db()));
   // Shop: the one reminder a buyer asked for on an unpaid order, only when the
   // office has switched automatic reminders on (src/db/shop-merch.ts).
   await step(report, 'shopReminders', async () => (await import('@/db/shop-merch')).runReminders(db()));

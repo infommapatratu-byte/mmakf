@@ -23,6 +23,8 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { clientIp } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { signIn } from '@/db/users';
+import { mfaEnrolled, verifyLoginCode, holdsMfaRole } from '@/db/mfa-accounts';
+import { recordSecurityEvent, notePrivilegedSignIn } from '@/db/security-events';
 import { writeAudit } from '@/db/federation';
 import * as s from '@/db/schema';
 import { sql } from 'drizzle-orm';
@@ -115,6 +117,8 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
     if (!result.ok) {
+      // Recorded for the watch at /admin/security; the typed email is kept masked.
+      await recordSecurityEvent(db(), { kind: result.reason === 'locked' ? 'account_locked' : 'login_failed', severity: result.reason === 'locked' ? 'medium' : 'low', email, ip, detail: { reason: result.reason } });
       if (result.reason === 'locked') {
         return json(
           { error: 'This account is temporarily locked after repeated failed attempts. Try again in 15 minutes.' },
@@ -124,11 +128,37 @@ export const POST: APIRoute = async ({ request }) => {
       return json({ error: GENERIC }, 401);
     }
 
+    // Two-step sign-in (src/db/mfa-accounts.ts). Once an account has set it
+    // up, a password alone does not sign in: the current code from the
+    // authenticator app (or a recovery code) must come with it. If the check
+    // cannot run, nobody is signed in: it fails closed.
+    let enrolled: boolean;
+    try { enrolled = await mfaEnrolled(db(), result.user.id); }
+    catch (err) { console.error('login: two-step check failed', err); return json({ error: UNREACHABLE }, 503); }
+    if (enrolled) {
+      const otp = typeof body.otp === 'string' ? body.otp.slice(0, 40) : '';
+      if (!otp) {
+        return json({ error: 'Enter the 6-digit code from your authenticator app, or one of your recovery codes.', mfaRequired: true }, 401);
+      }
+      const check = await verifyLoginCode(db(), result.user.id, otp);
+      if (!check.ok) {
+        await recordSecurityEvent(db(), { kind: check.locked ? 'account_locked' : 'mfa_failed', severity: check.locked ? 'high' : 'medium', userId: result.user.id, ip, detail: { stage: 'two-step code' } });
+        return check.locked
+          ? json({ error: 'This account is temporarily locked after repeated failed attempts. Try again in 15 minutes.' }, 423)
+          : json({ error: 'That code was not accepted. Enter the current code from your authenticator app.', mfaRequired: true }, 401);
+      }
+      if (check.method === 'recovery') {
+        await recordSecurityEvent(db(), { kind: 'mfa_recovery_used', severity: 'high', userId: result.user.id, ip, detail: { recoveryLeft: check.recoveryLeft } });
+      }
+    }
+
     await writeAudit(
       db(),
       { principal: { userId: result.user.id, label: result.user.email, bindings: [] }, ip },
-      { entityType: 'user', entityId: result.user.id, action: 'login', newValue: { via: 'password' } }
+      { entityType: 'user', entityId: result.user.id, action: 'login', newValue: { via: enrolled ? 'password+two-step' : 'password' } }
     );
+    // A privileged account signing in from a network it has not used before alerts the office at once.
+    try { if (await holdsMfaRole(db(), result.user.id)) await notePrivilegedSignIn(db(), result.user.id, ip); } catch (err) { console.error('login: sign-in watch', err); }
 
     return json(
       { ok: true, email: result.user.email, mustChangePassword: result.user.mustChangePassword },

@@ -10,6 +10,7 @@
 import '@/styles/kin.css';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
 import { KIN_NAV, KIN_FOOTER } from '@/data/kin/site';
+import MfaPrompt from '@/components/MfaPrompt.astro';
 
 export interface Crumb { name: string; url: string }
 interface Props {
@@ -147,5 +148,6 @@ const year = new Date().getFullYear();
         (document.activeElement as HTMLElement | null)?.closest('.k-item') && (document.activeElement as HTMLElement).blur();
       });
     </script>
+    <MfaPrompt />
   </body>
 </html>

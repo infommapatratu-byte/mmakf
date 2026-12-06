@@ -1,0 +1,55 @@
+---
+// Two-step sign-in, for every sign-in form at once (src/db/mfa-accounts.ts).
+// The site has sixteen screens that post to /api/auth/login. When the server
+// answers that a code is needed ({ mfaRequired: true }), this asks for it in a
+// small dialog and sends the same sign-in again with the code, so each form
+// sees only the final answer. A wrong code shows the server's message and
+// asks again; Cancel hands the form the server's own "enter the code" reply.
+// Included once by Base.astro and KinLayout.astro.
+---
+<script is:inline>
+  (function () {
+    if (window.__mmakfMfa || !window.fetch) return;
+    window.__mmakfMfa = true;
+    var original = window.fetch.bind(window);
+    function ask(message) {
+      return new Promise(function (resolve) {
+        var d = document.createElement('dialog');
+        d.setAttribute('aria-labelledby', 'mfa-dlg-h');
+        d.style.cssText = 'position:fixed;inset:0;margin:auto;height:fit-content;max-width:380px;width:calc(100% - 32px);border:0;border-radius:14px;padding:22px;box-shadow:0 12px 40px rgba(0,0,0,.25);font:inherit;color:#111;background:#fff';
+        d.innerHTML = '<form method="dialog"><h2 id="mfa-dlg-h" style="margin:0 0 8px;font-size:1.25rem">Two-step sign-in</h2>' +
+          '<p data-m style="margin:0 0 12px;color:#444"></p>' +
+          '<label for="mfa-dlg-code" style="display:block;font-weight:600;margin-bottom:4px">Code from your authenticator app</label>' +
+          '<input id="mfa-dlg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required style="width:100%;box-sizing:border-box;font-size:1.3rem;letter-spacing:.2em;padding:8px 10px;border:1px solid #888;border-radius:8px">' +
+          '<p style="font-size:.85rem;color:#555;margin:8px 0 14px">Lost your phone? Enter one of your recovery codes instead.</p>' +
+          '<div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" data-x style="min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #888;background:#fff">Cancel</button>' +
+          '<button value="ok" style="min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#111;color:#fff;font-weight:700">Sign in</button></div></form>';
+        d.querySelector('[data-m]').textContent = message;
+        document.body.appendChild(d);
+        var input = d.querySelector('input');
+        d.querySelector('[data-x]').addEventListener('click', function () { d.close(''); });
+        d.addEventListener('close', function () { var v = d.returnValue === 'ok' ? input.value.trim() : ''; d.remove(); resolve(v); });
+        if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+        input.focus();
+      });
+    }
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (!/\/api\/auth\/login(\?|$)/.test(url) || !init || typeof init.body !== 'string') return original(input, init);
+      function settle(res) {
+        if (res.status !== 401) return res;
+        return res.clone().json().catch(function () { return {}; }).then(function (j) {
+          if (!j || !j.mfaRequired) return res;
+          return ask(j.error || 'Enter the 6-digit code from your authenticator app.').then(function (code) {
+            if (!code) return res;
+            var body;
+            try { body = JSON.parse(init.body); } catch (e) { return res; }
+            body.otp = code;
+            return original(input, Object.assign({}, init, { body: JSON.stringify(body) })).then(settle);
+          });
+        });
+      }
+      return original(input, init).then(settle);
+    };
+  })();
+</script>

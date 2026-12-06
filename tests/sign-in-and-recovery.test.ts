@@ -32,6 +32,8 @@ beforeAll(async () => {
   __setTestClient(db);
   const admin = await createUser(db, { email: 'office@example.com', password: 'correct horse battery staple 8' });
   await grantRole(db, sys, { userId: admin.id, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null });
+  // Two-step sign-in set up: a super administrator holds nothing without it (src/db/mfa-accounts.ts).
+  await db.update(s.users).set({ mfaEnrolledAt: new Date() } as any).where(eq(s.users.id, admin.id));
   const [u] = await db.select().from(s.users).where(eq(s.users.id, admin.id));
   ctx = { principal: await resolvePrincipal(db, admin.id, u.sessionEpoch ?? 0), reason: 'test', authority: 'user' };
 }, 120_000);

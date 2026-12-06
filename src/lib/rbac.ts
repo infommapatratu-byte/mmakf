@@ -370,6 +370,8 @@ export interface Principal {
   userId: number | null;
   label: string;            // for audit records
   bindings: Binding[];
+  /** Set when a role's permissions are withheld until two-step sign-in is set up (src/db/mfa-accounts.ts). */
+  mfaSetupRequired?: boolean;
 }
 
 /** Where a resource sits in the federation hierarchy. */

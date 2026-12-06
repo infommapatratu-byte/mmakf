@@ -23,6 +23,8 @@ const sys = { principal: legacyAdminPrincipal(), reason: 'test', authority: 'tes
 const ctx = (p: Principal) => ({ principal: p, reason: 'test', authority: 'test' }) as any;
 async function account() {
   const u = await createUser(db, { email: `staff${++n}@example.com`, password: 'correct horse battery staple 7' } as any);
+  // Two-step sign-in set up: privileged roles hold nothing without it (src/db/mfa-accounts.ts).
+  await db.update(s.users).set({ mfaEnrolledAt: new Date() } as any).where(eq(s.users.id, u.id));
   return u;
 }
 const principalOf = async (userId: number) => (await resolvePrincipal(db, userId, 0))!;

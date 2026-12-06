@@ -30,6 +30,8 @@ describe('the office creates and manages accounts', () => {
   let db: any;
   let superId: number, stateAdminId: number, stateId: number, otherStateId: number, dojoId: number;
   const ctxOf = async (userId: number) => {
+    // Two-step sign-in set up: privileged roles hold nothing without it (src/db/mfa-accounts.ts).
+    await db.update(s.users).set({ mfaEnrolledAt: new Date() } as any).where(eq(s.users.id, userId));
     const [u] = await db.select().from(s.users).where(eq(s.users.id, userId));
     return { principal: await resolvePrincipal(db, userId, u.sessionEpoch ?? 0), reason: 'test', authority: 'user' } as any;
   };

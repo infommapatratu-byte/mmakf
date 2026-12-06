@@ -13,6 +13,7 @@ import { isConfigured, db } from '@/db';
 import { beginPayment, OrderError } from '@/db/orders';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
+import { isUndeliverableEmail, UNDELIVERABLE_EMAIL_MESSAGE } from '@/lib/email-domains';
 import { findUnitByCode, startRenewalPayment, isAffiliationPaymentError, renewalRefusal, renewalTerm } from '@/db/affiliation-payments';
 import { publicFeeList, findFee, priceText } from '@/db/public-fees';
 
@@ -46,6 +47,8 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (body?.action !== 'pay') return json({ error: 'Unknown action', actions: ['lookup', 'pay'] }, 400);
+  // A test-domain address (probe@example.com) never gets an order number.
+  if (isUndeliverableEmail(body?.email)) return json({ error: UNDELIVERABLE_EMAIL_MESSAGE, field: 'email' }, 400);
   const provider = activeProvider();
   if (!provider) return json({ error: 'Online payment is not switched on yet. Nothing has been charged.', code: 'no_provider' }, 503);
   try {

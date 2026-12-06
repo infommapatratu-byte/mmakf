@@ -24,6 +24,7 @@ import { displayNumber } from '@/lib/whatsapp';
 import { isConfigured, db } from '@/db';
 import { integrationEnv } from '@/db/integration-settings';
 import { liveLegalPages } from '@/lib/legal-links';
+import MfaPrompt from '@/components/MfaPrompt.astro';
 
 // Official channels, loaded here so every page footer links to them. The site
 // previously had no outbound links at all, which is why none of the
@@ -1299,5 +1300,6 @@ const orgSchema = {
       #offlineBanner { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-toast, 800); padding: 12px 16px; background: #7a1c1c; color: #fff; text-align: center; font-size: .9rem; }
       #offlineBanner:empty { padding: 0; height: 0; overflow: hidden; }
     </style>
+    <MfaPrompt />
   </body>
 </html>

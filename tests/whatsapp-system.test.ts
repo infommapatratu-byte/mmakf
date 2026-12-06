@@ -56,6 +56,8 @@ describe('the WhatsApp federation messaging system', () => {
   let staffUser: number, clubUser: number, memberUser: number, approverUser: number;
   let memberPersonId: number;
   const staffCtx = async (userId: number) => {
+    // Two-step sign-in set up: privileged roles hold nothing without it (src/db/mfa-accounts.ts).
+    await db.update(s.users).set({ mfaEnrolledAt: new Date() } as any).where(eq(s.users.id, userId));
     const [u] = await db.select().from(s.users).where(eq(s.users.id, userId));
     return { principal: await resolvePrincipal(db, userId, u.sessionEpoch ?? 0), reason: 'test', authority: 'user' } as any;
   };
@@ -103,7 +105,13 @@ describe('the WhatsApp federation messaging system', () => {
     await optIn(db, '919876500003', 'office');
 
     // Accounts: a national officer, a club administrator, a plain member, a second national approver.
-    const mk = async (email: string, personId: number | null) => (await createUser(db, { email, password: 'correct horse battery staple 9', personId } as any)).id as number;
+    // Each account has two-step sign-in set up: a privileged role holds nothing
+    // without it, on WhatsApp as on the web (src/db/mfa-accounts.ts).
+    const mk = async (email: string, personId: number | null) => {
+      const id = (await createUser(db, { email, password: 'correct horse battery staple 9', personId } as any)).id as number;
+      await db.update(s.users).set({ mfaEnrolledAt: new Date() } as any).where(eq(s.users.id, id));
+      return id;
+    };
     staffUser = await mk('officer@example.com', null);
     approverUser = await mk('approver@example.com', null);
     clubUser = await mk('club@example.com', null);

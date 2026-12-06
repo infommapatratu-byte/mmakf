@@ -185,6 +185,16 @@ const here = groups.flatMap((g) => g.modules).find((m) => m.href === activeHref)
             </p>
             <a class="btn btn-primary" href={h('/admin')}>Go to sign in</a>
           </section>
+        ) : !permitted && identity.principal.mfaSetupRequired ? (
+          <section class="ad-refuse">
+            <h1 class="display-2">Set up two-step sign-in first.</h1>
+            <p class="ad-lede">
+              Your administrator access is paused until this account has two-step
+              sign-in: a code from an authenticator app on your phone, asked at
+              every sign-in. It takes two minutes.
+            </p>
+            <p><a class="btn btn-primary" href="/my/security">Set up two-step sign-in</a></p>
+          </section>
         ) : !permitted ? (
           <section class="ad-refuse">
             <h1 class="display-2">Not your module.</h1>

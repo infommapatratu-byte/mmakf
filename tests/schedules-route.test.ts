@@ -90,7 +90,9 @@ beforeAll(async () => {
   // A real administrator, with a national binding, so the principal
   // resolvePrincipal() builds actually holds schedule:write and schedule:publish.
   const [admin] = await db.insert(s.users)
-    .values({ email: 'route-admin@example.test', status: 'active', sessionEpoch: 1 })
+    // Two-step sign-in set up: a federation administrator without it holds no
+    // permissions (src/db/mfa-accounts.ts, owner's security directive).
+    .values({ email: 'route-admin@example.test', status: 'active', sessionEpoch: 1, mfaEnrolledAt: new Date() } as any)
     .returning({ id: s.users.id });
   await db.insert(s.roleBindings).values({
     userId: admin.id, role: 'FEDERATION_ADMIN', scopeType: 'national', scopeId: null, status: 'active',
