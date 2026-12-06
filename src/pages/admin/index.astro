@@ -42,7 +42,7 @@ const authed = !!identity?.principal && canAnywhere(identity.principal, 'content
 // Two-step sign-in (security phase 1). An administrator who has not set it up
 // IS signed in, but holds no administrator permission until they do, so this
 // page used to show the sign-in form again with no reason given, which read
-// as "I cannot log in" (owner, 7 December 2026). Send them to set it up.
+// as "I cannot log in" (owner, 6 December 2026). Send them to set it up.
 if (!authed && identity?.principal?.mfaSetupRequired) return Astro.redirect('/my/security?from=admin', 303);
 const data = authed ? await getAll() : null;
 

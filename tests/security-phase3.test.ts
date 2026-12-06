@@ -1,4 +1,4 @@
-// Security phase 3 (7 December 2026): encyclopedia revision history and
+// Security phase 3 (6 December 2026): encyclopedia revision history and
 // restore, stored-XSS resistance of the article renderer, a second person for
 // large refunds, and alerts for refunds, coupons and personal-data exports.
 import { describe, it, expect, beforeAll } from 'vitest';

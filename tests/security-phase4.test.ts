@@ -1,4 +1,4 @@
-// Security phase 4 (7 December 2026): release safety. A secret scan of every
+// Security phase 4 (6 December 2026): release safety. A secret scan of every
 // tracked file, a migration safety check that refuses destructive changes
 // without an explicit approval line, a software bill of materials, and the
 // gates in CI and in the deploy script.

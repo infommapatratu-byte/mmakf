@@ -1,4 +1,4 @@
-// /admin/analytics (owner, 7 December 2026: "there is no analytics"): every
+// /admin/analytics (owner, 6 December 2026: "there is no analytics"): every
 // count it shows reads a table and column that exist, the menu offers it, and
 // the admin front door sends an administrator who must set up two-step
 // sign-in to the set-up page instead of showing the sign-in form again.

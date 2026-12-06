@@ -1,4 +1,4 @@
-// Security phase 2 (7 December 2026): signed-in devices that can be signed out
+// Security phase 2 (6 December 2026): signed-in devices that can be signed out
 // one at a time, an emergency restricted mode, rate-limit breaches on the
 // record, and a fresh two-step code before every action in the security centre.
 import { describe, it, expect, beforeAll } from 'vitest';
