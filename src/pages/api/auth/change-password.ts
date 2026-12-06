@@ -30,6 +30,7 @@
 // So a fresh cookie is minted at the NEW epoch and returned with the response.
 // Every other session stays dead; only the caller's continues.
 
+import { startSession } from '@/db/user-sessions';
 import type { APIRoute } from 'astro';
 import { identify, clientIp } from '@/lib/session';
 import { createUserSessionCookie } from '@/lib/auth';
@@ -134,9 +135,13 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ ok: true, signedOut: true }, 200);
   }
 
+  // A fresh session row for this device at the new epoch (src/db/user-sessions.ts).
+  let sid: string | undefined;
+  try { sid = await startSession(db(), { userId: identity.userId, epoch, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); }
+  catch (err) { console.error('change-password: could not record the session', err); }
   return json(
     { ok: true, signedOut: false },
     200,
-    createUserSessionCookie({ userId: identity.userId, epoch })
+    createUserSessionCookie({ userId: identity.userId, epoch, sid })
   );
 };

@@ -28,6 +28,7 @@ import { isSameOrigin, isJsonContentType } from '@/lib/origin';
 import { surfaceForHost, rewriteTarget, type Surface } from '@/lib/surface';
 import { ALIAS_HOSTS } from '@/lib/domains';
 import { isKinHost, kinRewrite, kinRedirectFromMmakf, kinPublicPath, KIN_PREFIX } from '@/lib/kin';
+import { restrictedModeOn, isRestrictedExempt, restrictedResponse } from '@/lib/restricted-mode';
 import { hasSessionCookie } from '@/lib/session-cookie';
 
 declare global {
@@ -230,6 +231,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
       return deny(`non-JSON content type "${contentType}" on ${path}`);
     }
   }
+
+  // Emergency restricted-operation mode (src/lib/restricted-mode.ts): while a
+  // super administrator has it on, changes are refused and reading goes on.
+  // Signed webhooks and scheduled jobs returned above, before this point.
+  if (!isRestrictedExempt(path) && await restrictedModeOn()) return restrictedResponse(path);
 
   return proceed();
 });

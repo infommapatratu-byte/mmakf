@@ -188,10 +188,12 @@ export function getUnitSession(cookieHeader: string | null | undefined): UnitSes
 export interface UserSessionClaims {
   userId: number;
   epoch: number;
+  /** The sign-in session (src/db/user-sessions.ts); absent on cookies issued before sessions were recorded. */
+  sid?: string;
 }
 
 export function createUserSessionCookie(c: UserSessionClaims): string {
-  const payload = b64url(JSON.stringify({ k: 'user', t: Date.now(), u: c.userId, e: c.epoch }));
+  const payload = b64url(JSON.stringify({ k: 'user', t: Date.now(), u: c.userId, e: c.epoch, ...(c.sid ? { s: c.sid } : {}) }));
   return `${USER_COOKIE}=${payload}.${sign(payload, 'user')}; ${attrs()}`;
 }
 
@@ -208,7 +210,7 @@ export function clearUserSessionCookie(): string {
 export function getUserSession(cookieHeader: string | null | undefined): UserSessionClaims | null {
   const c = verify(parseCookies(cookieHeader)[USER_COOKIE], 'user');
   if (!c || typeof c.u !== 'number' || typeof c.e !== 'number') return null;
-  return { userId: c.u, epoch: c.e };
+  return { userId: c.u, epoch: c.e, ...(typeof c.s === 'string' && c.s ? { sid: c.s } : {}) };
 }
 
 // ─── Password ───

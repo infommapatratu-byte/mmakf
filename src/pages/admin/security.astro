@@ -18,8 +18,10 @@ import { readSubmission } from '@/lib/form-intake';
 import { rateLimit } from '@/lib/ratelimit';
 import { bumpSessionEpoch } from '@/db/users';
 import { writeAudit } from '@/db/federation';
-import { MFA_FLOOR_ROLES, resetMfa, roleNeedsMfa } from '@/db/mfa-accounts';
-import { recentSecurityEvents, securityCounts, recordSecurityEvent, EVENT_LABEL } from '@/db/security-events';
+import { MFA_FLOOR_ROLES, resetMfa, roleNeedsMfa, verifyLoginCode } from '@/db/mfa-accounts';
+import { recentSecurityEvents, securityCounts, recordSecurityEvent, latestRestrictedState, EVENT_LABEL } from '@/db/security-events';
+import { activeSessionsOf, revokeSession } from '@/db/user-sessions';
+import { forgetRestrictedState } from '@/lib/restricted-mode';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 
 export const prerender = false;
@@ -42,9 +44,30 @@ if (Astro.request.method === 'POST' && canRead) {
       const f = await readSubmission(Astro.request);
       const email = String(f.get('email') ?? '').trim().toLowerCase();
       const act = String(f.get('act') ?? '');
-      const [target] = email ? await db().select({ id: s.users.id, email: s.users.email }).from(s.users).where(sql`lower(${s.users.email}) = ${email}`).limit(1) : [];
       const ctx = { principal, ip: clientIp(Astro.request), authority: 'user', reason: `Security centre: ${act}` } as any;
       try {
+        // Re-authentication: every action here needs a fresh code from the acting
+        // super administrator's authenticator app, in the same form.
+        const check = await verifyLoginCode(db(), principal!.userId!, String(f.get('code') ?? ''));
+        if (!check.ok) {
+          await recordSecurityEvent(db(), { kind: 'step_up_failed', severity: 'medium', userId: principal!.userId, ip: ctx.ip, detail: { action: act } });
+          throw new Error(check.locked ? 'Too many wrong codes: this account is locked for 15 minutes.' : 'Enter the current code from your authenticator app to confirm this action.');
+        }
+        if (act === 'restrict-on' || act === 'restrict-off') {
+          const on = act === 'restrict-on';
+          await recordSecurityEvent(db(), { kind: on ? 'restricted_mode_on' : 'restricted_mode_off', severity: on ? 'critical' : 'high', userId: principal!.userId, ip: ctx.ip, detail: { by: principal!.label, reason: String(f.get('reason') ?? '').slice(0, 300) } });
+          await writeAudit(db(), ctx, { entityType: 'security', entityId: 'restricted_mode', action: 'update', newValue: { on } });
+          forgetRestrictedState();
+          return Astro.redirect(`${h('/admin/security')}?done=${encodeURIComponent(on ? 'Restricted mode is ON: changes are paused across both sites (other servers within 20 seconds).' : 'Restricted mode is off.')}`, 303);
+        }
+        if (act === 'end-session') {
+          const sid = String(f.get('sid') ?? '');
+          const [row] = sid ? (await activeSessionsOf(db(), [Number(f.get('uid'))])).filter((r: any) => r.id === sid) : [];
+          if (!row || !(await revokeSession(db(), sid, `ended by ${principal!.label}`))) throw new Error('That session has already ended.');
+          await recordSecurityEvent(db(), { kind: 'session_ended_by_admin', severity: 'high', userId: row.userId, ip: ctx.ip, detail: { by: principal!.label, device: row.device } });
+          return Astro.redirect(`${h('/admin/security')}?done=${encodeURIComponent(`That session of ${row.email} has ended.`)}#sec-sessions`, 303);
+        }
+        const [target] = email ? await db().select({ id: s.users.id, email: s.users.email }).from(s.users).where(sql`lower(${s.users.email}) = ${email}`).limit(1) : [];
         if (!target) throw new Error('No account has that email address.');
         if (act === 'revoke') {
           await bumpSessionEpoch(db(), ctx, target.id);
@@ -68,6 +91,8 @@ let events: any[] = [];
 let day: Record<string, number> = {};
 let week: Record<string, number> = {};
 let dbOk = false;
+let restricted = false;
+let adminSessions: any[] = [];
 if (canRead) {
   try {
     const rows: any[] = await db().select({ userId: s.roleBindings.userId, role: s.roleBindings.role, email: s.users.email, enrolledAt: s.users.mfaEnrolledAt, status: s.users.status })
@@ -80,6 +105,9 @@ if (canRead) {
     }
     coverage = [...byUser.values()].filter((u) => u.roles.some(roleNeedsMfa)).sort((a, b) => Number(a.enrolled) - Number(b.enrolled) || a.email.localeCompare(b.email));
     events = await recentSecurityEvents(db(), 150);
+    restricted = await latestRestrictedState(db());
+    const privilegedIds = [...new Set(rows.filter((r: any) => roleNeedsMfa(String(r.role))).map((r: any) => Number(r.userId)))];
+    adminSessions = await activeSessionsOf(db(), privilegedIds);
     day = await securityCounts(db(), 24);
     week = await securityCounts(db(), 24 * 7);
     dbOk = true;
@@ -141,6 +169,8 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
       <form method="post" class="sec-form">
         <label for="sec-email">Account email</label>
         <input id="sec-email" name="email" type="email" required autocomplete="off" />
+        <label for="sec-code">Your current two-step code</label>
+        <input id="sec-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required />
         <div class="sec-btns">
           <button type="submit" name="act" value="revoke">End all its sessions</button>
           <button type="submit" name="act" value="reset-mfa">Reset its two-step sign-in</button>
@@ -149,6 +179,33 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
       <p class="sec-small">To also block sign-in, disable the account on the Accounts page; to stop a password being used, reset it there.</p>
     </section>
   )}
+
+  {isSuper && (
+    <section class="sec-block" aria-labelledby="sec-restrict">
+      <h2 id="sec-restrict">Restricted mode</h2>
+      <p>{restricted ? <strong class="sec-no">ON: changes are paused on both sites.</strong> : 'Off.'} When on, every change (forms, sign-ups, checkouts, admin edits) is refused while all pages still read normally. Signing in, this page and the payment provider's webhooks stay open.</p>
+      <form method="post" class="sec-form">
+        <input type="hidden" name="act" value={restricted ? 'restrict-off' : 'restrict-on'} />
+        {!restricted && <><label for="sec-reason">Why (kept on the record)</label><input id="sec-reason" name="reason" maxlength="300" /></>}
+        <label for="sec-code2">Your current two-step code</label>
+        <input id="sec-code2" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required />
+        <div class="sec-btns"><button type="submit">{restricted ? 'Switch restricted mode off' : 'Switch restricted mode on'}</button></div>
+      </form>
+    </section>
+  )}
+
+  <section class="sec-block" aria-labelledby="sec-sessions">
+    <h2 id="sec-sessions">Administrators' signed-in sessions</h2>
+    {adminSessions.length === 0 ? <p>No listed session in the last seven days. Sessions are listed from each administrator's next sign-in.</p> : (
+      <table class="sec-table">
+        <thead><tr><th scope="col">Account</th><th scope="col">Device</th><th scope="col">Last active</th><th scope="col">Network</th>{isSuper && <th scope="col">End</th>}</tr></thead>
+        <tbody>{adminSessions.map((r) => (
+          <tr><td>{r.email}</td><td>{r.device}</td><td>{when(r.lastSeenAt)}</td><td>{r.ip ?? ''}</td>
+            {isSuper && <td><form method="post" class="sec-inline"><input type="hidden" name="act" value="end-session" /><input type="hidden" name="sid" value={r.id} /><input type="hidden" name="uid" value={r.userId} /><label class="sr-only" for={`c-${r.id}`}>Your two-step code</label><input id={`c-${r.id}`} name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required placeholder="code" /><button type="submit">End</button></form></td>}</tr>
+        ))}</tbody>
+      </table>
+    )}
+  </section>
 
   <section class="sec-block" aria-labelledby="sec-infra">
     <h2 id="sec-infra">What this page cannot see</h2>
@@ -179,5 +236,9 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
   .sec-ok { color: #106b2e; font-weight: 600; }
   .sec-bad { color: #a40000; font-weight: 600; }
   .sec-small { font-size: .9rem; color: #555; }
+  .sec-inline { display: flex; gap: 6px; align-items: center; }
+  .sec-inline input { width: 7em; padding: 6px 8px; border: 1px solid #888; border-radius: 6px; }
+  .sec-inline button { min-height: 36px; padding: 4px 10px; border-radius: 6px; border: 1px solid #111; background: #fff; font-weight: 700; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 560px) { .sec-list li { grid-template-columns: minmax(0,1fr) auto; } .sec-list time { grid-column: 1 / -1; } }
 </style>

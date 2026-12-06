@@ -6,17 +6,25 @@ import MfaSetup from '@/components/MfaSetup.astro';
 import { identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { mfaStatus } from '@/db/mfa-accounts';
+import SessionList from '@/components/SessionList.astro';
+import { listSessions } from '@/db/user-sessions';
+import { handleSessionPost } from '@/lib/session-page';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
 if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/my?next=/my/security', 303);
+const posted = await handleSessionPost(Astro, identity, '/my/security');
+if (posted) return posted;
 const status = await mfaStatus(db(), identity.principal.userId);
+const sessions = await listSessions(db(), identity.principal.userId, identity.sid ?? null);
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 120) || null;
 ---
 <Base title="Two-step sign-in — MMAKF" description="Protect your MMAKF account with two-step sign-in.">
   <div class="mfa-page">
     <h1>Two-step sign-in</h1>
     <MfaSetup status={status} signInHref="/my" />
+    <SessionList sessions={sessions} notice={notice} />
   </div>
 </Base>
 

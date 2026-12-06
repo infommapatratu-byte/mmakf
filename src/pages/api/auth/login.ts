@@ -25,6 +25,7 @@ import { isConfigured, db } from '@/db';
 import { signIn } from '@/db/users';
 import { mfaEnrolled, verifyLoginCode, holdsMfaRole } from '@/db/mfa-accounts';
 import { recordSecurityEvent, notePrivilegedSignIn } from '@/db/security-events';
+import { startSession } from '@/db/user-sessions';
 import { writeAudit } from '@/db/federation';
 import * as s from '@/db/schema';
 import { sql } from 'drizzle-orm';
@@ -160,10 +161,14 @@ export const POST: APIRoute = async ({ request }) => {
     // A privileged account signing in from a network it has not used before alerts the office at once.
     try { if (await holdsMfaRole(db(), result.user.id)) await notePrivilegedSignIn(db(), result.user.id, ip); } catch (err) { console.error('login: sign-in watch', err); }
 
+    // A session row for this device, so it can be listed and signed out on its own.
+    let sid: string | undefined;
+    try { sid = await startSession(db(), { userId: result.user.id, epoch: result.user.sessionEpoch, ip, userAgent: request.headers.get('user-agent') }); }
+    catch (err) { console.error('login: could not record the session', err); }
     return json(
       { ok: true, email: result.user.email, mustChangePassword: result.user.mustChangePassword },
       200,
-      createUserSessionCookie({ userId: result.user.id, epoch: result.user.sessionEpoch })
+      createUserSessionCookie({ userId: result.user.id, epoch: result.user.sessionEpoch, sid })
     );
   }
 

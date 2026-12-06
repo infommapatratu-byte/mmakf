@@ -59,6 +59,7 @@ export async function rateLimit(
     try {
       const count: number = await r.incr(key);
       if (count === 1) await r.expire(key, windowSeconds);
+      if (count === limit + 1) await noteBreach(bucket, id, limit, windowSeconds);
       const remaining = Math.max(0, limit - count);
       return {
         ok: count <= limit,
@@ -79,11 +80,26 @@ export async function rateLimit(
     return { ok: true, remaining: limit - 1, retryAfterSeconds: windowSeconds };
   }
   entry.count += 1;
+  if (entry.count === limit + 1) await noteBreach(bucket, id, limit, windowSeconds);
   return {
     ok: entry.count <= limit,
     remaining: Math.max(0, limit - entry.count),
     retryAfterSeconds: Math.ceil((entry.resetAt - now) / 1000),
   };
+}
+
+/**
+ * The first request over a limit in a window is recorded as a security event
+ * (src/db/security-events.ts) — only the first, so an attack cannot turn the
+ * limiter into a flood of writes. Never throws; never delays a refusal for long.
+ */
+async function noteBreach(bucket: string, client: string, limit: number, windowSeconds: number): Promise<void> {
+  try {
+    const { isConfigured, db } = await import('@/db');
+    if (!isConfigured()) return;
+    const { recordSecurityEvent } = await import('@/db/security-events');
+    await recordSecurityEvent(db(), { kind: 'rate_limited', severity: 'low', detail: { bucket, limit, windowSeconds, client } });   // client: a hash of the address, never the address
+  } catch { /* the limit still applies */ }
 }
 
 /** Standard 429 response. */

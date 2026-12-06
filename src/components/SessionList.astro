@@ -1,0 +1,47 @@
+---
+// The signed-in devices of the account (src/db/user-sessions.ts), with a
+// button to sign each out and one to sign out every other device. Plain forms
+// handled by src/lib/session-page.ts; they work without JavaScript.
+import type { SessionView } from '@/db/user-sessions';
+interface Props { sessions: SessionView[]; notice?: string | null }
+const { sessions, notice } = Astro.props;
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+---
+<section class="dev" id="devices" aria-labelledby="dev-h">
+  <h2 id="dev-h">Signed-in devices</h2>
+  {notice && <p class="dev-ok" role="status">{notice}</p>}
+  {sessions.length === 0
+    ? <p>No device is listed yet. Devices appear here from their next sign-in.</p>
+    : (
+      <ul class="dev-list">
+        {sessions.map((d) => (
+          <li>
+            <span class="dev-name">{d.device}{d.current && <strong> · this device</strong>}</span>
+            <span class="dev-meta">Signed in {when(d.createdAt)} · last active {when(d.lastSeenAt)}{d.ip ? ` · ${d.ip}` : ''}</span>
+            <form method="post">
+              <input type="hidden" name="act" value="sign-out-device" />
+              <input type="hidden" name="sid" value={d.id} />
+              <button type="submit">Sign out</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    )}
+  <form method="post" class="dev-all">
+    <input type="hidden" name="act" value="sign-out-others" />
+    <button type="submit">Sign out all other devices</button>
+  </form>
+  <p class="dev-small">A device you do not recognise? Sign it out, then change your password.</p>
+</section>
+<style>
+  .dev { margin-top: 40px; }
+  .dev-list { list-style: none; padding: 0; margin: 12px 0; }
+  .dev-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid rgba(0, 0, 0, .1); align-items: center; }
+  .dev-name { font-weight: 600; }
+  .dev-meta { grid-column: 1; font-size: .88rem; color: #555; }
+  .dev-list form { grid-column: 2; grid-row: 1 / span 2; }
+  .dev button { min-height: 44px; padding: 8px 14px; border-radius: 8px; border: 1px solid #111; background: #fff; font-weight: 700; cursor: pointer; }
+  .dev-all { margin-top: 14px; }
+  .dev-ok { color: #106b2e; font-weight: 600; }
+  .dev-small { font-size: .9rem; color: #555; }
+</style>

@@ -29,11 +29,18 @@
 // exactly what its own login mints, no more.
 
 import type { APIRoute } from 'astro';
-import { clearSessionCookie, clearUserSessionCookie } from '@/lib/auth';
+import { clearSessionCookie, clearUserSessionCookie, getUserSession } from '@/lib/auth';
+import { isConfigured, db } from '@/db';
+import { revokeSession } from '@/db/user-sessions';
 
 export const prerender = false;
 
-export const POST: APIRoute = async () => {
+export const POST: APIRoute = async ({ request }) => {
+  // This device's session row is signed out too, so it leaves the device list.
+  const claims = getUserSession(request.headers.get('cookie'));
+  if (claims?.sid && isConfigured()) {
+    try { await revokeSession(db(), claims.sid, 'signed out', claims.userId); } catch (err) { console.error('logout: could not close the session', err); }
+  }
   // A Headers object, not an object literal. Two Set-Cookie values cannot be
   // expressed as two properties of the same key, and the version of this route
   // that tried would have silently kept only one of them — which is the defect

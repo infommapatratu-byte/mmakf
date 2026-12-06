@@ -6,12 +6,19 @@ import MfaSetup from '@/components/MfaSetup.astro';
 import { identify } from '@/lib/session';
 import { isConfigured, db } from '@/db';
 import { mfaStatus } from '@/db/mfa-accounts';
+import SessionList from '@/components/SessionList.astro';
+import { listSessions } from '@/db/user-sessions';
+import { handleSessionPost } from '@/lib/session-page';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
 if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/sign-in?next=/security', 303);
+const posted = await handleSessionPost(Astro, identity, '/security');
+if (posted) return posted;
 const status = await mfaStatus(db(), identity.principal.userId);
+const sessions = await listSessions(db(), identity.principal.userId, identity.sid ?? null);
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 120) || null;
 ---
 <KinLayout title="Two-step sign-in" description="Protect your Karate India Network account with two-step sign-in." path="/security" noindex>
   <section class="k-band">
@@ -19,6 +26,7 @@ const status = await mfaStatus(db(), identity.principal.userId);
       <p class="k-eyebrow">Karate India Network · Office</p>
       <h1>Two-step sign-in</h1>
       <MfaSetup status={status} signInHref="/sign-in" />
+      <SessionList sessions={sessions} notice={notice} />
     </div>
   </section>
 </KinLayout>

@@ -59,10 +59,18 @@ export const EVENT_LABEL: Record<string, string> = {
   privileged_sign_in: 'Privileged account signed in',
   incident_bruteforce_ip: 'Many failed sign-ins from one network',
   incident_account_targeted: 'Many failed sign-ins against one account',
+  restricted_mode_on: 'Restricted mode switched ON: changes are paused',
+  restricted_mode_off: 'Restricted mode switched off',
+  session_ended_by_admin: 'A session ended by a super administrator',
+  rate_limited: 'Rate limit reached',
+  bulk_export: 'Records exported in bulk',
+  refund_issued: 'Refund issued',
+  discount_created: 'Discount or coupon created',
+  step_up_failed: 'Wrong code for a protected action',
 };
 
 /** High-severity kinds that alert at once, as well as every critical one. */
-const ALERT_NOW = new Set(['mfa_enrolled', 'mfa_reset', 'mfa_recovery_used', 'new_sign_in_location', 'sessions_revoked', 'incident_bruteforce_ip', 'incident_account_targeted']);
+const ALERT_NOW = new Set(['mfa_enrolled', 'mfa_reset', 'mfa_recovery_used', 'new_sign_in_location', 'sessions_revoked', 'incident_bruteforce_ip', 'incident_account_targeted', 'restricted_mode_off', 'session_ended_by_admin', 'bulk_export', 'refund_issued', 'discount_created']);
 
 export function maskEmail(email: string): string {
   const e = email.trim().toLowerCase();
@@ -183,6 +191,14 @@ export async function watchSecurityEvents(db: DB, deps?: Partial<AlertDeps>, opt
     raised++;
   }
   return raised;
+}
+
+/** Is restricted mode on? The latest switch event decides (src/lib/restricted-mode.ts). */
+export async function latestRestrictedState(db: DB): Promise<boolean> {
+  const [row] = await db.select({ kind: securityEvents.kind }).from(securityEvents)
+    .where(inArray(securityEvents.kind, ['restricted_mode_on', 'restricted_mode_off']))
+    .orderBy(desc(securityEvents.createdAt), desc(securityEvents.id)).limit(1);
+  return row?.kind === 'restricted_mode_on';
 }
 
 /** Recent events for /admin/security. */

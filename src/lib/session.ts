@@ -14,6 +14,7 @@
 // Pages and endpoints must call this rather than reading cookies themselves;
 // re-implementing the check locally is how gaps appear (§75).
 
+import { sessionValid } from '@/db/user-sessions';
 import { getUserSession, getUnitSession, isAuthenticated } from './auth';
 import { legacyAdminPrincipal, legacyUnitPrincipal, type Principal } from './rbac';
 import { isConfigured, db } from '@/db';
@@ -27,6 +28,8 @@ export interface Identity {
   shared: boolean;
   userId: number | null;
   mustChangePassword?: boolean;
+  /** The sign-in session behind a personal account's cookie, when it has one. */
+  sid?: string | null;
 }
 
 /**
@@ -43,7 +46,9 @@ export async function identify(cookieHeader: string | null | undefined): Promise
     if (!isConfigured()) return null;      // cannot verify without the database
     const principal = await resolvePrincipal(db(), userClaims.userId, userClaims.epoch);
     if (!principal) return null;
-    return { principal, via: 'user', shared: false, userId: principal.userId };
+    // A device signed out on its own (src/db/user-sessions.ts) is refused here.
+    if (userClaims.sid && !(await sessionValid(db(), userClaims.sid, userClaims.userId, userClaims.epoch))) return null;
+    return { principal, via: 'user', shared: false, userId: principal.userId, sid: userClaims.sid ?? null };
   }
 
   if (isAuthenticated(cookieHeader)) {
