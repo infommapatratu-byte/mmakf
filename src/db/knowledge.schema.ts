@@ -64,3 +64,19 @@ export const knowledgeReports = pgTable('knowledge_reports', {
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   resolvedByUserId: integer('resolved_by_user_id'),
 });
+
+// The versions an article's working copy replaced (drizzle/0141), newest first
+// when read. Written by updateArticleUnchecked() in src/db/knowledge.ts.
+export const knowledgeArticleRevisions = pgTable('knowledge_article_revisions', {
+  id: serial('id').primaryKey(),
+  articleId: integer('article_id').notNull(),
+  title: text('title').notNull(),
+  summary: text('summary'),
+  category: text('category'),
+  bodyMarkdown: text('body_markdown').notNull(),
+  authorName: text('author_name'),
+  authorCredentials: text('author_credentials'),
+  statusBefore: text('status_before'),
+  replacedByUserId: integer('replaced_by_user_id'),
+  replacedAt: timestamp('replaced_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -64,7 +64,7 @@ export const EVENT_LABEL: Record<string, string> = {
   session_ended_by_admin: 'A session ended by a super administrator',
   rate_limited: 'Rate limit reached',
   bulk_export: 'Records exported in bulk',
-  refund_issued: 'Refund issued',
+  refund_issued: 'Refund requested',
   discount_created: 'Discount or coupon created',
   step_up_failed: 'Wrong code for a protected action',
 };

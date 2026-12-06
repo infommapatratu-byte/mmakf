@@ -1397,8 +1397,23 @@ export async function requestRefund(
     return row;
   });
 
+  // Security phase 3: every refund request is on the security record, and one
+  // of HIGH_VALUE_REFUND_PAISE or more alerts the office at once.
+  const { recordSecurityEvent } = await import('@/db/security-events');
+  await recordSecurityEvent(db, {
+    kind: 'refund_issued', severity: input.amountPaise >= HIGH_VALUE_REFUND_PAISE ? 'high' : 'medium',
+    userId: ctx.principal.userId ?? null, ip: (ctx as any).ip ?? null,
+    detail: { paymentId: input.paymentId, amountPaise: input.amountPaise, reason: input.reason.trim().slice(0, 200) },
+  });
+
   return refund;
 }
+
+/**
+ * Maker-checker for refunds (security phase 3): a refund of this much or more
+ * must be completed by a different person from the one who requested it.
+ */
+export const HIGH_VALUE_REFUND_PAISE = 1_000_000;   // ₹10,000
 
 /**
  * Record that a refund actually completed — the money left the account.
@@ -1433,6 +1448,13 @@ export async function completeRefund(
     // Idempotent by intent: the reversal below has already been posted, and a
     // second set of ledger entries would show the federation refunding twice.
     return { refund, alreadyCompleted: true };
+  }
+  if (
+    Number(refund.amountPaise) >= HIGH_VALUE_REFUND_PAISE
+    && refund.requestedByUserId != null
+    && refund.requestedByUserId === (ctx.principal.userId ?? null)
+  ) {
+    throw new OrderError('second_person', 'A refund of ₹10,000 or more must be completed by a different finance officer or administrator from the one who requested it.');
   }
   if (refund.status === 'failed') {
     throw new OrderError('refund_failed', 'This refund failed at the provider and cannot be completed without a new one.');

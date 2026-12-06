@@ -56,6 +56,9 @@ const finance: Principal = {
   bindings: [{ role: 'FINANCE_OFFICER', scopeType: 'national', scopeId: null }],
 };
 
+// A second finance officer completes refunds: a refund of ₹10,000 or more needs a
+// different person from the one who requested it (src/db/orders.ts, security phase 3).
+const finance2: Principal = { ...finance, userId: (finance.userId ?? 0) + 1000, label: 'second finance officer' };
 const ctx = (p: Principal = admin): AuditContext => ({ principal: p, reason: 'test', authority: 'test' });
 
 const captured = (over: Partial<VerifiedPayment> = {}): VerifiedPayment => ({
@@ -526,7 +529,7 @@ describe('a refund revokes, with a reason and a timestamp, and deletes nothing',
     const refund = await requestRefund(db, ctx(finance), {
       paymentId: payment.id, amountPaise: payment.amountPaise, reason: 'School withdrew before the term began',
     });
-    await completeRefund(db, ctx(finance), { refundId: refund.id, providerRefundId: 'rfnd_x' });
+    await completeRefund(db, ctx(finance2), { refundId: refund.id, providerRefundId: 'rfnd_x' });
 
     const ent = await entitlementFor(programId);
     expect(ent.status).toBe('revoked');
@@ -846,7 +849,7 @@ describe('a refund closes the SECOND door too — the course enrolment', () => {
     const refund = await requestRefund(db, ctx(finance), {
       paymentId: payment.id, amountPaise: payment.amountPaise, reason: 'School cancelled the contract',
     });
-    await completeRefund(db, ctx(finance), { refundId: refund.id, providerRefundId: 'rfnd_enrol' });
+    await completeRefund(db, ctx(finance2), { refundId: refund.id, providerRefundId: 'rfnd_enrol' });
 
     // THE ENROLMENT THE PROGRAMME OPENED IS CLOSED. Not deleted — suspended,
     // so the record of what the school held survives.

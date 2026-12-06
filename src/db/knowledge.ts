@@ -212,6 +212,15 @@ async function updateArticleUnchecked(db: DB, ctx: AuditContext, id: number, inp
 
   try {
     return await db.transaction(async (tx: DB) => {
+      // Revision history (security phase 3): the version this edit replaces is
+      // kept, with who saved over it, so it can be read and restored.
+      if (['title', 'summary', 'category', 'bodyMarkdown', 'authorName', 'authorCredentials'].some((f) => f in patch)) {
+        await tx.insert(k.knowledgeArticleRevisions).values({
+          articleId: row.id, title: row.title, summary: row.summary ?? null, category: row.category ?? null,
+          bodyMarkdown: row.bodyMarkdown ?? '', authorName: row.authorName ?? null, authorCredentials: row.authorCredentials ?? null,
+          statusBefore: row.status ?? null, replacedByUserId: ctx.principal?.userId ?? null, replacedAt: now,
+        });
+      }
       const [updated] = await tx.update(k.knowledgeArticles).set(patch).where(eq(k.knowledgeArticles.id, row.id)).returning();
       if (refs) {
         await tx.delete(k.knowledgeReferences).where(eq(k.knowledgeReferences.articleId, row.id));
@@ -227,6 +236,31 @@ async function updateArticleUnchecked(db: DB, ctx: AuditContext, id: number, inp
     if (isUniqueViolation(err)) throw new KnowledgeError('slug_taken', 'Another article already uses that web address.');
     throw err;
   }
+}
+
+/** An article's earlier versions, newest first (editors only). */
+export async function articleRevisions(db: DB, principal: Principal | null, articleId: number, limit = 50) {
+  if (!principal || !canAnywhere(principal, 'content:write')) return [];
+  return db.select().from(k.knowledgeArticleRevisions).where(eq(k.knowledgeArticleRevisions.articleId, articleId))
+    .orderBy(desc(k.knowledgeArticleRevisions.replacedAt), desc(k.knowledgeArticleRevisions.id)).limit(Math.max(1, Math.min(200, limit)));
+}
+
+/**
+ * Put an earlier version back as the working copy. It is an ordinary edit: the
+ * current text is kept as a revision first, the article returns to draft, and
+ * only a named reviewer's approval publishes it again.
+ */
+export async function restoreArticleRevision(db: DB, ctx: AuditContext, articleId: number, revisionId: number, now: Date = new Date()) {
+  assertCanAnywhere(ctx.principal, 'content:write');
+  const [rev] = await db.select().from(k.knowledgeArticleRevisions)
+    .where(and(eq(k.knowledgeArticleRevisions.id, revisionId), eq(k.knowledgeArticleRevisions.articleId, articleId))).limit(1);
+  if (!rev) throw new KnowledgeError('no_revision', 'That earlier version is not on record for this article.');
+  const updated = await updateArticleUnchecked(db, ctx, articleId, {
+    title: rev.title, summary: rev.summary ?? '', category: rev.category ?? undefined, bodyMarkdown: rev.bodyMarkdown,
+    ...(rev.authorName ? { authorName: rev.authorName } : {}), authorCredentials: rev.authorCredentials ?? '',
+  } as any, now);
+  await writeAudit(db, ctx, { entityType: 'knowledge_article', entityId: articleId, action: 'update', newValue: { event: 'restored', revisionId } });
+  return updated;
 }
 
 export async function referencesOf(db: DB, articleId: number) {

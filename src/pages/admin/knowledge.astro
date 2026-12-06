@@ -7,7 +7,7 @@ import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
 import { renderMarkdownLite } from '@/lib/markdown-lite';
-import { editorList, editorArticleCount, articleForEditor, startersMissing, openReports, autoModerationOn, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, REPORT_REASONS, categoryLabel } from '@/db/knowledge';
+import { editorList, editorArticleCount, articleRevisions, articleForEditor, startersMissing, openReports, autoModerationOn, KNOWLEDGE_CATEGORIES, REVIEW_CHECKLIST, REPORT_REASONS, categoryLabel } from '@/db/knowledge';
 import { MODERATION_RULES } from '@/lib/moderation';
 
 export const prerender = false;
@@ -28,10 +28,11 @@ let listPage = requestedPage;
 let missingStarters = 0;
 let reports: any[] = [];
 let view: Awaited<ReturnType<typeof articleForEditor>> = null;
+let revisions: any[] = [];
 let loadError: string | null = null;
 if (isConfigured() && mayWrite) {
   try {
-    if (articleId) view = await articleForEditor(db(), principal, articleId);
+    if (articleId) { view = await articleForEditor(db(), principal, articleId); revisions = await articleRevisions(db(), principal, articleId); }
     else {
       articleTotal = await editorArticleCount(db(), principal, listQuery);
       listPage = Math.min(requestedPage, Math.max(1, Math.ceil(articleTotal / PAGE_SIZE)));
@@ -265,6 +266,18 @@ const reportGroups = [...reports.reduce((m: Map<number, any>, r: any) => {
         </form>
       </section>
 
+      {revisions.length > 0 && (
+        <section class="kn-card" aria-labelledby="kn-hist-h">
+          <h3 id="kn-hist-h">History</h3>
+          <p class="kn-sub">Earlier versions of the working copy, newest first. Restoring one makes it the working copy as a draft; it is published again only after review.</p>
+          <ol class="kn-hist">
+            {revisions.map((r) => (
+              <li><span>{new Date(r.replacedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} · {r.title}{r.statusBefore ? ` · was ${r.statusBefore}` : ''}</span> <button type="button" class="kn-btn" data-act="restore" data-rev={r.id}>Restore as draft</button></li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section class="kn-card" aria-labelledby="kn-prev-h">
         <h3 id="kn-prev-h">Preview of this version</h3>
         {a.summary && <p class="kn-sum">{a.summary}</p>}
@@ -341,6 +354,7 @@ const reportGroups = [...reports.reduce((m: Map<number, any>, r: any) => {
     btn.addEventListener('click', async () => {
       const act = btn.dataset.act!;
       const payload: Record<string, unknown> = { action: act, id };
+      if (act === 'restore') payload.revisionId = Number(btn.dataset.rev);
       if (act === 'approve') payload.checked = (document.getElementById('kn-checked') as HTMLInputElement | null)?.checked === true;
       if (act === 'return') payload.notes = (document.getElementById('kn-notes') as HTMLTextAreaElement | null)?.value ?? '';
       if (act === 'dismiss-reports') payload.id = Number(btn.dataset.id);
@@ -415,6 +429,8 @@ const reportGroups = [...reports.reduce((m: Map<number, any>, r: any) => {
   .kn-rules ul { margin: 8px 0 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: .88rem; }
   .kn-tick { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: .9rem; }
   .kn-preview { line-height: 1.7; overflow-wrap: anywhere; }
+  .kn-hist { padding-left: 1.2em; margin: 8px 0 0; }
+  .kn-hist li { margin: 8px 0; }
   .kn-preview h2 { font-size: 1.2rem; margin: 1.4em 0 .4em; }
   .kn-preview h3, .kn-preview h4 { font-size: 1.05rem; margin: 1.2em 0 .3em; }
   .kn-reflist { padding-left: 1.3em; display: grid; gap: 4px; font-size: .9rem; }

@@ -822,6 +822,16 @@ export async function runExport(
   // 4. The record. Who, what kind, how many rows, which filters — and which
   //    columns, so a later reader can tell whether personal data left the
   //    building without having to guess from the caller's role.
+  // Security phase 3: an export carrying personal data alerts the office at once;
+  // a large one is recorded (src/db/security-events.ts).
+  const personal = columns.some((c) => c.pii);
+  if (personal || rowsReturned >= 500) {
+    const { recordSecurityEvent } = await import('@/db/security-events');
+    await recordSecurityEvent(db, {
+      kind: 'bulk_export', severity: personal ? 'high' : 'medium', userId: principal.userId ?? null, ip: (ctx as any).ip ?? null,
+      detail: { kind: kind.id, rowsReturned, rowsMatched, includedPersonalData: personal },
+    });
+  }
   await writeAudit(db, ctx, {
     entityType: 'export',
     entityId: kind.id,

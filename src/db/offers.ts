@@ -331,7 +331,7 @@ export async function createCoupon(db: DB, ctx: Ctx, input: Record<string, unkno
   const [dupe] = await db.select({ id: s.discountCodes.id }).from(s.discountCodes).where(eq(s.discountCodes.code, code)).limit(1);
   if (dupe) throw new OfferError('duplicate', `${code} is already in use.`);
 
-  return db.transaction(async (tx: DB) => {
+  const created = await db.transaction(async (tx: DB) => {
     const policyId = await couponPolicyId(tx, userId);
     const [rule] = await tx.insert(s.discountRules).values({
       policyId, code, label, basis: b.basis, stage: 'after_tax', amountMinor: b.amountMinor, percentPpm: b.percentPpm,
@@ -348,6 +348,14 @@ export async function createCoupon(db: DB, ctx: Ctx, input: Record<string, unkno
     await writeAudit(tx, ctx as any, { entityType: 'discount_code', entityId: row.id, action: 'create', newValue: { code, label, scope, ...b, maxOff, minSpend, from, to, maxUses, perPerson } });
     return row;
   });
+  // Security phase 3: a new coupon takes money off every order that uses it, so
+  // it alerts the office at once (src/db/security-events.ts).
+  const { recordSecurityEvent } = await import('@/db/security-events');
+  await recordSecurityEvent(db, {
+    kind: 'discount_created', severity: 'high', userId: userId ?? null, ip: (ctx as any)?.ip ?? null,
+    detail: { code, scope, basis: b.basis, percentPpm: b.percentPpm ?? null, amountMinor: b.amountMinor ?? null, maxUses: maxUses ?? null },
+  });
+  return created;
 }
 
 export async function setCouponStatus(db: DB, ctx: Ctx, codeId: number, status: 'active' | 'suspended') {

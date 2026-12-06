@@ -9,7 +9,7 @@ import { ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import {
   createArticle, updateArticle, submitArticle, approveArticle, returnArticle, withdrawArticle,
-  loadStarterArticles, dismissReports, isKnowledgeError, type ArticleInput, type ReferenceInput,
+  loadStarterArticles, restoreArticleRevision, dismissReports, isKnowledgeError, type ArticleInput, type ReferenceInput,
 } from '@/db/knowledge';
 import { pingIndexNow } from '@/lib/indexnow';
 
@@ -107,6 +107,12 @@ export const POST: APIRoute = async ({ request }) => {
       case 'dismiss-reports': {
         if (!Number.isInteger(id)) return json({ error: 'Which article?' }, 400);
         return json({ ok: true, ...(await dismissReports(db(), ctx, id)) }, 200);
+      }
+      case 'restore': {
+        // Revision history (security phase 3): an earlier version back as the working copy, as a draft.
+        if (!Number.isInteger(id) || !Number.isInteger(Number(body.revisionId))) return json({ error: 'Which article and which version?' }, 400);
+        const row = await restoreArticleRevision(db(), ctx, id, Number(body.revisionId));
+        return json({ ok: true, status: row.status }, 200);
       }
       default:
         return json({ error: 'Unknown action', actions: ['create', 'update', 'submit', 'approve', 'return', 'withdraw', 'load-starters', 'dismiss-reports'] }, 404);
