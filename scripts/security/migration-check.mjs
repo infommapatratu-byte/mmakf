@@ -27,6 +27,11 @@ if (!base) {
     base = (await r.json()).version;
   } catch { /* falls through */ }
 }
+// A redeploy started from the Vercel dashboard carries no commit (health says
+// "dev"); then the last commit scripts/deploy.ps1 deployed is the base.
+if ((!base || !/^[0-9a-f]{7,40}$/i.test(base)) && !arg('base')) {
+  try { base = readFileSync('.vercel/last-deployed-commit', 'utf8').trim(); console.log(`Migration check: the live site reports no commit; using the last deployed commit ${base}.`); } catch { /* none recorded */ }
+}
 if (!base || !/^[0-9a-f]{7,40}$/i.test(base)) {
   console.error('Migration check: no base commit (pass --base <commit>, or the live site must answer /api/health).');
   process.exit(2);

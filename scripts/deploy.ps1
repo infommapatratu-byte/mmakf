@@ -88,6 +88,8 @@ try {
     if ($live -ne $commit) { Start-Sleep -Seconds 5 }
   }
   if ($live -eq $commit) { Write-Host "Verified: www.mmakf.in reports $commit." }
+  # Remembered locally, for the migration check after a dashboard redeploy (which reports "dev").
+  Set-Content -Path (Join-Path $repo '.vercel\last-deployed-commit') -Value $commit -Encoding ascii
   else { Write-Host "WARNING: www.mmakf.in reports '$live', not $commit. Check the deployment before relying on it." }
 
   if (-not $SkipIndexNow) {
