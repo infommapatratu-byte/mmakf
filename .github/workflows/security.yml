@@ -1,0 +1,45 @@
+name: Security
+
+# Security phase 4 (7 December 2026): every push and pull request, and once a
+# week (new advisories appear without any code change), checks that
+#   · no production dependency has a critical advisory,
+#   · no tracked file holds a credential (the repository is public),
+#   · no new migration is destructive without an explicit approval line,
+# and records a software bill of materials for the build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - name: Dependency audit (production; a critical advisory fails)
+        run: npm audit --omit=dev --audit-level=critical
+      - name: Secret scan
+        run: node scripts/security/secret-scan.mjs
+      - name: Migration safety
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=$(git rev-parse HEAD~1); fi
+          node scripts/security/migration-check.mjs --base "$BASE"
+      - name: Software bill of materials
+        run: node scripts/security/sbom.mjs sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json

@@ -1,0 +1,25 @@
+name: CodeQL
+
+# Static application security testing (security phase 4): GitHub's CodeQL
+# analysis of the JavaScript and TypeScript on every push, every pull request
+# and weekly. Findings appear under the repository's Security tab.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 2'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/analyze@v3

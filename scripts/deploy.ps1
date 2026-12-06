@@ -35,6 +35,14 @@ try {
     throw 'This folder is not linked to the Vercel project (.vercel\project.json is missing).'
   }
 
+  # Security gates (security phase 4): no credential in the code, and no
+  # destructive migration since the commit that is live. Either stops the
+  # deploy before anything is uploaded.
+  node (Join-Path $repo 'scripts\security\secret-scan.mjs')
+  if ($LASTEXITCODE -ne 0) { throw 'Secret scan failed - nothing was deployed.' }
+  node (Join-Path $repo 'scripts\security\migration-check.mjs')
+  if ($LASTEXITCODE -ne 0) { throw 'Migration safety check failed - nothing was deployed.' }
+
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   $out = Join-Path $env:TEMP "mmakf-deploy-$stamp"
   $tar = "$out.tar"
@@ -72,6 +80,15 @@ try {
 
   Write-Host ''
   Write-Host "Deployed commit $commit. Check https://www.mmakf.in/api/health"
+
+  # Deployment integrity: the live site must report this commit.
+  $live = $null
+  for ($i = 0; $i -lt 12 -and $live -ne $commit; $i++) {
+    try { $live = (Invoke-RestMethod -Uri 'https://www.mmakf.in/api/health' -TimeoutSec 15).version } catch { $live = $null }
+    if ($live -ne $commit) { Start-Sleep -Seconds 5 }
+  }
+  if ($live -eq $commit) { Write-Host "Verified: www.mmakf.in reports $commit." }
+  else { Write-Host "WARNING: www.mmakf.in reports '$live', not $commit. Check the deployment before relying on it." }
 
   if (-not $SkipIndexNow) {
     Write-Host ''
