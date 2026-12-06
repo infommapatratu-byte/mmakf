@@ -499,6 +499,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/analytics', label: 'Analytics', action: 'report:read', note: 'Website traffic and the last 30 days in numbers' },
       { href: '/admin/activity', label: 'Activity', action: 'audit:read', note: 'Every new order, payment, application and enquiry' },
       { href: '/admin/security', label: 'Security', action: 'audit:read', note: 'Two-step sign-in, sessions, alerts, restricted mode' },
+      { href: '/admin/mail', label: 'Mail', action: 'mail:oversee', note: 'Staff mailboxes and every message sent from the portal' },
     ],
   },
   {

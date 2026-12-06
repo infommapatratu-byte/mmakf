@@ -73,7 +73,8 @@ export const GET: APIRoute = async ({ request }) => {
   // Every fee in the office's documents on sale, with no approval step: the
   // register is loaded if it lacks them and every new fee is approved.
   await step(report, 'feeMaster', () => ensureFeesOnSale(db()));
-  // Every account signs in as name@mmakf.in: accounts made before that get theirs.
+  // Staff sign in as name@department.mmakf.in; a name an account no longer
+  // should carry becomes an alias that still signs it in (src/db/sign-in-ids.ts).
   await step(report, 'signInIds', async () => (await import('@/db/sign-in-ids')).ensureSignInIds(db()));
   // The published shop catalogue, made orderable once (only while no product exists).
   await step(report, 'shopCatalogue', async () => ensureShopCatalogue(db(), (await get<any[]>('products')) ?? []));

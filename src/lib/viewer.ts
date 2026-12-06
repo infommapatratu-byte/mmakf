@@ -23,6 +23,7 @@ import { canAnywhere, type Action } from '@/lib/rbac';
 import { adminNavFor } from '@/lib/surface';
 import { accountAreas, type AreaGroup, type ViewerFacts } from '@/lib/account-areas';
 import { hasSessionCookie } from '@/lib/session-cookie';
+import { departmentOf } from '@/db/sign-in-ids';
 
 export interface Viewer {
   identity: Identity;
@@ -77,6 +78,7 @@ export async function describeViewer(identity: Identity, database: any = null): 
     try {
       const row = (await conn.select({
         email: s.users.email,
+        username: s.users.username,
         personId: s.users.personId,
         fullName: s.persons.fullName,
         federationId: s.persons.federationId,
@@ -95,6 +97,7 @@ export async function describeViewer(identity: Identity, database: any = null): 
           employee: row.employee === true || (row.employee as any) === 't',
           institution: row.institution === true || (row.institution as any) === 't',
           sellerStatus: row.sellerStatus ?? null,
+          staffMail: departmentOf(row.username) ? String(row.username).toLowerCase() : null,
         };
         if (row.fullName) {
           name = row.fullName;

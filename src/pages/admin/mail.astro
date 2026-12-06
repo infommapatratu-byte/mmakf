@@ -1,0 +1,198 @@
+---
+// /admin/mail — every staff mailbox and every message sent through one from the
+// portal (src/db/staff-mail.ts). The super administrator's alone (owner,
+// 6 December 2026: "super admin have access of all activities"). The super
+// administrator can also connect a mailbox they made at the mail provider, and
+// disconnect any.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { readSubmission } from '@/lib/form-intake';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import {
+  mailOverview, mailLog, mailMessage, mailboxEvents, connectMailbox, disconnectMailbox,
+  MAIL_PROVIDERS, StaffMailError,
+} from '@/db/staff-mail';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+const principal = identity?.principal ?? null;
+const allowed = !!principal && canAnywhere(principal, 'mail:oversee');
+
+let error: string | null = null;
+if (allowed && Astro.request.method === 'POST') {
+  const f = await readSubmission(Astro.request);
+  const act = String(f.get('act') ?? '');
+  const userId = Number(f.get('userId') ?? 0);
+  const done = (msg: string) => Astro.redirect(h(`/admin/mail?done=${encodeURIComponent(msg)}`), 303);
+  try {
+    if (act === 'connect' && userId) {
+      const r = await connectMailbox(db(), principal!, { userId, provider: f.get('provider'), password: f.get('password') }, clientIp(Astro.request));
+      return done(`Connected ${r.address}.`);
+    }
+    if (act === 'disconnect' && userId) {
+      const changed = await disconnectMailbox(db(), principal!, userId, clientIp(Astro.request));
+      return done(changed ? 'Disconnected. Its password is no longer kept.' : 'That mailbox was not connected.');
+    }
+  } catch (e) {
+    if (e instanceof StaffMailError) error = e.message;
+    else { console.error('admin/mail', e); error = 'Something went wrong; nothing changed.'; }
+  }
+}
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 160) || null;
+const sender = Number(Astro.url.searchParams.get('sender') ?? 0) || null;
+const openId = Number(Astro.url.searchParams.get('message') ?? 0) || null;
+const staff = allowed ? await mailOverview(db(), principal!) : [];
+const log = allowed ? await mailLog(db(), principal!, { senderUserId: sender, limit: 100 }) : [];
+const open = allowed && openId ? await mailMessage(db(), principal!, openId) : null;
+const events = allowed ? await mailboxEvents(db(), principal!, 20) : [];
+const nameOf = new Map<number, string>(staff.map((x: any) => [x.userId, x.fullName || x.address]));
+const connectable = staff.filter((x: any) => !x.disabled && x.mailbox !== 'connected');
+const when = (d: unknown) => (d ? new Date(d as any).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const list = (v: unknown) => (Array.isArray(v) ? v : []).join(', ');
+const STATE: Record<string, string> = { connected: 'Connected', failing: 'Refused lately', disconnected: 'Disconnected', none: 'Not connected' };
+const withSender = (extra: string) => h(`/admin/mail?${sender ? `sender=${sender}&` : ''}${extra}`);
+---
+<AdminShell
+  title="Mail"
+  requires="mail:oversee"
+  intro="Every staff mailbox, and every message staff send from the portal. Only the super administrator sees this page."
+  header={{ breadcrumbs: [{ name: 'Command', url: h('/admin') }, { name: 'Mail', url: h('/admin/mail') }] }}
+>
+  {notice && <p class="mx-ok" role="status">{notice}</p>}
+  {error && <p class="mx-err" role="alert">{error}</p>}
+
+  {open && (
+    <section class="mx-block" aria-labelledby="mx-open">
+      <h2 id="mx-open">{open.subject}</h2>
+      <dl class="mx-head">
+        <dt>From</dt><dd>{open.fromAddress}</dd>
+        <dt>To</dt><dd>{list(open.toAddresses)}</dd>
+        {list(open.ccAddresses) && <><dt>Cc</dt><dd>{list(open.ccAddresses)}</dd></>}
+        <dt>When</dt><dd>{when(open.createdAt)}</dd>
+        <dt>Result</dt><dd>{open.status === 'sent' ? 'Sent' : `Not sent: ${open.error ?? ''}`}</dd>
+      </dl>
+      <pre class="mx-body">{open.body}</pre>
+      <p><a href={withSender('')}>Back to the list</a></p>
+    </section>
+  )}
+
+  <section class="mx-block" aria-labelledby="mx-staff">
+    <h2 id="mx-staff">Staff addresses</h2>
+    <p class="mx-small">Staff, officials, instructors and coaches sign in with these names. Each works as a mailbox once the office has made it at the mail provider and it is connected here or by its owner on their own mail page.</p>
+    {staff.length === 0 ? <p>No staff names yet. They are given within five minutes of a staff role being given.</p> : (
+      <table class="mx-table">
+        <thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Department</th><th scope="col">Mailbox</th><th scope="col">Sent, 30 days</th><th scope="col"><span class="mx-sr">Actions</span></th></tr></thead>
+        <tbody>
+          {staff.map((x: any) => (
+            <tr>
+              <td data-label="Name">{x.fullName ?? '—'}{x.disabled && ' (account disabled)'}</td>
+              <td data-label="Address" class="mx-addr">{x.address}</td>
+              <td data-label="Department">{x.departmentName}</td>
+              <td data-label="Mailbox">{STATE[x.mailbox]}{x.providerLabel && x.mailbox !== 'none' ? ` · ${x.providerLabel}` : ''}{x.mailbox === 'failing' && x.lastError ? <span class="mx-why">{x.lastError}</span> : null}</td>
+              <td data-label="Sent, 30 days"><a href={h(`/admin/mail?sender=${x.userId}`)}>{x.sent30}</a></td>
+              <td>
+                {(x.mailbox === 'connected' || x.mailbox === 'failing') && (
+                  <form method="post">
+                    <input type="hidden" name="act" value="disconnect" />
+                    <input type="hidden" name="userId" value={x.userId} />
+                    <button class="mx-btn mx-line" type="submit">Disconnect</button>
+                  </form>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </section>
+
+  {connectable.length > 0 && (
+    <section class="mx-block" aria-labelledby="mx-connect">
+      <h2 id="mx-connect">Connect a mailbox you made</h2>
+      <p class="mx-small">Make the mailbox at the mail provider first, with exactly the address shown. MMAKF signs in to the mail server to check the password before keeping it, sealed; nobody can read it back.</p>
+      <form method="post" class="mx-form">
+        <input type="hidden" name="act" value="connect" />
+        <label for="mx-user">Staff address</label>
+        <select id="mx-user" name="userId" required>
+          {connectable.map((x: any) => <option value={x.userId}>{x.address}{x.fullName ? ` — ${x.fullName}` : ''}</option>)}
+        </select>
+        <label for="mx-provider">Mail provider</label>
+        <select id="mx-provider" name="provider">
+          {Object.entries(MAIL_PROVIDERS).map(([k, p]) => <option value={k}>{p.label}</option>)}
+        </select>
+        <label for="mx-password">Mailbox password</label>
+        <input id="mx-password" name="password" type="password" autocomplete="current-password" required maxlength="200" />
+        <button class="mx-btn" type="submit">Connect</button>
+      </form>
+    </section>
+  )}
+
+  <section class="mx-block" aria-labelledby="mx-log">
+    <h2 id="mx-log">{sender ? `Mail sent by ${nameOf.get(sender) ?? 'this account'}` : 'All mail sent from the portal'}</h2>
+    {sender && <p><a href={h('/admin/mail')}>Show everyone's</a></p>}
+    {log.length === 0 ? <p>Nothing sent from the portal yet.</p> : (
+      <table class="mx-table">
+        <thead><tr><th scope="col">When</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Subject</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          {log.map((m: any) => (
+            <tr>
+              <td data-label="When">{when(m.createdAt)}</td>
+              <td data-label="From" class="mx-addr">{m.fromAddress}</td>
+              <td data-label="To" class="mx-addr">{list(m.toAddresses)}{list(m.ccAddresses) ? `, cc ${list(m.ccAddresses)}` : ''}</td>
+              <td data-label="Subject"><a href={withSender(`message=${m.id}`)}>{m.subject}</a></td>
+              <td data-label="Result">{m.status === 'sent' ? 'Sent' : 'Not sent'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </section>
+
+  {events.length > 0 && (
+    <section class="mx-block" aria-labelledby="mx-events">
+      <h2 id="mx-events">Mailboxes connected and disconnected</h2>
+      <ul class="mx-events">
+        {events.map((e: any) => <li>{when(e.at)} · {e.action === 'create' ? 'connected' : 'disconnected'} {(e.value as any)?.address ?? ''}{(e.value as any)?.by ? ` by ${(e.value as any).by}` : ''}</li>)}
+      </ul>
+    </section>
+  )}
+
+  <p class="mx-small">Not in this record: mail arriving in these mailboxes, and mail sent from the provider's own webmail or a phone app, which never passes through MMAKF. The mail provider's own dashboard reaches every mailbox.</p>
+</AdminShell>
+
+<style>
+  .mx-block { margin: 0 0 34px; }
+  .mx-small { font-size: .9rem; color: #555; }
+  .mx-ok { padding: 10px 14px; border-radius: 10px; background: #e8f5ec; color: #14532d; }
+  .mx-err { padding: 10px 14px; border-radius: 10px; background: #fdecec; color: #8a1c1c; }
+  .mx-table { width: 100%; border-collapse: collapse; }
+  .mx-table th, .mx-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.08); vertical-align: top; }
+  .mx-addr { overflow-wrap: anywhere; }
+  .mx-why { display: block; font-size: .85rem; color: #8a1c1c; }
+  .mx-btn { min-height: 44px; padding: 10px 16px; border-radius: 10px; border: 0; background: #111; color: #fff; font-weight: 700; cursor: pointer; }
+  .mx-line { background: #fff; color: #111; border: 1px solid #111; }
+  .mx-form { display: grid; gap: 6px; max-width: 520px; }
+  .mx-form label { margin-top: 8px; font-weight: 600; }
+  .mx-form select, .mx-form input { min-height: 44px; width: 100%; padding: 8px 10px; border: 1px solid rgba(0,0,0,.25); border-radius: 8px; font: inherit; }
+  .mx-form .mx-btn { justify-self: start; margin-top: 12px; }
+  .mx-head { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 12px; }
+  .mx-head dt { font-weight: 700; }
+  .mx-head dd { margin: 0; overflow-wrap: anywhere; }
+  .mx-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 14px; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; background: #fafafa; }
+  .mx-events { padding-left: 18px; }
+  .mx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* Phones: each row becomes a card, each cell labelled; nothing wider than the screen. */
+  @media (max-width: 760px) {
+    .mx-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .mx-table, .mx-table tbody, .mx-table tr, .mx-table td { display: block; width: 100%; }
+    .mx-table tr { padding: 10px 0; border-bottom: 1px solid rgba(0,0,0,.12); }
+    .mx-table td { border: 0; padding: 3px 0; }
+    .mx-table td[data-label]::before { content: attr(data-label) ': '; font-weight: 700; }
+    .mx-head { grid-template-columns: 1fr; }
+  }
+</style>

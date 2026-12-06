@@ -89,8 +89,9 @@ if (Astro.request.method === 'POST' && principal && configured && Number.isInteg
       }
       case 'signin': {
         const r: any = await createAccount(db(), ctx, { typeKey: 'member', memberId: view.person.federationId, email: str('email') || view.person.email || null });
-        oneTime = { signInId: r.signInId, password: r.oneTimePassword };
-        message = 'A sign-in was made. Give the learner the sign-in ID and the one-time password below; they choose their own at first sign-in. It is shown once.';
+        // A learner signs in with their email, member number or phone (src/db/sign-in-ids.ts).
+        oneTime = { signInId: r.email || r.federationId || view.person.federationId, password: r.oneTimePassword };
+        message = 'A sign-in was made. Give the learner what they sign in with and the one-time password below; they choose their own password at first sign-in. It is shown once.';
         break;
       }
       default: throw new Error('Unknown action.');
@@ -129,7 +130,7 @@ const REL: Record<string, string> = { parent: 'Parent', legal_guardian: 'Legal g
     {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
     {oneTime && (
       <section class="nk-card" aria-label="New sign-in">
-        <p><strong>Sign-in ID:</strong> {oneTime.signInId}<br /><strong>One-time password:</strong> <code>{oneTime.password}</code></p>
+        <p><strong>Signs in with:</strong> {oneTime.signInId}{!String(oneTime.signInId).includes('@') && ' (member number), or their phone number'}<br /><strong>One-time password:</strong> <code>{oneTime.password}</code></p>
         <p class="nk-dim">Not stored anywhere readable and not shown again. If it is lost, reset the password at Admin → Accounts.</p>
       </section>
     )}

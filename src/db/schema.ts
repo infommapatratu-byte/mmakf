@@ -357,7 +357,10 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 
   // ── Added in 0090 ──
-  /** The sign-in ID, name@mmakf.in (src/db/sign-in-ids.ts). A sign-in name, never a mailbox. */
+  /**
+   * A staff member's sign-in name, name@department.mmakf.in (src/db/sign-in-ids.ts);
+   * a real mailbox once connected (src/db/staff-mail.ts). Null for everyone else.
+   */
   username: text('username'),
   /** An emailed new password: valid beside the old one until it expires or is used. */
   tempPasswordHash: text('temp_password_hash'),

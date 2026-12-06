@@ -15,13 +15,14 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
+import { isMemberNumber, phoneKey } from '@/db/sign-in-ids';
 import { sendResetCode, sendResetCodeByWhatsApp, resetWithCode, sendNewPassword, resetWithAnswers, RecoveryError } from '@/db/account-recovery';
 
 export const prerender = false;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
-const SENT = 'If that sign-in ID or email belongs to an account with an email of its own, a message is on its way to that email. It can take a few minutes; check spam too.';
-const SENT_WA = 'If that sign-in ID or email belongs to an account whose WhatsApp number has agreed to messages from MMAKF, the code is on its way on WhatsApp. If nothing arrives in a minute, have it emailed instead.';
+const SENT = 'If that belongs to an account with an email of its own, a message is on its way to that email. It can take a few minutes; check spam too.';
+const SENT_WA = 'If that belongs to an account whose WhatsApp number has agreed to messages from MMAKF, the code is on its way on WhatsApp. If nothing arrives in a minute, have it emailed instead.';
 const FAILED = 'Those details could not be verified. Check them and try again.';
 
 export const POST: APIRoute = async ({ request }) => {
@@ -33,7 +34,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
   if (!isConfigured()) return json({ error: 'Password recovery is not available on this deployment.' }, 503);
   const signIn = String(body?.signIn ?? '').trim().slice(0, 254);
-  if (!signIn.includes('@')) return json({ error: 'Enter your sign-in ID (name@mmakf.in) or your email.' }, 400);
+  if (!signIn.includes('@') && !isMemberNumber(signIn) && !phoneKey(signIn)) return json({ error: 'Enter your email, your member number or your phone number (staff: your name@department.mmakf.in).' }, 400);
   const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
   if (!sending && (!newPassword || newPassword !== body?.confirm)) return json({ error: 'Enter the new password twice, the same both times.' }, 400);
   try {

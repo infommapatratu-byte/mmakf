@@ -21,6 +21,7 @@ import * as e from './engagement.schema';
 import { hashPassword, verifyPassword, needsRehash, equalizeTiming, passwordProblem } from '@/lib/password';
 import { ROLES, type Binding, type Principal, type Role, type ScopeType } from '@/lib/rbac';
 import { writeAudit, type AuditContext } from './federation';
+import { userBySignIn, isMemberNumber, signInTaken } from './sign-in-ids';
 
 type DB = any;
 
@@ -50,12 +51,13 @@ function normalizeEmail(email: unknown): string {
   return typeof email === 'string' ? email.trim().toLowerCase().slice(0, 254) : '';
 }
 
-/** The account that signs in as `addr`: its sign-in ID (name@mmakf.in) or its email. */
+/**
+ * The account that signs in as `addr`: its email, its staff sign-in name, a
+ * name it used to carry, its member number or its phone (src/db/sign-in-ids.ts).
+ */
 async function bySignIn(db: DB, addr: string): Promise<any | null> {
   if (!addr) return null;
-  const rows = await db.select().from(s.users)
-    .where(or(eq(s.users.email, addr), sql`lower(${s.users.username}) = ${addr}`)).limit(2);
-  return rows.find((r: any) => String(r.username ?? '').toLowerCase() === addr) ?? rows[0] ?? null;
+  return userBySignIn(db, addr);
 }
 
 /**
@@ -78,7 +80,8 @@ export async function signIn(
     return { ok: false, reason: 'invalid' };
   }
 
-  // The sign-in ID (name@mmakf.in) or the account's own email, either way.
+  // The account's email, staff sign-in name, a name it used to carry, its
+  // member number or its phone (src/db/sign-in-ids.ts).
   const row = await bySignIn(db, addr);
   if (!row) {
     await equalizeTiming(pw);
@@ -222,7 +225,7 @@ export interface NewUser {
   password: string;
   personId?: number | null;
   mustChangePassword?: boolean;
-  /** The sign-in ID, name@mmakf.in (src/db/sign-in-ids.ts allocates it). */
+  /** A staff member's sign-in name, name@department.mmakf.in (src/db/sign-in-ids.ts allocates it). */
   username?: string | null;
 }
 
@@ -233,7 +236,9 @@ export interface NewUser {
  */
 export async function createUser(db: DB, input: NewUser): Promise<{ id: number; email: string }> {
   const email = normalizeEmail(input.email);
-  if (!email || !email.includes('@')) throw new Error('A valid email address is required');
+  // An account made for someone with no email holds its member number instead
+  // (src/db/sign-in-ids.ts): a key to sign in with, never a mailbox.
+  if (!email || !(email.includes('@') || isMemberNumber(email))) throw new Error('A valid email address is required');
 
   const problem = passwordProblem(input.password);
   if (problem) throw new Error(problem);
@@ -244,7 +249,8 @@ export async function createUser(db: DB, input: NewUser): Promise<{ id: number; 
   const existing = (await db.select().from(s.users)
     .where(or(eq(s.users.email, email), sql`lower(${s.users.username}) = ${email}`, ...(username ? [eq(s.users.email, username), sql`lower(${s.users.username}) = ${username}`] : [])))
     .limit(1))[0];
-  if (existing) throw new Error(`A user already exists with the email ${email}`);
+  // A name another account used to carry still signs that account in.
+  if (existing || await signInTaken(db, email) || (username && await signInTaken(db, username))) throw new Error(`A user already exists with the email ${email}`);
 
   const rows = await db
     .insert(s.users)

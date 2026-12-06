@@ -177,9 +177,11 @@ export async function sendNewPassword(db: DB, signIn: unknown, now: Date = new D
   await db.insert(s.authCodes).values({ userId: user.id, purpose: 'new_password', codeHash: 'issued', expiresAt: new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3_600_000), usedAt: now });
   await db.update(s.users).set({ tempPasswordHash: await hashPassword(password), tempPasswordExpiresAt: new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3_600_000), updatedAt: new Date() })
     .where(eq(s.users.id, user.id));
-  const signInId = user.username ?? user.email;
+  // Staff sign in with their name@department.mmakf.in; everyone else with the
+  // email this goes to (or, made without one, their member number).
+  const signInWith = user.username ?? (String(user.email ?? '').includes('@') ? user.email : String(user.email ?? '').toUpperCase());
   const r = await sendEmailNow(to, 'Your new MMAKF password',
-    `A new password was made for your MMAKF account, as asked.\n\nSign-in ID: ${signInId}\nNew password: ${password}\n\nIt works for ${TEMP_PASSWORD_HOURS} hours. Your old password also still works until you use this one. When you sign in with it, you will choose a password of your own.\n\nSign in at https://www.mmakf.in/my\n\nIf you did not ask for this, ignore this email: nothing has changed.\n\nModern Martial Arts Karate-Do Federation of India`,
+    `A new password was made for your MMAKF account, as asked.\n\nSign in with: ${signInWith}\nNew password: ${password}\n\nIt works for ${TEMP_PASSWORD_HOURS} hours. Your old password also still works until you use this one. When you sign in with it, you will choose a password of your own.\n\nSign in at https://www.mmakf.in/my\n\nIf you did not ask for this, ignore this email: nothing has changed.\n\nModern Martial Arts Karate-Do Federation of India`,
     { db, priority: 'high', label: 'New password, emailed on request' }).catch(() => ({ sent: false }));
   if ((r as any).sent) await audit(db, user.id, 'emailed_new_password');
   return (r as any).sent ? 'sent' : 'not-sent';

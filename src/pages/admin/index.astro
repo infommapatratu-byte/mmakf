@@ -102,10 +102,10 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
         <form id="loginForm" class="card" style="padding:32px">
           <h1 class="card-title" style="font-size:1.2rem;margin-bottom:24px">Sign in</h1>
 
-          <label class="input-label" for="login-email">Sign-in ID or email</label>
+          <label class="input-label" for="login-email">Sign-in name or email</label>
           <input class="input" type="email" id="login-email" name="email" autocomplete="username"
                  autocapitalize="off" autocorrect="off" spellcheck="false" autofocus
-                 placeholder="name@mmakf.in" />
+                 placeholder="name@department.mmakf.in" />
 
           <label class="input-label" for="login-password" style="margin-top:14px">Password</label>
           <div style="position:relative">
@@ -121,8 +121,8 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
           <details style="margin-top:18px">
             <summary style="cursor:pointer;font-size:.78rem;color:var(--gold);font-family:var(--font-display);letter-spacing:.04em">Reset password with date of birth</summary>
             <div style="margin-top:12px">
-              <label class="input-label" for="reset-email">Sign-in ID or email</label>
-              <input class="input" type="email" id="reset-email" autocomplete="username" placeholder="you@mmakf.in" />
+              <label class="input-label" for="reset-email">Sign-in name or email</label>
+              <input class="input" type="email" id="reset-email" autocomplete="username" placeholder="name@department.mmakf.in" />
               <label class="input-label" for="reset-dob">Date of birth</label>
               <input class="input" type="date" id="reset-dob" autocomplete="bday" />
               <label class="input-label" for="reset-new-password" style="margin-top:12px">New password</label>

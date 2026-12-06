@@ -30,7 +30,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { createUser, grantRole, revokeRole } from '@/db/users';
-import { allocateSignInId, contactEmail } from '@/db/sign-in-ids';
+import { allocateSignInId, contactEmail, signInTaken, staffDepartment } from '@/db/sign-in-ids';
 import { writeAudit, createPerson, type AuditContext } from '@/db/federation';
 import { hashPassword } from '@/lib/password';
 import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
@@ -105,9 +105,9 @@ function scopeFor(type: (typeof ACCOUNT_TYPES)[number], scopeType: unknown, scop
 
 export interface CreateAccountInput {
   /**
-   * Their own email, for receipts and password codes. Optional (owner, 15
-   * November 2026): every account signs in as name@mmakf.in, so a learner with
-   * no email gets an account all the same.
+   * Their own email, for receipts and password codes. Optional: a learner with
+   * no email signs in with their member number or phone (owner, 6 December
+   * 2026; src/db/sign-in-ids.ts), and staff with their name@department.mmakf.in.
    */
   email?: string | null;
   typeKey: string;
@@ -149,20 +149,18 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
     if (!email && /^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(String(person.email ?? '').trim())) email = String(person.email).trim().toLowerCase();
   }
 
-  if (email) {
-    const existing = (await db.select({ id: s.users.id }).from(s.users)
-      .where(or(eq(s.users.email, email), sql`lower(${s.users.username}) = ${email}`)).limit(1))[0];
-    if (existing) throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
+  if (email && await signInTaken(db, email)) {
+    throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
   }
 
   // A new person: their member record is made here, placed where the role applies.
   const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   const phone = String(input.phone ?? '').replace(/[^\d+]/g, '').slice(0, 16) || null;
   const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dob ?? '')) ? String(input.dob) : null;
-  // Without an email, the name is what the account is known by (and what its
-  // sign-in ID is made from); with one and no name, the ID is made from the
-  // email and the account has no member record, as before.
-  if (!personId && !fullName && !email) throw new AccountError('name_required', 'Enter the person\'s full name (their sign-in ID is made from it), their member ID, or their email.');
+  // Without an email, the account is known by its member record (made here from
+  // the name, so the person signs in with its member number); with an email and
+  // no name, the account has no member record, as before.
+  if (!personId && !fullName && !email) throw new AccountError('name_required', 'Enter the person\'s full name, their member ID, or their email.');
   let federationId: string | null = null;
   if (!personId && fullName) {
     if (fullName.length < 2) throw new AccountError('bad_name', 'Enter the person\'s full name.');
@@ -176,11 +174,16 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
     federationId = (await db.select({ f: s.persons.federationId }).from(s.persons).where(eq(s.persons.id, personId)).limit(1))[0]?.f ?? null;
   }
 
-  // The sign-in ID, name@mmakf.in. Without an email of their own, it is also
-  // what the required users.email holds; it is never written to as a mailbox.
-  const signInId = await allocateSignInId(db, fullName || personName, email ? email.split('@')[0] : undefined);
+  // Staff, officials, instructors and coaches sign in as name@department.mmakf.in
+  // (src/db/sign-in-ids.ts); everyone else with their email, member number or
+  // phone. Without an email, the required users.email holds the sign-in name or
+  // the member number; neither is ever written to as a mailbox.
+  const dept = type.role ? staffDepartment([type.role]) : null;
+  const signInId = dept ? await allocateSignInId(db, fullName || personName, email ? email.split('@')[0] : undefined, dept.label) : null;
+  const key = email || signInId || (federationId ? federationId.toLowerCase() : '');
+  if (!key) throw new AccountError('name_required', 'Enter the person\'s full name, their member ID, or their email.');
   const password = oneTimePassword();
-  const user = await createUser(db, { email: email || signInId, username: signInId, password, personId, mustChangePassword: true });
+  const user = await createUser(db, { email: key, username: signInId, password, personId, mustChangePassword: true });
   await writeAudit(db, ctx, {
     entityType: 'user', entityId: user.id, action: 'create',
     newValue: { email: email || null, signInId, type: type.key, personId, mustChangePassword: true },
@@ -207,8 +210,9 @@ export function credentialMessage(input: {
     '',
     `Your MMAKF account is ready${input.role && ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
     `Sign in at ${where}`,
-    ...(input.signInId ? [`Sign-in ID: ${input.signInId}`] : []),
-    ...(input.email && input.email !== input.signInId ? [`${input.signInId ? 'Or sign in with your email' : 'Email'}: ${input.email}`] : []),
+    ...(input.signInId ? [`Your MMAKF sign-in name: ${input.signInId}`] : []),
+    ...(input.email && input.email !== input.signInId ? [`${input.signInId ? 'Or sign in with your email' : 'Sign in with your email'}: ${input.email}`] : []),
+    ...(!input.signInId && !input.email && input.federationId ? [`Sign in with your member number: ${input.federationId}`, '(or with your phone number, if no one else in your family uses it)'] : []),
     `Temporary password: ${input.password}`,
     'You will choose your own password when you first sign in. Forgotten it later? https://www.mmakf.in/account/recover',
   ];

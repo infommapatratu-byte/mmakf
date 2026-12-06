@@ -32,6 +32,8 @@ export interface ViewerFacts {
   adminModules: number;
   /** The first admin module this account may open — the operations landing. */
   adminHome: string | null;
+  /** A staff member's name@department.mmakf.in, their MMAKF mailbox (src/db/staff-mail.ts). */
+  staffMail?: string | null;
 }
 
 export interface AreaLink {
@@ -71,6 +73,9 @@ export function accountAreas(f: ViewerFacts): AreaGroup[] {
       label: 'Federation operations',
       what: `${f.adminModules} module${f.adminModules === 1 ? '' : 's'} open to your account.`,
     });
+  }
+  if (f.attributable && f.staffMail) {
+    work.push({ href: '/my/mail', label: 'MMAKF mail', what: `Write and send mail as ${f.staffMail}.` });
   }
   if (f.attributable && f.employee) {
     work.push({ href: '/employee', label: 'Staff area', what: 'Leave, timesheet, expenses and your team.' });

@@ -1,8 +1,10 @@
 // People who should have an account and have none yet (owner, 15 November
 // 2026): learners who paid fees before accounts existed, instructors and
 // coaches, employees, and anyone else on the register. The office ticks them on
-// /admin/accounts and their accounts are made in one go — each signs in as
-// name@mmakf.in with a temporary password the office sends them.
+// /admin/accounts and their accounts are made in one go, each with a temporary
+// password the office sends them. Instructors and coaches sign in as
+// name@coach.mmakf.in; everyone else with their email, member number or phone
+// (owner, 6 December 2026; src/db/sign-in-ids.ts).
 //
 // Candidates are worked out here, on the server, every time: the page sends
 // only the keys of the people ticked, never names or addresses, so nothing a

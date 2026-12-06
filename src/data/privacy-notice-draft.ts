@@ -37,7 +37,7 @@ The Modern Martial Arts Karate-Do Federation of India ("MMAKF", "we") runs www.m
 
 ## What we hold, and why
 
-**Your account.** Your sign-in ID and email address. Your password, and any recovery answers, are stored only in a scrambled (hashed) form that nobody can read back. Staff accounts can add a second sign-in step.
+**Your account.** What you sign in with (your email, member number or phone; staff, their MMAKF address) and your email address. Your password, and any recovery answers, are stored only in a scrambled (hashed) form that nobody can read back. Staff accounts can add a second sign-in step.
 
 **Members and athletes.** Name, MMAKF ID, date of birth, gender, city, state, club or academy, grade and grading history, membership status and the fees paid. We use them to run your membership, place you in the right age and weight category, and let anyone check that an MMAKF ID or certificate is genuine. Public pages never show a full date of birth.
 

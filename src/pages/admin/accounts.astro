@@ -66,7 +66,7 @@ const scopeOptions = JSON.stringify(names);
     <section class="acc-card" aria-labelledby="acc-new-h">
       <h2 id="acc-new-h">New account</h2>
       <form id="acc-new" class="acc-form" data-scopes={scopeOptions} novalidate>
-        <p class="acc-hint">Everyone signs in as <strong>name@mmakf.in</strong>, made from their name (riya.das@mmakf.in). Their own email, if they have one, is for receipts and password codes, and works for signing in too.</p>
+        <p class="acc-hint">Staff, officials, instructors and coaches sign in with a name on their department's address, made from their name: <strong>riya.das@coach.mmakf.in</strong>, <strong>amit.roy@finance.mmakf.in</strong>. Learners, parents and applicants have no MMAKF address: they sign in with their own email, their member number or their phone. An email, where there is one, also gets receipts and password codes.</p>
         <div class="acc-grid">
           <label>Their email <span class="acc-opt">(optional)</span><input name="email" type="email" placeholder="name@example.com" autocomplete="off" /></label>
           <label>Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
@@ -119,7 +119,7 @@ const scopeOptions = JSON.stringify(names);
           <button class="btn btn-sm" type="submit">Show</button>
         </form>
       </div>
-      <p class="acc-hint">{CANDIDATE_KINDS.find((k) => k.key === withoutKind)?.hint} Tick who should have one and make their accounts together: each signs in as name@mmakf.in with a temporary password, sent by email where they have one and on WhatsApp from the button beside each.</p>
+      <p class="acc-hint">{CANDIDATE_KINDS.find((k) => k.key === withoutKind)?.hint} Tick who should have one and make their accounts together: each gets a temporary password, sent by email where they have one and on WhatsApp from the button beside each. Staff sign in with their name@department.mmakf.in, everyone else with their email, member number or phone.</p>
       {candidates.length === 0 ? <p class="acc-hint">Nobody here is without an account.</p> : (
         <form id="acc-without" data-kind={withoutKind}>
           <label class="acc-check"><input type="checkbox" data-tick-all checked /> All {candidates.length}{candidates.length > 50 ? ' (made fifty at a time)' : ''}</label>
@@ -168,7 +168,7 @@ const scopeOptions = JSON.stringify(names);
               {testOnly && mayWrite && a.status === 'active' ? (
                 <label class="acc-tick"><input type="checkbox" data-bulk-id={a.id} checked /> <strong>{a.fullName ?? a.email}</strong></label>
               ) : <strong>{a.fullName ?? a.email}</strong>}
-              <span>{a.username ? `Signs in as ${a.username}` : ''}{a.username && a.email !== a.username ? ` · ${a.email}` : !a.username && a.fullName ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
+              <span>{a.username ? `Signs in as ${a.username}` : ''}{a.username && a.email !== a.username ? ` · ${a.email}` : !a.username && a.fullName && String(a.email).includes('@') ? a.email : ''}{a.federationId ? ` · ${a.federationId}` : ''}</span>
               <span class="acc-meta">
                 <span class:list={['acc-st', { 'acc-st-off': a.status !== 'active' }]}>{a.status}</span>
                 {a.mustChangePassword === 'yes' && <span class="acc-st">must set password</span>}
@@ -245,7 +245,7 @@ const scopeOptions = JSON.stringify(names);
     if (!r.ok) return `<div class="acc-res acc-res-bad"><strong>${escHtml(r.fullName || r.email)}</strong> — ${escHtml(r.error)}</div>`;
     const status = r.emailed ? `<p class="acc-sent-ok">Emailed to ${escHtml(r.email)}.</p>` : r.emailReason ? `<p class="acc-sent-no">${escHtml(r.emailReason)}</p>` : '';
     return `<div class="acc-res">
-      <div><strong>${escHtml(r.fullName || r.signInId || r.email)}</strong>${r.federationId ? ` · ${escHtml(r.federationId)}` : ''}<br><span class="acc-hint">${r.signInId ? `Signs in as <strong>${escHtml(r.signInId)}</strong>` : ''}${r.email ? `${r.signInId ? ' · ' : ''}${escHtml(r.email)}` : ''}</span></div>
+      <div><strong>${escHtml(r.fullName || r.signInId || r.email)}</strong>${r.federationId ? ` · ${escHtml(r.federationId)}` : ''}<br><span class="acc-hint">${r.signInId ? `Signs in as <strong>${escHtml(r.signInId)}</strong>` : ''}${r.email ? `${r.signInId ? ' · ' : 'Signs in with '}${escHtml(r.email)}` : ''}${!r.signInId && !r.email && r.federationId ? `Signs in with member number <strong>${escHtml(r.federationId)}</strong> or their phone` : ''}</span></div>
       <div class="acc-otp-code">${escHtml(r.oneTimePassword)}</div>
       <div class="acc-res-acts">
         ${r.whatsappHref ? `<a class="btn btn-sm acc-wa" href="${escHtml(r.whatsappHref)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '<span class="acc-hint">Add a mobile number to send it on WhatsApp.</span>'}
@@ -306,7 +306,7 @@ const scopeOptions = JSON.stringify(names);
         if (made) form.reset();
         return;
       }
-      if (!String(f.get('fullName') ?? '').trim() && !String(f.get('memberId') ?? '').trim() && !String(f.get('email') ?? '').includes('@')) { say('Enter their full name (their sign-in ID is made from it), their member ID or their email, or add several people at once below.', false); return; }
+      if (!String(f.get('fullName') ?? '').trim() && !String(f.get('memberId') ?? '').trim() && !String(f.get('email') ?? '').includes('@')) { say('Enter their full name, their member ID or their email, or add several people at once below.', false); return; }
       const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), fullName: f.get('fullName'), phone: f.get('phone'), dob: f.get('dob'), ...common });
       if (!ok) { say(body?.error ?? 'The account could not be created.', false); return; }
       showResults([{ ok: true, ...body }], 'Account created. The temporary password is shown only now; it must be changed at the first sign-in.');

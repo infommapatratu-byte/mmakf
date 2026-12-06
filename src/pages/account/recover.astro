@@ -14,21 +14,21 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 <Base title="Get back into your account — MMAKF" description="Reset a forgotten MMAKF password: a code or a new password by email, your date of birth, your recovery questions, or the office.">
   <section class="rc container">
     <h1>Get back into your account</h1>
-    <p class="rc-lead">You sign in with your <strong>sign-in ID</strong>, which looks like <strong>name@mmakf.in</strong>, or with your own email. Choose any one way below.</p>
+    <p class="rc-lead">You sign in with your own <strong>email</strong>, your <strong>member number</strong> (MMAKF-MEM-…) or your <strong>phone number</strong>; staff, officials, instructors and coaches with their <strong>name@department.mmakf.in</strong>. Choose any one way below.</p>
 
     <details class="rc-way" open>
       <summary>Send me a code on WhatsApp or by email</summary>
       <p>A six-digit code that works for 15 minutes. On WhatsApp it goes to the number on your MMAKF record (a parent's, for a child), if that number has agreed to messages from MMAKF; by email, to your own email.</p>
       <form class="rc-form" data-step="send-code-whatsapp">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <button class="btn btn-primary" type="submit">Send the code on WhatsApp</button>
       </form>
       <form class="rc-form" data-step="send-code">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <button class="btn" type="submit">Email me the code</button>
       </form>
       <form class="rc-form" data-step="reset-with-code">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <label>The code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
         <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
         <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
@@ -40,7 +40,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <summary>Email me a new password</summary>
       <p>A new password is made for you and sent to your own email. It works for a day, and your old password keeps working until you use the new one. When you sign in with it, you choose your own.</p>
       <form class="rc-form" data-step="send-new-password">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <button class="btn btn-primary" type="submit">Send me a new password</button>
       </form>
     </details>
@@ -49,7 +49,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <summary>Use my date of birth</summary>
       <p>The date of birth on your member record.</p>
       <form class="rc-form" data-step="dob">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <label>Date of birth<input class="input" name="dob" type="date" required /></label>
         <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
         <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
@@ -61,7 +61,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <summary>Answer my recovery questions</summary>
       <p>The two questions you chose after signing in (set them on your password page). If your member record has a date of birth, it is asked too.</p>
       <form class="rc-form" data-step="reset-with-answers">
-        <label>Sign-in ID or email<input class="input" name="signIn" type="email" autocomplete="username" required /></label>
+        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
         <label>Date of birth<input class="input" name="dob" type="date" /></label>
         <label>First question<select class="input" name="q1">{RECOVERY_QUESTIONS.map((q) => <option value={q.key}>{q.label}</option>)}</select></label>
         <label>Your answer<input class="input" name="a1" autocomplete="off" required /></label>

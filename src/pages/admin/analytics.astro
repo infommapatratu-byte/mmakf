@@ -68,7 +68,8 @@ if (canRead) {
   } catch { daily = []; }
 }
 const max = Math.max(1, ...daily.map((d) => d.n));
-const money = (p: number | null) => (p == null ? 'not available' : p > 0 ? rupees(p) : '₹0');
+// No payment is shown as "None", never a zero-rupee figure (tests/fee-catalogue.test.ts).
+const money = (p: number | null) => (p == null ? 'not available' : p > 0 ? rupees(p) : 'None');
 const num = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-IN'));
 ---
 <AdminShell

@@ -17,6 +17,7 @@ import { bindingGrades } from '@/db/staff-grades.schema';
 import type { AuditContext } from '@/db/federation';
 import { writeAudit } from '@/db/federation';
 import { grantRole, revokeRole } from '@/db/users';
+import { userBySignIn } from '@/db/sign-in-ids';
 import { assertCanAnywhere, canGrantRole, ForbiddenError, type Principal, type ScopeType } from '@/lib/rbac';
 import { STAFF_FUNCTIONS, functionOf, gradeOf, roleFor } from '@/lib/staff-ladder';
 
@@ -60,9 +61,10 @@ export async function gradeStaff(db: DB, ctx: AuditContext, input: GradeInput, n
   const email = String(input.email ?? '').trim().toLowerCase();
   const [user] = input.userId
     ? await db.select().from(s.users).where(eq(s.users.id, Number(input.userId))).limit(1)
-    // The sign-in ID (name@mmakf.in) or the account's own email.
-    : email ? await db.select().from(s.users).where(sql`lower(${s.users.email}) = ${email} or lower(${s.users.username}) = ${email}`).limit(1) : [];
-  if (!user) throw new StaffAccessError('no_account', 'No account has that sign-in ID or email. Create the account first on the Accounts page (the sign-in is sent by WhatsApp and email), then give the access here.');
+    // The account's own email, its staff sign-in name (or one it used to carry),
+    // its member number or its phone (src/db/sign-in-ids.ts).
+    : email ? [await userBySignIn(db, email)].filter(Boolean) : [];
+  if (!user) throw new StaffAccessError('no_account', 'No account has that email, sign-in name or member number. Create the account first on the Accounts page (the sign-in is sent by WhatsApp and email), then give the access here.');
   if (user.status === 'disabled') throw new StaffAccessError('disabled', 'That account is disabled.');
 
   const role = roleFor(fn, grade.rank);

@@ -91,7 +91,7 @@ const roleName = (r: string) => ROLE_LABEL[r] ?? r.replace(/_/g, ' ').toLowerCas
       <h2 id="sl-give-h">Give or change a person's access</h2>
       <p class="sl-sub">The person needs an account first — <a href="/admin/accounts">create it on Accounts</a> (the sign-in goes by WhatsApp and email). Giving a new grade for the same work replaces the old one.</p>
       <form id="sl-form" class="sl-grid">
-        <label>Sign-in ID or email<input name="email" type="email" required maxlength="254" placeholder="name@mmakf.in" /></label>
+        <label>Email, sign-in name or member number<input name="email" type="text" required maxlength="254" autocomplete="off" placeholder="name@coach.mmakf.in" /></label>
         <label>Job title <span class="sl-sub">(as you write it)</span><input name="title" maxlength="120" placeholder="e.g. Accounts executive" /></label>
         <label>Work
           <select name="functionKey" required>

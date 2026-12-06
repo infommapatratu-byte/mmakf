@@ -1,0 +1,165 @@
+---
+// /my/mail — a staff member's own MMAKF mailbox (src/db/staff-mail.ts). Connect it
+// once with its password, then write and send mail as name@department.mmakf.in.
+// Every message sent from here is kept, and the super administrator can read it;
+// the page says so before anything is sent.
+import Base from '@/layouts/Base.astro';
+import { identify, clientIp } from '@/lib/session';
+import { isConfigured, db } from '@/db';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import {
+  staffIdentity, myMailbox, myMessages, connectMailbox, disconnectMailbox, sendStaffMail,
+  MAIL_PROVIDERS, SEND_LIMITS, StaffMailError,
+} from '@/db/staff-mail';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/my?next=/my/mail', 303);
+const principal = identity.principal;
+const me = await staffIdentity(db(), principal);
+
+let error: string | null = null;
+let draft = { to: '', cc: '', subject: '', body: '' };
+if (Astro.request.method === 'POST' && me) {
+  const f = await readSubmission(Astro.request);
+  const act = String(f.get('act') ?? '');
+  const done = (msg: string) => Astro.redirect(`/my/mail?done=${encodeURIComponent(msg)}`, 303);
+  try {
+    if (act === 'connect') {
+      const rl = await rateLimit(Astro.request, 'mail-connect', 6, 3600);
+      if (!rl.ok) throw new StaffMailError('limit', 'Too many tries for now. Wait an hour, then try again.');
+      await connectMailbox(db(), principal, { userId: me.userId, provider: f.get('provider'), password: f.get('password') }, clientIp(Astro.request));
+      return done('Your mailbox is connected. You can write mail below.');
+    }
+    if (act === 'disconnect') {
+      await disconnectMailbox(db(), principal, me.userId, clientIp(Astro.request));
+      return done('Your mailbox is disconnected. Its password is no longer kept here.');
+    }
+    if (act === 'send') {
+      draft = { to: String(f.get('to') ?? ''), cc: String(f.get('cc') ?? ''), subject: String(f.get('subject') ?? ''), body: String(f.get('body') ?? '') };
+      await sendStaffMail(db(), principal, draft);
+      return done('Sent.');
+    }
+  } catch (e) {
+    if (e instanceof StaffMailError) error = e.message;
+    else { console.error('my/mail', e); error = 'Something went wrong. Nothing was sent.'; }
+  }
+}
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 160) || null;
+const mailbox = me ? await myMailbox(db(), me.userId) : null;
+const sent = me ? await myMessages(db(), me.userId, 30) : [];
+const connected = !!mailbox && mailbox.status !== 'disconnected';
+const when = (d: unknown) => (d ? new Date(d as any).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const list = (v: unknown) => (Array.isArray(v) ? v : []).join(', ');
+---
+<Base title="My MMAKF mail — MMAKF" description="Your MMAKF staff mailbox: write and send mail as your MMAKF address.">
+  <div class="ml-page">
+    <h1>My MMAKF mail</h1>
+
+    {!me && (
+      <div class="ml-card">
+        {principal.mfaSetupRequired
+          ? <p>Your staff access starts once two-step sign-in is set up. <a href="/my/security">Set it up</a>, then come back to this page.</p>
+          : <p>MMAKF mailboxes are for staff, officials, instructors and coaches, and this account holds no staff role. You sign in with your own email, member number or phone, and MMAKF writes to your own email.</p>}
+      </div>
+    )}
+
+    {me && (
+      <>
+        <p class="ml-lead">Your MMAKF address is <strong>{me.address}</strong> ({me.departmentName}). It is also what you sign in with.</p>
+        {notice && <p class="ml-ok" role="status">{notice}</p>}
+        {error && <p class="ml-err" role="alert">{error}</p>}
+
+        {connected && (
+          <section class="ml-card" aria-labelledby="ml-write">
+            <h2 id="ml-write">Write a message</h2>
+            {mailbox!.status === 'failing' && (
+              <p class="ml-err">The mail server refused this mailbox the last time: {mailbox!.lastError} If its password was changed, connect it again below.</p>
+            )}
+            <form method="post" class="ml-form">
+              <input type="hidden" name="act" value="send" />
+              <label class="input-label" for="ml-to">To</label>
+              <input class="input" id="ml-to" name="to" type="text" inputmode="email" autocomplete="off" required maxlength="2000" value={draft.to} placeholder="name@example.org, another@example.org" />
+              <label class="input-label" for="ml-cc">Cc (optional)</label>
+              <input class="input" id="ml-cc" name="cc" type="text" inputmode="email" autocomplete="off" maxlength="2000" value={draft.cc} />
+              <label class="input-label" for="ml-subject">Subject</label>
+              <input class="input" id="ml-subject" name="subject" type="text" required maxlength={SEND_LIMITS.subject} value={draft.subject} />
+              <label class="input-label" for="ml-body">Message</label>
+              <textarea class="input ml-body" id="ml-body" name="body" required maxlength={SEND_LIMITS.body} rows="10">{draft.body}</textarea>
+              <p class="ml-note">Sent from <strong>{me.address}</strong>. Mail you send from here is kept in MMAKF's records, and the super administrator can read it. Up to {SEND_LIMITS.recipients} people on one message.</p>
+              <button class="btn btn-primary ml-btn" type="submit">Send</button>
+            </form>
+            <p class="ml-small">Replies arrive in your mailbox: read them where you read this mailbox (the provider's webmail or a phone app).</p>
+          </section>
+        )}
+
+        {(!connected || mailbox!.status === 'failing') && (
+          <section class="ml-card" aria-labelledby="ml-connect">
+            <h2 id="ml-connect">{connected ? 'Connect your mailbox again' : 'Connect your mailbox'}</h2>
+            <p>The office makes the mailbox for <strong>{me.address}</strong> at the federation's mail provider and gives you its password. Enter it here once: MMAKF signs in to the mail server to check it, then keeps it locked away. It is never shown again, to anyone.</p>
+            <form method="post" class="ml-form">
+              <input type="hidden" name="act" value="connect" />
+              <label class="input-label" for="ml-provider">Mail provider</label>
+              <select class="input" id="ml-provider" name="provider">
+                {Object.entries(MAIL_PROVIDERS).map(([k, p]) => <option value={k} selected={mailbox?.provider === k}>{p.label}</option>)}
+              </select>
+              <label class="input-label" for="ml-mailbox">Mailbox</label>
+              <input class="input" type="email" id="ml-mailbox" name="mailbox" value={me.address} autocomplete="username" readonly />
+              <label class="input-label" for="ml-password">Mailbox password</label>
+              <input class="input" type="password" id="ml-password" name="password" autocomplete="current-password" required maxlength="200" />
+              <button class="btn btn-primary ml-btn" type="submit">Connect</button>
+            </form>
+          </section>
+        )}
+
+        {sent.length > 0 && (
+          <section class="ml-card" aria-labelledby="ml-sent">
+            <h2 id="ml-sent">Sent from here</h2>
+            <ul class="ml-list">
+              {sent.map((m: any) => (
+                <li>
+                  <span class="ml-when">{when(m.createdAt)}</span>
+                  <span class="ml-subj">{m.subject}</span>
+                  <span class="ml-to">to {list(m.toAddresses)}{list(m.ccAddresses) ? `, cc ${list(m.ccAddresses)}` : ''}</span>
+                  {m.status !== 'sent' && <span class="ml-fail">Not sent: {m.error}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {connected && (
+          <form method="post" class="ml-off">
+            <input type="hidden" name="act" value="disconnect" />
+            <button class="btn btn-ghost ml-btn" type="submit">Disconnect this mailbox</button>
+          </form>
+        )}
+      </>
+    )}
+  </div>
+</Base>
+
+<style>
+  .ml-page { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  .ml-page h1 { margin: 0 0 14px; }
+  .ml-lead { margin: 0 0 18px; overflow-wrap: anywhere; }
+  .ml-card { border: 1px solid rgba(0,0,0,.12); border-radius: 12px; padding: 20px; margin: 0 0 22px; background: #fff; }
+  .ml-card h2 { margin: 0 0 12px; font-size: 1.15rem; }
+  .ml-form { display: grid; gap: 6px; }
+  .ml-form .input-label { margin-top: 8px; }
+  .ml-body { min-height: 180px; resize: vertical; font: inherit; }
+  .ml-btn { min-height: 44px; margin-top: 12px; justify-self: start; }
+  .ml-note { margin: 10px 0 0; font-size: .9rem; color: #444; }
+  .ml-small { margin: 12px 0 0; font-size: .88rem; color: #555; }
+  .ml-ok { padding: 10px 14px; border-radius: 10px; background: #e8f5ec; color: #14532d; }
+  .ml-err { padding: 10px 14px; border-radius: 10px; background: #fdecec; color: #8a1c1c; }
+  .ml-list { list-style: none; margin: 0; padding: 0; }
+  .ml-list li { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid rgba(0,0,0,.08); overflow-wrap: anywhere; }
+  .ml-when { font-size: .82rem; color: #555; }
+  .ml-subj { font-weight: 700; }
+  .ml-to { font-size: .9rem; color: #444; }
+  .ml-fail { font-size: .88rem; color: #8a1c1c; }
+  .ml-off { margin-top: 8px; }
+</style>

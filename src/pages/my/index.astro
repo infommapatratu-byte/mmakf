@@ -378,10 +378,10 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           </div>
           <form id="signInForm" class="card" style="padding:28px">
             <h2 class="si-h" data-si-title>Sign in to your member area</h2>
-            <label class="input-label" for="member-email">Sign-in ID or email</label>
+            <label class="input-label" for="member-email">Email, member number or phone</label>
             <input
               class="input"
-              type="email"
+              type="text"
               id="member-email"
               name="email"
               autocomplete="username"
@@ -403,8 +403,8 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             <details id="member-reset" style="margin-top:18px">
               <summary style="cursor:pointer;color:var(--gold);font-size:.78rem">Reset password with date of birth</summary>
               <div style="margin-top:12px">
-                <label class="input-label" for="member-reset-email">Sign-in ID or email</label>
-                <input class="input" type="email" id="member-reset-email" autocomplete="username" placeholder="you@example.com" />
+                <label class="input-label" for="member-reset-email">Email, member number or phone</label>
+                <input class="input" type="text" id="member-reset-email" autocomplete="username" placeholder="you@example.com" />
                 <label class="input-label" for="member-reset-dob">Date of birth</label>
                 <input class="input" type="date" id="member-reset-dob" autocomplete="bday" />
                 <label class="input-label" for="member-reset-new" style="margin-top:12px">New password</label>

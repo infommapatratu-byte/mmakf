@@ -115,6 +115,11 @@ export type Action =
   | 'finance:read' | 'finance:write'
   | 'safeguarding:read' | 'safeguarding:write'
   | 'audit:read'
+  // Every staff mailbox and every message sent through one from the portal
+  // (src/db/staff-mail.ts). The super administrator's alone (owner, 6 December
+  // 2026: "super admin have access of all activities"): reading colleagues'
+  // mail is not part of auditing the federation's decisions.
+  | 'mail:oversee'
   | 'user:read' | 'user:write' | 'role:grant'
   // Training and engagement: the lead pipeline, institutional clients and
   // training requests. NOT folded into 'unit:*' — a state unit is part of the
@@ -516,6 +521,8 @@ const GRANTS: Record<Role, Action[]> = {
     'hiring:read', 'hiring:write', 'hiring:decide',
     // The second institution (Karate India Network): the root switches between both.
     'kin:read', 'kin:write',
+    // Staff mail, every mailbox and message (src/db/staff-mail.ts).
+    'mail:oversee',
   ],
 
   // Operational national administration — no safeguarding case access.
