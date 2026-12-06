@@ -23,7 +23,7 @@ const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 120) || null;
 <Base title="Two-step sign-in — MMAKF" description="Protect your MMAKF account with two-step sign-in.">
   <div class="mfa-page">
     <h1>Two-step sign-in</h1>
-    <MfaSetup status={status} signInHref="/my" />
+    <MfaSetup status={status} signInHref={Astro.url.searchParams.get('from') === 'admin' ? '/admin' : '/my'} />
     <SessionList sessions={sessions} notice={notice} />
   </div>
 </Base>

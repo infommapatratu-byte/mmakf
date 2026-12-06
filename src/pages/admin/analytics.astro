@@ -1,0 +1,133 @@
+---
+// /admin/analytics — the office's numbers (owner, 7 December 2026: "there is no
+// analytics" in the admin panel).
+//   · Website traffic (visitors, page views, top pages, referrers, countries,
+//     devices) is collected by Vercel Web Analytics for both sites; Vercel
+//     offers no data feed the site could read, so the page links straight to it.
+//   · The rest is counted here, from the federation's own records, for the last
+//     7 and 30 days. Nothing is estimated: a count that cannot be read says so.
+// A handful of indexed count queries, only when this page is opened.
+import AdminShell from '@/components/AdminShell.astro';
+import { isConfigured, db } from '@/db';
+import { sql } from 'drizzle-orm';
+import { identify } from '@/lib/session';
+import { canAnywhere } from '@/lib/rbac';
+import { rupees } from '@/db/public-fees';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+
+export const prerender = false;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+const canRead = Boolean(identity?.principal && canAnywhere(identity.principal, 'report:read'));
+
+const rowsOf = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
+async function count(table: string, column = 'created_at', where = ''): Promise<{ d7: number | null; d30: number | null }> {
+  try {
+    const r = rowsOf(await db().execute(sql.raw(
+      `SELECT count(*) FILTER (WHERE ${column} > now() - interval '7 days')::int AS d7, count(*) FILTER (WHERE ${column} > now() - interval '30 days')::int AS d30 FROM ${table} WHERE ${column} > now() - interval '30 days'${where ? ` AND ${where}` : ''}`,
+    )))[0];
+    return { d7: Number(r?.d7 ?? 0), d30: Number(r?.d30 ?? 0) };
+  } catch { return { d7: null, d30: null }; }
+}
+
+const LINES: Array<{ label: string; table: string; column?: string; where?: string; href?: string }> = [
+  { label: 'Orders placed', table: 'orders', href: '/admin/reconciliation' },
+  { label: 'Orders paid', table: 'orders', column: 'paid_at', href: '/admin/reconciliation' },
+  { label: 'Event registrations', table: 'event_registrations', href: '/admin/competition' },
+  { label: 'Competition entries', table: 'event_entries', href: '/admin/competition' },
+  { label: 'Institution applications', table: 'institution_applications', href: '/admin/applications' },
+  { label: 'Role applications', table: 'role_applications', href: '/admin/applications' },
+  { label: 'Coach applications', table: 'coach_applications', href: '/admin/coaches' },
+  { label: 'Job applications', table: 'job_applications', href: '/admin/hiring' },
+  { label: 'Sponsorship applications', table: 'sponsorship_applications', href: '/admin/sponsors' },
+  { label: 'Karate India Network enquiries', table: 'kin_enquiries' },
+  { label: 'Premium enquiries', table: 'premium_enquiries' },
+  { label: 'Training requests', table: 'training_requests' },
+  { label: 'Support tickets', table: 'support_tickets', href: '/admin/support' },
+  { label: 'New accounts', table: 'users' },
+];
+let lines: Array<{ label: string; href?: string; d7: number | null; d30: number | null }> = [];
+let revenue7: number | null = null;
+let revenue30: number | null = null;
+let daily: Array<{ day: string; n: number }> = [];
+if (canRead) {
+  lines = await Promise.all(LINES.map(async (l) => ({ label: l.label, href: l.href, ...(await count(l.table, l.column, l.where)) })));
+  try {
+    const r = rowsOf(await db().execute(sql.raw(
+      `SELECT coalesce(sum(total_paise) FILTER (WHERE paid_at > now() - interval '7 days'), 0)::bigint AS r7, coalesce(sum(total_paise), 0)::bigint AS r30 FROM orders WHERE paid_at > now() - interval '30 days'`,
+    )))[0];
+    revenue7 = Number(r?.r7 ?? 0); revenue30 = Number(r?.r30 ?? 0);
+  } catch { /* shown as not available */ }
+  try {
+    daily = rowsOf(await db().execute(sql.raw(
+      `SELECT to_char(d, 'DD Mon') AS day, (SELECT count(*) FROM orders o WHERE o.created_at >= d AND o.created_at < d + interval '1 day')::int AS n
+       FROM generate_series(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '13 days', date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata'), interval '1 day') AS d ORDER BY d`,
+    ))).map((x: any) => ({ day: String(x.day), n: Number(x.n) }));
+  } catch { daily = []; }
+}
+const max = Math.max(1, ...daily.map((d) => d.n));
+const money = (p: number | null) => (p == null ? 'not available' : p > 0 ? rupees(p) : '₹0');
+const num = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-IN'));
+---
+<AdminShell
+  title="Analytics"
+  requires="report:read"
+  intro="Website traffic from Vercel Web Analytics, and the federation's own activity counted from its records."
+  header={{ breadcrumbs: [{ name: 'Command', url: h('/admin') }, { name: 'Analytics', url: h('/admin/analytics') }] }}
+>
+  <section class="an-block" aria-labelledby="an-traffic">
+    <h2 id="an-traffic">Website traffic</h2>
+    <p>Visitors, page views, top pages, where visitors came from, countries and devices, for www.mmakf.in and karate.net.in, are collected by Vercel Web Analytics. Open them there (filter by host to see one site):</p>
+    <p class="an-actions">
+      <a class="an-btn" href="https://vercel.com/edurankai/mmakf/analytics" target="_blank" rel="noopener noreferrer">Open website traffic (Vercel Analytics)</a>
+      <a class="an-btn an-line" href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Google Search Console</a>
+    </p>
+  </section>
+
+  <section class="an-block" aria-labelledby="an-money">
+    <h2 id="an-money">Payments received</h2>
+    <div class="an-tiles">
+      <div class="an-tile"><span class="an-k">Last 7 days</span><span class="an-v">{money(revenue7)}</span></div>
+      <div class="an-tile"><span class="an-k">Last 30 days</span><span class="an-v">{money(revenue30)}</span></div>
+    </div>
+  </section>
+
+  {daily.length > 0 && (
+    <section class="an-block" aria-labelledby="an-daily">
+      <h2 id="an-daily">Orders placed, last 14 days</h2>
+      <ol class="an-bars">
+        {daily.map((d) => <li><span class="an-day">{d.day}</span><span class="an-bar" style={`width:${Math.round((d.n / max) * 100)}%`}></span><span class="an-n">{d.n}</span></li>)}
+      </ol>
+    </section>
+  )}
+
+  <section class="an-block" aria-labelledby="an-activity">
+    <h2 id="an-activity">Activity</h2>
+    <table class="an-table">
+      <thead><tr><th scope="col">What</th><th scope="col">Last 7 days</th><th scope="col">Last 30 days</th></tr></thead>
+      <tbody>{lines.map((l) => <tr><td>{l.href ? <a href={h(l.href)}>{l.label}</a> : l.label}</td><td>{num(l.d7)}</td><td>{num(l.d30)}</td></tr>)}</tbody>
+    </table>
+    <p class="an-small">Counted from the federation's records when this page opens. "—" means that record could not be read just now. Every new item also appears, as it happens, on <a href={h('/admin/activity')}>Activity</a>.</p>
+  </section>
+</AdminShell>
+
+<style>
+  .an-block { margin: 0 0 34px; }
+  .an-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .an-btn { display: inline-block; min-height: 44px; padding: 11px 16px; border-radius: 10px; background: #111; color: #fff; font-weight: 700; text-decoration: none; }
+  .an-line { background: #fff; color: #111; border: 1px solid #111; }
+  .an-tiles { display: flex; flex-wrap: wrap; gap: 14px; }
+  .an-tile { min-width: 180px; padding: 14px 16px; border: 1px solid rgba(0,0,0,.12); border-radius: 12px; background: #fff; }
+  .an-k { display: block; font-size: .85rem; color: #555; }
+  .an-v { display: block; font-size: 1.5rem; font-weight: 800; margin-top: 4px; }
+  .an-bars { list-style: none; padding: 0; margin: 8px 0 0; max-width: 640px; }
+  .an-bars li { display: grid; grid-template-columns: 64px minmax(0, 1fr) 40px; gap: 8px; align-items: center; margin: 4px 0; font-size: .9rem; }
+  .an-bar { display: block; height: 12px; min-width: 2px; background: #0b6bcb; border-radius: 3px; }
+  .an-n { text-align: right; font-variant-numeric: tabular-nums; }
+  .an-table { width: 100%; max-width: 720px; border-collapse: collapse; }
+  .an-table th, .an-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(0,0,0,.08); }
+  .an-table td:nth-child(n+2), .an-table th:nth-child(n+2) { text-align: right; font-variant-numeric: tabular-nums; }
+  .an-small { font-size: .9rem; color: #555; }
+</style>

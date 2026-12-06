@@ -495,6 +495,10 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       { href: '/admin/report', label: 'Reports', action: 'report:read' },
       // Where people ask for karate, the trend ahead (Holt), and the states short of clubs (src/db/demand.ts).
       { href: '/admin/demand', label: 'Demand', action: 'report:read' },
+      // Owner, 7 December 2026: "there is no analytics" in the admin panel.
+      { href: '/admin/analytics', label: 'Analytics', action: 'report:read', note: 'Website traffic and the last 30 days in numbers' },
+      { href: '/admin/activity', label: 'Activity', action: 'audit:read', note: 'Every new order, payment, application and enquiry' },
+      { href: '/admin/security', label: 'Security', action: 'audit:read', note: 'Two-step sign-in, sessions, alerts, restricted mode' },
     ],
   },
   {
