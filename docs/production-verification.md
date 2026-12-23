@@ -14,15 +14,17 @@ What runs on www.mmakf.in and www.karate.net.in, and what to check after each de
 2. Registration that keeps its purpose (issues 1–7), the checkout without delivery for a course-only basket (issue 3), and fee rows with no admission (issue 4).
 3. Safe password recovery (issue 12).
 4. Plain-language fixes on the join and portal pages (issue 15, part).
+5. Payments (24 December 2026): "Your payment is being verified. Please do not pay again." on every payment page, and no replacement payment while the first is unresolved (docs/payment-workflows.md, gap 1).
 
 **Checks run, local build:**
 
-- full test suite: 6,607 tests, all passed;
+- full test suite: 6,638 tests, all passed (one live test timed out under load and passed when run again alone);
 - typecheck clean;
 - build clean;
 - browser checks on a local preview with a throwaway database:
   - NKL campaign: 94 of 94;
-  - registration and recovery: 28 of 28.
+  - registration and recovery: 28 of 28;
+  - payment wording: 20 of 20.
 
 Deploying needs the owner's explicit word.
 
@@ -43,3 +45,5 @@ Use a private window. Make no real payment.
 | 9 | `POST /api/auth/reset-password` (any body) | 410, naming "Email me a link" |
 | 10 | Email link reset of a test account | Link arrives; after the reset, a "password was changed" email arrives |
 | 11 | karate.net.in `/recover` | Email link in Karate India Network's own name |
+| 12 | `/checkout?unpaid=MMAKF-ORD-2026-000001` | "Order MMAKF-ORD-2026-000001: the payment was not finished", with "Your payment is being verified. Please do not pay again.", in view without scrolling |
+| 13 | Optional, with a test account (it leaves an unpaid order, which expires): `/fees`, Pay online, close the window without choosing a way to pay, then Pay online again | First "The payment window was closed. If you paid in your bank or UPI app, your payment is being verified. Please do not pay again. Reference: …"; then the window opens again, because no payment was started |

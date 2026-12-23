@@ -22,6 +22,7 @@ import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { beginPayment, formatINR, OrderError } from '@/db/orders';
 import { startFeePayment, isFeePaymentError } from '@/db/public-fees';
+import { isPaymentInFlightError } from '@/db/payment-guard';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { identify, clientIp } from '@/lib/session';
@@ -136,6 +137,9 @@ export const POST: APIRoute = async ({ request }) => {
       checkout: providerOrder.checkout,
     }, 200);
   } catch (err: any) {
+    if (isPaymentInFlightError(err)) {
+      return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
+    }
     if (isFeePaymentError(err)) {
       const status = err.code === 'sign_in_required' ? 401
         : ['not_payable', 'pay_on_course_page', 'pay_elsewhere', 'admission_not_due', 'payment_in_progress', 'already_paid'].includes(err.code) ? 409 : 400;

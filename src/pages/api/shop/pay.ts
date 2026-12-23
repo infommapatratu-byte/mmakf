@@ -46,6 +46,7 @@ import { eq } from 'drizzle-orm';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { beginPayment, OrderError } from '@/db/orders';
+import { assertNoPaymentInFlight, isPaymentInFlightError } from '@/db/payment-guard';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { identify, clientIp } from '@/lib/session';
@@ -129,6 +130,8 @@ export const POST: APIRoute = async ({ request }) => {
   const idempotencyKey = crypto.randomUUID();
 
   try {
+    // Never a second gateway order while the first may have taken money (brief, section 08).
+    await assertNoPaymentInFlight(db(), { orderIds: [order.id] });
     const providerOrder = await provider.createOrder({
       // FROM THE ORDER, never from the request. beginPayment() would refuse a
       // mismatch anyway; sending the order's own figure means there is no
@@ -161,6 +164,9 @@ export const POST: APIRoute = async ({ request }) => {
       checkout: providerOrder.checkout,
     }, 200);
   } catch (err: any) {
+    if (isPaymentInFlightError(err)) {
+      return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
+    }
     if (err instanceof OrderError) {
       return json({ error: err.message, code: err.code }, err.code === 'already_paid' ? 409 : 400);
     }

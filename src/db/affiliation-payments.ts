@@ -23,6 +23,7 @@
 import { and, desc, eq, inArray, isNotNull, like, sql } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { createOrder } from '@/db/orders';
+import { assertNoPaymentInFlight } from '@/db/payment-guard';
 import type { AuditContext } from '@/db/federation';
 import { legacyAdminPrincipal } from '@/lib/rbac';
 import { publicFeeList, findFee, type PublicFee, type PublicFeeList } from '@/db/public-fees';
@@ -171,6 +172,8 @@ export async function startRenewalPayment(db: DB, input: { code: unknown; name: 
     throw new AffiliationPaymentError('fee_to_be_confirmed', 'The renewal fee is still to be confirmed by the federation office.');
   }
   const who = contact(input);
+  // Never a second renewal payment while an earlier one may have taken money (brief, section 08).
+  await assertNoPaymentInFlight(db, { keys: { refs: [{ refType: `charter_renewal:${unit.kind}`, refId: unit.id }] } });
   const order = await createOrder(db, null, {
     buyerName: who.name, email: who.email, phone: who.phone || undefined,
     lines: [{ kind: 'affiliation', description: `${unit.name} (${unit.code}) — affiliation renewal, one year`, feeCode: fee.sameAs ?? fee.code, refType: `charter_renewal:${unit.kind}`, refId: unit.id }],

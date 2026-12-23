@@ -14,6 +14,7 @@ import { beginPayment, OrderError } from '@/db/orders';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { startSponsorshipConfirmation, SponsorshipApplicationError } from '@/db/sponsorship-applications';
+import { isPaymentInFlightError } from '@/db/payment-guard';
 
 export const prerender = false;
 
@@ -43,6 +44,7 @@ export const POST: APIRoute = async ({ request }) => {
     await beginPayment(db(), order.id, { provider: provider.id, providerOrderId: providerOrder.providerOrderId, amountPaise: order.totalPaise, idempotencyKey });
     return json({ payment: 'open', orderNo: order.orderNo, amountPaise: order.totalPaise, checkout: providerOrder.checkout });
   } catch (err: any) {
+    if (isPaymentInFlightError(err)) return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
     if (err instanceof SponsorshipApplicationError) return json({ error: err.message, code: err.code }, err.code === 'not_found' ? 404 : 400);
     if (err instanceof OrderError) {
       // The fee not yet on sale (the five-minute cron puts a new fee on sale after a deploy).

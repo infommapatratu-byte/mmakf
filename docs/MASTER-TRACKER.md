@@ -132,6 +132,12 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
 
 ## 4. Phase log
 
+- **24 Dec 2026 — Payments, brief section 08.** Every page that opens a payment window says "Your
+  payment is being verified. Please do not pay again." with the reference, never "Payment received"
+  on the window's word (`src/lib/payment-messages.ts`). No replacement payment while the first is
+  unresolved: Razorpay is asked about the earlier attempt first (`src/db/payment-guard.ts`). Not
+  deployed. The running log is [implementation-progress.md](implementation-progress.md).
+
 - **23 Dec 2026 — Master corrective brief, Phase 0 and the first of Phase 1.** The audit documents
   (docs/full-platform-audit.md and the nine beside it). Registration keeps its purpose (issues 1–7):
   a chosen course is shown, not offered again; a competition, team, application or basket asks no

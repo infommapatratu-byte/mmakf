@@ -46,6 +46,13 @@ export interface VerifiedPayment {
   failureReason?: string;
 }
 
+/** One payment against a gateway order, as the gateway reports it. */
+export interface GatewayOrderPayment {
+  status: VerifiedPayment['status'];
+  /** When the gateway created it; null when it did not say. */
+  createdAt: Date | null;
+}
+
 export interface WebhookResult {
   /** False means the signature did not verify — treat the body as hostile. */
   valid: boolean;
@@ -121,6 +128,14 @@ export interface PaymentProvider {
 
   /** Authoritative state, read from the provider rather than from the client. */
   fetchPayment(providerPaymentId: string): Promise<VerifiedPayment>;
+
+  /**
+   * Every payment made against one gateway order, read from the gateway. Asked
+   * before a replacement order is opened, so a payment that may already have
+   * been taken is never paid a second time (src/db/payment-guard.ts).
+   * Optional: a provider without it cannot be asked.
+   */
+  orderPayments?(providerOrderId: string): Promise<GatewayOrderPayment[]>;
 
   refund(providerPaymentId: string, amountPaise: number, reason: string): Promise<RefundResult>;
 }

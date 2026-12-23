@@ -14,6 +14,7 @@ How money is taken on www.mmakf.in, as of 24 December 2026. Each statement names
 - **Retrying with the same idempotency key never charges twice** (`provider.ts`).
 - **Test and live keys cannot be mixed up silently.** `PAYMENT_MODE` states the intent and the key prefix states the fact; the code refuses to run when they disagree (`src/lib/payments/mode.ts`).
 - **No gateway means no Pay button.** Pages say plainly that online payment is not available (`paymentStatusReport()` in `src/lib/payments/index.ts`, `/checkout`). Manual UPI (`MMAKF_UPI_ID`) is the fallback and is never presented as instant.
+- **No replacement payment while the first is unresolved** (since 24 December 2026, `src/db/payment-guard.ts`). Before a new gateway order opens, the earlier attempts at the same purchase are found and Razorpay is asked about each (`GET /v1/orders/:id/payments`). A payment taken or held refuses the new one with "Your payment is being verified. Please do not pay again." and the earlier reference. So does a payment started in the last half hour and not finished, or a gateway that cannot be asked.
 - **Unpaid orders expire.** An order left `awaiting_payment` past `expiresAt` becomes `expired` (`src/db/orders.ts`).
 - **Reconciliation compares two independent accounts.** The gateway's own transaction export is imported and compared with what MMAKF recorded, and every difference is classified as an exception to resolve. Disputes and chargebacks have their own records (`src/db/reconciliation.ts`, `/admin/reconciliation`).
 - **No card data, CVV, UPI PIN or banking OTP** is ever handled: payment details are entered in the gateway's own window.
@@ -42,7 +43,17 @@ Each gap is also in docs/remaining-work.md.
      - back from the gateway by its cancel address (`/checkout?unpaid=`): the same words, brought into view, with a link to the order's status. The cancel address now carries the order's signed token, as the return address already did.
    - **Live status:** `/checkout`, `/events` and `/enter/<event>` link to `/shop/order/<no>?t=…`. That page now says "Order", not "Shop", when the order holds no shop item. An expired order's page no longer promises "nothing was charged".
    - **Tests:** `tests/payment-messages.test.ts` reads every page that opens a payment window and fails on the old wording.
-   - **Still open: no replacement payment while the first one's outcome is unclear.** The brief: "Never create a replacement payment while the original payment outcome is ambiguous." Today every press of Pay on an open order opens a new gateway order.
+   - **No replacement payment: done 24 December 2026 (not deployed).** The brief: "Never create a replacement payment while the original payment outcome is ambiguous." Every press of Pay used to open a new gateway order. Now `src/db/payment-guard.ts` runs first, in every flow that opens one:
+     - fees (`startFeePayment`), entries and the basket (`/api/payments/checkout`), charter renewals, sponsorship confirmations: open orders from the last 7 days for the same purchase. That is the same entry, renewal or application; the same fee for the same member record; or the same product for the same buyer. For a reference the browser sent, only the same buyer's orders count, so nobody is shown another person's order number.
+     - courses (`/api/academy` pay) and marketplace orders (`/api/shop/pay`), which pay the same order again: that order's own attempts.
+     - Razorpay is asked about each open attempt: `orderPayments()` in `src/lib/payments/razorpay.ts`, 8-second limit.
+       - Captured or authorized: refused. "Your payment is being verified. Please do not pay again. Reference: <earlier order>."
+       - Created less than 30 minutes ago: refused. "A payment for this was started and has not finished yet…"
+       - Failed, refunded, or no payment at all: the new payment goes ahead.
+       - Could not be asked: refused. "…could not be checked with the payment provider just now…"
+     - Each refusal is a 409 with `code: payment_being_verified` and the earlier `orderNo`. The pages show it as they show any refusal.
+     - Not covered: manual UPI (nothing to ask; the office confirms against the bank statement), Stripe and PayPal (no `orderPayments()` yet; they confirm with the gateway on return), payment links (one gateway order for the life of the link, so Razorpay itself refunds a second payment), and a deployment without gateway credentials.
+     - Tests: `tests/payment-guard.test.ts`, 21 tests, including a fee paid again through `startFeePayment()` against a stand-in for Razorpay's API.
 2. **States.** There is no `PROCESSING`, `AUTHORISED`, `DISPUTED` or `MANUAL_REVIEW` on the order itself. Disputes live in their own table, and payment and enrolment states are separate only in places. A transition map should be written down and enforced.
 3. **The basket lives in the browser** (`mmakf.basket.v1`, `mmakf.basket.fees.v1`). It survives sign-in, registration and refresh on one device, but not a change of device. Needed: a server-side basket with price snapshots and quote expiry.
 4. **A transactional outbox for emails after capture.** To verify: the webhook marks the order paid and then emails the receipt. An email failure must never undo a capture. Check that this order holds on every path.

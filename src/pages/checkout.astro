@@ -1484,6 +1484,8 @@ const payNote = pay.automatic
           );
         } else if (res.status === 409) {
           // out_of_stock — the server names the item and the quantity left.
+          // payment_being_verified — an earlier payment for the same purchase may
+          // have taken money; the words and its reference (src/db/payment-guard.ts).
           showError(data?.error || 'One of the items in your basket is no longer available in that quantity.');
           paint();
         } else if (res.status === 400) {

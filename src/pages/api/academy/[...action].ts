@@ -25,6 +25,7 @@ import { getDelivery, offers, defaultAttend, recordAttendMode, inPersonSeatsTake
 
 const attendOf = (v: unknown): AttendMode | null => (v === 'in_person' ? 'in_person' : v === 'online' ? 'online' : null);
 import { beginPayment, OrderError } from '@/db/orders';
+import { assertNoPaymentInFlight, isPaymentInFlightError } from '@/db/payment-guard';
 import { activeProvider, PaymentProviderError } from '@/lib/payments';
 import {
   AcademyError,
@@ -310,6 +311,9 @@ export const POST: APIRoute = async ({ params, request }) => {
           email: account?.email ?? person?.email ?? null,
           phone: person?.phone ?? null,
         });
+        // A resumed order is never given a second gateway order while the
+        // first may have taken money (brief, section 08).
+        await assertNoPaymentInFlight(db(), { orderIds: [started.orderId] });
         const idempotencyKey = crypto.randomUUID();
         const providerOrder = await provider.createOrder({
           amountPaise: started.totalPaise,
@@ -436,6 +440,9 @@ export const POST: APIRoute = async ({ params, request }) => {
   } catch (err: any) {
     if (err instanceof ForbiddenError) {
       return json({ error: 'You are not permitted to do that.' }, 403);
+    }
+    if (isPaymentInFlightError(err)) {
+      return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
     }
     if (isCoursePaymentError(err)) {
       return json({ error: err.message, code: err.code }, err.code === 'course_not_available' ? 404 : 409);

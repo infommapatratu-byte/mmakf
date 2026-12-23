@@ -56,7 +56,7 @@ import crypto from 'node:crypto';
 import {
   PaymentProviderError,
   type CreateOrderInput, type CreateOrderResult, type PaymentProvider,
-  type RefundResult, type VerifiedPayment, type WebhookResult,
+  type RefundResult, type VerifiedPayment, type WebhookResult, type GatewayOrderPayment,
 } from './provider';
 import {
   assertPaymentMode, paymentModeDecision,
@@ -606,6 +606,19 @@ export const razorpay: PaymentProvider = {
   async fetchPayment(providerPaymentId: string): Promise<VerifiedPayment> {
     if (!providerPaymentId) fail('A provider payment id is required');
     return toVerified(await call(`/payments/${encodeURIComponent(providerPaymentId)}`));
+  },
+
+  async orderPayments(providerOrderId: string): Promise<GatewayOrderPayment[]> {
+    if (!providerOrderId) fail('A provider order id is required');
+    // GET /v1/orders/:id/payments ("Fetch Payments for an Order" in Razorpay's
+    // API reference). Bounded: an answer that does not come in eight seconds
+    // is no answer, and src/db/payment-guard.ts treats it as one.
+    const body = await call(`/orders/${encodeURIComponent(providerOrderId)}/payments`, { signal: AbortSignal.timeout(8000) });
+    const items: any[] = Array.isArray(body?.items) ? body.items : [];
+    return items.map((p) => {
+      const at = Number(p?.created_at);
+      return { status: mapStatus(String(p?.status ?? '')), createdAt: Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null };
+    });
   },
 
   async refund(providerPaymentId: string, amountPaise: number, reason: string): Promise<RefundResult> {

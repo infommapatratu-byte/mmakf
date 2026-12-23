@@ -44,6 +44,7 @@ import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import * as s from '@/db/schema';
 import { feeRegister, studentRefusal, type FeeRegisterRow } from '@/db/fee-register';
 import { createOrder, federationToday } from '@/db/orders';
+import { assertNoPaymentInFlight } from '@/db/payment-guard';
 import { FEE_MASTER, FEE_GROUPS, type FeeGroup } from '@/data/fee-master-2026';
 import { FEE_ADDITIONS, FEE_AWAITING_FIGURE, FEE_HOLDS, RENEWAL_FEES, isRetiredFee } from '@/data/fee-additions-2026-11-08';
 import { ADMISSION_CODE, admissionStatus, admissionInProgress, admissionLine } from '@/db/admission';
@@ -601,6 +602,9 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   if (addAdmission && admission.owed) lines.push(admissionLine(admission.fee.label));
 
   const coupon = typeof input.coupon === 'string' && input.coupon.trim() ? [input.coupon.trim().slice(0, 40)] : [];
+  // Never a replacement payment while an earlier one for the same fee, or the
+  // same admission, may have taken money (brief, section 08).
+  await assertNoPaymentInFlight(db, { keys: { personId, feeCodes: lines.map((l) => l.feeCode).filter(Boolean) } });
   const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines, discountCodes: coupon });
 
   const notes = [

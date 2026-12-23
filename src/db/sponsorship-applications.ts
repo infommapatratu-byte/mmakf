@@ -12,6 +12,7 @@ import * as s from './schema';
 import { sponsorshipApplications, sponsorshipPackages, eventSponsors } from './sponsors.schema';
 import { allocateFederationId, writeAudit, type AuditContext } from './federation';
 import { createOrder, federationToday } from './orders';
+import { assertNoPaymentInFlight } from './payment-guard';
 import { assertCanAnywhere } from '../lib/rbac';
 import {
   safeWebsite, CONTRIBUTION_OPTIONS, BUDGET_OPTIONS, OBJECTIVE_OPTIONS,
@@ -217,6 +218,8 @@ export async function startSponsorshipConfirmation(db: DB, ref: unknown, key: un
   if (!confirmationApplies(pkg?.pricePaise == null ? null : Number(pkg.pricePaise), amount)) {
     throw new SponsorshipApplicationError('not_offered', 'Online confirmation is not open for this package; the federation office invoices it.');
   }
+  // Never a second confirmation payment while an earlier one may have taken money (brief, section 08).
+  await assertNoPaymentInFlight(db, { keys: { refs: [{ refType: 'sponsorship_application', refId: app.id }] } });
   const order = await createOrder(db, null, {
     buyerName: `${app.contactName} (${app.organisation})`.slice(0, 160),
     email: app.email ?? undefined,

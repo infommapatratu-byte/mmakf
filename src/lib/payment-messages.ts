@@ -31,3 +31,23 @@ export function paymentUnconfirmed(reference: string, again = ''): string {
 export function paymentWindowClosed(reference: string, again = ''): string {
   return `The payment window was closed. ${paymentUnconfirmed(reference, again)}`;
 }
+
+// ── When a new payment is refused (src/db/payment-guard.ts) ──
+//
+// The brief: "Never create a replacement payment while the original payment
+// outcome is ambiguous." The reference is the EARLIER order's.
+
+/** An earlier payment for the same purchase was taken or is held. */
+export function paymentInFlight(reference: string): string {
+  return `${VERIFYING} Reference: ${reference}.`;
+}
+
+/** An earlier payment was started less than half an hour ago and has not finished. */
+export function paymentPending(reference: string): string {
+  return `A payment for this was started and has not finished yet. Reference: ${reference}. If you approved it in your bank or UPI app, your payment is being verified: please do not pay again. If you did not, it lapses within half an hour, and you can then pay again.`;
+}
+
+/** The earlier payment could not be checked with the payment provider. */
+export function paymentUnchecked(reference: string): string {
+  return `An earlier payment for this, reference ${reference}, could not be checked with the payment provider just now, so a new payment has not been started. Please do not pay again yet. Try again in a few minutes, or contact the office quoting the reference.`;
+}

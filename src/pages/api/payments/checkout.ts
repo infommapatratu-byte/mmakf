@@ -23,6 +23,7 @@ import { orderToken } from '@/lib/order-token';
 import { formatMoney } from '@/db/currency';
 import { assertEntryLinesPayable, EntryFeeError } from '@/db/entry-fees';
 import { assertDelegationFeeLinesPayable } from '@/db/delegation-fees';
+import { assertNoPaymentInFlight, isPaymentInFlightError } from '@/db/payment-guard';
 
 export const prerender = false;
 
@@ -147,6 +148,17 @@ export const POST: APIRoute = async ({ request, url }) => {
     const hasProducts = lines.some((l: any) => l.kind === 'product');
     if (!lines.length && !fees.lines.length) return json({ error: 'Your basket is empty.', code: 'empty' }, 400);
 
+    // Never a replacement payment while an earlier one may have taken money
+    // (brief, section 08): the same entry, fee or product, by the same buyer.
+    // Checked before an order number is taken.
+    await assertNoPaymentInFlight(db(), { keys: {
+      refs: lines.filter((l: any) => l.refType && Number.isInteger(l.refId)).map((l: any) => ({ refType: l.refType, refId: l.refId })),
+      personId,
+      feeCodes: fees.lines.map((l: any) => l.feeCode).filter(Boolean),
+      variantIds: lines.filter((l: any) => Number.isInteger(l.variantId)).map((l: any) => l.variantId),
+      buyer: { personId, email: typeof body.email === 'string' ? body.email : null, phone: typeof body.phone === 'string' ? body.phone : null },
+    } });
+
     const order = await createOrder(db(), null, {
       ...(personId != null ? { personId } : {}),
       buyerName: typeof body.name === 'string' ? body.name : undefined,
@@ -200,6 +212,9 @@ export const POST: APIRoute = async ({ request, url }) => {
       orderUrl: `/shop/order/${encodeURIComponent(order.orderNo)}?t=${token}`,
     }, 200);
   } catch (err: any) {
+    if (isPaymentInFlightError(err)) {
+      return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
+    }
     if (isFeePaymentError(err)) {
       return json({ error: err.message, code: err.code, href: err.href }, 400);
     }

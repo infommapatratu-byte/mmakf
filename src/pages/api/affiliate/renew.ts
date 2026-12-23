@@ -16,6 +16,7 @@ import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isUndeliverableEmail, UNDELIVERABLE_EMAIL_MESSAGE } from '@/lib/email-domains';
 import { findUnitByCode, startRenewalPayment, isAffiliationPaymentError, renewalRefusal, renewalTerm } from '@/db/affiliation-payments';
 import { publicFeeList, findFee, priceText } from '@/db/public-fees';
+import { isPaymentInFlightError } from '@/db/payment-guard';
 
 export const prerender = false;
 
@@ -63,6 +64,7 @@ export const POST: APIRoute = async ({ request }) => {
     await beginPayment(db(), order.id, { provider: provider.id, providerOrderId: providerOrder.providerOrderId, amountPaise: order.totalPaise, idempotencyKey });
     return json({ ok: true, orderNo: order.orderNo, amountPaise: order.totalPaise, checkout: providerOrder.checkout, unit: { name: unit.name, code: unit.code } });
   } catch (err: any) {
+    if (isPaymentInFlightError(err)) return json({ error: err.message, code: err.code, orderNo: err.orderNo }, 409);
     if (isAffiliationPaymentError(err)) return json({ error: `${err.message} Nothing has been charged.`, code: err.code }, 409);
     if (err instanceof OrderError) return json({ error: `${err.message}. Nothing has been charged.`, code: err.code }, 400);
     if (err instanceof PaymentProviderError) return json({ error: 'The payment provider could not be reached. Nothing has been charged — please try again.', code: 'provider_error' }, 502);

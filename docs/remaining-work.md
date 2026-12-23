@@ -5,7 +5,7 @@ What is still to do under the owner's two briefs of 23 December 2026: the master
 ## Phase 1 — registration, courses, admission, basket, payments
 
 - **Payment engine** (docs/payment-workflows.md, "Gaps"):
-  - no replacement payment while the first one's outcome is unclear (the words are done, 24 December 2026);
+  - Stripe and PayPal: an `orderPayments()` for each, so the replacement-payment guard covers orders from abroad too (Razorpay done, 24 December 2026);
   - written order states and transitions;
   - a server-side basket with price snapshots and quote expiry;
   - outbox ordering for receipt emails;

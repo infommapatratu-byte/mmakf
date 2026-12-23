@@ -73,20 +73,22 @@ Run `node scripts/inventory.ts` again after adding a page, an endpoint or a role
 
   Checkout, events and entries link to the order's status page. That page says "Shop" only for a shop order. Coming back by the gateway's cancel address shows the same words, brought into view, with a status link.
 
+- **No replacement payment while the first is unresolved** (brief section 08: "Never create a replacement payment while the original payment outcome is ambiguous."). `src/db/payment-guard.ts` runs before every new gateway order. It finds the earlier attempts at the same purchase and asks Razorpay about each (`GET /v1/orders/:id/payments`). Money taken or held, a payment begun in the last half hour, or a gateway that cannot be asked: the new payment is refused with the words and the earlier reference. Failed or no payments: it goes ahead. Details in docs/payment-workflows.md, gap 1.
+
 #### Checks
 
+- `tests/payment-guard.test.ts`, 21 tests. These include a fee paid again through `startFeePayment()` against a stand-in for Razorpay's API: refused while Razorpay reports the first payment captured, and allowed once it reports it failed.
 - `tests/payment-messages.test.ts`, 10 tests. Run against the pages before the change, the same checks find all 12 old success messages and all 12 old close messages.
-- Full suite: 6,617 tests in 271 files, all passed. One old test pinned "has been submitted"; it now pins the new words.
+- Full suite: 6,638 tests in 272 files, all passed. One old test pinned "has been submitted"; it now pins the new words. One live test (`tests/live-error-disclosure.test.ts`) hit its 60-second limit while all four parts of the suite ran at once; run again on its own, all 8 of that file passed in 72 seconds.
 - Typecheck and build clean.
 - Browser check on the local preview: 20 of 20. A donation order was placed by manual UPI on the throwaway database; nothing was charged.
 
 ### Next, in order
 
-1. **No replacement payment while the first is unresolved** (docs/payment-workflows.md, gap 1): before a new gateway order for the same purchase, ask the gateway about the earlier one.
-2. **Registration Centre** (issue 8): six guided entry points instead of the dropdown.
-3. **Karate India Network** direct purchase and customer accounts (issues 9–11).
-4. **NKL sponsorship visibility** (issue 13), then deploy the campaign when the owner says so.
-5. **The recruitment rebuild brief**, starting with the evaluation fix and the résumé.
+1. **Registration Centre** (issue 8): six guided entry points instead of the dropdown.
+2. **Karate India Network** direct purchase and customer accounts (issues 9–11).
+3. **NKL sponsorship visibility** (issue 13), then deploy the campaign when the owner says so.
+4. **The recruitment rebuild brief**, starting with the evaluation fix and the résumé.
 
 ## Working notes
 
