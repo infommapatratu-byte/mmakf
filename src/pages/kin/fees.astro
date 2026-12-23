@@ -1,0 +1,114 @@
+---
+// karate.net.in/fees — every approved fee in one place (owner, 6 December 2026:
+// "it doesn't have fees and makes dedicated page make the visibility highest").
+// Figures are read live from the fee register (src/lib/kin-fees.ts); none is
+// written here. Schools, companies and institutions are quoted for their own
+// programme, and a programme whose fee is not approved yet says so.
+import KinLayout from '@/layouts/KinLayout.astro';
+import KinPageHead from '@/components/kin/KinPageHead.astro';
+import { KIN_CATEGORIES, KIN_PROGRAMMES, programmePath } from '@/data/kin/programmes';
+import { KIN_AFFILIATIONS } from '@/data/kin/sections';
+import { readKinFees, kinFeeRows, kinAdmission, kinAffiliationFee, kinProgrammePrice, kinOffer } from '@/lib/kin-fees';
+import { rupees } from '@/db/public-fees';
+import { KIN, KIN_ORIGIN } from '@/lib/kin';
+
+export const prerender = false;
+const list = await readKinFees();
+const groups = kinFeeRows(list);
+const admission = kinAdmission(list);
+const affiliation = KIN_AFFILIATIONS.map((a) => ({ a, fee: kinAffiliationFee(list, a.key) })).filter((x) => x.fee != null);
+const quoted = KIN_CATEGORIES.filter((c) => ['educational', 'corporate', 'institutional'].includes(c.key));
+const beingSet = KIN_PROGRAMMES.filter((p) => kinProgrammePrice(list, p).state === 'being_set');
+const crumbs = [{ name: 'Fees', url: '/fees' }];
+const gradingLine = groups.some((g) => g.key === 'grading') ? 'Each grading examination has its own fee, listed above under Grading examinations.' : 'Grading examinations have their own fee.';
+const catalogLd = groups.length ? {
+  '@context': 'https://schema.org', '@type': 'OfferCatalog', name: `${KIN.name} fees`, url: `${KIN_ORIGIN}/fees`,
+  itemListElement: groups.flatMap((g) => g.rows).map((r) => ({
+    ...kinOffer(r, r.programmes[0] ? `${KIN_ORIGIN}${programmePath(r.programmes[0])}` : `${KIN_ORIGIN}/fees`),
+    itemOffered: { '@type': 'Service', name: r.label, provider: { '@id': `${KIN_ORIGIN}/#organization` } },
+  })),
+} : null;
+const faq = [
+  { q: 'How do I start?', a: 'Open the programme you want and send its enquiry form. The office replies with the classes, places and times available to you, and nothing is paid before you agree.' },
+  { q: 'Is there anything to pay besides the course fee?', a: admission ? `A new student pays a one-time admission of ${admission} with the first training or course payment. ${gradingLine}` : gradingLine },
+  { q: 'What does a school or a company pay?', a: 'The fee depends on how many people take part, where and for how long, so the office sends a written quotation for your organisation.' },
+];
+const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) };
+---
+<KinLayout title="Karate course fees and affiliation fees" description="Karate fees in one place: monthly training, belt courses from white belt to Dan, one-to-one coaching, self-defence, competition training, seminars and affiliation." path="/fees" breadcrumbs={crumbs} jsonLd={[catalogLd, faqLd]}>
+  <KinPageHead eyebrow="Fees" title="Fees" lead="What each programme costs, in one place. Open a programme to see what it covers and to enquire." crumbs={crumbs}>
+    <nav class="k-jump" aria-label="Fees by type">
+      {groups.map((g) => <a href={`#${g.key}`}>{g.title}</a>)}
+      <a href="#organisations">Schools and companies</a>
+      {affiliation.length > 0 && <a href="#affiliation">Affiliation</a>}
+    </nav>
+  </KinPageHead>
+
+  <div class="k-band">
+    <div class="k-wrap k-feepage">
+      {groups.length === 0 && <p class="k-note" role="status">The fees could not be loaded just now. Please refresh the page in a minute, or <a href="/we/contact">ask the office</a>.</p>}
+      {admission && <p class="k-note">New students pay a one-time admission of <strong>{admission}</strong> with the first training or course payment.</p>}
+      {groups.map((g) => (
+        <section id={g.key} class="k-section k-anchor" aria-labelledby={`f-${g.key}`}>
+          <h2 id={`f-${g.key}`}>{g.title}</h2>
+          <p class="k-muted">{g.intro}</p>
+          <ul class="k-fees">
+            {g.rows.map((r) => (
+              <li>
+                <div>
+                  <h3>{r.label}</h3>
+                  {r.programmes.length > 0 && <p class="k-fees-for">{r.programmes.map((p, i) => <>{i > 0 && ', '}<a href={programmePath(p)}>{p.title}</a></>)}</p>}
+                </div>
+                <p class="k-fees-price">{r.price}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      <section id="organisations" class="k-section k-anchor" aria-labelledby="f-org">
+        <h2 id="f-org">Schools, companies and institutions</h2>
+        <p class="k-muted">Quoted for your organisation, by the number of people, the place and the length of the programme.</p>
+        <ul class="k-fees">
+          {quoted.map((c) => (
+            <li>
+              <div><h3><a href={`/course/${c.key}`}>{c.title}</a></h3><p class="k-fees-for">{c.strap}</p></div>
+              <p class="k-fees-price"><a class="k-btn" href={c.key === 'corporate' ? '/corporate/enquiry' : c.key === 'educational' ? '/education#enquiry' : '/we/contact'}>Ask for a quotation</a></p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {affiliation.length > 0 && (
+        <section id="affiliation" class="k-section k-anchor" aria-labelledby="f-aff">
+          <h2 id="f-aff">Affiliation</h2>
+          <p class="k-muted">Charged by the year, after the office has reviewed the application.</p>
+          <ul class="k-fees">
+            {affiliation.map(({ a, fee }) => (
+              <li>
+                <div><h3><a href={`/affiliation/${a.key}`}>{a.title}</a></h3></div>
+                <p class="k-fees-price">{rupees(fee!)} a year</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {beingSet.length > 0 && groups.length > 0 && (
+        <section class="k-section" aria-labelledby="f-set">
+          <h2 id="f-set">Fee on request</h2>
+          <p class="k-muted">Enquire on the programme's page and the office replies with its fee.</p>
+          <ul class="k-index">{beingSet.map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}</ul>
+        </section>
+      )}
+    </div>
+  </div>
+
+  <section class="k-band k-paper2" aria-labelledby="f-faq">
+    <div class="k-wrap k-narrow k-faq">
+      <h2 id="f-faq">Questions</h2>
+      {faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}
+      <div class="k-actions"><a class="k-btn" href="/course">Choose a programme</a><a class="k-btn k-btn-line" href="/we/contact">Ask the office</a></div>
+    </div>
+  </section>
+</KinLayout>

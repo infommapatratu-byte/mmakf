@@ -6,7 +6,8 @@
 // official platform"); no event record is duplicated.
 import KinLayout from '@/layouts/KinLayout.astro';
 import { KIN } from '@/lib/kin';
-import { KIN_CATEGORIES } from '@/data/kin/programmes';
+import { KIN_CATEGORIES, programmeBy, programmePath } from '@/data/kin/programmes';
+import { readKinFees, kinProgrammePrice, kinPriceLine } from '@/lib/kin-fees';
 import { isConfigured, db } from '@/db';
 import { seriesEditions, publicEdition } from '@/db/nkl';
 import { PHOTO_CREDITS, needsCredit } from '@/data/photo-credits';
@@ -16,6 +17,14 @@ export const prerender = false;
 let editions: Array<ReturnType<typeof publicEdition>> = [];
 try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).slice(0, 2).map(publicEdition) : []; } catch { editions = []; }
 const fact = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
+
+// Six programmes and what they cost, read from the approved register. The band
+// is left out while the register cannot be read.
+const feeList = await readKinFees();
+const popular = [['individual', 'karate-foundation'], ['individual', 'children-and-youth-karate'], ['individual', 'belt-progression'], ['individual', 'personal-self-defence'], ['performance', 'competitive-athlete-development'], ['individual', 'personal-karate-coaching']]
+  .map(([c, s]) => programmeBy(c, s)!)
+  .map((p) => ({ p, price: kinProgrammePrice(feeList, p) }))
+  .filter((x) => x.price.state === 'priced');
 
 // Photographs: openly licensed ones from src/data/photo-credits.ts (credited
 // at the foot of the page) and the institution's own school session.
@@ -41,6 +50,7 @@ const people = ['Students and practitioners', 'Athletes and competitors', 'Instr
         <p class="k-lead">A national-facing institutional network bringing together Karate learning, training, progression, instructors, academies, organisations, events and development programmes.</p>
         <div class="k-actions">
           <a class="k-btn" href="/course">Explore programmes</a>
+          <a class="k-btn k-btn-line" href="/fees">Fees</a>
           <a class="k-btn k-btn-line" href="/affiliation">Affiliation</a>
         </div>
       </div>
@@ -75,6 +85,24 @@ const people = ['Students and practitioners', 'Athletes and competitors', 'Instr
       </div>
     </div>
   </section>
+
+  {popular.length > 0 && (
+    <section class="k-band k-white" aria-labelledby="k-fees-h">
+      <div class="k-wrap">
+        <p class="k-eyebrow">Fees</p>
+        <h2 id="k-fees-h">What it costs to train</h2>
+        <ul class="k-fees">
+          {popular.map(({ p, price }) => (
+            <li>
+              <div><h3><a href={programmePath(p)}>{p.title}</a></h3><p class="k-fees-for">{p.summary}</p></div>
+              <p class="k-fees-price">{kinPriceLine(price)}</p>
+            </li>
+          ))}
+        </ul>
+        <div class="k-actions"><a class="k-btn" href="/fees">See all fees</a></div>
+      </div>
+    </section>
+  )}
 
   <section class="k-band k-dark" aria-labelledby="k-people-h">
     <div class="k-wrap k-split">

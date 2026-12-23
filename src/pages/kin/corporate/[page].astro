@@ -31,6 +31,7 @@ const serviceLd = {
   <div class="k-band">
     <div class="k-wrap k-narrow">
       <KinBlocks page={page} />
+      {page.slug === 'affiliation' && <p><a class="k-btn k-btn-line" href="/affiliation/corporate">Corporate affiliation: the fee and how to apply</a></p>}
       <div class="k-section">
         <KinEnquiry kind={kind} state={form} topic={path} heading={heading} intro="Tell us about your organisation and what you have in mind. We reply with a proposal; nothing is charged before you accept one." orgLabel="Company or organisation" orgRequired />
       </div>

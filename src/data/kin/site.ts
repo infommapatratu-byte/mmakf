@@ -21,6 +21,8 @@ export const KIN_NAV: KinNavItem[] = [
       { label: 'All programmes', href: '/course' },
     ],
   },
+  // Owner, 6 December 2026: fees "visibility highest". One press from every page.
+  { label: 'Fees', href: '/fees' },
   {
     label: 'Affiliation', href: '/affiliation',
     links: [
@@ -70,6 +72,7 @@ export const KIN_FOOTER: Array<{ heading: string; links: KinNavLink[] }> = [
     heading: 'Learn',
     links: [
       { label: 'All programmes', href: '/course' },
+      { label: 'Fees', href: '/fees' },
       { label: 'Education', href: '/education' },
       { label: 'Knowledge', href: '/knowledge' },
     ],

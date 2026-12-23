@@ -2,7 +2,8 @@
 // src/pages/kin/robots.txt.ts, sitemap.xml.ts and llms.txt.ts). All three are
 // built from the same in-memory page lists the site's search uses
 // (src/data/kin/pages.ts): no database query, so a crawler costs nothing.
-// They state only what the site states: no fees, counts or recognitions.
+// They state only what the site states: no counts or recognitions, and for fees
+// the address of the Fees page, which reads them live, never a copied figure.
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
 import { KIN_ALL_PAGES, KIN_NOINDEX } from '@/data/kin/pages';
 import { KIN_CATEGORIES, programmesIn } from '@/data/kin/programmes';
@@ -14,6 +15,7 @@ export function renderKinRobots(): string {
     'Allow: /',
     'Disallow: /admin',
     'Disallow: /sign-in',
+    'Disallow: /recover',
     'Disallow: /search',
     'Disallow: /api/',
     '',
@@ -44,7 +46,7 @@ export function renderKinLlms(): string {
     '',
     `${KIN.headline} ${KIN.principle}`,
     '',
-    'Fees, programme durations and any certification are published on each page once approved; where a page does not state them, they have not been approved yet. Karate India Network does not claim government recognition or statutory status.',
+    `Approved fees for programmes and affiliation are listed at ${u('/fees')} and on each programme's own page. Programmes for schools, companies and institutions are quoted for the organisation. Programme durations and any certification are published once approved; where a page does not state them, they have not been approved yet. Karate India Network does not claim government recognition or statutory status.`,
     '',
     '## Programmes',
     '',

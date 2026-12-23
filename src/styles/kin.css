@@ -33,6 +33,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* A form row is display:grid, which outranks the browser's own rule for
+   [hidden]: the sign-in page showed its two "New password" boxes to everyone. */
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body.kin {
   margin: 0;
@@ -161,6 +164,7 @@ body.kin {
 .k-dark .k-tile p { color: var(--k-on-dark-muted); }
 .k-index { list-style: none; padding: 0; margin: 0; columns: 2 260px; column-gap: 40px; }
 .k-index li { break-inside: avoid; padding: 8px 0; border-bottom: 1px solid var(--k-line); margin: 0; }
+.kin .k-index { padding-left: 0; }
 .k-index a { text-decoration: none; font-weight: 600; }
 .k-index a:hover { color: var(--k-amber-text); }
 .k-checks { list-style: none; padding: 0; }
@@ -297,5 +301,32 @@ textarea.k-input { min-height: 120px; resize: vertical; }
 .k-pcard:hover .k-pcard-t { color: var(--k-amber-text); }
 .k-pcard-d { display: block; color: var(--k-muted); font-size: 0.95rem; }
 .k-credits { font-size: 0.78rem; color: var(--k-muted); padding-top: 18px; padding-bottom: 18px; }
+.kin .k-credits { margin-inline: auto; }
 .k-credits a { color: var(--k-muted); }
 @media (prefers-reduced-motion: reduce) { .k-pcard { transition: none; } .k-pcard:hover { transform: none; } }
+
+/* Fees (6 December 2026): the price at the head of a programme, beside every
+   programme in a list, and the Fees page. */
+.k-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 22px 0 0 !important; }
+.k-price strong { font-family: var(--k-serif); font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.2; color: var(--k-yellow); }
+.k-price a { color: var(--k-on-dark); }
+.k-index-fees li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.k-idx-fee { font-size: 0.86rem; font-weight: 600; color: var(--k-amber-text); }
+.k-jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+.k-jump a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border: 1px solid var(--k-line-dark); border-radius: 999px; color: var(--k-on-dark); font-weight: 600; font-size: 0.92rem; text-decoration: none; }
+.k-jump a:hover { border-color: var(--k-amber); color: var(--k-amber); }
+.k-anchor { scroll-margin-top: 96px; }
+.k-feepage { max-width: 940px; }
+.k-feepage > .k-note { margin-bottom: 48px; }
+.k-feepage .k-section + .k-section { margin-top: 64px; }
+.k-fees { list-style: none; padding: 0 !important; margin: 20px 0 0 !important; border-top: 2px solid var(--k-ink); }
+.k-fees li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: center; padding: 18px 0; margin: 0; border-bottom: 1px solid var(--k-line); }
+.k-fees h3 { margin: 0; font-family: var(--k-sans); font-size: 1.05rem; line-height: 1.35; letter-spacing: 0; }
+.k-fees-for { margin: 4px 0 0 !important; font-size: 0.9rem; color: var(--k-muted); }
+.k-fees-price { margin: 0 !important; font-family: var(--k-serif); font-size: 1.3rem; font-weight: 700; color: var(--k-ink); text-align: right; }
+.k-fees-price .k-btn { font-family: var(--k-sans); }
+@media (max-width: 640px) {
+  .k-fees li { grid-template-columns: minmax(0, 1fr); }
+  .k-fees-price { text-align: left; }
+}
+.k-tile .k-fee-line { font-size: 0.98rem; }

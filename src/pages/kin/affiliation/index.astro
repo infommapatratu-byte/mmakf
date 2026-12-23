@@ -4,17 +4,14 @@
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
-import { isConfigured, db } from '@/db';
-import { publicFeeList } from '@/db/public-fees';
-import { kinAffiliationFee } from '@/lib/kin-fees';
+import { kinAffiliationFee, readKinFees } from '@/lib/kin-fees';
 import { rupees as formatMinor } from '@/db/public-fees';
 
 export const prerender = false;
 const people = KIN_AFFILIATIONS.filter((a) => ['individual', 'athlete', 'instructor', 'coach'].includes(a.key));
 const orgs = KIN_AFFILIATIONS.filter((a) => !people.includes(a));
-let feeList = null;
-try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
-const feeText = (key: string) => { const f = kinAffiliationFee(feeList, key); return f != null ? `${formatMinor(f)} a year` : 'Fee being set'; };
+const feeList = await readKinFees();
+const feeText = (key: string) => { const f = kinAffiliationFee(feeList, key); return f != null ? `${formatMinor(f)} a year` : 'Fee on request'; };
 ---
 <KinLayout title="Affiliation" description="Affiliation with Karate India Network for individuals, athletes, instructors, coaches, academies, clubs, dojos, districts, states, schools, colleges, universities, institutions and companies." path="/affiliation" breadcrumbs={[{ name: 'Affiliation', url: '/affiliation' }]}>
   <KinPageHead eyebrow="Affiliation" title="A structured place in the network" lead="For people and organisations who want to be part of Karate India Network: choose your category to see who it is for, what it involves and how to apply." crumbs={[{ name: 'Affiliation', url: '/affiliation' }]} />

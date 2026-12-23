@@ -114,7 +114,7 @@ describe('content: nothing unapproved is stated', () => {
   const data = ['src/data/kin/programmes.ts', 'src/data/kin/sections.ts', 'src/data/kin/site.ts', 'src/data/kin/pages.ts', 'src/lib/kin.ts']
     .map((f) => [f, readFileSync(f, 'utf8')] as const);
 
-  it('no fee, price or duration is published', () => {
+  it('no amount or duration is written in the content: fees come from the register, by code', () => {
     for (const [f, t] of data) {
       expect(t, f).not.toMatch(/₹|Rs\.? ?\d|INR ?\d|\d+ (weeks|months|hours)\b/i);
     }
@@ -164,15 +164,33 @@ describe('SEO: KIN has its own sitemap, robots and llms.txt', () => {
     expect(xml).not.toContain('mmakf');
   });
 
+  it('a price for search engines is written from whole paise, never by division', async () => {
+    const { kinOffer } = await import('../src/lib/kin-fees');
+    const offer = kinOffer({ label: 'Karate Foundation', amountPaise: 150_000, perMonth: true }, 'https://www.karate.net.in/fees');
+    expect(offer.price).toBe('1500.00');
+    expect(offer.priceSpecification).toMatchObject({ price: '1500.00', unitCode: 'MON' });
+    expect(kinOffer({ label: 'x', amountPaise: 150_050, perMonth: false }, 'u').price).toBe('1500.50');
+    expect(readFileSync('src/lib/kin-fees.ts', 'utf8')).not.toMatch(/amountPaise\s*\//);
+  });
+
+  it('what a KIN page marks hidden stays hidden', () => {
+    // .k-field and .k-form set display:grid, which beats the browser's [hidden]
+    // rule, so the sign-in page asked everyone for a "New password" as well.
+    expect(readFileSync('src/styles/kin.css', 'utf8')).toMatch(/^\[hidden\] \{ display: none !important; \}$/m);
+  });
+
   it('robots.txt names the KIN sitemap and never disallows the site', () => {
     const r = renderKinRobots();
     expect(r).toContain(`Sitemap: ${KIN_ORIGIN}/sitemap.xml`);
     expect(r).not.toMatch(/^Disallow: \/$/m);
+    for (const p of ['/admin', '/sign-in', '/recover']) expect(r).toContain(`Disallow: ${p}\n`);
+    expect(kinSitemapPaths()).not.toContain('/recover');
   });
 
-  it('llms.txt describes KIN without fees or recognitions', () => {
+  it('llms.txt points to the Fees page, and copies no figure and claims no recognition', () => {
     const t = renderKinLlms();
     expect(t.startsWith('# Karate India Network')).toBe(true);
+    expect(t).toContain(`${KIN_ORIGIN}/fees`);
     expect(t).not.toMatch(/₹|recogni[sz]ed by|WKF/);
   });
 
@@ -235,8 +253,8 @@ describe('enquiries: recorded, deduplicated, and read only with KIN access', () 
 describe('the pages exist for every menu section', () => {
   it('has a page for each top-level KIN section, a 404, robots, sitemap, llms, search, desk and sign-in', () => {
     const must = [
-      'index.astro', '404.astro', '[...rest].astro', 'robots.txt.ts', 'sitemap.xml.ts', 'llms.txt.ts', 'search.astro', 'sign-in.astro', 'admin/index.astro',
-      'course/index.astro', 'course/[category]/index.astro', 'course/[category]/[slug].astro',
+      'index.astro', '404.astro', '[...rest].astro', 'robots.txt.ts', 'sitemap.xml.ts', 'llms.txt.ts', 'search.astro', 'sign-in.astro', 'recover.astro', 'security.astro', 'admin/index.astro',
+      'fees.astro', 'course/index.astro', 'course/[category]/index.astro', 'course/[category]/[slug].astro',
       'corporate/index.astro', 'corporate/[page].astro', 'corporate/enquiry.astro',
       'affiliation/index.astro', 'affiliation/[category].astro',
       'launch-and-growth/index.astro', 'launch-and-growth/[area].astro',
@@ -252,6 +270,112 @@ describe('the pages exist for every menu section', () => {
     const first = KIN_PROGRAMMES[0];
     expect(programmeBy(first.category, first.slug)).toBeTruthy();
     expect(programmeBy(first.category, 'no-such-programme')).toBeFalsy();
+  });
+});
+
+describe('programme fees (owner, 6 December 2026: "it doesn\'t have fees … make the visibility highest")', () => {
+  const list = (over: Record<string, any> = {}): any => {
+    const base: Record<string, any> = {
+      'admission.academy': { amountPaise: 50000, kind: 'membership' },
+      'training.online.standard.month': { amountPaise: 150000, kind: 'training', perMonth: true },
+      'training.onsite.standard.student-month': { amountPaise: 150000, kind: 'training', perMonth: true },
+      'course.shotokan.01-taste-the-discipline': { amountPaise: 800000, kind: 'course' },
+      'programme.advanced-self-defence': { amountPaise: 3000000, kind: 'course' },
+      'womens-self-defence.onsite.batch.month': { amountPaise: 1800000, kind: 'training', perMonth: true },
+      'seminar.referee': { amountPaise: 250000, kind: 'event_entry' },
+      'programme.instructor-development': { amountPaise: null, state: 'to_be_confirmed', kind: 'event_entry' },
+    };
+    return { registerLoaded: true, groups: [{ fees: Object.entries({ ...base, ...over }).map(([code, f]) => ({ code, state: 'payable', perMonth: false, ...f })) }] };
+  };
+  const at = (category: string, slug: string) => programmeBy(category, slug)!;
+
+  it('every fee a programme names is a real register code with a KIN label, on the Fees page exactly once', async () => {
+    const { KIN_PROGRAMME_FEES, KIN_FEE_LABELS, KIN_FEE_GROUPS } = await import('../src/lib/kin-fees');
+    const { FEE_MASTER } = await import('../src/data/fee-master-2026');
+    const { FEE_ADDITIONS } = await import('../src/data/fee-additions-2026-11-08');
+    const known = new Set<string>([...FEE_MASTER, ...FEE_ADDITIONS].map((f: any) => f.code));
+    const paths = new Set(KIN_PROGRAMMES.map((p) => `${p.category}/${p.slug}`));
+    const grouped = KIN_FEE_GROUPS.flatMap((g) => g.codes);
+    expect(new Set(grouped).size).toBe(grouped.length);
+    const used = new Set<string>();
+    for (const [path, entry] of Object.entries(KIN_PROGRAMME_FEES)) {
+      expect(paths.has(path), path).toBe(true);
+      expect(entry.codes.length, path).toBeGreaterThan(0);
+      for (const c of entry.codes) used.add(c);
+    }
+    for (const c of used) {
+      expect(known.has(c), c).toBe(true);
+      expect(KIN_FEE_LABELS[c], c).toBeTruthy();
+      expect(grouped, c).toContain(c);
+    }
+    // A group of its own (the grading examinations) holds fees no programme is sold under.
+    const { FEE_AWAITING_FIGURE } = await import('../src/data/fee-additions-2026-11-08');
+    const standalone = KIN_FEE_GROUPS.filter((g) => g.standalone).flatMap((g) => g.codes);
+    for (const c of standalone) {
+      expect(known.has(c) || FEE_AWAITING_FIGURE.some((f: any) => f.code === c), c).toBe(true);
+      expect(KIN_FEE_LABELS[c], c).toBeTruthy();
+      expect(used.has(c), c).toBe(false);
+    }
+    expect(grouped.filter((c) => !used.has(c) && !standalone.includes(c))).toEqual([]);
+    expect(Object.keys(KIN_FEE_LABELS).sort()).toEqual([...new Set([...used, ...standalone])].sort());
+    // KIN's own words: no other institution is named in a price.
+    for (const l of Object.values(KIN_FEE_LABELS)) expect(l).not.toMatch(/MMAKF|WKF/);
+  });
+
+  it('prices a programme from the register, and a women-only class never sets everyone\'s price', async () => {
+    const { kinProgrammePrice, kinPriceLine } = await import('../src/lib/kin-fees');
+    const foundation = kinProgrammePrice(list(), at('individual', 'karate-foundation'));
+    expect(foundation).toMatchObject({ state: 'priced', from: '₹1,500 a month', admissionApplies: true });
+    expect(kinPriceLine(kinProgrammePrice(list(), at('individual', 'beginner-karate')))).toBe('From ₹1,500 a month');
+    const sd = kinProgrammePrice(list(), at('individual', 'personal-self-defence')) as any;
+    expect(sd.from).toBe('₹30,000 for the course');
+    expect(sd.options.map((o: any) => o.price)).toEqual(['₹30,000 for the course', '₹18,000 a month']);
+    expect(kinProgrammePrice(list(), at('professional', 'referee-development'))).toMatchObject({ from: '₹2,500 a seminar', admissionApplies: false });
+    // A change in the register is a change here.
+    expect(kinPriceLine(kinProgrammePrice(list({ 'training.online.standard.month': { amountPaise: 160000, kind: 'training', perMonth: true } }), at('individual', 'kata-development')))).toBe('From ₹1,500 a month');
+  });
+
+  it('the grading examination fees the register holds are on the Fees page, and set no programme\'s price', async () => {
+    const { kinFeeRows, kinProgrammePrice, KIN_FEE_GROUPS } = await import('../src/lib/kin-fees');
+    const { FEE_MASTER } = await import('../src/data/fee-master-2026');
+    const { FEE_AWAITING_FIGURE } = await import('../src/data/fee-additions-2026-11-08');
+    const grading = KIN_FEE_GROUPS.find((g) => g.key === 'grading')!;
+    expect(grading.standalone).toBe(true);
+    const register = [...FEE_MASTER, ...FEE_AWAITING_FIGURE].filter((f: any) => f.kind === 'grading').map((f: any) => f.code);
+    expect([...grading.codes].sort()).toEqual([...new Set(register)].sort());
+    const withExam = list({ 'grading.kyu.yellow': { amountPaise: 100000, kind: 'grading' } });
+    expect(kinFeeRows(withExam).find((g) => g.key === 'grading')!.rows.map((r) => [r.label, r.price])).toEqual([['Yellow belt examination', '₹1,000']]);
+    expect((kinProgrammePrice(withExam, at('individual', 'belt-progression')) as any).options.some((o: any) => o.code.startsWith('grading.'))).toBe(false);
+    expect(kinFeeRows(list()).some((g) => g.key === 'grading')).toBe(false);
+  });
+
+  it('never prints an unapproved figure: says quoted, on request or unavailable instead', async () => {
+    const { kinProgrammePrice, kinPriceLine, kinFeeRows, kinAdmission } = await import('../src/lib/kin-fees');
+    expect(kinPriceLine({ state: 'being_set' })).toBe('Fee on request');
+    expect(kinProgrammePrice(list(), at('professional', 'karate-instructor-development'))).toEqual({ state: 'being_set' });
+    expect(kinProgrammePrice(list(), at('individual', 'physical-conditioning'))).toEqual({ state: 'being_set' });
+    for (const [c, s] of [['educational', 'school-karate'], ['corporate', 'corporate-karate'], ['institutional', 'academy-development']]) {
+      expect(kinProgrammePrice(list(), at(c, s))).toEqual({ state: 'quoted' });
+      expect(kinProgrammePrice(null, at(c, s))).toEqual({ state: 'quoted' });
+    }
+    expect(kinProgrammePrice(null, at('individual', 'adult-karate'))).toEqual({ state: 'unavailable' });
+    for (const p of KIN_PROGRAMMES) expect(kinPriceLine(kinProgrammePrice(null, p))).not.toMatch(/₹|\d/);
+    expect(kinFeeRows(null)).toEqual([]);
+    expect(kinFeeRows(list()).flatMap((g) => g.rows).some((r) => r.code === 'programme.instructor-development')).toBe(false);
+    expect(kinAdmission(list())).toBe('₹500');
+    expect(kinAdmission(null)).toBeNull();
+  });
+
+  it('the fee is on every programme page, beside every programme in the lists, and one press from every page', () => {
+    const page = (f: string) => readFileSync(join('src/pages/kin', f), 'utf8');
+    expect(page('course/[category]/[slug].astro')).toContain('<strong>{kinPriceLine(price)}</strong>');
+    expect(page('course/[category]/index.astro')).toContain('kinPriceLine(kinProgrammePrice(fees, p))');
+    expect(page('course/index.astro')).toContain('kinPriceLine(kinProgrammePrice(fees, p))');
+    expect(page('index.astro')).toContain('href="/fees"');
+    expect(KIN_NAV.some((n) => n.href === '/fees')).toBe(true);
+    expect(kinSitemapPaths()).toContain('/fees');
+    expect(searchKin('fees')[0].path).toBe('/fees');
+    for (const f of ['fees.astro', 'index.astro', 'course/index.astro', 'course/[category]/index.astro', 'course/[category]/[slug].astro']) expect(page(f), f).not.toMatch(/₹/);
   });
 });
 

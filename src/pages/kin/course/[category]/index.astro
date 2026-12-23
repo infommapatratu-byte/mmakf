@@ -3,15 +3,19 @@
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import { categoryByKey, programmesIn, programmePath } from '@/data/kin/programmes';
+import { readKinFees, kinProgrammePrice, kinPriceLine } from '@/lib/kin-fees';
 
 export const prerender = false;
 const key = String(Astro.params.category ?? '');
 const c = categoryByKey(key);
 if (!c) return Astro.rewrite('/kin/404');
 const list = programmesIn(c.key);
+const fees = await readKinFees();
 ---
 <KinLayout title={c.title} description={`${c.title} from Karate India Network: ${c.strap.toLowerCase()}. ${list.length} programmes, each with its own page.`} path={`/course/${c.key}`} breadcrumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }]}>
-  <KinPageHead eyebrow="Course" title={c.title} lead={c.intro} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }]} />
+  <KinPageHead eyebrow="Course" title={c.title} lead={c.intro} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }]}>
+    <div class="k-actions"><a class="k-btn" href="/fees">See all fees</a></div>
+  </KinPageHead>
   <div class="k-band">
     <div class="k-wrap">
       <div class="k-cols-2">
@@ -19,6 +23,7 @@ const list = programmesIn(c.key);
           <a class="k-tile" href={programmePath(p)}>
             <h3>{p.title}</h3>
             <p>{p.summary}</p>
+            <p class="k-fee-line">{kinPriceLine(kinProgrammePrice(fees, p))}</p>
           </a>
         ))}
       </div>

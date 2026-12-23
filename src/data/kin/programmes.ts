@@ -1,13 +1,13 @@
 // Karate India Network: the programme catalogue (owner's specification of
 // 3 December 2026, "Complete course architecture — /course").
 //
-// WHAT THIS FILE DOES NOT SAY. No fee, no approved duration, no accreditation
-// and no qualification is stated for any programme: none has been approved for
-// Karate India Network ("Do not invent course fees, approved durations,
-// accreditation or qualifications. Unconfirmed commercial details should use a
-// genuine enquiry workflow"). Each programme page says so and offers the
-// enquiry form (src/db/kin-enquiries.ts). What a programme covers and how it
-// is run is described plainly, without promises of results.
+// WHAT THIS FILE DOES NOT SAY. No amount, no approved duration, no
+// accreditation and no qualification is written here ("Do not invent course
+// fees, approved durations, accreditation or qualifications. Unconfirmed
+// commercial details should use a genuine enquiry workflow"). Fees come from
+// the approved register, by code (src/lib/kin-fees.ts); every programme page
+// also has the enquiry form (src/db/kin-enquiries.ts). What a programme covers
+// and how it is run is described plainly, without promises of results.
 
 export interface KinFaq { q: string; a: string }
 
@@ -47,7 +47,7 @@ export const KIN_CATEGORIES: KinCategory[] = [
     safety: ['A warm-up and cool-down in every session', 'Partner work only under supervision, at the participant\'s level', 'A health declaration before starting; anyone with a medical condition consults a doctor first', 'Children train with a guardian\'s consent and are never left unsupervised'],
     faq: [
       { q: 'Do I need any experience?', a: 'Not for the foundation and beginner programmes. Intermediate and advanced programmes ask for the grade or experience stated on their page.' },
-      { q: 'What does it cost and how long does it run?', a: 'Fees and durations are published on each programme once approved. Until then, send an enquiry and the office answers with the arrangements available near you.' },
+      { q: 'What does it cost?', a: 'Each programme page shows its fee, or "Fee on request" where the office gives it in reply to your enquiry, and the Fees page lists every fee together. Regular training is charged by the month and a belt course by the course. Send an enquiry and the office replies with the classes and times available to you before anything is paid.' },
       { q: 'Can I train online?', a: 'Theory, kata study and supervised solo practice can be done online. Partner work and sparring are taught in person.' },
     ],
   },

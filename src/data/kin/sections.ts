@@ -79,7 +79,7 @@ export const KIN_CORPORATE: KinPage[] = [
     lead: 'A structured pathway for an organisation to take part in the Karate India Network ecosystem.',
     blocks: [
       { heading: 'What affiliation can include', points: ['A corporate institutional profile, published with your consent', 'Employee programme management', 'Organisation-level participation', 'Corporate training initiatives', 'Participation in applicable events', 'Publishing your corporate Karate activity', 'Coordination of institutional programmes'] },
-      { heading: 'How to apply', body: 'Corporate affiliation follows the affiliation process: application, documents, verification and approval. Fees are published once approved.' },
+      { heading: 'How to apply', body: 'Corporate affiliation follows the affiliation process: application, documents, verification and approval. The annual fee is on the Corporate affiliation page.' },
     ],
   },
   {

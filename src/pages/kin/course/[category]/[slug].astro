@@ -1,13 +1,15 @@
 ---
 // karate.net.in/course/<family>/<programme> — one programme, with every
-// section the specification lists and a real enquiry form. Fees, durations
-// and certification are stated only once approved; until then the page says so.
+// section the specification lists and a real enquiry form. The fee is at the
+// top and in full below, read from the approved register (src/lib/kin-fees.ts).
+// Durations and certification are stated only once approved.
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import KinEnquiry from '@/components/kin/KinEnquiry.astro';
 import { categoryByKey, programmeBy, programmePath, relatedTo } from '@/data/kin/programmes';
 import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
+import { readKinFees, kinProgrammePrice, kinPriceLine, kinAdmission, kinOffer } from '@/lib/kin-fees';
 
 export const prerender = false;
 const c = categoryByKey(String(Astro.params.category ?? ''));
@@ -17,6 +19,9 @@ const path = programmePath(p);
 const form = await kinEnquiryPost(Astro, 'programme', { path, topic: path });
 if (form instanceof Response) return form;
 const related = relatedTo(p);
+const list = await readKinFees();
+const price = kinProgrammePrice(list, p);
+const admission = price.state === 'priced' && price.admissionApplies ? kinAdmission(list) : null;
 const courseLd = {
   '@context': 'https://schema.org',
   '@type': 'Course',
@@ -27,18 +32,20 @@ const courseLd = {
   audience: { '@type': 'Audience', audienceType: p.participants },
   teaches: p.objectives,
   inLanguage: 'en-IN',
+  ...(price.state === 'priced' ? { offers: price.options.map((o) => kinOffer({ ...o, perMonth: o.unit === 'month' }, `${KIN_ORIGIN}${path}`)) } : {}),
 };
 const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: c.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) };
 const sections = [
-  ['overview', 'Overview'], ['participants', 'Who it is for'], ['objectives', 'Learning objectives'], ['curriculum', 'Curriculum'],
+  ['fees', 'Fees'], ['overview', 'Overview'], ['participants', 'Who it is for'], ['objectives', 'Learning objectives'], ['curriculum', 'Curriculum'],
   ['delivery', 'Delivery'], ['assessment', 'Assessment'], ['outcomes', 'Expected outcomes'], ['equipment', 'Equipment'],
-  ['safety', 'Safety'], ['fees', 'Fees and duration'], ['enquiry', 'Enquire'], ['faq', 'Questions'],
+  ['safety', 'Safety'], ['enquiry', 'Enquire'], ['faq', 'Questions'],
 ];
 ---
 <KinLayout title={`${p.title} — ${c.title.replace(/ programmes$/, '')} programme`} description={p.summary} path={path}
   breadcrumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]} jsonLd={[courseLd, faqLd]}>
   <KinPageHead eyebrow={c.title} title={p.title} lead={p.summary} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]}>
-    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire about this programme</a></div>
+    <p class="k-price"><strong>{kinPriceLine(price)}</strong>{price.state === 'priced' && price.options.length > 1 && <a href="#fees">All {price.options.length} options</a>}</p>
+    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire about this programme</a><a class="k-btn k-btn-line" href="/fees">All fees</a></div>
   </KinPageHead>
   <div class="k-band">
     <div class="k-wrap k-split k-split-toc">
@@ -46,6 +53,19 @@ const sections = [
         <ul>{sections.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ul>
       </nav>
       <div class="k-narrow">
+        <section id="fees" class="k-section k-anchor">
+          <h2>Fees</h2>
+          {price.state === 'priced' && (
+            <>
+              <ul class="k-fees">{price.options.map((o) => <li><div><h3>{o.label}</h3></div><p class="k-fees-price">{o.price}</p></li>)}</ul>
+              {price.note && <p class="k-small k-muted" style="margin-top:14px">{price.note}</p>}
+              {admission && <p class="k-small k-muted" style="margin-top:14px">A new student also pays a one-time admission of {admission} with the first payment.</p>}
+            </>
+          )}
+          {price.state === 'quoted' && <p class="k-note">Quoted for your organisation, by the number of people, the place and the length of the programme. <a href="#enquiry">Send an enquiry</a> and the office replies with a written quotation.</p>}
+          {price.state === 'being_set' && <p class="k-note"><a href="#enquiry">Send an enquiry</a> and the office replies with the fee.</p>}
+          {price.state === 'unavailable' && <p class="k-note">The fee could not be loaded just now. Please refresh the page in a minute, or <a href="#enquiry">send an enquiry</a>.</p>}
+        </section>
         <section id="overview" class="k-section"><h2>Overview</h2><p>{p.summary}</p></section>
         <section id="participants" class="k-section">
           <h2>Who it is for</h2>
@@ -61,11 +81,7 @@ const sections = [
         <section id="outcomes" class="k-section"><h2>Expected outcomes</h2><ul class="k-checks">{p.outcomes.map((x) => <li>{x}</li>)}</ul></section>
         <section id="equipment" class="k-section"><h2>Equipment</h2><ul class="k-checks">{c.equipment.map((x) => <li>{x}</li>)}</ul></section>
         <section id="safety" class="k-section"><h2>Safety</h2><ul class="k-checks">{c.safety.map((x) => <li>{x}</li>)}</ul></section>
-        <section id="fees" class="k-section">
-          <h2>Fees and duration</h2>
-          <p class="k-note">Fees, the programme's duration and any certificate it carries are published here once approved. Until then, send an enquiry: we reply with the arrangements available for you, and nothing is charged before you agree.</p>
-        </section>
-        <div class="k-section"><KinEnquiry kind="programme" state={form} topic={path} heading={`Enquire about ${p.title}`} intro="Tell us who would take part and where. We reply with the options available." /></div>
+        <div class="k-section"><KinEnquiry kind="programme" state={form} topic={path} heading={`Enquire about ${p.title}`} intro="Tell us who would take part and where. We reply with the places, times and length available, and nothing is charged before you agree." /></div>
         <section id="faq" class="k-section k-faq">
           <h2>Questions</h2>
           {c.faq.map((f) => <details><summary>{f.q}</summary><p>{f.a}</p></details>)}

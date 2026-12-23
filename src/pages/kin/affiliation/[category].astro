@@ -7,9 +7,7 @@ import KinPageHead from '@/components/kin/KinPageHead.astro';
 import KinEnquiry from '@/components/kin/KinEnquiry.astro';
 import { KIN_AFFILIATIONS, KIN_AFFILIATION_STEPS } from '@/data/kin/sections';
 import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
-import { isConfigured, db } from '@/db';
-import { publicFeeList } from '@/db/public-fees';
-import { kinAffiliationFee } from '@/lib/kin-fees';
+import { kinAffiliationFee, readKinFees } from '@/lib/kin-fees';
 import { rupees as formatMinor } from '@/db/public-fees';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
 
@@ -22,8 +20,7 @@ const form = await kinEnquiryPost(Astro, 'affiliation', { path, topic: a.key, or
 if (form instanceof Response) return form;
 const crumbs = [{ name: 'Affiliation', url: '/affiliation' }, { name: a.title, url: path }];
 const others = KIN_AFFILIATIONS.filter((x) => x.key !== a.key);
-let feeList = null;
-try { feeList = isConfigured() ? await publicFeeList(db()) : null; } catch { feeList = null; }
+const feeList = await readKinFees();
 const fee = kinAffiliationFee(feeList, a.key);
 const serviceLd = {
   '@context': 'https://schema.org', '@type': 'Service', name: a.title, description: a.description, url: `${KIN_ORIGIN}${path}`,
@@ -46,7 +43,7 @@ const serviceLd = {
         <h2>Fee</h2>
         {fee != null
           ? <p class="k-fee"><strong>{formatMinor(fee)}</strong> a year. It is paid only after the office has reviewed your application and told you the next step; nothing is charged when you apply.</p>
-          : <p class="k-note">The fee for this category is being set and is published here once approved. Nothing is charged before then.</p>}
+          : <p class="k-note">The office gives the fee for this category in its reply to your application. Nothing is charged when you apply.</p>}
       </section>
       <div class="k-section">
         <KinEnquiry kind="affiliation" state={form} topic={a.key} heading={`Apply: ${a.title.toLowerCase()}`} intro="The office reviews every application and replies with the next step." orgLabel={isOrg ? 'Name of the organisation' : 'Club or academy you train with (if any)'} orgRequired={isOrg} showDesignation={isOrg} />

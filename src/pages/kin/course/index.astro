@@ -4,15 +4,19 @@ import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import { KIN_CATEGORIES, programmesIn, programmePath } from '@/data/kin/programmes';
 import { KIN_ORIGIN } from '@/lib/kin';
+import { readKinFees, kinProgrammePrice, kinPriceLine } from '@/lib/kin-fees';
 
 export const prerender = false;
+const fees = await readKinFees();
 const listLd = {
   '@context': 'https://schema.org', '@type': 'ItemList', name: 'Karate India Network programmes',
   itemListElement: KIN_CATEGORIES.flatMap((c) => programmesIn(c.key)).map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.title, url: `${KIN_ORIGIN}${programmePath(p)}` })),
 };
 ---
 <KinLayout title="All programmes" description="Every Karate India Network programme: individual, performance, professional, educational, corporate and institutional Karate programmes, each with its own page." path="/course" breadcrumbs={[{ name: 'Course', url: '/course' }]} jsonLd={[listLd]}>
-  <KinPageHead eyebrow="Course" title="Programmes" lead="Six families of programmes, from a first Karate class to the development of whole institutions. Each programme has its own page with what it covers, who it is for and how to enquire." crumbs={[{ name: 'Course', url: '/course' }]} />
+  <KinPageHead eyebrow="Course" title="Programmes" lead="Six families of programmes, from a first Karate class to the development of whole institutions. Each programme has its own page with what it covers, who it is for, what it costs and how to enquire." crumbs={[{ name: 'Course', url: '/course' }]}>
+    <div class="k-actions"><a class="k-btn" href="/fees">See all fees</a></div>
+  </KinPageHead>
   <div class="k-band">
     <div class="k-wrap">
       <nav aria-label="Programme families" style="margin-bottom:40px">
@@ -28,14 +32,14 @@ const listLd = {
               <h2 id={`h-${c.key}`}><a href={`/course/${c.key}`} style="text-decoration:none">{c.title}</a></h2>
               <p class="k-muted">{c.strap}</p>
             </div>
-            <ul class="k-index">
-              {programmesIn(c.key).map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}
+            <ul class="k-index k-index-fees">
+              {programmesIn(c.key).map((p) => <li><a href={programmePath(p)}>{p.title}</a> <span class="k-idx-fee">{kinPriceLine(kinProgrammePrice(fees, p))}</span></li>)}
             </ul>
           </div>
           <hr class="k-rule" />
         </section>
       ))}
-      <p class="k-note">Fees, durations and any certification are published on a programme's page once approved. Until then, every programme page has an enquiry form.</p>
+      <p class="k-note">Every approved fee is on the <a href="/fees">Fees page</a>. Each programme page has an enquiry form for places, times and length.</p>
     </div>
   </div>
 </KinLayout>

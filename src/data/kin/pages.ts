@@ -9,6 +9,7 @@ export interface KinPageEntry { path: string; title: string; description: string
 export const KIN_STATIC_PAGES: KinPageEntry[] = [
   { path: '/', title: 'Karate India Network', description: 'Karate India. Move forward. A national institutional network for Karate learning, instructors, academies, organisations, events and development programmes.', section: 'Home' },
   { path: '/course', title: 'All programmes', description: 'Every Karate India Network programme: individual, performance, professional, educational, corporate and institutional.', section: 'Course' },
+  { path: '/fees', title: 'Fees', description: 'Karate course fees and affiliation fees: monthly training, belt courses, self-defence, competition training, one-to-one coaching and seminars.', section: 'Fees', keywords: 'fee fees price prices cost charges monthly admission payment how much' },
   { path: '/corporate', title: 'Corporate', description: 'Karate, workplace self-defence, wellness, leadership, corporate sport, CSR, partnerships and sponsorship for organisations.', section: 'Corporate' },
   { path: '/corporate/enquiry', title: 'Corporate enquiry', description: 'Ask Karate India Network for a corporate programme proposal.', section: 'Corporate' },
   { path: '/affiliation', title: 'Affiliation', description: 'Affiliation with Karate India Network for individuals, athletes, instructors, coaches, academies, clubs, dojos, districts, states, schools, colleges, universities, institutions and companies.', section: 'Affiliation' },
