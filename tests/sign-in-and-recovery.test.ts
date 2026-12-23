@@ -9,12 +9,12 @@ import { and, eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import * as w from '../src/db/workforce.schema';
 import { __setTestClient } from '../src/db';
-import { createUser, grantRole, resolvePrincipal, signIn, resetPasswordByDob } from '../src/db/users';
+import { createUser, grantRole, resolvePrincipal, signIn } from '../src/db/users';
 import { createAccount, credentialMessage } from '../src/db/accounts';
 import { signInBase, allocateSignInId, ensureSignInIds, contactEmail, userBySignIn } from '../src/db/sign-in-ids';
 import { accountCandidates, createAccountsFor } from '../src/db/account-candidates';
 import { linkTo } from '../src/lib/surface';
-import { sendResetCode, resetWithCode, sendNewPassword, setRecoveryAnswers, resetWithAnswers, CODE_TRIES, SENDS_PER_HOUR, sendResetLink, resetLinkWorks, resetWithLink, LINK_HOURS } from '../src/db/account-recovery';
+import { sendResetCode, resetWithCode, safeNextPath, CODE_TRIES, SENDS_PER_HOUR, sendResetLink, resetLinkWorks, resetWithLink, LINK_HOURS } from '../src/db/account-recovery';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
 
 process.env.DATABASE_URL = 'postgresql://sign-in-test/pglite';
@@ -267,7 +267,7 @@ describe('getting back into an account', () => {
     sent.length = 0;
     await sendResetLink(db, signInOf(r));
     const third = linkOf(sent[0].text);
-    expect(await resetPasswordByDob(db, signInOf(r), '1990-01-01', 'a brand new passphrase 2')).toBe(false);   // no DOB on record: refused, nothing changes
+    expect(await resetWithCode(db, signInOf(r), '000000', 'a brand new passphrase 2')).toBe(false);   // a code never sent: refused, nothing changes
     expect(await resetLinkWorks(db, third)).toBe(true);
     const [u] = await db.select().from(s.users).where(eq(s.users.id, r.userId));
     await db.update(s.users).set({ sessionEpoch: (u.sessionEpoch ?? 0) + 1 } as any).where(eq(s.users.id, r.userId));   // as a password change does
@@ -350,6 +350,12 @@ describe('getting back into an account', () => {
       // A template Meta has not approved is never used.
       await db.update(whatsappTemplates).set({ status: 'PENDING' }).where(eq(whatsappTemplates.name, 'mmakf_login_code'));
       expect(await sendResetCodeByWhatsApp(db, signInOf(r), new Date(), fetchSpy as any)).toBe('not-sent');
+      // An office account gets no code on WhatsApp, even with everything else in place: it uses the emailed link.
+      await db.update(whatsappTemplates).set({ status: 'APPROVED' }).where(eq(whatsappTemplates.name, 'mmakf_login_code'));
+      await grantRole(db, sys, { userId: r.userId, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null });
+      const before = calls.length;
+      expect(await sendResetCodeByWhatsApp(db, signInOf(r), new Date(), fetchSpy as any)).toBe('not-sent');
+      expect(calls).toHaveLength(before);
     } finally {
       for (const k of Object.keys(env)) delete process.env[k];
     }
@@ -367,49 +373,112 @@ describe('getting back into an account', () => {
     ]);
   });
 
-  it('2. an emailed new password works beside the old one, and must then be changed', async () => {
-    mailbox();
-    sent.length = 0;
-    expect(await sendNewPassword(db, signInId)).toBe('sent');
-    const newPw = sent[0].text.match(/New password: (\S+)/)![1];
-    // The old password still works: a stranger asking locks nobody out.
+  it('2. no password is ever emailed, and one emailed before the change no longer signs in', async () => {
+    // Master corrective brief, issue 12: "Never email plaintext passwords."
+    const user = await userBySignIn(db, signInId);
+    const { hashPassword } = await import('../src/lib/password');
+    await db.update(s.users).set({ tempPasswordHash: await hashPassword('an emailed temporary password'), tempPasswordExpiresAt: new Date(Date.now() + 3_600_000) } as any).where(eq(s.users.id, user.id));
+    expect((await signIn(db, signInId, 'an emailed temporary password')).ok).toBe(false);
     expect((await signIn(db, signInId, 'a brand new passphrase 1')).ok).toBe(true);
-    const r = await signIn(db, signInId, newPw);
-    expect(r).toMatchObject({ ok: true, user: { mustChangePassword: true } });
+    const recovery = await import('../src/db/account-recovery');
+    for (const gone of ['sendNewPassword', 'resetWithAnswers', 'setRecoveryAnswers', 'recoveryQuestionsSet', 'RECOVERY_QUESTIONS', 'TEMP_PASSWORD_HOURS']) expect(recovery, gone).not.toHaveProperty(gone);
+    const users = await import('../src/db/users');
+    for (const gone of ['resetPasswordByDob', 'resetPasswordByRegistration']) expect(users, gone).not.toHaveProperty(gone);
+    // Nothing that sends mail says "New password:" any more.
+    expect(readFileSync('src/db/account-recovery.ts', 'utf8')).not.toMatch(/New password: \$\{/);
   });
 
   it('only a few sends an hour per account', async () => {
     mailbox();
     const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Isha Kapoor', email: 'isha@example.com' });
     for (let i = 0; i < SENDS_PER_HOUR; i++) expect(await sendResetCode(db, signInOf(r))).toBe('sent');
-    expect(await sendNewPassword(db, signInOf(r))).toBe('not-sent');
+    expect(await sendResetLink(db, signInOf(r))).toBe('not-sent');
   });
 
-  it('3. the date of birth, with the sign-in ID', async () => {
-    expect(await resetPasswordByDob(db, dobAccount, '2001-04-10', 'a brand new passphrase 3')).toBe(false);
-    expect(await resetPasswordByDob(db, dobAccount, '2001-04-09', 'a brand new passphrase 3')).toBe(true);
-    expect((await signIn(db, dobAccount, 'a brand new passphrase 3')).ok).toBe(true);
+  it('3. the date of birth, the registration code and recovery questions open nothing: each old door answers 410 with the way that works', async () => {
+    // Master corrective brief, issue 12: "Do not allow date of birth alone to reset an account."
+    const call = async (mod: any, url: string, body: unknown) => (await mod.POST({ request: new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })) as Response;
+    const dob = await call(await import('../src/pages/api/auth/reset-password'), 'https://www.mmakf.in/api/auth/reset-password', { email: signInId, dob: '2001-04-09', newPassword: 'a brand new passphrase 3', confirm: 'a brand new passphrase 3' });
+    expect(dob.status).toBe(410);
+    expect((await dob.json()).error).toContain('/account/recover');
+    const questions = await call(await import('../src/pages/api/auth/recovery-questions'), 'https://www.mmakf.in/api/auth/recovery-questions', { answers: [] });
+    expect(questions.status).toBe(410);
+    const recover = await import('../src/pages/api/auth/recover');
+    for (const action of ['send-new-password', 'reset-with-answers']) {
+      const r = await call(recover, 'https://www.mmakf.in/api/auth/recover', { action, signIn: signInId, dob: '2001-04-09', answers: [], newPassword: 'a brand new passphrase 3', confirm: 'a brand new passphrase 3' });
+      expect(r.status, action).toBe(410);
+      expect((await r.json()).error, action).toContain('Email me a link');
+    }
+    // The password did not change.
+    expect((await signIn(db, signInId, 'a brand new passphrase 3')).ok).toBe(false);
+    expect((await signIn(db, signInId, 'a brand new passphrase 1')).ok).toBe(true);
+    // And no page offers them.
+    const page = readFileSync('src/pages/account/recover.astro', 'utf8');
+    for (const step of ['send-new-password', 'dob', 'reset-with-answers']) expect(page).not.toContain(`data-step="${step}"`);
+    expect(page).not.toMatch(/type="date"|RECOVERY_QUESTIONS|temporary password/);
+    for (const f of ['src/pages/my/index.astro', 'src/pages/admin/index.astro']) {
+      const src = readFileSync(f, 'utf8');
+      expect(src, f).not.toMatch(/Reset password with date of birth|\/api\/auth\/reset-password|member-reset|resetSubmit/);
+    }
+    expect(readFileSync('src/pages/admin/password.astro', 'utf8')).not.toMatch(/rqForm|recovery-questions|RECOVERY_QUESTIONS/);
   });
 
-  it('4. two recovery questions, with the date of birth on record; wrong answers count towards the lock', async () => {
-    const user = await userBySignIn(db, signInId);
-    await expect(setRecoveryAnswers(db, user.id, [{ key: 'first-school', answer: 'x' }, { key: 'birth-town', answer: 'Ranchi' }])).rejects.toMatchObject({ code: 'short_answer' });
-    await setRecoveryAnswers(db, user.id, [{ key: 'first-school', answer: "St. Xavier's" }, { key: 'birth-town', answer: 'Ranchi' }]);
-    const stored = await db.select().from(s.securityAnswers).where(eq(s.securityAnswers.userId, user.id));
-    expect(stored.map((r: any) => r.answerHash).join(' ')).not.toMatch(/ranchi|xavier/i);   // hashed
-    const answers = [{ key: 'first-school', answer: 'st xaviers' }, { key: 'birth-town', answer: '  RANCHI ' }];
-    expect(await resetWithAnswers(db, signInId, answers, '1999-01-01', 'a brand new passphrase 4')).toBe(false);   // wrong date of birth
-    expect(await resetWithAnswers(db, signInId, [answers[0], { key: 'birth-town', answer: 'Patna' }], '2001-04-09', 'a brand new passphrase 4')).toBe(false);
-    expect(await resetWithAnswers(db, signInId, answers, '2001-04-09', 'a brand new passphrase 4')).toBe(true);
-    expect((await signIn(db, signInId, 'a brand new passphrase 4')).ok).toBe(true);
-    const [after] = await db.select().from(s.users).where(eq(s.users.id, user.id));
-    expect(after.failedAttempts).toBe(0);
+  it('every reset is confirmed to the account\'s own email; a privileged account\'s reset also alerts the office', async () => {
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Uma Pillai', email: 'uma.pillai@example.com' });
+    await sendResetLink(db, signInOf(r));
+    expect(await resetWithLink(db, linkOf(sent[0].text), 'a brand new passphrase 1')).toBe(true);
+    const notice = sent.find((m) => /password was changed/i.test(m.subject));
+    expect(notice).toMatchObject({ to: 'uma.pillai@example.com', subject: 'Your MMAKF password was changed' });
+    expect(notice!.text).toContain('signed out');
+    expect(notice!.text).not.toContain('a brand new passphrase 1');
+    // Nobody but the holder: no office alert for an ordinary member.
+    const { securityEvents } = await import('../src/db/security-events');
+    expect(await db.select().from(securityEvents).where(and(eq(securityEvents.userId, r.userId), eq(securityEvents.kind, 'password_reset_privileged')))).toHaveLength(0);
+    // An office account: the holder is told, and so is the office, at once.
+    const staff = await createUser(db, { email: 'desk.head@example.com', password: 'correct horse battery staple 9' });
+    await grantRole(db, sys, { userId: staff.id, role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null });
+    sent.length = 0;
+    expect(await sendResetLink(db, 'desk.head@example.com')).toBe('sent');
+    expect(await resetWithLink(db, linkOf(sent[0].text), 'a brand new passphrase 2')).toBe(true);
+    const ev = await db.select().from(securityEvents).where(and(eq(securityEvents.userId, staff.id), eq(securityEvents.kind, 'password_reset_privileged')));
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ severity: 'high', detail: { via: 'emailed_link' } });
+    expect(sent.some((m) => m.to === 'desk.head@example.com' && /password was changed/i.test(m.subject))).toBe(true);
+    expect(sent.some((m) => /security HIGH/i.test(m.subject))).toBe(true);
+    // The token is never in the alert.
+    expect(sent.filter((m) => /security/i.test(m.subject)).map((m) => m.text).join(' ')).not.toMatch(/link=/);
+  });
+
+  it('the link brings the person back to the page they started from, and only to a page of this site', async () => {
+    expect(safeNextPath('/enter/NKL-2027')).toBe('/enter/NKL-2027');
+    expect(safeNextPath('/checkout?x=1#pay')).toBe('/checkout?x=1#pay');
+    for (const bad of ['//evil.example', 'https://evil.example/', '/a b', '/a\\b', 'enter', '', null, `/${'x'.repeat(300)}`]) expect(safeNextPath(bad), String(bad)).toBe('');
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Vikram Rao', email: 'vikram.rao@example.com' });
+    expect(await sendResetLink(db, signInOf(r), new Date(), 'mmakf', '/enter/NKL-2027')).toBe('sent');
+    expect(sent[0].text).toMatch(/\/account\/recover\?link=[A-Za-z0-9_-]{43}&next=%2Fenter%2FNKL-2027\n/);
+    sent.length = 0;
+    expect(await sendResetLink(db, signInOf(r), new Date(), 'mmakf', 'https://evil.example/')).toBe('sent');
+    expect(sent[0].text).not.toContain('next=');
+    // The page keeps it for the "Sign in" button after the reset, and /my sends it on.
+    const page = readFileSync('src/pages/account/recover.astro', 'utf8');
+    expect(page).toContain("const next = safeNextPath(Astro.url.searchParams.get('next'));");
+    expect(page).toContain('href={signInHref}');
+    expect(page).toContain('<input type="hidden" name="next" value={next} />');
+    const my = readFileSync('src/pages/my/index.astro', 'utf8');
+    expect(my).toContain("`/account/recover?next=${encodeURIComponent(nextParam)}` : '/account/recover'");
   });
 
   it('every reset ends the other sessions and is audited', async () => {
     const user = await userBySignIn(db, signInId);
     const rows = await db.select().from(s.auditEvents).where(and(eq(s.auditEvents.entityType, 'user'), eq(s.auditEvents.entityId, String(user.id)), eq(s.auditEvents.action, 'password_reset')));
-    expect(rows.map((r: any) => r.newValue?.via).filter(Boolean)).toEqual(expect.arrayContaining(['emailed_code', 'emailed_new_password', 'recovery_questions']));
+    const vias = rows.map((r: any) => r.newValue?.via).filter(Boolean);
+    expect(vias).toContain('emailed_code');
+    expect(vias).not.toEqual(expect.arrayContaining(['emailed_new_password']));
+    expect(vias).not.toEqual(expect.arrayContaining(['recovery_questions']));
     const all = await db.select().from(s.auditEvents).where(and(eq(s.auditEvents.entityType, 'user'), eq(s.auditEvents.action, 'password_reset')));
     expect(all.map((r: any) => r.newValue?.via)).toContain('emailed_link');
     expect(user.sessionEpoch).toBeGreaterThan(0);
@@ -471,11 +540,11 @@ describe('getting back into an account', () => {
   it('the recovery page is linked from both sign-in forms, and is not for search engines', () => {
     expect(readFileSync('src/pages/admin/index.astro', 'utf8')).toContain("href={linkTo(surface, '/account/recover')}");
     const my = readFileSync('src/pages/my/index.astro', 'utf8');
-    expect(my).toContain('href="/account/recover"');
+    expect(my).toContain('href={recoverHref}>Forgotten your password?</a>');
     expect(my).toContain('not the password of your email mailbox');
     const page = readFileSync('src/pages/account/recover.astro', 'utf8');
     expect(page).toContain("'X-Robots-Tag', 'noindex'");
-    for (const step of ['send-link', 'reset-with-link', 'send-code-whatsapp', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);
+    for (const step of ['send-link', 'reset-with-link', 'send-code-whatsapp', 'reset-with-code']) expect(page).toContain(`data-step="${step}"`);
     // The link is the first way, open; its secret leaves the address bar and is never sent on as a referrer.
     expect(page.indexOf('data-step="send-link"')).toBeLessThan(page.indexOf('data-step="send-code-whatsapp"'));
     expect(page).toContain("'Referrer-Policy', 'no-referrer'");

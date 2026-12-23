@@ -630,12 +630,9 @@ const nothingAtAll = dependants.length === 0 && pending.length === 0;
                 <div class="fm-pending">
                   <h2 class="fm-h2">Claims awaiting the federation’s decision</h2>
                   <p class="fm-note">
-                    A claimed relationship confers nothing at all until the
-                    federation has checked it, so these are listed without the
-                    person they name. That is not a display choice — the record
-                    is not read while the claim is unverified, because confirming
-                    that it points at somebody real would already be more than a
-                    claim is worth.
+                    The federation checks every family link before it opens a
+                    record to you. Until then, the person's details stay hidden,
+                    to protect them.
                   </p>
                   <ul class="fm-claims">
                     {pending.map((c) => (

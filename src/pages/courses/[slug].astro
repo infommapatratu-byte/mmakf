@@ -145,7 +145,7 @@ const courseLd = course ? courseGraph({
               {!viewer ? (
                 <>
                   <a class="btn btn-primary" href={signInHref}>Sign in to enrol</a>
-                  <a class="btn btn-ghost" href="/register">New? Create an account</a>
+                  <a class="btn btn-ghost" href={`/register?next=${encodeURIComponent(`/courses/${slug}`)}`}>New? Create an account</a>
                 </>
               ) : viewer.facts.attributable && viewer.facts.hasPerson ? (
                 <a class="btn btn-primary" href={enrolHref}>Enrol and pay</a>

@@ -16,8 +16,6 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import * as s from './schema';
 import { bindingGrades } from './staff-grades.schema';
 import { roleNeedsMfa } from './mfa-accounts';
-import * as o from './operations.schema';
-import * as e from './engagement.schema';
 import { hashPassword, verifyPassword, needsRehash, equalizeTiming, passwordProblem } from '@/lib/password';
 import { ROLES, type Binding, type Principal, type Role, type ScopeType } from '@/lib/rbac';
 import { writeAudit, type AuditContext } from './federation';
@@ -98,20 +96,11 @@ export async function signIn(
     return { ok: false, reason: 'locked' };
   }
 
-  let good = await verifyPassword(pw, row.passwordHash);
+  const good = await verifyPassword(pw, row.passwordHash);
 
-  // An emailed new password (src/db/account-recovery.ts): it works beside the
-  // old one until it expires; used once, it becomes the password, and a new
-  // one must be chosen straight away.
-  if (!good && row.tempPasswordHash && row.tempPasswordExpiresAt && new Date(row.tempPasswordExpiresAt).getTime() > Date.now()
-    && await verifyPassword(pw, row.tempPasswordHash)) {
-    await db.update(s.users).set({
-      passwordHash: row.tempPasswordHash, tempPasswordHash: null, tempPasswordExpiresAt: null, mustChangePassword: 'yes', updatedAt: new Date(),
-    }).where(eq(s.users.id, row.id));
-    row.mustChangePassword = 'yes';
-    row.passwordHash = row.tempPasswordHash;
-    good = true;
-  }
+  // An emailed new password used to work here beside the old one. Emailing
+  // passwords was withdrawn on 23 December 2026 (src/db/account-recovery.ts),
+  // and one sent before then no longer signs in: only the password itself does.
 
   if (!good) {
     const failed = (row.failedAttempts ?? 0) + 1;
@@ -313,88 +302,10 @@ export async function changePassword(
   });
 }
 
-/**
- * Reset a person's password after DOB verification.
- *
- * The email or sign-in ID identifies the account; the date of birth is the
- * recovery factor. The caller must rate-limit this operation and use the
- * generic failure result so it cannot be used to enumerate accounts.
- */
-export async function resetPasswordByDob(
-  db: DB,
-  email: unknown,
-  dob: unknown,
-  newPassword: string
-): Promise<boolean> {
-  const addr = normalizeEmail(email);
-  const birthDate = typeof dob === 'string' ? dob.trim() : '';
-  const account = await bySignIn(db, addr);
-  const row = account
-    ? (await db
-      .select({ id: s.users.id, personId: s.users.personId, storedDob: s.persons.dob })
-      .from(s.users)
-      .leftJoin(s.persons, eq(s.users.personId, s.persons.id))
-      .where(eq(s.users.id, account.id))
-      .limit(1))[0]
-    : null;
-
-  if (!row || !row.personId || !row.storedDob || row.storedDob !== birthDate) {
-    await equalizeTiming(newPassword);
-    return false;
-  }
-
-  const problem = passwordProblem(newPassword);
-  if (problem) throw new Error(problem);
-
-  await db
-    .update(s.users)
-    .set({
-      passwordHash: await hashPassword(newPassword),
-      failedAttempts: 0,
-      lockedUntil: null,
-      mustChangePassword: 'no',
-      sessionEpoch: sql`${s.users.sessionEpoch} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(eq(s.users.id, row.id));
-
-  return true;
-}
-
-/** Reset an institution/affiliate account using its MMAKF registration code. */
-export async function resetPasswordByRegistration(
-  db: DB,
-  registrationNumber: unknown,
-  email: unknown,
-  newPassword: string
-): Promise<boolean> {
-  const code = typeof registrationNumber === 'string' ? registrationNumber.trim().toUpperCase() : '';
-  const addr = normalizeEmail(email);
-  const row = (
-    await db
-      .select({ id: s.users.id })
-      .from(s.users)
-      .innerJoin(o.institutionUsers, eq(o.institutionUsers.userId, s.users.id))
-      .innerJoin(e.institutions, eq(e.institutions.id, o.institutionUsers.institutionId))
-      .where(and(eq(s.users.email, addr), eq(e.institutions.code, code)))
-      .limit(1)
-  )[0];
-  if (!row) {
-    await equalizeTiming(newPassword);
-    return false;
-  }
-  const problem = passwordProblem(newPassword);
-  if (problem) throw new Error(problem);
-  await db.update(s.users).set({
-    passwordHash: await hashPassword(newPassword),
-    failedAttempts: 0,
-    lockedUntil: null,
-    mustChangePassword: 'no',
-    sessionEpoch: sql`${s.users.sessionEpoch} + 1`,
-    updatedAt: new Date(),
-  }).where(eq(s.users.id, row.id));
-  return true;
-}
+// Resetting a password with the date of birth, or with an institution's
+// registration code, was withdrawn on 23 December 2026 (master corrective
+// brief, issue 12: "Do not allow date of birth alone to reset an account").
+// Both can be learnt by others. The ways back in are in src/db/account-recovery.ts.
 
 /**
  * Bind a role to a user. Authorisation is the caller's responsibility and must

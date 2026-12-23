@@ -262,7 +262,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
             <div class="tw-card">
               <h2>Sign in to register your team</h2>
               <p>Team registration is for a club's administrator or a state's team manager.</p>
-              <p class="tw-row"><a class="btn btn-primary" href={`/my?next=${encodeURIComponent(SELF)}`}>Sign in</a> <a class="btn btn-ghost" href="/register">Register</a></p>
+              <p class="tw-row"><a class="btn btn-primary" href={`/my?next=${encodeURIComponent(SELF)}`}>Sign in</a> <a class="btn btn-ghost" href={`/register?next=${encodeURIComponent(SELF)}`}>Register</a></p>
             </div>
           ) : !isOpen && teams.length === 0 ? (
             <div class="tw-card"><p>Registration for this competition is not open. <a href={`/competitions?event=${event.id}`}>See the event page</a>.</p></div>
@@ -372,7 +372,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
                           </label>
                           <button class="btn btn-primary">Add to the team</button>
                         </form>
-                      ) : <p class="tw-dim">Everyone on your member register is already in the team. A new athlete is first <a href="/register">registered with MMAKF</a>.</p>
+                      ) : <p class="tw-dim">Everyone on your member register is already in the team. A new athlete is first <a href={`/register?next=${encodeURIComponent(`/enter/${encodeURIComponent(code)}`)}`}>registered with MMAKF</a>.</p>
                     )}
                   </div>
 

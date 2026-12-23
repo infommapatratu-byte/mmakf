@@ -163,29 +163,6 @@ const WEBSITE_PARTS: Array<{ label: string; links: Array<{ href: string; label: 
           <div id="loginErr" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
           <button type="submit" class="btn btn-primary" style="width:100%;margin-top:20px;justify-content:center">Sign in</button>
 
-          <details style="margin-top:18px">
-            <summary style="cursor:pointer;font-size:.78rem;color:var(--gold);font-family:var(--font-display);letter-spacing:.04em">Reset password with date of birth</summary>
-            <div style="margin-top:12px">
-              <label class="input-label" for="reset-email">Sign-in name or email</label>
-              <input class="input" type="email" id="reset-email" autocomplete="username" placeholder="name@department.mmakf.in" />
-              <label class="input-label" for="reset-dob">Date of birth</label>
-              <input class="input" type="date" id="reset-dob" autocomplete="bday" />
-              <label class="input-label" for="reset-new-password" style="margin-top:12px">New password</label>
-              <div style="position:relative">
-                <input class="input" type="password" id="reset-new-password" autocomplete="new-password" style="padding-right:72px" />
-                <button type="button" class="reset-password-toggle" data-target="reset-new-password" aria-controls="reset-new-password" aria-pressed="false" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:8px;font-family:var(--font-display);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);cursor:pointer">Show</button>
-              </div>
-              <label class="input-label" for="reset-confirm-password" style="margin-top:12px">Repeat new password</label>
-              <div style="position:relative">
-                <input class="input" type="password" id="reset-confirm-password" autocomplete="new-password" style="padding-right:72px" />
-                <button type="button" class="reset-password-toggle" data-target="reset-confirm-password" aria-controls="reset-confirm-password" aria-pressed="false" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:8px;font-family:var(--font-display);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);cursor:pointer">Show</button>
-              </div>
-              <div id="resetErr" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
-              <button type="button" id="resetSubmit" class="btn btn-ghost" style="width:100%;margin-top:14px;justify-content:center">Reset password</button>
-              <p style="margin:10px 0 0;font-size:.8rem"><a class="text-gold" href={linkTo(surface, '/account/recover')}>Other ways back in: a code or a new password by email, recovery questions</a></p>
-            </div>
-          </details>
-
           {/* One press to the page that works (owner, 6 December 2026: "unable to
               access the admin portal"). This used to open a note saying to
               contact the federation office, which the owner of a locked account IS. */}
@@ -199,18 +176,6 @@ const WEBSITE_PARTS: Array<{ label: string; links: Array<{ href: string; label: 
     </section>
 
     <script>
-      document.querySelectorAll<HTMLButtonElement>('.reset-password-toggle').forEach((button) => {
-        button.addEventListener('click', () => {
-          const input = document.getElementById(button.dataset.target || '') as HTMLInputElement | null;
-          if (!input) return;
-          const revealed = input.type === 'text';
-          input.type = revealed ? 'password' : 'text';
-          button.textContent = revealed ? 'Show' : 'Hide';
-          button.setAttribute('aria-pressed', String(!revealed));
-          input.focus();
-        });
-      });
-
       // The Quick-links buttons. Delegated so the markup carries no inline
       // JavaScript — see the note beside them for what inline cost here.
       document.addEventListener('click', (e) => {
@@ -305,37 +270,6 @@ const WEBSITE_PARTS: Array<{ label: string; links: Array<{ href: string; label: 
         err.textContent = message;
         err.style.display = 'block';
         f.querySelector('input[name=password]').select();
-      });
-
-      const resetButton = document.getElementById('resetSubmit');
-      resetButton?.addEventListener('click', async () => {
-        const resetErr = document.getElementById('resetErr');
-        const email = String((document.getElementById('reset-email') as HTMLInputElement)?.value || '').trim();
-        const dob = String((document.getElementById('reset-dob') as HTMLInputElement)?.value || '');
-        const newPassword = String((document.getElementById('reset-new-password') as HTMLInputElement)?.value || '');
-        const confirm = String((document.getElementById('reset-confirm-password') as HTMLInputElement)?.value || '');
-        if (resetErr) resetErr.style.display = 'none';
-        resetButton.setAttribute('disabled', 'true');
-        const response = await fetch('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, dob, newPassword, confirm }),
-        }).catch(() => null);
-        resetButton.removeAttribute('disabled');
-        const body = await response?.json().catch(() => ({}));
-        if (response?.ok) {
-          if (resetErr) {
-            resetErr.textContent = 'Password updated. Sign in with your new password.';
-            resetErr.style.color = 'var(--gold-2)';
-            resetErr.style.display = 'block';
-          }
-          return;
-        }
-        if (resetErr) {
-          resetErr.textContent = body?.error || 'Password reset could not be completed.';
-          resetErr.style.color = 'var(--red-2)';
-          resetErr.style.display = 'block';
-        }
       });
     </script>
   ) : (

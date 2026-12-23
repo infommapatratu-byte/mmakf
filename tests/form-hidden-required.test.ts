@@ -13,7 +13,10 @@
 //
 // The rule enforced here: inside a <form>, no control in a CLOSED <details> may
 // carry `required`. (An `open` details is visible, so it is allowed.) A section
-// with its own workflow validates in its own handler, as the reset section does.
+// with its own workflow validates in its own handler.
+//
+// The date-of-birth section itself was withdrawn on 23 December 2026 (master
+// corrective brief, issue 12): neither sign-in form holds a reset any more.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -71,18 +74,17 @@ describe('no form is blocked by a required field the user cannot see', () => {
     expect(offenders, 'a required control hidden in a closed <details> blocks its whole form').toEqual([]);
   });
 
-  it('the two sign-in forms specifically keep their own fields required and the reset fields optional', () => {
-    for (const [file, formId, resetId] of [
-      ['src/pages/my/index.astro', 'signInForm', 'member-reset-email'],
-      ['src/pages/admin/index.astro', 'loginForm', 'reset-email'],
+  it('the two sign-in forms keep their own fields required, hold no date-of-birth reset, and link to the recovery page', () => {
+    for (const [file, formId] of [
+      ['src/pages/my/index.astro', 'signInForm'],
+      ['src/pages/admin/index.astro', 'loginForm'],
     ]) {
       const src = readFileSync(file, 'utf8');
       const form = forms(src).find((f) => f.text.includes(`id="${formId}"`));
       expect(form, `${file} has its sign-in form`).toBeTruthy();
-      const reset = form!.text.match(new RegExp(`<input[^>]*id="${resetId}"[^>]*>`))?.[0] ?? '';
-      expect(reset, `${file}: the reset email field exists`).not.toBe('');
-      expect(reset, `${file}: the hidden reset field must not be required`).not.toMatch(/\srequired/);
       expect(form!.text, `${file}: the password is still required`).toMatch(/type="password"[^>]*name="password"[^>]*required|name="password"[^>]*required/);
+      expect(form!.text, `${file}: no date-of-birth reset inside the sign-in form`).not.toMatch(/type="date"|reset-email|<details/);
+      expect(form!.text, `${file}: one press to the recovery page`).toMatch(/href=\{recoverHref\}|'\/account\/recover'/);
     }
   });
 });

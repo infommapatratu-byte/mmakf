@@ -1,65 +1,56 @@
-// Getting back into an account (owner, 15 November 2026): "the password can be
-// reset by one-time authentication, DOB, some question based password, or
-// automated regeneration of new password".
+// Getting back into an account.
 //
 //   1. A RESET LINK, emailed to the person's own email (owner, 23 December
 //      2026: "that reset link should be valid for whole day", "one time
 //      only"). It works for 24 hours and once: choosing a new password with
-//      it, or changing the password any other way, spends it.
+//      it, or changing the password any other way, spends it. Only a hash of
+//      its 32 random bytes is kept.
 //   1b. A ONE-TIME CODE on WhatsApp, to a number on their record that agreed
 //      to messages (or by email, the older way): six digits, valid for
-//      fifteen minutes, five tries; then they choose a new password.
-//   2. A NEW PASSWORD, made for them and emailed: it works beside the old one
-//      for a day, so a stranger asking for one locks nobody out; signing in
-//      with it means choosing a new password at once (src/db/users.ts).
-//   3. DATE OF BIRTH with the sign-in ID or email (src/db/users.ts,
-//      resetPasswordByDob, which already existed).
-//   4. TWO RECOVERY QUESTIONS the person set themselves, with their date of
-//      birth when the register holds one.
-//   And the office can always issue a new one-time password (/admin/accounts).
+//      fifteen minutes, five tries; then they choose a new password. Not for
+//      privileged accounts (office, staff, officials): they use the link.
+//   And the office can always issue a one-time password (/admin/accounts),
+//   shown to the officer, never emailed by the system.
 //
-// Codes and new passwords go only to the person's OWN email — never to the
-// sign-in ID, which is not a mailbox — or, for a code, to their WhatsApp
-// through the approved AUTHENTICATION template mmakf_login_code, which is
-// inert until WhatsApp is connected and Meta has approved it. Every answer to the public is the same
-// whether or not the account exists, so none of this tells a stranger who has
-// an account. Every reset ends every session and is audited.
+// WITHDRAWN on 23 December 2026 (master corrective brief, issue 12: "Remove
+// insecure recovery methods. Never email plaintext passwords." / "Do not allow
+// date of birth alone to reset an account."): a new password made and emailed,
+// a reset with the date of birth, and two recovery questions. A date of birth
+// and the answers to such questions can be learnt by others; a password sent
+// by email stays readable in the mailbox. The answers already given stay in
+// security_answers, hashed and unused, until the office decides to delete them.
+//
+// Codes and links go only to the person's OWN email — never to the sign-in ID,
+// which is not a mailbox — or, for a code, to their WhatsApp through the
+// approved AUTHENTICATION template mmakf_login_code, which is inert until
+// WhatsApp is connected and Meta has approved it. Every answer to the public is
+// the same whether or not the account exists, so none of this tells a stranger
+// who has an account. Every reset ends every session, is audited, and is
+// confirmed by email to the account's own address; a reset of a privileged
+// account also alerts the office at once (src/db/security-events.ts), and its
+// two-step sign-in is still asked for afterwards.
 
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import * as s from './schema';
-import { hashPassword, verifyPassword, equalizeTiming, passwordProblem } from '@/lib/password';
+import { hashPassword, equalizeTiming, passwordProblem } from '@/lib/password';
 import { sendEmailNow } from '@/lib/notifications';
 import { writeAudit } from './federation';
 import { contactEmail, userBySignIn } from './sign-in-ids';
-import { oneTimePassword } from './accounts';
+import { holdsMfaRole } from './mfa-accounts';
+import { recordSecurityEvent } from './security-events';
 
 type DB = any;
 
 export const CODE_MINUTES = 15;
 export const CODE_TRIES = 5;
-export const TEMP_PASSWORD_HOURS = 24;
-/** At most this many codes or new passwords per account per hour. */
+/** At most this many codes or links per account per hour. */
 export const SENDS_PER_HOUR = 3;
-const MAX_FAILED = 5;
-const LOCK_MINUTES = 15;
-
-export const RECOVERY_QUESTIONS: Array<{ key: string; label: string }> = [
-  { key: 'first-school', label: 'The name of your first school' },
-  { key: 'birth-town', label: 'The town or village where you were born' },
-  { key: 'first-dojo', label: 'Where you first trained in karate' },
-  { key: 'mother-first-name', label: 'Your mother’s first name' },
-  { key: 'childhood-friend', label: 'The first name of a childhood friend' },
-  { key: 'favourite-teacher', label: 'The surname of a favourite teacher' },
-  { key: 'first-sensei', label: 'The name of your first karate teacher' },
-];
 
 export class RecoveryError extends Error {
   constructor(public code: string, message: string) { super(message); this.name = 'RecoveryError'; }
 }
 
-/** Letters and digits only, lower case: "St. Xavier's" and "st xaviers" are the same answer. */
-const normAnswer = (a: unknown) => String(a ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const codeHash = (userId: number, code: string) => crypto.createHash('sha256').update(`mmakf-reset:${userId}:${code}`).digest('hex');
 const audit = (db: DB, userId: number, via: string) => writeAudit(db, { principal: { userId: null, label: 'password-recovery', bindings: [] } } as any, {
   entityType: 'user', entityId: userId, action: 'password_reset', newValue: { via, sessionsInvalidated: true },
@@ -84,6 +75,45 @@ async function setPassword(db: DB, userId: number, newPassword: string) {
   }).where(eq(s.users.id, userId));
   await db.update(s.authCodes).set({ usedAt: new Date() }).where(and(eq(s.authCodes.userId, userId), isNull(s.authCodes.usedAt)));
 }
+
+/**
+ * A page of this site to return to after the reset: "/enter/NKL-2027" yes;
+ * "//elsewhere", "https://…", or anything with a backslash or space, no.
+ */
+export function safeNextPath(v: unknown): string {
+  const p = String(v ?? '').trim();
+  return p.length <= 300 && /^\/(?!\/)[^\\\s]*$/.test(p) ? p : '';
+}
+
+/** Is this a privileged account (a role that needs two-step sign-in)? A fault counts as yes: the stricter path. */
+async function privileged(db: DB, userId: number): Promise<boolean> {
+  try { return await holdsMfaRole(db, userId); } catch { return true; }
+}
+
+/**
+ * After a reset: tell the account's own email that the password changed, so a
+ * reset the holder did not make is seen at once; and for a privileged account,
+ * alert the office now. Neither can undo the reset if it fails.
+ */
+async function afterReset(db: DB, user: any, via: string, site: RecoverySite) {
+  const mail = CHANGED_MAIL[site];
+  try {
+    const to = await contactEmail(db, user);
+    if (to) {
+      await sendEmailNow(to, mail.subject,
+        `The password of ${mail.of} was changed just now, with ${via === 'emailed_link' ? 'a reset link sent to this email' : 'a one-time code'}. Every device that was signed in has been signed out.\n\nIf you did this, there is nothing more to do.\n\nIf you did not, get back in at ${mail.page} and tell the office: ${mail.office}.\n\n${mail.signature}`,
+        { db, priority: 'high', label: 'Password changed notice' });
+    }
+  } catch { /* the reset stands */ }
+  if (await privileged(db, user.id)) {
+    await recordSecurityEvent(db, { kind: 'password_reset_privileged', severity: 'high', userId: user.id, detail: { via } });
+  }
+}
+
+const CHANGED_MAIL: Record<'mmakf' | 'kin', { subject: string; of: string; page: string; office: string; signature: string }> = {
+  mmakf: { subject: 'Your MMAKF password was changed', of: 'your MMAKF account', page: 'https://www.mmakf.in/account/recover', office: 'admin@mmakf.in', signature: 'Modern Martial Arts Karate-Do Federation of India' },
+  kin: { subject: 'Your Karate India Network password was changed', of: 'your Karate India Network account', page: 'https://www.karate.net.in/recover', office: 'https://www.karate.net.in/contact', signature: 'Karate India Network' },
+};
 
 async function usable(db: DB, signIn: unknown, now: Date) {
   const user = await userBySignIn(db, signIn);
@@ -118,7 +148,7 @@ const cleanToken = (t: unknown) => { const v = String(t ?? '').trim(); return /^
 const linkPurpose = (epoch: unknown) => `${LINK_PURPOSE}:${Number(epoch ?? 0)}`;
 
 /** 1. Email a reset link that works for a day and once. Answers the same whether or not the account exists. */
-export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
+export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf', next: unknown = ''): Promise<SendResult> {
   const user = await usable(db, signIn, now);
   if (!user) return 'not-sent';
   const to = await contactEmail(db, user);
@@ -128,8 +158,10 @@ export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Dat
   const mail = LINK_MAIL[site];
   // Staff sign in with their name@department.mmakf.in, which is not this mailbox: say which.
   const signInWith = user.username ?? (String(user.email ?? '').includes('@') ? user.email : String(user.email ?? '').toUpperCase());
+  // Back to the page they started from, after signing in again (a page of this site only).
+  const back = safeNextPath(next);
   const r = await sendEmailNow(to, mail.subject,
-    `To choose a new password for ${mail.of}, open this link:\n\n${mail.page}?link=${token}\n\nIt works for ${LINK_HOURS} hours, and only once.\n\nYou sign in with: ${signInWith}\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
+    `To choose a new password for ${mail.of}, open this link:\n\n${mail.page}?link=${token}${back ? `&next=${encodeURIComponent(back)}` : ''}\n\nIt works for ${LINK_HOURS} hours, and only once.\n\nYou sign in with: ${signInWith}\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
     { db, priority: 'high', label: 'Password reset link' }).catch(() => ({ sent: false }));
   return (r as any).sent ? 'sent' : 'not-sent';
 }
@@ -155,7 +187,7 @@ export async function resetLinkWorks(db: DB, token: unknown, now: Date = new Dat
  * 1, continued. The link and a new password. A lock from wrong passwords does
  * not stop it: whoever opened the link has the account's own email.
  */
-export async function resetWithLink(db: DB, token: unknown, newPassword: string, now: Date = new Date()): Promise<boolean> {
+export async function resetWithLink(db: DB, token: unknown, newPassword: string, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<boolean> {
   const problem = passwordProblem(newPassword);
   if (problem) throw new RecoveryError('weak_password', problem);
   const found = await linkFor(db, token, now);
@@ -166,6 +198,7 @@ export async function resetWithLink(db: DB, token: unknown, newPassword: string,
   if (!spent.length) return false;
   await setPassword(db, found.user.id, newPassword);
   await audit(db, found.user.id, 'emailed_link');
+  await afterReset(db, found.user, 'emailed_link', site);
   return true;
 }
 
@@ -203,6 +236,9 @@ export async function sendResetCodeByWhatsApp(db: DB, signIn: unknown, now: Date
   if (!cfg) return 'not-sent';
   const user = await usable(db, signIn, now);
   if (!user?.personId) return 'not-sent';
+  // Office, staff and official accounts use the emailed link: a WhatsApp number
+  // on a record can be a family's shared phone.
+  if (await privileged(db, user.id)) return 'not-sent';
   if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
   const { templateFor } = await import('@/db/whatsapp-templates');
   const tpl = await templateFor(db, LOGIN_CODE_TEMPLATE, 'en');
@@ -228,7 +264,7 @@ export async function sendResetCodeByWhatsApp(db: DB, signIn: unknown, now: Date
 }
 
 /** 1, continued. A right code sets the new password; five wrong tries spend the code. */
-export async function resetWithCode(db: DB, signIn: unknown, code: unknown, newPassword: string, now: Date = new Date()): Promise<boolean> {
+export async function resetWithCode(db: DB, signIn: unknown, code: unknown, newPassword: string, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<boolean> {
   const problem = passwordProblem(newPassword);
   if (problem) throw new RecoveryError('weak_password', problem);
   const user = await usable(db, signIn, now);
@@ -247,82 +283,7 @@ export async function resetWithCode(db: DB, signIn: unknown, code: unknown, newP
   await db.update(s.authCodes).set({ usedAt: now }).where(eq(s.authCodes.id, row.id));
   await setPassword(db, user.id, newPassword);
   await audit(db, user.id, 'emailed_code');
+  await afterReset(db, user, 'emailed_code', site);
   return true;
 }
 
-/** 2. Make a new password and email it; the old one keeps working until the new one is used. */
-export async function sendNewPassword(db: DB, signIn: unknown, now: Date = new Date()): Promise<SendResult> {
-  const user = await usable(db, signIn, now);
-  if (!user) return 'not-sent';
-  const to = await contactEmail(db, user);
-  if (!to || (await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
-  const password = oneTimePassword();
-  // Counted with the codes, so the hourly limit covers both.
-  await db.insert(s.authCodes).values({ userId: user.id, purpose: 'new_password', codeHash: 'issued', expiresAt: new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3_600_000), usedAt: now });
-  await db.update(s.users).set({ tempPasswordHash: await hashPassword(password), tempPasswordExpiresAt: new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3_600_000), updatedAt: new Date() })
-    .where(eq(s.users.id, user.id));
-  // Staff sign in with their name@department.mmakf.in; everyone else with the
-  // email this goes to (or, made without one, their member number).
-  const signInWith = user.username ?? (String(user.email ?? '').includes('@') ? user.email : String(user.email ?? '').toUpperCase());
-  const r = await sendEmailNow(to, 'Your new MMAKF password',
-    `A new password was made for your MMAKF account, as asked.\n\nSign in with: ${signInWith}\nNew password: ${password}\n\nIt works for ${TEMP_PASSWORD_HOURS} hours. Your old password also still works until you use this one. When you sign in with it, you will choose a password of your own.\n\nSign in at https://www.mmakf.in/my\n\nIf you did not ask for this, ignore this email: nothing has changed.\n\nModern Martial Arts Karate-Do Federation of India`,
-    { db, priority: 'high', label: 'New password, emailed on request' }).catch(() => ({ sent: false }));
-  if ((r as any).sent) await audit(db, user.id, 'emailed_new_password');
-  return (r as any).sent ? 'sent' : 'not-sent';
-}
-
-/** The questions a signed-in person has set (keys only). */
-export async function recoveryQuestionsSet(db: DB, userId: number): Promise<string[]> {
-  return (await db.select({ k: s.securityAnswers.questionKey }).from(s.securityAnswers).where(eq(s.securityAnswers.userId, userId))).map((r: any) => r.k);
-}
-
-/** 4. Set (or replace) the two recovery questions of a signed-in person. */
-export async function setRecoveryAnswers(db: DB, userId: number, answers: Array<{ key: unknown; answer: unknown }>) {
-  const picked = answers.map((a) => ({ key: String(a.key ?? ''), answer: normAnswer(a.answer) }));
-  if (picked.length !== 2 || picked[0].key === picked[1].key) throw new RecoveryError('two_questions', 'Choose two different questions.');
-  for (const p of picked) {
-    if (!RECOVERY_QUESTIONS.some((q) => q.key === p.key)) throw new RecoveryError('bad_question', 'Choose questions from the list.');
-    if (p.answer.length < 2) throw new RecoveryError('short_answer', 'Each answer needs at least two letters or numbers.');
-  }
-  await db.delete(s.securityAnswers).where(eq(s.securityAnswers.userId, userId));
-  for (const p of picked) {
-    await db.insert(s.securityAnswers).values({ userId, questionKey: p.key, answerHash: await hashPassword(p.answer) });
-  }
-  await writeAudit(db, { principal: { userId, label: 'self', bindings: [] } } as any, { entityType: 'user', entityId: userId, action: 'update', newValue: { recoveryQuestionsSet: picked.map((p) => p.key) } }).catch(() => {});
-}
-
-/**
- * 4, continued. Two answers (and the date of birth, when the register holds
- * one) set a new password. Wrong answers count towards the same lock as wrong
- * passwords: five, and the account rests for fifteen minutes.
- */
-export async function resetWithAnswers(
-  db: DB, signIn: unknown, answers: Array<{ key: unknown; answer: unknown }>, dob: unknown, newPassword: string, now: Date = new Date(),
-): Promise<boolean> {
-  const problem = passwordProblem(newPassword);
-  if (problem) throw new RecoveryError('weak_password', problem);
-  const user = await usable(db, signIn, now);
-  if (!user) { await equalizeTiming(newPassword); return false; }
-  const stored = await db.select().from(s.securityAnswers).where(eq(s.securityAnswers.userId, user.id));
-  const given = answers.slice(0, 2).map((a) => ({ key: String(a.key ?? ''), answer: normAnswer(a.answer) }));
-  let ok = stored.length === 2 && given.length === 2 && given[0].key !== given[1].key;
-  for (const g of given) {
-    const row = stored.find((r: any) => r.questionKey === g.key);
-    const match = row ? await verifyPassword(g.answer, row.answerHash) : (await equalizeTiming(g.answer), false);
-    ok = ok && match;
-  }
-  if (ok && user.personId) {
-    const [p] = await db.select({ dob: s.persons.dob }).from(s.persons).where(eq(s.persons.id, user.personId)).limit(1);
-    if (p?.dob && String(p.dob) !== String(dob ?? '').trim()) ok = false;
-  }
-  if (!ok) {
-    const failed = (user.failedAttempts ?? 0) + 1;
-    const lock = failed >= MAX_FAILED;
-    await db.update(s.users).set({ failedAttempts: lock ? 0 : failed, lockedUntil: lock ? new Date(now.getTime() + LOCK_MINUTES * 60_000) : user.lockedUntil, updatedAt: new Date() })
-      .where(eq(s.users.id, user.id));
-    return false;
-  }
-  await setPassword(db, user.id, newPassword);
-  await audit(db, user.id, 'recovery_questions');
-  return true;
-}

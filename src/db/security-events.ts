@@ -55,6 +55,7 @@ export const EVENT_LABEL: Record<string, string> = {
   mfa_enrolled: 'Two-step sign-in set up',
   mfa_reset: 'Two-step sign-in reset by a super administrator',
   sessions_revoked: 'All sessions of an account ended',
+  password_reset_privileged: 'Privileged account password reset by the holder',
   new_sign_in_location: 'Privileged account signed in from a new network',
   privileged_sign_in: 'Privileged account signed in',
   incident_bruteforce_ip: 'Many failed sign-ins from one network',
@@ -70,7 +71,7 @@ export const EVENT_LABEL: Record<string, string> = {
 };
 
 /** High-severity kinds that alert at once, as well as every critical one. */
-const ALERT_NOW = new Set(['mfa_enrolled', 'mfa_reset', 'mfa_recovery_used', 'new_sign_in_location', 'sessions_revoked', 'incident_bruteforce_ip', 'incident_account_targeted', 'restricted_mode_off', 'session_ended_by_admin', 'bulk_export', 'refund_issued', 'discount_created']);
+const ALERT_NOW = new Set(['password_reset_privileged', 'mfa_enrolled', 'mfa_reset', 'mfa_recovery_used', 'new_sign_in_location', 'sessions_revoked', 'incident_bruteforce_ip', 'incident_account_targeted', 'restricted_mode_off', 'session_ended_by_admin', 'bulk_export', 'refund_issued', 'discount_created']);
 
 export function maskEmail(email: string): string {
   const e = email.trim().toLowerCase();
@@ -120,7 +121,7 @@ async function alertNow(db: DB, e: SecurityEventInput, depsIn?: Partial<AlertDep
   const what = EVENT_LABEL[e.kind] ?? e.kind;
   const who = await accountLabel(db, e.userId);
   const severity = e.severity.toUpperCase();
-  const action = e.kind === 'new_sign_in_location' || e.kind === 'mfa_enrolled' || e.kind === 'mfa_recovery_used'
+  const action = e.kind === 'new_sign_in_location' || e.kind === 'mfa_enrolled' || e.kind === 'mfa_recovery_used' || e.kind === 'password_reset_privileged'
     ? 'If this was not the account holder, end its sessions and reset its password and two-step sign-in at /admin/security.'
     : 'Review it at /admin/security.';
   const body = `${what}: ${who}${e.ip ? ` from ${e.ip}` : ''}. ${action}`;

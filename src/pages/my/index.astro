@@ -76,6 +76,8 @@ const areas = viewer?.areas ?? [];
 // sent them here (a course's "Sign in to enrol"), and only a path on this site.
 const nextParam = Astro.url.searchParams.get('next') || '';
 const registerHref = /^\/(?!\/)[^\\\s]*$/.test(nextParam) ? `/register?next=${encodeURIComponent(nextParam)}` : '/register';
+// The recovery page carries the same page back, through the emailed link.
+const recoverHref = /^\/(?!\/)[^\\\s]*$/.test(nextParam) ? `/account/recover?next=${encodeURIComponent(nextParam)}` : '/account/recover';
 
 // WHO ARE YOU? (owner, 27 November 2026: the "Find your way" doors belong on
 // the sign-in page, as cards a child could find, each leading into its own
@@ -401,28 +403,9 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             <button type="submit" class="btn btn-primary" style="width:100%;margin-top:20px;min-height:44px">Sign in</button>
             <LegalNote kind="signin" />
 
-            <details id="member-reset" style="margin-top:18px">
-              <summary style="cursor:pointer;color:var(--gold);font-size:.78rem">Reset password with date of birth</summary>
-              <div style="margin-top:12px">
-                <label class="input-label" for="member-reset-email">Email, member number or phone</label>
-                <input class="input" type="text" id="member-reset-email" autocomplete="username" placeholder="you@example.com" />
-                <label class="input-label" for="member-reset-dob">Date of birth</label>
-                <input class="input" type="date" id="member-reset-dob" autocomplete="bday" />
-                <label class="input-label" for="member-reset-new" style="margin-top:12px">New password</label>
-                <div style="position:relative">
-                  <input class="input" type="password" id="member-reset-new" autocomplete="new-password" style="padding-right:72px" />
-                  <button type="button" class="reset-password-toggle" data-target="member-reset-new" aria-controls="member-reset-new" aria-pressed="false" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:8px;font-family:var(--font-display);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);cursor:pointer">Show</button>
-                </div>
-                <label class="input-label" for="member-reset-confirm" style="margin-top:12px">Repeat new password</label>
-                <div style="position:relative">
-                  <input class="input" type="password" id="member-reset-confirm" autocomplete="new-password" style="padding-right:72px" />
-                  <button type="button" class="reset-password-toggle" data-target="member-reset-confirm" aria-controls="member-reset-confirm" aria-pressed="false" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:8px;font-family:var(--font-display);font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);cursor:pointer">Show</button>
-                </div>
-                <div id="member-reset-error" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
-                <button type="button" id="member-reset-submit" class="btn btn-ghost" style="width:100%;margin-top:14px;min-height:44px">Reset password</button>
-                <p style="margin:10px 0 0;font-size:.84rem"><a class="text-gold" href="/account/recover">Other ways back in: a code or a new password by email, recovery questions</a></p>
-              </div>
-            </details>
+            {/* The date-of-birth reset that sat here was withdrawn on 23 December 2026
+                (master corrective brief, issue 12). One press to the page that works. */}
+            <p style="margin:16px 0 0"><a class="text-gold" href={recoverHref}>Forgotten your password?</a></p>
 
             <p class="text-muted" style="margin-top:18px;font-size:.86rem;line-height:1.7">
               New to MMAKF? <a class="text-gold" href={registerHref}>Create your account</a> — one form, and your member
@@ -981,18 +964,6 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
 </style>
 
 <script>
-  document.querySelectorAll<HTMLButtonElement>('.reset-password-toggle').forEach((button) => {
-    button.addEventListener('click', () => {
-      const input = document.getElementById(button.dataset.target || '') as HTMLInputElement | null;
-      if (!input) return;
-      const revealed = input.type === 'text';
-      input.type = revealed ? 'password' : 'text';
-      button.textContent = revealed ? 'Show' : 'Hide';
-      button.setAttribute('aria-pressed', String(!revealed));
-      input.focus();
-    });
-  });
-
   // The date of birth in words (a US-format browser shows 11/08/2009, which is
   // 8 November), and the parent or guardian fields once it says under 18.
   const createDob = document.getElementById('create-dob') as HTMLInputElement | null;
@@ -1109,31 +1080,6 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
       button.textContent = 'Sign in';
     });
   }
-
-  const reset = document.getElementById('member-reset-submit');
-  reset?.addEventListener('click', async () => {
-    const error = document.getElementById('member-reset-error');
-    const email = (document.getElementById('member-reset-email') as HTMLInputElement).value.trim();
-    const dob = (document.getElementById('member-reset-dob') as HTMLInputElement).value;
-    const newPassword = (document.getElementById('member-reset-new') as HTMLInputElement).value;
-    const confirm = (document.getElementById('member-reset-confirm') as HTMLInputElement).value;
-    if (error) error.style.display = 'none';
-    reset.setAttribute('disabled', 'true');
-    const response = await fetch('/api/auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, dob, newPassword, confirm }),
-    }).catch(() => null);
-    reset.removeAttribute('disabled');
-    const body = await response?.json().catch(() => ({}));
-    if (error) {
-      error.textContent = response?.ok
-        ? 'Password updated. Sign in with your new password.'
-        : (body?.error || 'Password reset could not be completed.');
-      error.style.color = response?.ok ? 'var(--gold-2)' : 'var(--red-2)';
-      error.style.display = 'block';
-    }
-  });
 </script>
 
 <style>

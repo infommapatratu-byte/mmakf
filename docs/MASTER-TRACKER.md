@@ -57,6 +57,7 @@ Last updated: 22 November 2026.
 | NKL-08 | Public hub and edition pages from confirmed facts only; SportsEvent data only when dates are confirmed; sitemap | P1 | Verified | `src/pages/national-karate-league/` | — |
 | NKL-09 | Policy acceptance on the public entry form | P1 | Verified | `submitPublicEntry` refuses without the approved version's acceptance and records it; /events form rebuilt on `entryOpenCatalogue` (it used to post fields the API never took); entered a member through it on a local build | — |
 | NKL-10 | NKL readiness checklist (brief Phase 32) | P1 | Verified | `editionReadiness()` in `src/db/nkl.ts`; /admin/nkl Readiness tab; office work and federation decisions kept apart | — |
+| NKL-11 | NKL 2027 flagship campaign: homepage first screen, strip, masthead link, phone register button, audience invitations, /nkl short addresses, share links and A4 poster; versions, preview, schedule, publish (competition:sanction), rollback, audit; words checked against the edition's record; anonymous counts and report | P1 | Verified | `drizzle/0145`, `src/db/campaigns.ts`, `src/lib/nkl-campaign.ts`, `/admin/nkl-campaign`, `tests/nkl-campaign.test.ts`; [NKL-2027-CAMPAIGN.md](NKL-2027-CAMPAIGN.md) | QR codes (needs a library the owner approves); Hindi and Assamese (reviewed translations); licensed video |
 | EVT-01 | Clone an event's configuration (never people, payments, draws or results) | P1 | Verified | `src/db/event-clone.ts`; /admin/nkl settings tab; birth-year limits move with the start year | — |
 | DRW-01 | Draw formats: repechage, bronze bouts, kata rounds, team draws | P1 | Missing | `src/db/draws.ts` (refuses them by name today) | — |
 | DRW-02 | Academy/federation separation in seeding | P1 | Missing | — | — |
@@ -130,6 +131,12 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
 ---
 
 ## 4. Phase log
+
+- **23 Dec 2026 — Master corrective brief, Phase 0 and the first of Phase 1.** The audit documents
+  (docs/full-platform-audit.md and the nine beside it). Registration keeps its purpose (issues 1–7):
+  a chosen course is shown, not offered again; a competition, team, application or basket asks no
+  course. A checkout of courses only says nothing about delivery. Unsafe password recovery was
+  withdrawn (issue 12). The running log is [implementation-progress.md](implementation-progress.md).
 
 - **22 Nov 2026 — Phase A (NKL foundations).** NKL-01 to NKL-08 built and verified
   (11 tests, plus a browser walk-through of every form on a local build). Migrations 0093 (tables,

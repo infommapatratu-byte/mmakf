@@ -77,6 +77,8 @@ const principal = identity?.principal ?? null;
 const canApply = Boolean(identity && identity.userId != null);
 // The Registration Centre links here with ?role=REFEREE etc.; the form opens on that role.
 const wantedRole = String(Astro.url.searchParams.get('role') ?? '').toUpperCase();
+// Back to this form, with the role asked for, after creating an account or signing in.
+const joinBack = `/join${/^[A-Z_]{2,40}$/.test(wantedRole) ? `?role=${wantedRole}` : ''}#apply`;
 
 type Banner = { tone: 'ok' | 'bad'; text: string };
 let banner: Banner | null = null;
@@ -166,7 +168,7 @@ if (Astro.request.method === 'POST') {
           });
           banner = {
             tone: 'ok',
-            text: `Application ${result.ref} has been filed for ${requestedRole}. It confers nothing until MMAKF decides it. ${REVIEW_TURNAROUND_NOT_SET}`,
+            text: `Application ${result.ref} has been received for ${requestedRole}. The federation office will review it and tell you the outcome.`,
           };
         }
       } else if (intent === 'withdraw') {
@@ -360,12 +362,12 @@ const conferred = new Map<Role, string[]>(
 
 <Base
   title="Apply to MMAKF"
-  description="Apply to the Modern Martial Arts Karate-Do Federation of India as an instructor, referee, judge, examiner, athlete, member or seller. Applications are reviewed by MMAKF staff; an account on its own grants nothing."
+  description="Apply to the Modern Martial Arts Karate-Do Federation of India as an instructor, referee, judge, examiner, athlete, member or seller. Every application is reviewed by the federation office."
 >
   <PageHero
     eyebrow="Joining"
     title={`Apply to <em class="r">MMAKF</em>.`}
-    lead="Anyone may create an account. Nobody gets authority by creating one. You apply for what you actually do, a person at MMAKF reads the application and decides, and only then does your account hold anything at all."
+    lead="Instructors, referees, judges, examiners, athletes, members and sellers apply here. Tell us what you do and where; the federation office reviews your application and lets you know the outcome."
   />
 
   {/* ═══════ THE RULE, STATED BEFORE ANYTHING ELSE ═══════ */}
@@ -379,39 +381,35 @@ const conferred = new Map<Role, string[]>(
 
       <div class="grid grid-3">
         <div class="card">
-          <div class="card-eyebrow">01 — Account</div>
-          <div class="card-title" style="font-size:1rem;margin-bottom:10px">An account grants nothing.</div>
+          <div class="card-eyebrow">01 — Your account</div>
+          <div class="card-title" style="font-size:1rem;margin-bottom:10px">Sign in, or create an account.</div>
           <p class="card-body">
-            A new account holds no role bindings whatsoever. It can read its own record and nothing else. Every admin
-            surface, every other person’s record and every review queue refuses it — because the authority is absent,
-            not because a button is hidden.
+            Your application is made from your own account, so it is recorded in your name and you can follow it.
+            A role is added to your account once your application is approved.
           </p>
         </div>
         <div class="card">
           <div class="card-eyebrow">02 — Application</div>
-          <div class="card-title" style="font-size:1rem;margin-bottom:10px">You apply. A person decides.</div>
+          <div class="card-title" style="font-size:1rem;margin-bottom:10px">Tell us what you do.</div>
           <p class="card-body">
-            An application records what you are asking for, in which part of the federation, and whatever evidence you
-            attach. Nobody may decide their own application, whatever authority they hold, and a reviewer can only
-            confer a role inside their own scope and never one they do not hold themselves.
+            Choose the role, the part of the federation you work in, and attach your certificates or other evidence.
+            A member of the federation office who is independent of your application reviews it.
           </p>
         </div>
         <div class="card">
           <div class="card-eyebrow">03 — Decision</div>
-          <div class="card-title" style="font-size:1rem;margin-bottom:10px">Approved or refused, with a reason.</div>
+          <div class="card-title" style="font-size:1rem;margin-bottom:10px">You hear the outcome.</div>
           <p class="card-body">
-            Both outcomes are recorded with a written reason, so the record can still answer “why was this refused?” a
-            year later. {REVIEW_TURNAROUND_NOT_SET}
+            Whether your application is approved or not, you are told, with the reason. {REVIEW_TURNAROUND_NOT_SET}
           </p>
         </div>
       </div>
 
       {!configured && (
         <div class="card" style="margin-top:24px">
-          <div class="card-eyebrow">Not available on this deployment</div>
+          <div class="card-eyebrow">Applications are closed for a moment</div>
           <p class="card-body">
-            Applications are written to the federation’s system of record, and no federation database is configured
-            here. Nothing can be filed — not even provisionally. The office can be reached at
+            Online applications cannot be taken just now. Please try again later, or write to the federation office at
             <a class="text-gold" href="mailto:admin@mmakf.in"> admin@mmakf.in</a>.
           </p>
         </div>
@@ -466,17 +464,18 @@ const conferred = new Map<Role, string[]>(
       </div>
 
       {!configured ? (
-        <div class="card"><p class="card-body">Not available on this deployment — see above.</p></div>
+        <div class="card"><p class="card-body">Online applications cannot be taken just now; please try again later.</p></div>
       ) : !identity ? (
         <div class="card">
-          <div class="card-eyebrow">Sign in first</div>
+          <div class="card-eyebrow">Sign in to apply</div>
           <p class="card-body">
-            An application binds a role to a person, so it has to come from that person’s own account. Creating one
-            takes an email address and a password, and — worth repeating — grants nothing on its own.
+            Applications are made from your own account, so the role is recorded in your name. New here? Creating
+            an account takes a minute, and you come straight back to this form. The federation office reviews every
+            application and tells you the outcome.
           </p>
           <div style="margin-top:18px">
-            <a class="btn btn-primary" href="/register">Create an account</a>
-            <a class="btn btn-ghost" href="/my" style="margin-left:10px">Sign in</a>
+            <a class="btn btn-primary" href={`/register?next=${encodeURIComponent(joinBack)}`}>Create an account</a>
+            <a class="btn btn-ghost" href={`/my?next=${encodeURIComponent(joinBack)}`} style="margin-left:10px">Sign in</a>
           </div>
         </div>
       ) : !canApply ? (
@@ -516,7 +515,7 @@ const conferred = new Map<Role, string[]>(
               </select>
               <p class="field-help" id="ap-scope-help">
                 {states.length === 0
-                  ? 'The federation’s register lists no state units on this deployment, so only a national application can be filed.'
+                  ? 'Applications are made at national level for now.'
                   : 'A binding applies inside the scope the application names and nowhere wider. A reviewer cannot widen it — the scope is read from the application, never typed by the person deciding it.'}
               </p>
             </div>

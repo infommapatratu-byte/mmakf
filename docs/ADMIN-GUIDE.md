@@ -40,15 +40,20 @@ On **Accounts** (`/admin/accounts`):
 
 Anyone can use **https://www.mmakf.in/account/recover**:
 
+- a **link by email**, to their own email. It works for 24 hours, and once;
 - a six-digit **code on WhatsApp**, to the number on their record (a parent's,
   for a child) if that number has agreed to messages from MMAKF. This works
   once WhatsApp is connected and Meta has approved the `mmakf_login_code`
-  template;
-- the same **code by email**, to their own email (15 minutes, five tries);
-- a **new password** emailed to them. It works for a day beside the old one,
-  and must be changed when used;
-- their **date of birth**;
-- the two **recovery questions** they set on `/admin/password`.
+  template. Office, staff and official accounts cannot use it: they use the link.
+
+Every reset signs the account out everywhere and is confirmed to the account's
+own email. A reset of an office, staff or official account also alerts the
+office at once (**Security**), and their two-step sign-in is still asked for.
+
+Withdrawn on 23 December 2026, because others can learn the answers or read
+the mailbox: a new password sent by email, a reset with the date of birth, and
+recovery questions. Answers people gave to recovery questions stay stored,
+scrambled and unused; delete them only on the owner's decision.
 
 The office can always make a new one-time password from **Accounts → Manage**
 and send it on WhatsApp. Do not send passwords by email or chat any other way.

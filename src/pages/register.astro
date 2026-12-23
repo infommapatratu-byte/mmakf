@@ -38,6 +38,7 @@ import { submitRegistration, statusFor, type RegistrationOutcome } from './api/a
 import { GUARDIAN_CONSENT_WORDING, GUARDIAN_RELATIONS } from '@/db/learner-profile';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
+import { intentFrom, asksForCourse, personHeading, stepsFor, type FeeRef } from '@/lib/registration-intent';
 
 export const prerender = false;
 
@@ -74,8 +75,17 @@ const admissionFee = feeList ? findFee(feeList, ADMISSION_CODE) : null;
 const admissionText = admissionFee && admissionFee.amountPaise != null ? priceText(admissionFee) : null;
 // pay=1: the fee's review opens on arrival; the payment window opens when the learner confirms.
 const payNext = (f: PublicFee) => (f.action.kind === 'course' ? f.action.href : `/fees?pay=1#${feeAnchor(f.code)}`);
-// Arriving from a fee's "Register to pay" button preselects that fee.
-let chosenCourse = courseFees.find((f) => !!next && (next === payNext(f) || next.endsWith(`#${feeAnchor(f.code)}`)))?.code ?? '';
+// Why the person is here, from where they go next (src/lib/registration-intent.ts): a course they chose
+// is shown, not offered again among all the others; a competition, a team, an application or a basket
+// is not a reason to choose a training course at all.
+const extraFees = (feeList?.groups ?? []).flatMap((g) => g.fees).filter((f) => isExtraClassFee(f.code));
+const feeRefs: FeeRef[] = [
+  ...courseFees.map((f) => ({ code: f.code, href: payNext(f), anchor: feeAnchor(f.code), extraClass: false })),
+  ...extraFees.map((f) => ({ code: f.code, href: `/fees?pay=1#${feeAnchor(f.code)}`, anchor: feeAnchor(f.code), extraClass: true })),
+];
+let intent = intentFrom(next, feeRefs);
+// Arriving from a fee's "Register to pay" or a course's "Enrol" button preselects that course.
+let chosenCourse = intent.purpose === 'course' && courseFees.some((f) => f.code === intent.feeCode) ? intent.feeCode! : '';
 let courseMissing = false;
 
 if (Astro.request.method === 'POST') {
@@ -91,10 +101,14 @@ if (Astro.request.method === 'POST') {
   } else {
     for (const f of FIELDS) typed[f] = String(form.get(f) ?? '').trim();
     next = safeNext(form.get('next')) || next;
-    const course = courseFees.find((f) => f.code === String(form!.get('course') ?? ''));
+    intent = intentFrom(next, feeRefs);
+    const wantsCourse = asksForCourse(intent);
+    const course = wantsCourse ? courseFees.find((f) => f.code === String(form!.get('course') ?? '')) : undefined;
     chosenCourse = course?.code ?? '';
-    if (course) next = payNext(course);
-    if (courseFees.length > 0 && !course) {
+    // Back to the page the course was chosen on (a course page reopens its enrol window), unless
+    // another course was chosen here: then to that course's own payment.
+    if (course && !(intent.purpose === 'course' && intent.feeCode === course.code)) { next = payNext(course); intent = intentFrom(next, feeRefs); }
+    if (wantsCourse && courseFees.length > 0 && !course) {
       // Refused before any account is looked up, like every other invalid answer.
       courseMissing = true;
       outcome = { kind: 'invalid', field: null, message: 'Choose your course. Registration is completed by paying for it, with the one-time admission.' };
@@ -131,6 +145,15 @@ const badField = problem?.kind === 'invalid' ? problem.field : null;
 const invalid = (f: string) => (badField === f ? 'true' : undefined);
 const signInHref = next ? `/my?next=${encodeURIComponent(next)}` : '/my';
 const chosenFee = courseFees.find((f) => f.code === chosenCourse) ?? null;
+const heading = personHeading(intent);
+const steps = stepsFor(intent, chosenFee?.label ?? null);
+const showCourse = asksForCourse(intent) && courseGroups.length > 0;
+const LEAD: Record<string, string> = {
+  competition: 'One form, once. After you sign in you go straight to your competition entry: categories and the entry fee.',
+  team: 'Your own account as the team manager. After you sign in you go straight to the team desk for your competition.',
+  role: 'Your account first. After you sign in you go straight back to your application.',
+  basket: 'One form. Your basket is kept, and after you sign in you check out and pay.',
+};
 const today = new Date().toISOString().slice(0, 10);
 ---
 
@@ -141,7 +164,7 @@ const today = new Date().toISOString().slice(0, 10);
   <PageHero
     eyebrow="Accounts"
     title={`Create your <em class="r">account</em>.`}
-    lead="One form. Your account and your member record are made together, so after you sign in you can enrol in courses, pay fees and see your grades and certificates."
+    lead={LEAD[intent.purpose] ?? "One form. Your account and your member record are made together, so after you sign in you can enrol in courses, pay fees and see your grades and certificates."}
   />
 
   <section>
@@ -162,6 +185,7 @@ const today = new Date().toISOString().slice(0, 10);
             <div class="card-eyebrow">Done</div>
             <h2 class="card-title" style="font-size:1.15rem;margin-bottom:10px">{chosenFee ? 'Your account is ready. Sign in to pay.' : 'Your account is ready. Sign in.'}</h2>
             <p class="card-body">{outcome.message}</p>
+            {!chosenFee && intent.purpose !== 'general' && <p class="card-body reg-next">{steps.afterSignIn}</p>}
             {chosenFee && (
               <p class="card-body reg-next">
                 Next: pay for <strong>{chosenFee.label}</strong> ({priceText(chosenFee)}){admissionText && <> and the one-time admission ({admissionText})</>}. Your registration is complete once it is paid.
@@ -190,11 +214,11 @@ const today = new Date().toISOString().slice(0, 10);
               {problem && <p class="form-banner" id="reg-error" role="alert">{problem.message}</p>}
 
               <fieldset class="acc-set">
-                <legend class="blk-h">The learner</legend>
+                <legend class="blk-h">{heading.legend}</legend>
                 <div class="acc-field">
                   <label class="input-label" for="reg-name">Full name <span class="req" aria-hidden="true">*</span></label>
                   <input class="input" type="text" id="reg-name" name="displayName" value={typed.displayName} required maxlength="120" autocomplete="name" aria-invalid={invalid('fullName')} />
-                  <p class="field-help">The person who will train — you, or your child.</p>
+                  <p class="field-help">{heading.help}</p>
                 </div>
                 <div class="acc-two">
                   <div class="acc-field">
@@ -244,9 +268,33 @@ const today = new Date().toISOString().slice(0, 10);
                 </label>
               </fieldset>
 
-              {courseGroups.length > 0 && (
+              {showCourse && chosenFee && intent.purpose === 'course' && (
+                <fieldset class="acc-set">
+                  <legend class="blk-h">Your programme</legend>
+                  {/* The course chosen on its own page, shown rather than offered again among all the others. */}
+                  <div class="reg-sum">
+                    <p class="reg-sum-name">{chosenFee.label}</p>
+                    <p class="reg-sum-price">{priceText(chosenFee)}</p>
+                    {admissionText && <p class="field-help">A new student's first course payment also carries the one-time admission of {admissionText}, shown as its own line. Existing members do not pay it.</p>}
+                  </div>
+                  <details class="reg-change">
+                    <summary>Change programme</summary>
+                    <label class="input-label" for="reg-course">Programme</label>
+                    <select class="input" id="reg-course" name="course" aria-invalid={courseMissing ? 'true' : undefined}>
+                      <option value="">Choose a course</option>
+                      {courseGroups.map((g) => (
+                        <optgroup label={g.title}>
+                          {g.fees.map((f) => <option value={f.code} selected={chosenCourse === f.code}>{f.label} — {priceText(f)}</option>)}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </details>
+                </fieldset>
+              )}
+              {showCourse && !(chosenFee && intent.purpose === 'course') && (
                 <fieldset class="acc-set">
                   <legend class="blk-h">Your course</legend>
+                  {intent.purpose === 'extra-class' && <p class="field-help">Extra classes are for students already enrolled on the course. Enrolled? <a class="text-gold" href={signInHref}>Sign in</a> to pay for them. New? Choose your course first.</p>}
                   <div class="acc-field">
                     <label class="input-label" for="reg-course">What will you train in? <span class="req" aria-hidden="true">*</span></label>
                     <select class="input" id="reg-course" name="course" required aria-invalid={courseMissing ? 'true' : undefined}>
@@ -257,7 +305,7 @@ const today = new Date().toISOString().slice(0, 10);
                         </optgroup>
                       ))}
                     </select>
-                    <p class="field-help">You pay for it{admissionText ? `, with the one-time admission of ${admissionText},` : ''} as soon as you sign in on the next screen.</p>
+                    <p class="field-help">You pay for it{admissionText ? `, with the one-time admission of ${admissionText} for a new student,` : ''} as soon as you sign in on the next screen.</p>
                   </div>
                 </fieldset>
               )}
@@ -294,11 +342,9 @@ const today = new Date().toISOString().slice(0, 10);
 
       <aside class="acc-aside">
         <div class="card">
-          <div class="card-eyebrow">How it works</div>
+          <div class="card-eyebrow">{steps.title}</div>
           <ol class="acc-steps">
-            <li><strong>Fill in this form and choose your course.</strong> Your account and member record are made together.</li>
-            <li><strong>Sign in.</strong> Right on the next screen.</li>
-            <li><strong>Pay.</strong> The course fee and the one-time admission, online. Your registration is then complete, and your grades and certificates follow in My MMAKF.</li>
+            {steps.steps.map((t) => <li>{t}</li>)}
           </ol>
         </div>
         <div class="card" style="margin-top:20px">
@@ -474,6 +520,14 @@ const today = new Date().toISOString().slice(0, 10);
 
   .acc-submit { width: 100%; min-height: 48px; margin-top: 6px; }
 
+  /* The course chosen on its own page: a summary, with the choice folded away. */
+  .reg-sum { padding: 14px 16px; border: 1px solid var(--line, rgba(0, 0, 0, .12)); border-left: 3px solid var(--red); border-radius: 8px; background: var(--bg-2, rgba(0, 0, 0, .02)); }
+  .reg-sum-name { margin: 0; font-family: var(--font-display); font-size: 1.05rem; letter-spacing: .02em; color: var(--white); }
+  .reg-sum-price { margin: 4px 0 0; font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+  .reg-sum .field-help { margin-top: 8px; }
+  .reg-change { margin-top: 12px; }
+  .reg-change summary { cursor: pointer; display: inline-block; padding: 6px 0; color: var(--red); font-size: .92rem; text-decoration: underline; text-underline-offset: 3px; }
+  .reg-change[open] summary { margin-bottom: 8px; }
   .acc-steps {
     counter-reset: step;
     list-style: none;

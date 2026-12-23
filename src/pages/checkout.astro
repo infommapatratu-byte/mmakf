@@ -232,7 +232,7 @@ const payNote = pay.automatic
   <PageHero
     eyebrow="Shop"
     title={`Order <em>checkout</em>.`}
-    lead="Review your basket, give us the delivery details, and place the order. The federation prices the order — the total shown when you place it is the one that counts."
+    lead="Review your basket and place the order. The federation prices the order — the total shown when you place it is the one that counts."
   />
 
   {(svcError || svcLines.length > 0) && (
@@ -389,7 +389,7 @@ const payNote = pay.automatic
             calculated by the federation when you place the order, and that total is
             what appears on your receipt.
           </p>
-          <p class="co-note">
+          <p class="co-note" data-ship-only>
             Free delivery anywhere in India: no delivery charge is added to the total.
             {countries.length ? (
               <Fragment> Delivery to {countries.map((c) => c.name).join(', ')} can be ordered here: choose the country under “Deliver to”, and the price, delivery and any import taxes are shown in its currency before you pay. For anywhere else, contact the office.</Fragment>
@@ -397,7 +397,7 @@ const payNote = pay.automatic
               <Fragment> Delivery outside India is not taken online. Contact the office first: shipping and any customs charges are quoted to you before you pay.</Fragment>
             )}
           </p>
-          <div id="coIntl" class="co-intl" hidden aria-live="polite"></div>
+          <div id="coIntl" class="co-intl" hidden aria-live="polite" data-ship-only></div>
           <div class="co-more" id="coLater" hidden>
             <h3>Saved for later</h3>
             <div data-later-list></div>
@@ -414,7 +414,7 @@ const payNote = pay.automatic
         {/* ── Buyer details ── */}
         <div class="fade">
           <form id="coForm" class="co-card" novalidate>
-            <div class="co-card-h">Buyer & delivery details</div>
+            <div class="co-card-h" data-co-h>Buyer & delivery details</div>
 
             <div class="co-fields">
               <div class="full">
@@ -430,7 +430,7 @@ const payNote = pay.automatic
                 <input class="input" id="co-phone" name="phone" type="tel" required maxlength="32" autocomplete="tel" />
               </div>
               {countries.length > 0 && (
-                <div class="full">
+                <div class="full" data-ship-only>
                   <label class="input-label" for="co-country">Deliver to</label>
                   <select class="input" id="co-country" name="country" autocomplete="country">
                     <option value="IN">India (prices in rupees, free delivery)</option>
@@ -893,12 +893,21 @@ const payNote = pay.automatic
         paint();
       }));
     }
-    // A delivery address is asked for only when something is posted.
+    // A delivery address, and everything about delivery, shipping abroad and customs, only when something
+    // is posted: a basket of courses and fees has nothing to deliver.
     function showDelivery(on: boolean) {
       for (const name of ['line1', 'line2', 'city', 'state', 'pincode']) {
         const box = form!.querySelector(`[name="${name}"]`)?.closest('div') as HTMLElement | null;
         if (box) box.hidden = !on;
       }
+      document.querySelectorAll<HTMLElement>('[data-ship-only]').forEach((el) => {
+        if (!on) { el.hidden = true; return; }
+        if (el.id !== 'coIntl') el.hidden = false;
+      });
+      const head = form!.querySelector<HTMLElement>('[data-co-h]');
+      if (head) head.textContent = on ? 'Buyer & delivery details' : 'Your details';
+      const sel = form!.querySelector<HTMLSelectElement>('[name="country"]');
+      if (!on && sel && sel.value !== 'IN') { sel.value = 'IN'; sel.dispatchEvent(new Event('change')); }
     }
 
     const office = {

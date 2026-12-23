@@ -131,8 +131,8 @@ export const PORTAL_SECTIONS: readonly PortalSection[] = [
     eyebrow: 'Standing',
     title: 'Applying to the federation',
     blurb:
-      'Creating an account confers nothing. A coach, referee, judge, examiner or athlete role is ' +
-      'applied for here and conferred by MMAKF after a person has read the evidence.',
+      'Coach, referee, judge, examiner or athlete: apply for your role here. The federation ' +
+      'reads your evidence and tells you the outcome.',
     links: [
       {
         href: '/portal/applications',

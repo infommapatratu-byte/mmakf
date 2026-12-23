@@ -1,0 +1,44 @@
+# Payment workflows
+
+How money is taken on www.mmakf.in, as of 23 December 2026. Each statement names the file that does the work. Brief section 08 is the requirement; the last section lists the gaps found against it. **No real transaction was made to check any of this.**
+
+## Rules the code already keeps
+
+- **The server prices everything.** A browser names what it buys, never an amount. Prices come from the catalogue or the fee register (`src/pages/api/payments/checkout.ts`, `src/pages/api/pay/fee.ts` → `startFeePayment()` → `createOrder()` in `src/db/orders.ts`).
+- **Money is integer minor units** (paise), never a float (`src/lib/payments/provider.ts`).
+- **Only the gateway's signed word marks an order paid.** Coming back from a payment page proves nothing (`provider.ts`).
+  - Razorpay: the webhook `POST /api/payments/razorpay/webhook` verifies the HMAC over the raw bytes, with a webhook secret that is not the API secret.
+  - Stripe and PayPal: `GET /api/payments/return` asks the gateway with server credentials.
+  - Either way, `confirmPayment()` compares the amount and currency with the frozen order before anything is marked paid.
+- **Duplicate webhooks are harmless.** `payment_events` has a unique key on (provider, event id) (`src/db/commerce.schema.ts`, `src/db/orders.ts`).
+- **Retrying with the same idempotency key never charges twice** (`provider.ts`).
+- **Test and live keys cannot be mixed up silently.** `PAYMENT_MODE` states the intent and the key prefix states the fact; the code refuses to run when they disagree (`src/lib/payments/mode.ts`).
+- **No gateway means no Pay button.** Pages say plainly that online payment is not available (`paymentStatusReport()` in `src/lib/payments/index.ts`, `/checkout`). Manual UPI (`MMAKF_UPI_ID`) is the fallback and is never presented as instant.
+- **Unpaid orders expire.** An order left `awaiting_payment` past `expiresAt` becomes `expired` (`src/db/orders.ts`).
+- **Reconciliation compares two independent accounts.** The gateway's own transaction export is imported and compared with what MMAKF recorded, and every difference is classified as an exception to resolve. Disputes and chargebacks have their own records (`src/db/reconciliation.ts`, `/admin/reconciliation`).
+- **No card data, CVV, UPI PIN or banking OTP** is ever handled: payment details are entered in the gateway's own window.
+
+## The flows
+
+| Flow | Start | Order | Payment window | Confirmed by | After |
+|---|---|---|---|---|---|
+| A fee from the fee list | `/fees` → Pay online (signed in) | `POST /api/pay/fee`, filed against the signed-in account's own member record. The admission line is added once, for a new student's first course or training payment (`src/db/admission.ts`). | Razorpay modal | Razorpay webhook | receipt email, ledger, `/receipt/<no>` |
+| The basket (shop goods plus courses and fees) | `/checkout` | `POST /api/payments/checkout` (shop) and fee lines priced from the register (`feeBasketLines`) | Razorpay modal | Razorpay webhook | order status link, receipt |
+| Marketplace order | seller listings | `so.checkout()` reserves stock per seller first, then `POST /api/shop/pay` | Razorpay | Razorpay webhook | seller orders |
+| Payment link | `/pay/<token>` | the order the link names | Razorpay | Razorpay webhook | receipt |
+| Course pages | `/my/courses` | `src/db/course-payments.ts` | Razorpay | Razorpay webhook | enrolment |
+| Outside India | `/checkout` with a delivery country | priced in that country's currency (`src/db/shop-international.ts`) | Stripe or PayPal, where the office has switched them on | `/api/payments/return` plus webhook | receipt |
+
+Order states today (`order_status`): `draft`, `awaiting_payment`, `paid`, `fulfilled`, `cancelled`, `expired`, `failed`, `refunded`, `partially_refunded`.
+
+## Gaps against brief section 08
+
+Each gap is also in docs/remaining-work.md.
+
+1. **"Your payment is being verified. Please do not pay again."** No page says this when money may have left the account. After the payment window reports success, the pages say "Payment submitted…". When the window is closed they say "Nothing has been charged", which may be untrue for a UPI payment finished in the app. Needed: this wording, the reference number and a live status link on `/checkout`, `/fees`, `/my/courses`, `/pay/<token>`, `/shop/checkout` and `src/scripts/pay-checkout.ts`. Also needed: no new payment for the same purchase while an earlier attempt is unresolved.
+2. **States.** There is no `PROCESSING`, `AUTHORISED`, `DISPUTED` or `MANUAL_REVIEW` on the order itself. Disputes live in their own table, and payment and enrolment states are separate only in places. A transition map should be written down and enforced.
+3. **The basket lives in the browser** (`mmakf.basket.v1`, `mmakf.basket.fees.v1`). It survives sign-in, registration and refresh on one device, but not a change of device. Needed: a server-side basket with price snapshots and quote expiry.
+4. **A transactional outbox for emails after capture.** To verify: the webhook marks the order paid and then emails the receipt. An email failure must never undo a capture. Check that this order holds on every path.
+5. **Settlement and refund reconciliation** from the gateway's settlement reports, beyond payments, needs checking against `importGatewayTransactions`.
+6. **Independent tournament organisers**: provider-approved marketplace settlement with verified merchant onboarding is not built, and must not be switched on without the provider's approval.
+7. **Accessible receipts and invoices on the dashboard**: `/receipt/<no>` and `/my/invoice` exist. Their accessibility has not been audited in this round.

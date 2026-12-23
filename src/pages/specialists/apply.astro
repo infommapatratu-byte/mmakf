@@ -35,7 +35,7 @@ if (Astro.request.method === 'POST' && principal) {
   <PageHero eyebrow="Specialists" title="Apply to be listed" lead="The federation verifies your credentials and approves your rate before you appear in the directory." />
   <section class="container sa-wrap">
     {!configured ? <p>This is not available on this server.</p> : !principal ? (
-      <p>Applications are made from an MMAKF account. <a class="btn btn-primary" href={`/my?next=${encodeURIComponent('/specialists/apply')}`}>Sign in</a> <a class="btn btn-ghost" href="/register">Create an account</a></p>
+      <p>Applications are made from an MMAKF account. <a class="btn btn-primary" href={`/my?next=${encodeURIComponent('/specialists/apply')}`}>Sign in</a> <a class="btn btn-ghost" href={`/register?next=${encodeURIComponent('/specialists/apply')}`}>Create an account</a></p>
     ) : (
       <form method="post" class="sa-form">
         {error && <p class="sa-bad" role="alert">{error}</p>}

@@ -83,6 +83,8 @@ const chosenStudent = students.find((x) => x.id === wantStudent)?.id ?? students
 
 const groups = list?.groups ?? [];
 const all = groups.flatMap((g) => g.fees.map((f) => ({ f, g })));
+// An extra class is bought by a student already enrolled on its course, with no admission: a signed-out
+// visitor is sent to sign in for it, not to register (master corrective brief, issue 4).
 const registerHref = (code: string) => `/register?next=${encodeURIComponent(`/fees?pay=1#${feeAnchor(code)}`)}`;
 // Duration and payment terms on every course row, from the records (src/lib/course-facts.ts).
 const levels = levelYearsOf((await academyFacts().catch(() => null))?.levels ?? []);
@@ -223,7 +225,9 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
                     {isPayableNow(f) && f.action.kind === 'pay' && onlinePayment && !payer && (
                       signedInNoRecord
                         ? <a class="btn btn-ghost btn-sm" href="/my">Finish your record</a>
-                        : <a class="btn btn-primary btn-sm" href={registerHref(f.code)}>Register to pay</a>
+                        : isExtraClassFee(f.code)
+                          ? <a class="btn btn-ghost btn-sm" href={`/my?next=${encodeURIComponent(`/fees?pay=1#${feeAnchor(f.code)}`)}`} title="For students enrolled on the course">Sign in to pay</a>
+                          : <a class="btn btn-primary btn-sm" href={registerHref(f.code)}>Register to pay</a>
                     )}
                     {f.action.kind === 'course' && (
                       <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
