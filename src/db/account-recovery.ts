@@ -86,16 +86,24 @@ async function usable(db: DB, signIn: unknown, now: Date) {
 
 export type SendResult = 'sent' | 'not-sent';
 
+/** The site a code was asked for on: each institution writes in its own name, and sends the person back to its own page. */
+export type RecoverySite = 'mmakf' | 'kin';
+const RESET_MAIL: Record<RecoverySite, { subject: string; of: string; page: string; signature: string }> = {
+  mmakf: { subject: 'Your MMAKF password reset code', of: 'your MMAKF password', page: 'https://www.mmakf.in/account/recover', signature: 'Modern Martial Arts Karate-Do Federation of India' },
+  kin: { subject: 'Your Karate India Network password reset code', of: 'your Karate India Network password', page: 'https://www.karate.net.in/recover', signature: 'Karate India Network' },
+};
+
 /** 1. Email a six-digit code. Answers the same whether or not the account exists. */
-export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Date()): Promise<SendResult> {
+export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
   const user = await usable(db, signIn, now);
   if (!user) return 'not-sent';
   const to = await contactEmail(db, user);
   if (!to || (await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   await db.insert(s.authCodes).values({ userId: user.id, purpose: 'password_reset', codeHash: codeHash(user.id, code), expiresAt: new Date(now.getTime() + CODE_MINUTES * 60_000) });
-  const r = await sendEmailNow(to, 'Your MMAKF password reset code',
-    `Your code to reset your MMAKF password is ${code}.\n\nIt works for ${CODE_MINUTES} minutes. Enter it at https://www.mmakf.in/account/recover with a new password.\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\nModern Martial Arts Karate-Do Federation of India`,
+  const mail = RESET_MAIL[site];
+  const r = await sendEmailNow(to, mail.subject,
+    `Your code to reset ${mail.of} is ${code}.\n\nIt works for ${CODE_MINUTES} minutes. Enter it at ${mail.page} with a new password.\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
     { db, priority: 'high', label: 'Password reset code' }).catch(() => ({ sent: false }));
   return (r as any).sent ? 'sent' : 'not-sent';
 }

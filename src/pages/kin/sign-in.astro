@@ -38,6 +38,7 @@ const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
         </div>
         <div><button class="k-btn" type="submit">Sign in</button></div>
       </form>
+      <p style="margin-top:20px"><a href="/recover">Forgotten your password?</a></p>
       <noscript><p class="k-note">Signing in needs JavaScript switched on.</p></noscript>
       <script is:inline>
         (function () {
@@ -48,7 +49,7 @@ const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
           function say(el, text) { err.hidden = true; ok.hidden = true; if (el) { el.textContent = text; el.hidden = false; } }
           function post(url, body) {
             return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
-              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; }); });
+              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); });
           }
           f.addEventListener('submit', function (e) {
             e.preventDefault();
@@ -78,7 +79,11 @@ const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
               } else if (r.ok && r.j.ok) {
                 location.assign(f.dataset.next || '/admin');
                 return;
-              } else { say(err, r.j.error || 'Sign-in failed.'); }
+              } else {
+                // The mailbox's password is a different one. Said for every refusal alike.
+                var hint = r.status === 401 && !r.j.mfaRequired ? '. Use the password of this account, not the password of your email mailbox.' : '';
+                say(err, (r.j.error || 'Sign-in failed') + hint);
+              }
             }).catch(function () { say(err, 'Could not reach the server. Try again.'); }).finally(function () { btn.disabled = false; });
           });
         })();

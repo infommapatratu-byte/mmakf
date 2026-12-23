@@ -86,3 +86,21 @@ describe('no form is blocked by a required field the user cannot see', () => {
     }
   });
 });
+
+describe('what is marked hidden is hidden', () => {
+  // A class that sets display (.btn, a grid, a flex row) outranks the browser's
+  // own [hidden] rule. karate.net.in's sign-in form showed "New password" boxes
+  // to everybody, and ten controls on mmakf.in showed when they should not have.
+  it('both stylesheets say so once, for every page', () => {
+    for (const f of ['src/styles/global.css', 'src/styles/kin.css']) {
+      expect(readFileSync(f, 'utf8'), f).toMatch(/^\[hidden\] \{ display: none !important; \}$/m);
+    }
+  });
+
+  it('nothing shows an element while it is still marked hidden', () => {
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+    const files = walk('src').filter((f) => /\.(astro|css)$/.test(f));
+    const offenders = files.filter((f) => /(?<!:not\()\[hidden\][^{},]*\{[^}]*display:\s*(?!none)[a-z]/.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+});

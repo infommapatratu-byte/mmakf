@@ -13,6 +13,11 @@
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* What is marked hidden is hidden. Any class that sets display (.btn, a grid, a
+   flex row) outranks the browser's own rule, so ten controls showed when they
+   were meant not to: "Use my location", "Share", empty boxes in the fee dialog. */
+[hidden] { display: none !important; }
+
 :root {
   --bg:        #F6F4EF;   /* warm paper */
   --bg-2:      #FFFFFF;

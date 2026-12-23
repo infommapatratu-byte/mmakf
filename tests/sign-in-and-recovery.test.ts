@@ -13,6 +13,7 @@ import { createUser, grantRole, resolvePrincipal, signIn, resetPasswordByDob } f
 import { createAccount, credentialMessage } from '../src/db/accounts';
 import { signInBase, allocateSignInId, ensureSignInIds, contactEmail, userBySignIn } from '../src/db/sign-in-ids';
 import { accountCandidates, createAccountsFor } from '../src/db/account-candidates';
+import { linkTo } from '../src/lib/surface';
 import { sendResetCode, resetWithCode, sendNewPassword, setRecoveryAnswers, resetWithAnswers, CODE_TRIES, SENDS_PER_HOUR } from '../src/db/account-recovery';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
 
@@ -323,8 +324,63 @@ describe('getting back into an account', () => {
     expect(user.sessionEpoch).toBeGreaterThan(0);
   });
 
+  it('1. a code asked for on karate.net.in is Karate India Network\'s own email, and works on its own page', async () => {
+    mailbox();
+    sent.length = 0;
+    const staff = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Kiran Das', email: 'kiran@example.com' });
+    expect(await sendResetCode(db, signInOf(staff), new Date(), 'kin')).toBe('sent');
+    expect(sent[0].text).toContain('https://www.karate.net.in/recover');
+    expect(sent[0].text).not.toMatch(/MMAKF|mmakf\.in/);
+    expect(await resetWithCode(db, signInOf(staff), sent[0].text.match(/\b(\d{6})\b/)![1], 'a brand new passphrase 1')).toBe(true);
+  });
+
+  it('"Forgotten your password?" opens the page that works, on both administrators\' sign-in pages', () => {
+    // It used to say "contact the federation office" — on the office's own sign-in page.
+    const admin = readFileSync('src/pages/admin/index.astro', 'utf8');
+    expect(admin).toMatch(/<a [^>]*href=\{linkTo\(surface, '\/account\/recover'\)\}>Forgotten your password\?<\/a>/);
+    expect(admin).not.toMatch(/system maintainer|Contact the federation office/);
+    const kin = readFileSync('src/pages/kin/sign-in.astro', 'utf8');
+    expect(kin).toContain('<a href="/recover">Forgotten your password?</a>');
+    const page = readFileSync('src/pages/kin/recover.astro', 'utf8');
+    expect(page).toContain('noindex');
+    for (const action of ['send-code', 'reset-with-code']) expect(page).toContain(`action: '${action}'`);
+    // The commonest mistake is said on both pages, for every refusal alike.
+    for (const p of [admin, kin]) expect(p).toContain('not the password of your email mailbox');
+    // A locked account is sent no code; the page says when to ask again.
+    expect(page).toContain('rests for 15 minutes');
+  });
+
+  it('no administrator\'s sign-in form is a dead end: each opens the recovery page and names the mailbox mix-up', () => {
+    // Nine admin pages draw their own form, and any of them may be the one opened first.
+    const forms = readdirSync('src/pages/admin').filter((f) => f.endsWith('.astro') && readFileSync(`src/pages/admin/${f}`, 'utf8').includes('id="loginForm"'));
+    expect(forms.length).toBeGreaterThanOrEqual(9);
+    for (const f of forms) {
+      const page = readFileSync(`src/pages/admin/${f}`, 'utf8');
+      const form = page.split('<form id="loginForm"')[1]?.split('</form>')[0] ?? '';
+      expect(form, f).toMatch(/<RecoverLink \/>|href=\{linkTo\(surface, '\/account\/recover'\)\}>Forgotten your password\?<\/a>/);
+      expect(form, f).not.toContain('href="/account/recover"');
+      expect(page, f).toContain('not the password of your email mailbox');
+      expect(page, f).toMatch(/!\((body|b) && \1\.mfaRequired\)/);
+    }
+    expect(readFileSync('src/components/RecoverLink.astro', 'utf8')).toContain(`href={linkTo(surface, '/account/recover')}>Forgotten your password?</a>`);
+  });
+
+  it('on admin.mmakf.in the recovery link opens www.mmakf.in, not /admin/account/recover, which does not exist', () => {
+    expect(linkTo('admin', '/account/recover')).toBe('https://www.mmakf.in/account/recover');
+    expect(linkTo('public', '/account/recover')).toBe('/account/recover');
+  });
+
+  it('a signed-in account without the editorial console goes to its own first module, not to the sign-in form again', () => {
+    const admin = readFileSync('src/pages/admin/index.astro', 'utf8');
+    expect(admin).toMatch(/if \(!authed && identity\?\.principal\) \{\s*const own = adminNavFor\(/);
+    expect(admin).toContain("if (own && own !== '/admin') return Astro.redirect(");
+  });
+
   it('the recovery page is linked from both sign-in forms, and is not for search engines', () => {
-    for (const page of ['src/pages/admin/index.astro', 'src/pages/my/index.astro']) expect(readFileSync(page, 'utf8')).toContain('href="/account/recover"');
+    expect(readFileSync('src/pages/admin/index.astro', 'utf8')).toContain("href={linkTo(surface, '/account/recover')}");
+    const my = readFileSync('src/pages/my/index.astro', 'utf8');
+    expect(my).toContain('href="/account/recover"');
+    expect(my).toContain('not the password of your email mailbox');
     const page = readFileSync('src/pages/account/recover.astro', 'utf8');
     expect(page).toContain("'X-Robots-Tag', 'noindex'");
     for (const step of ['send-code-whatsapp', 'send-code', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);

@@ -16,6 +16,7 @@ import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { rateLimit, tooManyRequests } from '@/lib/ratelimit';
 import { isMemberNumber, phoneKey } from '@/db/sign-in-ids';
+import { isKinHost } from '@/lib/kin';
 import { sendResetCode, sendResetCodeByWhatsApp, resetWithCode, sendNewPassword, resetWithAnswers, RecoveryError } from '@/db/account-recovery';
 
 export const prerender = false;
@@ -39,7 +40,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (!sending && (!newPassword || newPassword !== body?.confirm)) return json({ error: 'Enter the new password twice, the same both times.' }, 400);
   try {
     switch (action) {
-      case 'send-code': await sendResetCode(db(), signIn); return json({ ok: true, message: SENT });
+      case 'send-code': await sendResetCode(db(), signIn, new Date(), isKinHost(request.headers.get('x-forwarded-host') ?? request.headers.get('host')) ? 'kin' : 'mmakf'); return json({ ok: true, message: SENT });
       case 'send-code-whatsapp': await sendResetCodeByWhatsApp(db(), signIn); return json({ ok: true, message: SENT_WA });
       case 'send-new-password': await sendNewPassword(db(), signIn); return json({ ok: true, message: SENT });
       case 'reset-with-code':

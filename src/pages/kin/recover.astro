@@ -1,0 +1,85 @@
+---
+// karate.net.in/recover — a forgotten password, for Karate India Network staff:
+// a six-digit code to the account's own email, then a new password. The same
+// API as everywhere else (/api/auth/recover), which writes this site's own
+// email because it is asked from this host. The answer to "email me a code" is
+// the same whether or not the account exists.
+import KinLayout from '@/layouts/KinLayout.astro';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<KinLayout title="Choose a new password" description="Choose a new password for your Karate India Network account." path="/recover" noindex>
+  <section class="k-band">
+    <div class="k-wrap" style="max-width:460px">
+      <p class="k-eyebrow">Karate India Network · Office</p>
+      <h1>Choose a new password</h1>
+      <p class="k-muted">We email a six-digit code to the address on your account. It works for 15 minutes.</p>
+      <p class="k-error" role="alert" data-err hidden></p>
+      <p class="k-success" role="status" data-ok hidden></p>
+      <form class="k-form" data-step="1" novalidate>
+        <div class="k-field">
+          <label for="rc-email">Email</label>
+          <input class="k-input" id="rc-email" name="email" type="email" autocomplete="username" required maxlength="254" />
+        </div>
+        <div><button class="k-btn" type="submit">Email me a code</button></div>
+      </form>
+      <form class="k-form" data-step="2" style="margin-top:32px" novalidate hidden>
+        <div class="k-field">
+          <label for="rc-code">Six-digit code</label>
+          <input class="k-input" id="rc-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required />
+        </div>
+        <div class="k-field">
+          <label for="rc-new">New password</label>
+          <input class="k-input" id="rc-new" name="newPassword" type="password" autocomplete="new-password" maxlength="200" required />
+        </div>
+        <div class="k-field">
+          <label for="rc-new2">New password again</label>
+          <input class="k-input" id="rc-new2" name="confirm" type="password" autocomplete="new-password" maxlength="200" required />
+        </div>
+        <div><button class="k-btn" type="submit">Change my password</button></div>
+      </form>
+      <p style="margin-top:24px"><button class="k-btn k-btn-line" type="button" data-have>I already have a code</button></p>
+      <p style="margin-top:24px"><a href="/sign-in">Back to sign in</a></p>
+      <p class="k-small k-muted">No code after a few minutes? Check your spam folder. After five wrong passwords an account rests for 15 minutes, so ask again after that. A super administrator can also give you a temporary password.</p>
+      <noscript><p class="k-note">Changing a password needs JavaScript switched on.</p></noscript>
+      <script is:inline>
+        (function () {
+          var one = document.querySelector('[data-step="1"]'), two = document.querySelector('[data-step="2"]');
+          var err = document.querySelector('[data-err]'), ok = document.querySelector('[data-ok]'), have = document.querySelector('[data-have]');
+          if (!one || !two) return;
+          function say(el, text) { err.hidden = true; ok.hidden = true; el.textContent = text; el.hidden = false; }
+          function open2() { two.hidden = false; have.parentElement.hidden = true; two.code.focus(); }
+          function post(button, body, done) {
+            button.disabled = true;
+            fetch('/api/auth/recover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
+              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (r.ok) done(j); else say(err, j.error || 'That could not be done. Try again in a few minutes.'); }); })
+              .catch(function () { say(err, 'Could not reach the server. Try again.'); })
+              .finally(function () { button.disabled = false; });
+          }
+          function email() {
+            var v = one.email.value.trim();
+            if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { say(err, 'Enter the email of your account.'); one.email.focus(); return ''; }
+            return v;
+          }
+          have.addEventListener('click', open2);
+          one.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var v = email(); if (!v) return;
+            post(one.querySelector('button'), { action: 'send-code', signIn: v }, function (j) { open2(); say(ok, j.message || 'If that is an account, a code is on its way.'); });
+          });
+          two.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var v = email(); if (!v) return;
+            if (!/^\d{6}$/.test(two.code.value.trim())) { say(err, 'Enter the six digits from the email.'); two.code.focus(); return; }
+            if (!two.newPassword.value || two.newPassword.value !== two.confirm.value) { say(err, 'Type the same new password twice.'); two.newPassword.focus(); return; }
+            post(two.querySelector('button'), { action: 'reset-with-code', signIn: v, code: two.code.value.trim(), newPassword: two.newPassword.value, confirm: two.confirm.value }, function () {
+              two.reset(); two.hidden = true; one.hidden = true;
+              say(ok, 'Password changed. You can sign in with it now.');
+            });
+          });
+        })();
+      </script>
+    </div>
+  </section>
+</KinLayout>
