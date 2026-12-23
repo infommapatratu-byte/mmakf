@@ -1,0 +1,78 @@
+---
+// The phone's register button while the championship's registration is open
+// (owner, 23 December 2026: "a persistent mobile registration action that
+// respects safe areas and does not obstruct forms, cookie controls or
+// accessibility tools"). Phones and small tablets only; never on a page with
+// a form being filled in or a payment (placementFor). It steps aside while the
+// keyboard is open, while the homepage's own Register button is on screen,
+// and for the rest of the visit once closed. The floating dock moves clear of
+// it (data-dock-avoid).
+import type { FlagshipView } from '@/lib/nkl-campaign';
+
+interface Props { view: FlagshipView }
+const { view: v } = Astro.props;
+const register = v.actions.find((a) => a.kind === 'register') ?? v.actions[0];
+---
+<div class="nkm" data-nkm data-dock-avoid>
+  <a class="nkm-a" href={register.href} data-nkl-track="click_mobile_cta">
+    <span class="nkm-k">{v.short}</span>
+    <span class="nkm-l">{register.label}</span>
+  </a>
+  <button type="button" class="nkm-x" data-nkm-close aria-label={`Hide the ${v.short} register button`}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+  </button>
+</div>
+
+<script>
+  import '@/lib/nkl-track';
+  const bar = document.querySelector<HTMLElement>('[data-nkm]');
+  if (bar) {
+    const KEY = 'nkl.cta.hidden';
+    const hide = (why: string, on: boolean) => { bar.toggleAttribute(`data-off-${why}`, on); };
+    try { if (sessionStorage.getItem(KEY) === '1') hide('closed', true); } catch { /* storage off */ }
+    bar.querySelector('[data-nkm-close]')?.addEventListener('click', () => {
+      hide('closed', true);
+      try { sessionStorage.setItem(KEY, '1'); } catch { /* storage off */ }
+    });
+    // The keyboard: a field with focus means somebody is typing. A field that took focus by itself
+    // (autofocus, as on /search) did so before this script ran, so look once at the start too.
+    const TYPING = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="range"]), textarea, select, [contenteditable="true"]';
+    if (document.activeElement?.matches?.(TYPING)) hide('typing', true);
+    document.addEventListener('focusin', (e) => { if ((e.target as Element)?.matches?.(TYPING)) hide('typing', true); });
+    document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches?.(TYPING)) hide('typing', false); }, 50));
+    // One register button on screen at a time: the homepage's hero has its own.
+    const hero = document.querySelector('[data-nkl-hero] .nf-actions');
+    if (hero && 'IntersectionObserver' in window) {
+      new IntersectionObserver(([en]) => hide('hero', en.isIntersecting)).observe(hero);
+    }
+    // An open menu or dialog covers the page; the button waits.
+    const menu = document.getElementById('navHamburger');
+    if (menu) new MutationObserver(() => hide('menu', menu.getAttribute('aria-expanded') === 'true')).observe(menu, { attributes: true, attributeFilter: ['aria-expanded'] });
+  }
+</script>
+
+<style>
+  .nkm { display: none; }
+  @media (max-width: 860px) {
+    .nkm {
+      position: fixed; z-index: 380;
+      left: max(12px, env(safe-area-inset-left)); right: max(84px, calc(env(safe-area-inset-right) + 84px));
+      bottom: calc(12px + env(safe-area-inset-bottom));
+      display: flex; align-items: stretch;
+      background: #141210; border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .28);
+      transition: transform .25s ease, opacity .25s ease;
+    }
+    .nkm[data-off-closed], .nkm[data-off-typing], .nkm[data-off-hero], .nkm[data-off-menu] { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .25s ease, opacity .25s ease, visibility 0s .25s; }
+    .nkm-a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 10px 0 14px; color: #fff; text-decoration: none; border-radius: 10px 0 0 10px; }
+    .nkm-k { white-space: nowrap; font-family: var(--font-display); font-size: .78rem; letter-spacing: .1em; text-transform: uppercase; color: #d7b45e; }
+    .nkm-l { margin-left: auto; padding: 8px 12px; border-radius: 6px; background: #b3141b; white-space: nowrap; font-family: var(--font-display); font-size: .82rem; letter-spacing: .08em; text-transform: uppercase; }
+    .nkm-x { flex: none; width: 44px; border: 0; border-left: 1px solid rgba(255, 255, 255, .12); background: transparent; color: #d9d3ca; border-radius: 0 10px 10px 0; cursor: pointer; }
+    .nkm-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+    .nkm-a:focus-visible, .nkm-x:focus-visible { outline: 2px solid #d7b45e; outline-offset: -2px; }
+  }
+  /* The narrowest phones: Register on one line matters more than the league's short name beside it, which
+     stays in the link's name for a screen reader. */
+  @media (max-width: 374px) { .nkm-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); } }
+  @media (prefers-reduced-motion: reduce) { .nkm, .nkm[data-off-closed], .nkm[data-off-typing], .nkm[data-off-hero], .nkm[data-off-menu] { transition: none; } }
+  @media print { .nkm { display: none !important; } }
+</style>

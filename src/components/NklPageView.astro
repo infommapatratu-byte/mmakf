@@ -1,0 +1,10 @@
+---
+// Counts the opening of a championship page (src/lib/nkl-track.ts): the
+// athlete and team registration pages of an NKL edition, as registration starts.
+interface Props { action: 'enter_view' | 'compete_view' }
+const { action } = Astro.props;
+---
+<span hidden data-nkl-page={action}></span>
+<script>
+  import '@/lib/nkl-track';
+</script>

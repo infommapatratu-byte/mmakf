@@ -1,6 +1,7 @@
 ---
 import { withPress } from '@/data/press-news';
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
 import { get } from '@/lib/storage';
@@ -70,6 +71,7 @@ const news = withPress(newsItems);
     lead="The federation calendar — championships from district to state level, quarterly grading camps, open seminars and free community workshops."
     pills={['Enter online', fed.contact.email]}
   />
+  <NklInvite audience="calendar" />
 
   {/* ═══════ EVENTS ═══════ */}
   <section>

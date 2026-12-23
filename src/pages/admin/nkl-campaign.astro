@@ -1,0 +1,347 @@
+---
+// /admin/nkl-campaign — Admin → National Karate League → Campaign management
+// (owner, 23 December 2026). The flagship hero, the strip, the masthead link,
+// the phone's register button and the invitations on other pages: what they
+// say, which pictures they use, where and when they show. Versions with
+// preview, scheduled windows, publication by the authority that sanctions
+// competitions, rollback, the audit trail, and the campaign's report.
+//
+// The facts are not edited here. Dates, city, venue, status, fees, awards and
+// sponsors live on the edition's record and its desks, and the campaign reads
+// them; its own words are checked against that record before they go live
+// (src/lib/nkl-campaign.ts factConflicts, src/db/campaigns.ts).
+import AdminShell from '@/components/AdminShell.astro';
+import NklAdminTabs from '@/components/NklAdminTabs.astro';
+import '@/styles/nkl-desk.css';
+import { db, isConfigured } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { can, canAnywhere } from '@/lib/rbac';
+import { rateLimit } from '@/lib/ratelimit';
+import { readSubmission } from '@/lib/form-intake';
+import { NKL_SERIES, seriesEditions } from '@/db/nkl';
+import {
+  saveDraft, publishCampaign, retireCampaign, campaignHistory, campaignAudit, checkCampaign, siteFlagship,
+  campaignReport, CampaignError, CAMPAIGN_ACTIONS,
+} from '@/db/campaigns';
+import { PHASE_LABEL, placementFor, shareLinks, tagged, type Conflict, type FlagshipView } from '@/lib/nkl-campaign';
+import { SITE_ORIGIN } from '@/lib/brand';
+
+export const prerender = false;
+const SELF = '/admin/nkl-campaign';
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const configured = isConfigured();
+let message = '';
+let ok = false;
+let problems: Conflict[] = [];
+let needsClaims: number | null = null;
+let postedId = 0;
+
+/** "2027-01-15T09:00" typed in India → the instant. */
+const istInstant = (v: string): Date | null => {
+  if (!v) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) throw new CampaignError('Give the time as a date and a time.');
+  return new Date(`${v}:00+05:30`);
+};
+const istInput = (d: Date | string | null) => (d ? new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 16) : '');
+
+if (Astro.request.method === 'POST' && principal && configured) {
+  try {
+    const origin = Astro.request.headers.get('origin');
+    if (!origin || new URL(origin).origin !== Astro.url.origin) throw new CampaignError('The request came from another site and was refused.');
+    const limit = await rateLimit(Astro.request, 'nkl-campaign', 30, 60);
+    if (!limit.ok) throw new CampaignError('Too many changes at once. Wait a minute.');
+    const f = await readSubmission(Astro.request);
+    const str = (k: string) => String(f.get(k) ?? '').trim();
+    const ctx: any = { principal, ip: clientIp(Astro.request), reason: str('note') || null };
+    const id = Number(str('id')) || 0;
+    postedId = id;
+    switch (str('action')) {
+      case 'draft': {
+        const row = await saveDraft(db(), ctx, {
+          eventCode: str('eventCode'),
+          headline: str('headline'), stripText: str('stripText'), emergencyText: str('emergencyText'),
+          heroImage: str('heroImage') || null, heroImageMobile: str('heroImageMobile') || null, heroAlt: str('heroAlt'), heroVideo: str('heroVideo') || null,
+          countdownTo: str('countdownTo') as any,
+          showHomeTakeover: f.get('showHomeTakeover') === 'yes', showStrip: f.get('showStrip') === 'yes', showNav: f.get('showNav') === 'yes',
+          showMobileCta: f.get('showMobileCta') === 'yes', showInvites: f.get('showInvites') === 'yes',
+          seoTitle: str('seoTitle'), seoDescription: str('seoDescription'), shareImage: str('shareImage') || null,
+          startsAt: istInstant(str('startsAt')), endsAt: istInstant(str('endsAt')), note: str('note'),
+        });
+        const check = await checkCampaign(db(), row.id);
+        problems = check.conflicts;
+        message = `Saved as draft, version ${row.version}. ${problems.length ? 'It disagrees with the record in places, listed below; correct them before it can be published.' : 'It agrees with the edition’s record. Preview it, then publish.'}`;
+        break;
+      }
+      case 'publish': {
+        const row = await publishCampaign(db(), ctx, id, { claimsChecked: f.get('claimsChecked') === 'yes' });
+        message = `Version ${row.version} is live${row.startsAt && new Date(row.startsAt) > new Date() ? ` from ${new Date(row.startsAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}` : ''}. Other servers show it within a minute.`;
+        break;
+      }
+      case 'retire': {
+        const row = await retireCampaign(db(), ctx, id);
+        message = `Version ${row.version} taken down. Nothing is promoted until a version is published.`;
+        break;
+      }
+      default:
+        throw new CampaignError('Unknown action.');
+    }
+    ok = true;
+  } catch (e: any) {
+    ok = false;
+    message = e instanceof CampaignError ? e.message : String(e?.message ?? e).slice(0, 300);
+    if (e instanceof CampaignError && e.conflicts.length) {
+      problems = e.conflicts;
+      if (e.conflicts.every((c) => c.severity === 'confirm')) needsClaims = postedId || null;
+    }
+  }
+}
+
+let editions: any[] = [];
+let history: any[] = [];
+let audit: any[] = [];
+let live: FlagshipView | null = null;
+let checks = new Map<number, Conflict[]>();
+let report: Awaited<ReturnType<typeof campaignReport>> | null = null;
+let loadError = '';
+if (principal && configured && canAnywhere(principal, 'competition:read')) {
+  try {
+    editions = await seriesEditions(db());
+    history = await campaignHistory(db());
+    audit = await campaignAudit(db());
+    live = await siteFlagship(db());
+    for (const h of history.filter((r) => r.state !== 'retired').slice(0, 6)) checks.set(h.id, (await checkCampaign(db(), h.id)).conflicts);
+    const ed = editions.find((e: any) => e.code === (live?.facts.code ?? history[0]?.eventCode)) ?? editions[0];
+    report = await campaignReport(db(), ed?.id ?? null);
+  } catch (e: any) {
+    loadError = String(e?.message ?? e).slice(0, 300);
+  }
+}
+const mayWrite = Boolean(principal && can(principal, 'competition:write'));
+const maySanction = Boolean(principal && can(principal, 'competition:sanction'));
+const base = history[0] ?? null;
+const current = editions.find((e: any) => e.code === (base?.eventCode ?? live?.facts.code)) ?? editions.find((e: any) => !['results_final', 'archived'].includes(e.status)) ?? editions[0] ?? null;
+const STATE_LABEL: Record<string, string> = { draft: 'Draft', published: 'Live', retired: 'Retired' };
+const sum = (action: string) => report?.byAction.find((r: any) => r.action === action)?.n ?? 0;
+const sumOf = (list: string[]) => list.reduce((t, a) => t + Number(sum(a)), 0);
+const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : '—');
+const views = sumOf(['hero_view', 'strip_view', 'invite_view']);
+const clicks = sumOf(['click_register', 'click_team', 'click_explore', 'click_strip', 'click_nav', 'click_invite', 'click_mobile_cta']);
+const shares = CAMPAIGN_ACTIONS.filter((a) => a.startsWith('share_'));
+const deviceRows = ['mobile', 'tablet', 'desktop'].map((d) => {
+  const v = (report?.byDevice ?? []).filter((r: any) => r.device === d);
+  const n = (a: string[]) => v.filter((r: any) => a.includes(r.action)).reduce((t: number, r: any) => t + Number(r.n), 0);
+  return { device: d, views: n(['hero_view', 'strip_view']), clicks: n(['click_register', 'click_team', 'click_mobile_cta']), starts: n(['enter_view']) };
+});
+const sources = [...new Set((report?.bySource ?? []).map((r: any) => r.source as string))].map((src) => {
+  const v = (report?.bySource ?? []).filter((r: any) => r.source === src);
+  const n = (a: string[]) => v.filter((r: any) => a.includes(r.action)).reduce((t: number, r: any) => t + Number(r.n), 0);
+  return { source: src || 'unknown', views: n(['hero_view', 'strip_view', 'edition_view']), clicks: n(['click_register', 'click_team']), starts: n(['enter_view', 'compete_view']) };
+}).sort((a, b) => b.views + b.starts - (a.views + a.starts)).slice(0, 12);
+const kitBase = live ? `${SITE_ORIGIN}/nkl/${live.year ?? ''}` : null;
+const editionUrl = live ? `${SITE_ORIGIN}/national-karate-league/${encodeURIComponent(live.facts.code)}` : null;
+const place = live ? placementFor(live, '/competitions') : null;
+const fieldLabel: Record<string, string> = { headline: 'Headline', stripText: 'Strip', emergencyText: 'Emergency notice', seoTitle: 'Search title', seoDescription: 'Search description', heroAlt: 'Picture description', eventCode: 'Edition' };
+---
+<AdminShell title="NKL campaign" requires="competition:read" intro="The National Karate League across the website: the homepage’s first screen, the strip under the masthead, the NKL link, the phone’s register button and the invitations on other pages. The facts come from the edition’s record; what you write here is checked against it before it goes live.">
+  <div class="nkd">
+    {message && <p class:list={['nk-msg', ok ? 'nk-ok' : 'nk-bad']} role="status">{message}</p>}
+    {loadError && <p class="nk-msg nk-bad" role="alert">{loadError}</p>}
+    {problems.length > 0 && (
+      <section class="nk-card" aria-labelledby="cf-h">
+        <h2 id="cf-h">Where it disagrees with the record</h2>
+        <ul>{problems.map((c) => <li><strong>{fieldLabel[c.field] ?? c.field}:</strong> {c.message}{c.severity === 'confirm' ? ' (needs your confirmation)' : ''}</li>)}</ul>
+        <p class="nk-dim">Dates, city, venue, status and fees are changed on the edition (Edition settings, Registration fees and deadlines), never in the campaign’s words.</p>
+      </section>
+    )}
+
+    {current && <NklAdminTabs eventId={current.id} current="campaign" />}
+
+    <section class="nk-card" aria-labelledby="now-h">
+      <h2 id="now-h">On the website now</h2>
+      {live ? (
+        <>
+          <div class="nk-kpis">
+            <div class="nk-kpi"><span>Campaign</span><strong>{live.campaign.state === 'default' ? 'Default' : `Version ${live.campaign.version}`}</strong><em>{live.campaign.state === 'default' ? 'No version published yet: the current edition, every placement on, its own facts only' : live.active ? 'Live' : 'Published, outside its window'}</em></div>
+            <div class="nk-kpi"><span>Edition</span><strong>{live.name}</strong><em>{live.facts.code}</em></div>
+            <div class="nk-kpi"><span>Stage</span><strong>{PHASE_LABEL[live.phase]}</strong><em>{live.status}</em></div>
+            <div class="nk-kpi"><span>Countdown</span><strong>{live.countdown ? new Date(live.countdown.target).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : 'None'}</strong><em>{live.countdown?.label ?? 'no confirmed date ahead'}</em></div>
+          </div>
+          <p class="nk-dim">
+            Homepage first screen: {live.takeover ? 'on' : 'off'} · strip: {place?.strip ? 'on' : 'off'} · NKL link: {place?.nav ? 'on' : 'off'} ·
+            phone register button: {place?.mobileCta ? 'on' : 'off (only while registration is open)'} · invitations: {place?.invite ? 'on' : 'off'}{live.emergency ? ' · emergency notice showing' : ''}.
+          </p>
+          <p class="nk-dim">Facts shown: {live.placeText ?? 'city to be confirmed'}; {live.datesText ?? 'dates to be confirmed'}; venue {live.facts.venue ?? 'to be confirmed'}. Actions: {live.actions.map((a) => a.label).join(', ')}.</p>
+          <p class="nk-row"><a class="btn btn-ghost btn-sm" href="/" target="_blank" rel="noopener">Open the homepage</a> <a class="btn btn-ghost btn-sm" href={`/national-karate-league/${encodeURIComponent(live.facts.code)}`} target="_blank" rel="noopener">Open the edition page</a></p>
+        </>
+      ) : (
+        <p>Nothing is promoted: {history.length ? 'no version is live.' : 'no edition is open.'}</p>
+      )}
+      {current && (
+        <p class="nk-dim">The facts are changed on the edition: <a href={`/admin/nkl?event=${current.id}&tab=settings`}>dates, city and venue</a> · <a href={`/admin/nkl-fees?event=${current.id}`}>fees and deadlines</a> · <a href={`/admin/nkl-awards?event=${current.id}`}>awards</a> · <a href="/admin/sponsors">sponsors</a> · <a href={`/admin/competition`}>status</a>.</p>
+      )}
+    </section>
+
+    {mayWrite && (
+      <section class="nk-card" aria-labelledby="new-h">
+        <h2 id="new-h">New version</h2>
+        <p class="nk-dim">Saved as a draft. The live version stays as it is until a draft is published. Leave a field empty to use the edition’s own words.</p>
+        <form method="post" action={SELF} class="nk-form">
+          <input type="hidden" name="action" value="draft" />
+          <label class="nk-wide">Edition
+            <select name="eventCode" required>
+              {editions.map((e: any) => <option value={e.code} selected={e.code === (base?.eventCode ?? live?.facts.code)}>{e.title}{e.editionLabel && !String(e.title).includes(e.editionLabel) ? ` ${e.editionLabel}` : ''} ({e.code}) — {String(e.status).replace(/_/g, ' ')}</option>)}
+            </select>
+          </label>
+          <label class="nk-wide">Headline under the title (up to 90 characters) <input name="headline" maxlength="90" value={base?.headline ?? ''} placeholder="Optional" /></label>
+          <label class="nk-wide">Strip text (up to 120) <input name="stripText" maxlength="120" value={base?.stripText ?? ''} placeholder={live?.strip ?? 'NKL 2027 · city · dates · status'} /></label>
+          <label class="nk-wide">Emergency notice, on every page (up to 200) <input name="emergencyText" maxlength="200" value={base?.emergencyText ?? ''} placeholder="Only when something urgent has changed" /></label>
+          <label>Hero picture (under /media) <input name="heroImage" value={base?.heroImage ?? ''} placeholder="/media/nkl/hero.webp" pattern="/media/.+" /></label>
+          <label>Phone crop <input name="heroImageMobile" value={base?.heroImageMobile ?? ''} placeholder="/media/nkl/hero-portrait.webp" pattern="/media/.+" /></label>
+          <label class="nk-wide">What the picture shows (needed with a picture) <input name="heroAlt" maxlength="160" value={base?.heroAlt ?? ''} /></label>
+          <label>Hero video, .mp4 or .webm (optional) <input name="heroVideo" value={base?.heroVideo ?? ''} placeholder="/media/nkl/hero.mp4" pattern="/media/.+" /></label>
+          <label>Countdown to
+            <select name="countdownTo">
+              {[['start', 'The first day'], ['deadline', 'The next registration deadline'], ['none', 'No countdown']].map(([v, l]) => <option value={v} selected={(base?.countdownTo ?? 'start') === v}>{l}</option>)}
+            </select>
+          </label>
+          <fieldset class="nk-wide">
+            <legend>Where it shows</legend>
+            <label class="nk-check"><input type="checkbox" name="showHomeTakeover" value="yes" checked={base ? base.showHomeTakeover : true} /> The homepage’s first screen</label>
+            <label class="nk-check"><input type="checkbox" name="showStrip" value="yes" checked={base ? base.showStrip : true} /> The strip under the masthead</label>
+            <label class="nk-check"><input type="checkbox" name="showNav" value="yes" checked={base ? base.showNav : true} /> The NKL link in the masthead and footer</label>
+            <label class="nk-check"><input type="checkbox" name="showMobileCta" value="yes" checked={base ? base.showMobileCta : true} /> The phone’s register button (while registration is open)</label>
+            <label class="nk-check"><input type="checkbox" name="showInvites" value="yes" checked={base ? base.showInvites : true} /> Invitations on the calendar, rankings, athletes, officials, clubs, training, registration, search and member pages</label>
+          </fieldset>
+          <label>Starts (India time; empty: as soon as published) <input type="datetime-local" name="startsAt" value={istInput(base?.startsAt ?? null)} /></label>
+          <label>Ends (empty: until taken down) <input type="datetime-local" name="endsAt" value={istInput(base?.endsAt ?? null)} /></label>
+          <label class="nk-wide">Search title for the edition page (up to 70) <input name="seoTitle" maxlength="70" value={base?.seoTitle ?? ''} placeholder="Optional; the page writes its own" /></label>
+          <label class="nk-wide">Search description (up to 170) <textarea name="seoDescription" maxlength="170" rows="2">{base?.seoDescription ?? ''}</textarea></label>
+          <label>Sharing picture (under /media) <input name="shareImage" value={base?.shareImage ?? ''} placeholder="/media/nkl/share.jpg" pattern="/media/.+" /></label>
+          <label class="nk-wide">What changed, and why (kept in the history) <input name="note" maxlength="300" /></label>
+          <button class="btn btn-primary">Save as draft</button>
+        </form>
+      </section>
+    )}
+
+    <section class="nk-card" aria-labelledby="ver-h">
+      <h2 id="ver-h">Versions</h2>
+      {history.length === 0 ? <p class="nk-dim">None yet. The website is showing the default.</p> : (
+        <div class="nk-scroll">
+          <table class="nk-t nk-stack-sm">
+            <thead><tr><th scope="col">Version</th><th scope="col">State</th><th scope="col">What it says</th><th scope="col">Window</th><th scope="col">Check</th><th scope="col">Actions</th></tr></thead>
+            <tbody>
+              {history.map((r) => {
+                const cf = checks.get(r.id) ?? null;
+                const blocking = cf?.filter((c) => c.severity === 'block') ?? [];
+                const claims = cf?.filter((c) => c.severity === 'confirm') ?? [];
+                return (
+                  <tr>
+                    <td>{r.version}<br /><span class="nk-dim nk-nw">{new Date(r.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></td>
+                    <td><span class={`nk-st nk-st-${r.state === 'published' ? 'published' : r.state === 'draft' ? 'proposed' : 'withheld'}`}>{STATE_LABEL[r.state] ?? r.state}</span>{r.publishedAt && <><br /><span class="nk-dim">published {new Date(r.publishedAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></>}</td>
+                    <td>{r.headline || r.stripText || <span class="nk-dim">The edition’s own words</span>}{r.emergencyText && <><br /><strong>Emergency:</strong> {r.emergencyText}</>}{r.note && <><br /><span class="nk-dim">{r.note}</span></>}</td>
+                    <td class="nk-dim">{r.startsAt ? new Date(r.startsAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : 'now'} – {r.endsAt ? new Date(r.endsAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : 'open'}</td>
+                    <td>{cf === null ? <span class="nk-dim">—</span> : blocking.length ? <p class="nk-flag">{blocking.length} disagreement{blocking.length === 1 ? '' : 's'}: {blocking[0].message}</p> : claims.length ? <span class="nk-dim">Agrees; {claims.length} claim{claims.length === 1 ? '' : 's'} to confirm</span> : <span class="nk-dim">Agrees with the record</span>}</td>
+                    <td>
+                      <div class="nk-row">
+                        {mayWrite && <a class="btn btn-ghost btn-sm" href={`/?campaign-preview=${r.id}`} target="_blank" rel="noopener">Preview</a>}
+                        {maySanction && r.state !== 'published' && (
+                          <form method="post" action={SELF} class="nk-inline">
+                            <input type="hidden" name="action" value="publish" /><input type="hidden" name="id" value={r.id} />
+                            {(claims.length > 0 || needsClaims === r.id) && <label class="nk-check"><input type="checkbox" name="claimsChecked" value="yes" /> The federation’s records support these words</label>}
+                            <button class="btn btn-primary btn-sm" disabled={blocking.length > 0}>{r.state === 'retired' ? 'Publish again (roll back)' : 'Publish'}</button>
+                          </form>
+                        )}
+                        {maySanction && r.state === 'published' && (
+                          <form method="post" action={SELF} class="nk-inline">
+                            <input type="hidden" name="action" value="retire" /><input type="hidden" name="id" value={r.id} />
+                            <button class="btn btn-ghost btn-sm">Take down</button>
+                          </form>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!maySanction && <p class="nk-dim">Publishing needs the national authority to sanction competitions (the President, the federation administrator).</p>}
+    </section>
+
+    {report && (
+      <section class="nk-card" aria-labelledby="rep-h">
+        <h2 id="rep-h">Report, last {report.days} days</h2>
+        <p class="nk-dim">Counted without cookies or identifiers, and not at all for browsers that ask not to be tracked, so the figures are a floor, not a total. Entries are counted from the register.</p>
+        <div class="nk-kpis">
+          <div class="nk-kpi"><span>Seen</span><strong>{views}</strong><em>homepage {sum('hero_view')} · strip {sum('strip_view')} · invitations {sum('invite_view')} · edition page {sum('edition_view')}</em></div>
+          <div class="nk-kpi"><span>Clicked</span><strong>{clicks}</strong><em>register {sum('click_register')} · team {sum('click_team')} · phone button {sum('click_mobile_cta')} · NKL link {sum('click_nav')}</em></div>
+          <div class="nk-kpi"><span>Registration pages opened</span><strong>{sumOf(['enter_view', 'compete_view'])}</strong><em>athlete {sum('enter_view')} · team {sum('compete_view')}</em></div>
+          <div class="nk-kpi"><span>Shared</span><strong>{sumOf(shares)}</strong><em>{shares.map((a) => `${a.slice(6)} ${sum(a)}`).join(' · ')} · posters {sum('poster_download')}</em></div>
+        </div>
+        {report.entries && (
+          <div class="nk-kpis">
+            <div class="nk-kpi"><span>Entries started</span><strong>{report.entries.started}</strong><em>every entry on the register for this edition</em></div>
+            <div class="nk-kpi"><span>Entries confirmed</span><strong>{report.entries.done}</strong><em>individual {report.entries.individual} · team {report.entries.team} · {pct(report.entries.done, report.entries.started)} of those started</em></div>
+            <div class="nk-kpi"><span>Waiting for payment over a day</span><strong>{report.entries.stale}</strong><em>abandoned or delayed at the fee</em></div>
+          </div>
+        )}
+        <div class="nk-scroll">
+          <table class="nk-t">
+            <caption class="nk-dim">Phones, tablets and desks</caption>
+            <thead><tr><th scope="col">Screen</th><th scope="col">Seen</th><th scope="col">Register clicks</th><th scope="col">Click rate</th><th scope="col">Athlete page opened</th></tr></thead>
+            <tbody>{deviceRows.map((d) => <tr><td>{d.device}</td><td>{d.views}</td><td>{d.clicks}</td><td>{pct(d.clicks, d.views)}</td><td>{d.starts}</td></tr>)}</tbody>
+          </table>
+        </div>
+        {sources.length > 0 && (
+          <div class="nk-scroll">
+            <table class="nk-t">
+              <caption class="nk-dim">Where visits came from (a campaign tag, or the kind of site)</caption>
+              <thead><tr><th scope="col">Source</th><th scope="col">Seen</th><th scope="col">Register clicks</th><th scope="col">Registration pages opened</th></tr></thead>
+              <tbody>{sources.map((r) => <tr><td>{r.source}</td><td>{r.views}</td><td>{r.clicks}</td><td>{r.starts}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+        <div class="nk-row">
+          {report.byRef.length > 0 && <p><strong>Referral codes:</strong> {report.byRef.map((r: any) => `${r.ref} ${r.n}`).join(' · ')}</p>}
+          {report.byRegion.length > 0 && <p><strong>Where (state or country):</strong> {report.byRegion.map((r: any) => `${r.region.toUpperCase()} ${r.n}`).join(' · ')}</p>}
+          {report.entries && report.entries.byState.length > 0 && <p><strong>Confirmed entries by state:</strong> {report.entries.byState.map((r: any) => `${r.state ?? 'not given'} ${r.n}`).join(' · ')}</p>}
+        </div>
+      </section>
+    )}
+
+    {live && kitBase && editionUrl && (
+      <section class="nk-card" aria-labelledby="kit-h">
+        <h2 id="kit-h">Promotion kit</h2>
+        <p class="nk-dim">Links for coaches, academies, schools and state representatives. Each carries a tag so the visits it brings are counted by where they came from; add <code>&amp;ref=</code> and an academy’s code to credit the academy. Nothing is sent from here: these are for you to pass on.</p>
+        <ul>
+          <li>Printable poster (A4): <a href={`/nkl/${live.year}/poster.svg`} target="_blank" rel="noopener">view</a> · <a href={`/nkl/${live.year}/poster.svg?download=1`} download>download</a></li>
+          <li>Register, for WhatsApp groups: <code>{tagged(`${kitBase}/register`, 'whatsapp', live.tag, 'kit')}</code></li>
+          <li>Register, for email: <code>{tagged(`${kitBase}/register`, 'email', live.tag, 'kit')}</code></li>
+          <li>Register, for a QR code on print: <code>{tagged(`${kitBase}/register`, 'qr', live.tag, 'print')}</code></li>
+          <li>Team registration: <code>{tagged(`${kitBase}/team-registration`, 'kit', live.tag, 'kit')}</code></li>
+          <li>Short addresses: {['register', 'team-registration', 'categories', 'fees', 'awards', 'faq', 'sponsors'].map((p) => <><code>{`/nkl/${live!.year}/${p}`}</code>{' '}</>)}</li>
+          <li>Share the edition page: {shareLinks(editionUrl, live.name, live.tag).map((l) => <><a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>{' '}</>)}</li>
+        </ul>
+      </section>
+    )}
+
+    <section class="nk-card" aria-labelledby="aud-h">
+      <h2 id="aud-h">History</h2>
+      {audit.length === 0 ? <p class="nk-dim">No changes recorded yet.</p> : (
+        <ul>
+          {audit.map((a: any) => (
+            <li>{new Date(a.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} · {a.actorLabel ?? 'system'} · {a.action === 'create' ? `drafted version ${a.newValue?.version ?? ''}` : a.action === 'approve' ? `published version ${a.newValue?.liveVersion ?? ''}${a.newValue?.rollback ? ' again (rollback)' : ''}` : a.action === 'revoke' ? `took down version ${a.oldValue?.liveVersion ?? ''}` : a.action}{a.reason ? ` — ${a.reason}` : ''}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  </div>
+</AdminShell>
+
+<style>
+  /* A Publish button the record blocks looks blocked; the reason is in the Check column beside it. */
+  .nkd .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .nkd .nk-t th, .nkd .nk-nw { white-space: nowrap; }
+</style>

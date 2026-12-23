@@ -23,6 +23,7 @@ import WhatToBring from '@/components/WhatToBring.astro';
 import LegalNote from '@/components/LegalNote.astro';
 import Icon from '@/components/Icon.astro';
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import { viewerFor } from '@/lib/viewer';
 import AccountAreas from '@/components/AccountAreas.astro';
 import WhatsAppLink from '@/components/WhatsAppLink.astro';
@@ -526,6 +527,8 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
               record at the moment you loaded this page.
             </p>
           </div>
+
+          <NklInvite audience="members" inset={false} />
 
           {/* ── Profile photo: shown publicly only with consent ───── */}
           <div style="margin:0 0 28px">

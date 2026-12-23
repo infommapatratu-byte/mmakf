@@ -32,6 +32,7 @@
  * the server, and the URL carries the query so a result set can be linked.
  */
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import Icon from '@/components/Icon.astro';
 import { isConfigured, db } from '@/db';
@@ -172,6 +173,7 @@ const keep = (k: string, v: string) => {
     title="Search the <em>register</em>."
     lead="Dojos, units, events, courses, published documents and the certificate register. What you can reach depends on who you are signed in as — and where something is withheld, this page says so rather than showing you an empty list."
   />
+  <NklInvite audience="search" />
 
   <section>
     <div class="container">

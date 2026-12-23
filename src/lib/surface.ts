@@ -671,6 +671,8 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // The National Karate League (docs/NKL-IMPLEMENTATION-PLAN.md): series settings,
       // participation policy, delegations, withdrawals and substitutions, weigh-in.
       { href: '/admin/nkl', label: 'National Karate League', action: 'competition:read' },
+      // The league across the website: the homepage's first screen, the strip, the NKL link and invitations (src/db/campaigns.ts, 0145).
+      { href: '/admin/nkl-campaign', label: 'NKL campaign', action: 'competition:read' },
       // Sponsors, co-sponsors and partners of an event, and its sponsorship packages (src/db/sponsors.ts, 0127).
       { href: '/admin/sponsors', label: 'Sponsors and partners', action: 'competition:read' },
       // Every tatami at once, the schedule engine and the Tatami OS operator screens.

@@ -10,6 +10,7 @@
 // sends ?go=<key> and this page redirects. ?c=<category> preselects that
 // category's first choice, for links from other pages.
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import { REGISTRATION_CATEGORIES, registrationCategory, registrationType } from '@/data/registration-centre';
 import { canonicalFor, type Surface } from '@/lib/surface';
@@ -45,6 +46,7 @@ const jsonLd = {
     title={`Register with <em class="r">MMAKF</em>.`}
     lead="Choose what you are registering for, and press Register."
   />
+  <NklInvite audience="registration" />
 
   <section class="rc-sec">
     <div class="container">

@@ -17,6 +17,7 @@
 
 import WhatToBring from '@/components/WhatToBring.astro';
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
 import { competitionEvents } from '@/db/schema';
@@ -92,6 +93,7 @@ const medalWord = (m: string | null) => (m ? m : '');
     title={`Championships, draws and <em>official results</em>.`}
     lead="Every event here is a federation record. Entry lists appear once entries close, draws appear once they are published, and a result appears only once it is final — never while it is still provisional."
   />
+  <NklInvite audience="calendar" />
 
   {!configured ? (
     <section>

@@ -17,6 +17,7 @@
 // fee's row on /fees; a visitor goes through the one-form registration and is
 // brought back to it. A course fee whose course page is open goes to that page.
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import Icon from '@/components/Icon.astro';
 import PageHero from '@/components/PageHero.astro';
 import EnrollCTA from '@/components/EnrollCTA.astro';
@@ -84,6 +85,7 @@ const pillars = [
     lead="Regular Karate training is the heart of the federation: monthly classes online or at the dojo, from your first white belt to Dan grade. Every fee shown is the federation's own."
     pills={['3 classes a day', 'Online and dojo', 'Approved fees, paid online']}
   />
+  <NklInvite audience="training" />
 
   {/* ═══════ THE CORE: REGULAR TRAINING ═══════ */}
   <section>

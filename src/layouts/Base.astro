@@ -25,6 +25,10 @@ import { isConfigured, db } from '@/db';
 import { integrationEnv } from '@/db/integration-settings';
 import { liveLegalPages } from '@/lib/legal-links';
 import MfaPrompt from '@/components/MfaPrompt.astro';
+import NklStrip from '@/components/NklStrip.astro';
+import NklMobileCta from '@/components/NklMobileCta.astro';
+import { siteFlagship } from '@/db/campaigns';
+import { placementFor, type FlagshipView } from '@/lib/nkl-campaign';
 
 // Official channels, loaded here so every page footer links to them. The site
 // previously had no outbound links at all, which is why none of the
@@ -127,6 +131,22 @@ const adminUi = surface === 'admin' || currentPath === '/admin' || currentPath.s
 // chat button appears only when one is set; no number is written into the code.
 const waEnv = surface === 'public' && !Astro.isPrerendered && isConfigured() ? await integrationEnv(db(), process.env, { timeoutMs: 1500 }) : process.env;
 const waNumber = surface === 'public' ? displayNumber(waEnv) : null;
+
+// ── The championship campaign ──────────────────────────────────────────────
+//
+// NATIONAL KARATE LEAGUE 2027 across the site (owner, 23 December 2026): a
+// strip under the masthead, an "NKL 2027" link in the bar, and the phone's
+// register button, all from one record (src/db/campaigns.ts, kept a minute per
+// server). A page that already loaded it (the homepage, a preview) hands it
+// over in Astro.locals. MMAKF's own pages only: never karate.net.in, never
+// the operations surface. Never fatal: without it the page is as it was.
+const locals = Astro.locals as any;
+let nkl: FlagshipView | null = locals?.nklFlagship ?? null;
+const nklEligible = surface === 'public' && locals?.brand !== 'kin' && showNav && !adminUi;
+if (nklEligible && locals?.nklFlagship === undefined && !Astro.isPrerendered && isConfigured()) {
+  try { nkl = await siteFlagship(db(), new Date(), { timeoutMs: 1500 }); } catch { nkl = null; }
+}
+const nklPlace = placementFor(nklEligible ? nkl : null, currentPath);
 
 // ── The navigation ─────────────────────────────────────────────────────────
 //
@@ -280,7 +300,7 @@ const orgSchema = {
 ---
 
 <!doctype html>
-<html lang="en" data-build={BUILD_ID} class:list={[adminUi && 'admin-ui']}>
+<html lang="en" data-build={BUILD_ID} class:list={[adminUi && 'admin-ui', nklPlace.mobileCta && 'has-nkm']}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -357,6 +377,11 @@ const orgSchema = {
           </a>
 
           <div class="nav-links" id="navLinks">
+            {nklPlace.nav && nkl && (
+              <div class="nav-item nav-item-nkl">
+                <a href={`/national-karate-league/${encodeURIComponent(nkl.facts.code)}`} data-nkl-track="click_nav">{nkl.name}</a>
+              </div>
+            )}
             {nav.map((item) => (
               <div class="nav-item">
                 <a
@@ -453,6 +478,13 @@ const orgSchema = {
               The brand, the one action that matters, search, the basket and a
               Menu button — at every width. Every destination lives in the
               panel the button opens (still in the DOM for crawlers). */}
+          {/* NKL 2027 in the bar, outside the menu, where there is room for it. */}
+          {nklPlace.nav && nkl && (
+            <a class="nav-nkl" href={`/national-karate-league/${encodeURIComponent(nkl.facts.code)}`} data-nkl-track="click_nav" aria-label={nkl.name}>
+              {nkl.phase.startsWith('registration_') && nkl.phase !== 'registration_closed' && <span class="nav-nkl-dot" aria-hidden="true"></span>}
+              {nkl.short}
+            </a>
+          )}
           {surface !== 'admin' && (primaryArea
             ? <a href={h(primaryArea.href)} class="nav-cta">{primaryArea.label}</a>
             : actions[0] && <a href={surfaceHref(surface, actions[0].href)} class="nav-cta">{actions[0].label}</a>)}
@@ -486,6 +518,7 @@ const orgSchema = {
       />
     )}
     <main id="main-content" tabindex="-1" class={showNav ? undefined : 'no-nav'}>
+      {nkl && (nklPlace.emergency || nklPlace.strip) && <NklStrip view={nkl} emergency={nklPlace.emergency} />}
       {crumbs.length >= 2 && (
         <nav class="crumbs container" aria-label="Breadcrumb">
           <ol>
@@ -550,6 +583,7 @@ const orgSchema = {
 
             <div class="ft-col">
               <div class="ft-h">Federation</div>
+              {nkl && nklPlace.nav && <a href={`/national-karate-league/${encodeURIComponent(nkl.facts.code)}`}>{nkl.name}</a>}
               <a href={h('/search')}>Search the federation</a>
               <a href={h('/calendar')}>Federation calendar</a>
               <a href={h('/governance')}>Governance & Officials</a>
@@ -1081,6 +1115,21 @@ const orgSchema = {
         .nav-links .nav-search, .nav-links .nav-basket, .nav-links .nav-signin, .nav-links .nav-account, .nav-links .nav-enroll { grid-row: auto; order: -1; margin: 0 0 10px; }
       }
       @media (prefers-reduced-motion: reduce) { .nav-links, .nav-bars span { transition: none; } }
+      /* NKL 2027 in the bar (src/lib/nkl-campaign.ts). Hidden on the narrowest
+         phones, where the register button at the foot of the screen does its job. */
+      .nav-nkl {
+        display: inline-flex; align-items: center; gap: 7px; margin-left: auto; padding: 8px 12px; border-radius: var(--radius);
+        border: 1px solid var(--white); color: var(--white); background: transparent;
+        font-family: var(--font-display); font-size: .76rem; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap;
+      }
+      .nav-nkl:hover, .nav-nkl:focus-visible { background: var(--white); color: #fff; }
+      .nav-nkl-dot { width: 7px; height: 7px; border-radius: 50%; background: #1f9d55; box-shadow: 0 0 0 3px rgba(31, 157, 85, .2); }
+      .nav-nkl + .nav-cta { margin-left: 8px; }
+      .nav-nkl ~ .nav-search-m { margin-left: 4px; }
+      @media (max-width: 600px) { .nav-nkl { margin-left: auto; padding: 7px 10px; } .nav-nkl + .nav-cta + .nav-search-m, .nav-nkl + .nav-search-m { margin-left: 2px; } }
+      @media (max-width: 400px) { .nav-nkl { display: none; } }
+      .nav-links .nav-item-nkl > a { color: var(--red); }
+      @media (max-width: 860px) { html.has-nkm body { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }
     </style>
 
 
@@ -1296,6 +1345,7 @@ const orgSchema = {
          WhatsApp button on 11 November 2026. */
       <FloatingDock currentPath={currentPath} signedIn={Boolean(viewer)} waNumber={waNumber} />
     )}
+    {nkl && nklPlace.mobileCta && <NklMobileCta view={nkl} />}
     <style is:global>
       #offlineBanner { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--z-toast, 800); padding: 12px 16px; background: #7a1c1c; color: #fff; text-align: center; font-size: .9rem; }
       #offlineBanner:empty { padding: 0; height: 0; overflow: hidden; }

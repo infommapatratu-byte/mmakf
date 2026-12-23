@@ -18,6 +18,7 @@
 // competition register's, never this page's. Team categories are entered by a
 // club or state team at /compete/<code>.
 import Base from '@/layouts/Base.astro';
+import NklPageView from '@/components/NklPageView.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
 import * as s from '@/db/schema';
@@ -97,6 +98,7 @@ const pageHref = known?.seriesCode === 'NKL' ? `/national-karate-league/${encode
   description={known ? `Register as an athlete for ${known.title}: choose your kata or kumite category, accept the participation policy and pay the entry fee online, on one page.` : 'Athlete registration for MMAKF competitions.'}
   breadcrumbs={known ? [{ name: 'Competition', url: '/competitions' }, { name: known.title, url: pageHref }, { name: 'Register', url: back }] : []}
 >
+  {known?.seriesCode === 'NKL' && <NklPageView action="enter_view" />}
   <section class="en">
     <div class="container en-wrap">
       {!known ? (

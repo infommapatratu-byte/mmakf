@@ -39,6 +39,10 @@ import { isProposed } from '@/lib/event-facts';
 import { EVENT_KIND_LABEL, openRegistrationCodes } from '@/db/event-registrations';
 import { PHOTO_CREDITS, creditLine, isAiImage, AI_IMAGE_NOTE } from '@/data/photo-credits';
 import { withPress } from '@/data/press-news';
+import NklFlagship from '@/components/NklFlagship.astro';
+import { siteFlagship, previewFlagship } from '@/db/campaigns';
+import { can } from '@/lib/rbac';
+import type { FlagshipView } from '@/lib/nkl-campaign';
 
 export const prerender = false;
 
@@ -96,6 +100,28 @@ if (dbConfigured()) {
     registering = await openRegistrationCodes(fedDb());
   } catch (err) { console.error('[home] competition', err); }
 }
+// NATIONAL KARATE LEAGUE 2027, the first screen while its campaign is on
+// (owner, 23 December 2026). Admin → NKL campaign decides; every fact on it is
+// the edition's own (src/db/campaigns.ts). A preview of a draft is for the
+// office only, never cached, never indexed. The federation's introduction
+// follows straight after it.
+let flagship: FlagshipView | null = null;
+let flagPreview = false;
+const previewId = Number(Astro.url.searchParams.get('campaign-preview')) || null;
+if (dbConfigured()) {
+  try {
+    const principal = homeViewer?.identity?.principal ?? null;
+    if (previewId && principal && can(principal, 'competition:write')) {
+      flagship = await previewFlagship(fedDb(), previewId);
+      flagPreview = Boolean(flagship);
+    }
+    if (!flagPreview) flagship = await siteFlagship(fedDb(), new Date(), { timeoutMs: 1500 });
+  } catch (err) { console.error('[home] campaign', err); flagship = null; }
+}
+(Astro.locals as any).nklFlagship = flagship;
+if (previewId) Astro.response.headers.set('Cache-Control', 'private, no-store');
+const takeover = Boolean(flagship?.takeover);
+
 const fmtDay = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null);
 const dayNum = (iso: string | null) => (iso ? String(Number(String(iso).slice(8, 10))) : '—');
 const monthShort = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }) : '');
@@ -140,19 +166,28 @@ const more = news.slice(1, 3);
 ---
 
 <Base
+  noindex={Boolean(previewId)}
   title="MMAKF — Shotokan Karate Classes, Gradings and Competitions"
   description="Learn Shotokan karate with the Modern Martial Arts Karate-Do Federation of India — karate, self-defence and martial arts classes for children and adults at affiliated dojos in Patratu, Ramgarh, Hazaribagh, Ranchi and Bokaro, Jharkhand, and online. Graded syllabus and verifiable certificates."
 >
-  {/* ═══════ THE BANNER: a photograph, and the headline on a white panel ═══════ */}
-  <section class="hp-hero" aria-labelledby="hp-title">
-    <div class="hp-hero-media">
-      <img class="hp-hero-img" src={HERO.src} srcset={HERO.srcset} sizes="100vw" alt="" width="1600" height="1020" fetchpriority="high" decoding="async" />
-    </div>
+  {takeover && flagship && <NklFlagship view={flagship} preview={flagPreview} />}
+
+  {/* ═══════ THE BANNER: a photograph, and the headline on a white panel ═══════
+      Under the league's hero the same photograph is not shown twice: the
+      federation's introduction keeps its words, search and actions. */}
+  <section class:list={['hp-hero', { 'hp-hero-under': takeover }]} aria-labelledby="hp-title">
+    {!takeover && (
+      <div class="hp-hero-media">
+        <img class="hp-hero-img" src={HERO.src} srcset={HERO.srcset} sizes="100vw" alt="" width="1600" height="1020" fetchpriority="high" decoding="async" />
+      </div>
+    )}
     <div class="container hp-hero-wrap">
       <div class="hp-hero-panel">
         <p class="hp-hero-kicker"><span>{fed.name}</span><span class="hp-dot" aria-hidden="true"></span><span>Est. {fed.founded}</span></p>
         {/* The federation's own tagline, kept by the owner's decision (22 November 2026). */}
-        <h1 id="hp-title" class="hp-h1">Forging warriors through <em>discipline</em>, <em>lineage</em> and <em>purpose</em>.</h1>
+        {takeover
+          ? <h2 id="hp-title" class="hp-h1">Forging warriors through <em>discipline</em>, <em>lineage</em> and <em>purpose</em>.</h2>
+          : <h1 id="hp-title" class="hp-h1">Forging warriors through <em>discipline</em>, <em>lineage</em> and <em>purpose</em>.</h1>}
         <div class="hp-actions">
           <a href="/registration-centre" class="btn btn-primary">Register</a>
           <a href="/courses" class="btn hp-btn-quiet">Courses and fees</a>
@@ -166,7 +201,7 @@ const more = news.slice(1, 3);
         </form>
       </div>
     </div>
-    {creditLine(HERO) && <p class="hp-credit hp-hero-credit">{creditLine(HERO)}</p>}
+    {!takeover && creditLine(HERO) && <p class="hp-credit hp-hero-credit">{creditLine(HERO)}</p>}
   </section>
 
   {/* ═══════ COMPETITION AND EVENTS ═══════ */}
@@ -540,6 +575,9 @@ const more = news.slice(1, 3);
   .hp-search-go { margin-right: 6px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--white); color: #FFFFFF; font-weight: 600; font-size: .9rem; }
   .hp-search-go:hover, .hp-search-go:focus-visible { background: var(--red); }
   .hp-hero-credit { padding: 10px 20px 0; text-align: right; }
+  /* Under the league's hero: the panel stands on its own, no photograph to overlap. */
+  .hp-hero.hp-hero-under { padding: 36px 0 8px; }
+  .hp-hero-under .hp-hero-wrap { margin-top: 0; }
   @media (min-width: 900px) {
     .hp-hero-media { aspect-ratio: auto; height: min(68vh, 620px); }
     .hp-hero-img { object-position: 70% 38%; }
@@ -548,6 +586,8 @@ const more = news.slice(1, 3);
     .hp-actions { display: flex; gap: 12px; }
     .hp-actions .btn { width: auto; padding: 0 26px; }
     .hp-hero-credit { position: absolute; right: 0; top: min(68vh, 620px); padding: 8px 24px 0; }
+    .hp-hero-under .hp-hero-wrap { margin-top: 0; }
+    .hp-hero.hp-hero-under { padding: 56px 0 16px; }
   }
 
   /* ═══════ FIND YOUR WAY ═══════

@@ -1,0 +1,34 @@
+---
+// /nkl/2027/register, /nkl/2027/categories … — short addresses for the parts
+// of an edition, each sent to the page that already does the job
+// (src/lib/nkl-campaign.ts NKL_SECTIONS), so there is one page per thing and
+// its address stays canonical. Campaign tags travel with the visitor. A part
+// with nothing published yet answers 404 with a way back: no empty pages.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { editionForYear } from '@/db/campaigns';
+import { NKL_SECTIONS, withTags, editionName } from '@/lib/nkl-campaign';
+
+export const prerender = false;
+const year = String(Astro.params.year ?? '');
+const key = String(Astro.params.section ?? '').toLowerCase();
+const section = Object.prototype.hasOwnProperty.call(NKL_SECTIONS, key) ? NKL_SECTIONS[key] : null;
+let edition: any = null;
+try {
+  edition = section && isConfigured() ? await editionForYear(db(), year) : null;
+} catch { edition = null; }
+if (edition && section?.to) {
+  const target = section.to({ code: edition.code, eventId: edition.id, hasPolicy: Boolean(edition.policyCode) });
+  return Astro.redirect(withTags(target, Astro.url.searchParams), 302);
+}
+Astro.response.status = 404;
+const name = edition ? editionName({ title: edition.title, editionLabel: edition.editionLabel ?? null }) : 'National Karate League';
+const home = edition ? `/national-karate-league/${encodeURIComponent(edition.code)}` : '/national-karate-league';
+---
+<Base title={`${section?.label ?? 'Page'} — ${name}`} description={`${name}: this page is not published.`} noindex>
+  <PageHero eyebrow={name} title={section ? section.label : 'Page not found'} lead={section && edition ? 'Not published yet. It appears here when there is something to show.' : 'There is no such page.'} />
+  <div class="container" style="padding:24px 0 64px">
+    <p><a class="btn btn-primary" href={home}>{edition ? `Everything published about ${name}` : 'The National Karate League'}</a></p>
+  </div>
+</Base>

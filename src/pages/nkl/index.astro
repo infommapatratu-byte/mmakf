@@ -1,0 +1,8 @@
+---
+// /nkl — the short address of the National Karate League; the league's page
+// is /national-karate-league, which keeps its canonical address and its links.
+import { carryTags } from '@/lib/nkl-campaign';
+
+export const prerender = false;
+return Astro.redirect(`/national-karate-league${carryTags(Astro.url.searchParams)}`, 308);
+---

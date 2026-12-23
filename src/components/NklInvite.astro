@@ -1,0 +1,53 @@
+---
+// The championship, in a sentence written for the people a page is for
+// (owner, 23 December 2026: "Feature the championship throughout relevant
+// pages ... Use contextual invitations appropriate to each audience. Avoid
+// repeated intrusive popups"). One quiet line in the page, never a popup; only
+// while the campaign is on and its invitations are switched on
+// (src/lib/nkl-campaign.ts inviteFor, placementFor).
+import { isConfigured, db } from '@/db';
+import { siteFlagship } from '@/db/campaigns';
+import { inviteFor, placementFor, type Audience, type FlagshipView } from '@/lib/nkl-campaign';
+
+/** inset: false inside a page's own container. */
+interface Props { audience: Audience; inset?: boolean }
+const { audience, inset = true } = Astro.props;
+const locals = Astro.locals as any;
+let v: FlagshipView | null = locals?.nklFlagship ?? null;
+if (!v && locals?.brand !== 'kin' && locals?.nklFlagship === undefined && isConfigured()) {
+  try { v = await siteFlagship(db(), new Date(), { timeoutMs: 1500 }); } catch { v = null; }
+}
+const path = Astro.url.pathname.replace(/\/$/, '') || '/';
+const inv = v && locals?.brand !== 'kin' && placementFor(v, path).invite ? inviteFor(v, audience) : null;
+const track = inv ? (inv.action.kind === 'register' ? 'click_register' : inv.action.kind === 'team' ? 'click_team' : 'click_invite') : '';
+---
+{inv && v && (
+  <aside class:list={['nki', { container: inset }]} aria-label={v.name} data-nkl-view="invite_view">
+    <div class="nki-in">
+      <p class="nki-k">{v.short}</p>
+      <p class="nki-t">{inv.title}</p>
+      <p class="nki-p">{inv.text}</p>
+      <a class="nki-a" href={inv.action.href} data-nkl-track={track}>{inv.action.label}<span aria-hidden="true"> →</span></a>
+    </div>
+  </aside>
+)}
+
+<script>
+  import '@/lib/nkl-track';
+</script>
+
+<style>
+  .nki { margin-top: 20px; margin-bottom: 20px; }
+  .nki-in { display: grid; grid-template-columns: 1fr; gap: 4px 20px; padding: 16px 18px; border-left: 4px solid #b3141b; background: #141210; color: #f2eee8; border-radius: 0 8px 8px 0; }
+  .nki-k { margin: 0; font-family: var(--font-display); font-size: .74rem; letter-spacing: .2em; text-transform: uppercase; color: #d7b45e; }
+  .nki-t { margin: 0; font-family: var(--font-display); font-size: 1.1rem; letter-spacing: .04em; color: #fff; }
+  .nki-p { margin: 2px 0 0; font-size: .92rem; line-height: 1.5; color: #d9d3ca; max-width: 70ch; }
+  .nki-a { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; padding: 0 18px; border-radius: 6px; background: #b3141b; color: #fff; font-family: var(--font-display); font-size: .82rem; letter-spacing: .12em; text-transform: uppercase; text-decoration: none; }
+  .nki-a:hover, .nki-a:focus-visible { background: #c8181f; color: #fff; }
+  .nki-a:focus-visible { outline: 2px solid #d7b45e; outline-offset: 2px; }
+  @media (min-width: 860px) {
+    .nki-in { grid-template-columns: 1fr auto; align-items: center; }
+    .nki-k, .nki-t, .nki-p { grid-column: 1; }
+    .nki-a { grid-column: 2; grid-row: 1 / span 3; align-self: center; margin-top: 0; }
+  }
+</style>

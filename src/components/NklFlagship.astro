@@ -1,0 +1,200 @@
+---
+// The homepage's first screen while the National Karate League campaign is on
+// (owner, 23 December 2026: "Make NKL 2027 the first and most visually dominant
+// homepage experience ... Keep the championship name, location, dates and
+// primary registration button visible without scrolling on common mobile and
+// desktop screens"). Every fact comes from the edition's record through
+// src/lib/nkl-campaign.ts; a fact the record does not confirm is not shown.
+//
+// The photograph is the poster: a video, when the office adds one, loads only
+// for a visitor who has not asked for reduced motion or reduced data. No
+// carousel; the league is the first screen.
+import type { FlagshipView } from '@/lib/nkl-campaign';
+import { remaining, DEFAULT_HERO } from '@/lib/nkl-campaign';
+
+interface Props { view: FlagshipView; preview?: boolean }
+const { view: v, preview = false } = Astro.props;
+const primary = v.actions[0];
+const rest = v.actions.slice(1);
+const left = v.countdown ? remaining(v.countdown.target, new Date()) : null;
+const pad = (n: number) => String(n).padStart(2, '0');
+const titleWords = v.facts.title.replace(new RegExp(`\\s*${v.year ?? '\\b\\B'}\\s*$`), '').trim() || 'National Karate League';
+---
+<section class="nf" aria-labelledby="nf-title" data-nkl-view="hero_view" data-nkl-hero>
+  <div class="nf-media">
+    <picture>
+      {v.hero.mobile && <source media="(max-width: 699px)" srcset={v.hero.mobileSrcset ?? v.hero.mobile} sizes="100vw" />}
+      <img
+        class="nf-img"
+        src={v.hero.src}
+        srcset={v.hero.srcset ?? undefined}
+        sizes="100vw"
+        alt={v.hero.alt}
+        width={v.hero.isDefault ? DEFAULT_HERO.width : undefined}
+        height={v.hero.isDefault ? DEFAULT_HERO.height : undefined}
+        fetchpriority="high"
+        decoding="async"
+      />
+    </picture>
+    {v.hero.video && (
+      <video class="nf-video" muted loop playsinline preload="none" poster={v.hero.src} data-src={v.hero.video} aria-hidden="true" tabindex="-1"></video>
+    )}
+  </div>
+  <div class="nf-body">
+    <div class="container nf-wrap">
+      {preview && <p class="nf-preview" role="status">Preview of version {v.campaign.version}{v.campaign.state === 'published' ? ' (live)' : ` (${v.campaign.state})`}. Nobody else sees this.</p>}
+      <p class="nf-kicker">MMAKF presents</p>
+      <h1 id="nf-title" class="nf-title">
+        <span class="nf-name">{titleWords}</span>
+        {v.year && <span class="nf-year">{v.year}</span>}
+      </h1>
+      {v.headline && <p class="nf-headline">{v.headline}</p>}
+      <p class="nf-meta">
+        <span>{v.placeText ?? 'City to be confirmed'}</span>
+        <span class="nf-sep" aria-hidden="true"></span>
+        <span>{v.datesText ?? 'Dates to be confirmed'}</span>
+      </p>
+      {(v.format.who || v.format.what) && (
+        <p class="nf-format">{[v.format.who, v.format.what].filter(Boolean).join(' · ')}</p>
+      )}
+      <p class="nf-status"><span class:list={['nf-dot', { 'nf-dot-on': v.phase.startsWith('registration_') && v.phase !== 'registration_closed' }]} aria-hidden="true"></span>{v.status}</p>
+      <div class="nf-actions" data-dock-avoid>
+        <a class="nf-btn nf-btn-primary" href={primary.href} data-nkl-track={`click_${primary.kind === 'register' ? 'register' : primary.kind === 'team' ? 'team' : primary.kind === 'explore' ? 'explore' : 'other'}`}>{primary.label}</a>
+        {rest.map((a) => (
+          <a class:list={['nf-btn', a.kind === 'explore' ? 'nf-btn-text' : 'nf-btn-line']} href={a.href} data-nkl-track={a.kind === 'team' ? 'click_team' : a.kind === 'explore' ? 'click_explore' : 'click_other'}>{a.label}</a>
+        ))}
+      </div>
+      {v.countdown && left && (
+        <div class="nf-count" data-countdown={v.countdown.target}>
+          <p class="nf-count-h" id="nf-count-h">{v.countdown.label}</p>
+          <ol class="nf-count-list" aria-labelledby="nf-count-h" role="timer">
+            <li><strong data-u="days">{left.days}</strong><span>{left.days === 1 ? 'day' : 'days'}</span></li>
+            <li><strong data-u="hours">{pad(left.hours)}</strong><span>hours</span></li>
+            <li><strong data-u="minutes">{pad(left.minutes)}</strong><span>min</span></li>
+            <li class="nf-sec"><strong data-u="seconds">{pad(left.seconds)}</strong><span>sec</span></li>
+          </ol>
+        </div>
+      )}
+    </div>
+  </div>
+</section>
+
+<script>
+  import '@/lib/nkl-track';
+  // The countdown: whole days, hours, minutes, and seconds unless the visitor
+  // asked for reduced motion (then once a minute). Stops at zero.
+  const box = document.querySelector<HTMLElement>('.nf-count[data-countdown]');
+  if (box) {
+    const target = new Date(box.dataset.countdown!).getTime();
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm) box.classList.add('nf-calm');
+    const put = (u: string, v: string) => { const el = box.querySelector(`[data-u="${u}"]`); if (el && el.textContent !== v) el.textContent = v; };
+    const tick = () => {
+      const s = Math.max(0, Math.floor((target - Date.now()) / 1000));
+      put('days', String(Math.floor(s / 86400)));
+      put('hours', String(Math.floor((s % 86400) / 3600)).padStart(2, '0'));
+      put('minutes', String(Math.floor((s % 3600) / 60)).padStart(2, '0'));
+      put('seconds', String(s % 60).padStart(2, '0'));
+      return s > 0;
+    };
+    tick();
+    const id = window.setInterval(() => { if (!tick()) window.clearInterval(id); }, calm ? 60_000 : 1000);
+  }
+  // A video only for a visitor who has not asked for less motion or less data.
+  const video = document.querySelector<HTMLVideoElement>('.nf-video[data-src]');
+  const saveData = (navigator as any).connection?.saveData === true;
+  if (video && !saveData && !matchMedia('(prefers-reduced-motion: reduce)').matches && !matchMedia('(prefers-reduced-data: reduce)').matches) {
+    video.src = video.dataset.src!;
+    video.addEventListener('canplay', () => { video.classList.add('nf-video-on'); void video.play().catch(() => {}); }, { once: true });
+  }
+</script>
+
+<style>
+  .nf {
+    --nf-ink: #141210;
+    --nf-ink-2: #1d1a17;
+    --nf-gold: #d7b45e;
+    --nf-red: #b3141b;
+    --nf-red-2: #c8181f;
+    position: relative;
+    background: var(--nf-ink);
+    color: #fff;
+    overflow: hidden;
+    border-top: 0;
+    padding: 0;
+  }
+  /* Phones, and tablets held upright: the photograph is a band on top and the words stand below it on
+     charcoal. The band is short enough that the name, the place, the dates and Register fit on the first
+     screen of a 360 x 640 phone, in the fallback font as well as in Oswald. */
+  .nf-media { position: relative; height: 28svh; min-height: 160px; max-height: 300px; background: var(--nf-ink); }
+  .nf-img, .nf-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 44%; display: block; }
+  .nf-video { opacity: 0; transition: opacity .6s ease; }
+  .nf-video-on { opacity: 1; }
+  /* The photograph runs into the charcoal below it. */
+  .nf-media::after { content: ''; position: absolute; inset: auto 0 0 0; height: 30%; background: linear-gradient(to bottom, rgba(20, 18, 16, 0), var(--nf-ink)); pointer-events: none; }
+  .nf-body { position: relative; }
+  /* A column, so that on a phone the format line can follow Register (order below) without moving in the
+     reading order: it is plain text, nothing to tab to. */
+  .nf-wrap { display: flex; flex-direction: column; padding-top: 4px; padding-bottom: 24px; }
+  .nf-preview { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--nf-gold); background: rgba(215, 180, 94, .12); color: #f4e7c4; font-size: .85rem; }
+  .nf-kicker { margin: 0 0 4px; font-family: var(--font-display); font-size: .78rem; letter-spacing: .28em; text-transform: uppercase; color: var(--nf-gold); }
+  .nf-title { margin: 0; font-family: var(--font-display); font-weight: 600; text-transform: uppercase; line-height: .95; letter-spacing: .01em; }
+  .nf-name { display: block; font-size: clamp(1.85rem, 8.6vw, 4.4rem); color: #fff; }
+  .nf-year { display: block; margin-top: 2px; font-size: clamp(2.6rem, 13vw, 6.4rem); color: var(--nf-gold); letter-spacing: .04em; }
+  .nf-headline { margin: 10px 0 0; font-size: 1.05rem; line-height: 1.5; color: #f2eee8; max-width: 44ch; }
+  /* Place over dates on a phone; side by side, with the red rule between, from 700px. */
+  .nf-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 10px 0 0; font-family: var(--font-display); font-size: clamp(1rem, 4.4vw, 1.35rem); line-height: 1.25; letter-spacing: .08em; text-transform: uppercase; color: #fff; }
+  .nf-sep { display: none; width: 22px; height: 2px; background: var(--nf-red-2); }
+  .nf-format { order: 1; margin: 14px 0 0; font-size: .92rem; color: #d9d3ca; }
+  .nf-status { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: .92rem; color: #f2eee8; }
+  .nf-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #8f8a82; }
+  .nf-dot-on { background: #3ecf6e; box-shadow: 0 0 0 3px rgba(62, 207, 110, .22); }
+  .nf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; }
+  .nf-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px; border-radius: 6px; font-family: var(--font-display); font-size: .9rem; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+  .nf-btn-primary { background: var(--nf-red); color: #fff; flex: 1 1 100%; }
+  .nf-btn-primary:hover, .nf-btn-primary:focus-visible { background: var(--nf-red-2); color: #fff; }
+  .nf-btn-line { border: 1px solid rgba(255, 255, 255, .55); color: #fff; flex: 1 1 auto; }
+  .nf-btn-line:hover, .nf-btn-line:focus-visible { border-color: #fff; background: rgba(255, 255, 255, .08); color: #fff; }
+  .nf-btn-text { color: var(--nf-gold); padding: 0 4px; min-height: 44px; }
+  .nf-btn-text:hover, .nf-btn-text:focus-visible { color: #f0d488; text-decoration: underline; text-underline-offset: 4px; }
+  .nf-btn:focus-visible { outline: 2px solid var(--nf-gold); outline-offset: 3px; }
+  .nf-count { order: 2; margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, .14); }
+  .nf-count-h { margin: 0 0 8px; font-size: .74rem; letter-spacing: .2em; text-transform: uppercase; color: #bdb6ab; }
+  .nf-count-list { display: flex; gap: 22px; list-style: none; margin: 0; padding: 0; }
+  .nf-count-list li { display: flex; flex-direction: column; }
+  .nf-count-list strong { font-family: var(--font-display); font-weight: 500; font-size: clamp(1.6rem, 7vw, 2.4rem); line-height: 1; color: #fff; font-variant-numeric: tabular-nums; }
+  .nf-count-list span { margin-top: 4px; font-size: .7rem; letter-spacing: .16em; text-transform: uppercase; color: #bdb6ab; }
+  .nf-calm .nf-sec { display: none; }
+
+  /* Tablets held upright: the same band, taller; the format line back under the place and dates. */
+  @media (min-width: 700px) {
+    .nf-media { height: 40svh; min-height: 280px; max-height: 460px; }
+    .nf-img, .nf-video { object-position: 50% 45%; }
+    .nf-media::after { height: 34%; }
+    .nf-wrap { padding-top: 8px; padding-bottom: 40px; }
+    .nf-title, .nf-headline, .nf-meta, .nf-format, .nf-status { max-width: 640px; }
+    .nf-meta { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 14px; }
+    .nf-sep { display: block; }
+    .nf-format { order: 0; margin-top: 6px; }
+    .nf-status { margin-top: 10px; }
+    .nf-actions { margin-top: 18px; }
+    .nf-btn-primary { flex: 0 0 auto; padding: 0 30px; }
+    .nf-btn-line { flex: 0 0 auto; }
+  }
+  /* Desks and tablets on their side: the photograph fills the right of the screen and the words stand on
+     charcoal to its left, clear of the athletes (the default photograph has them in its middle third, so
+     a full-width picture put them behind the title). */
+  @media (min-width: 1000px) {
+    .nf { min-height: min(calc(100svh - 76px), 760px); display: flex; align-items: center; }
+    .nf-media { position: absolute; inset: 0 0 0 36%; height: auto; min-height: 0; max-height: none; }
+    .nf-img, .nf-video { object-position: 42% 40%; }
+    .nf-media::after { inset: 0; height: auto; background: linear-gradient(90deg, var(--nf-ink) 0%, rgba(20, 18, 16, .6) 12%, rgba(20, 18, 16, 0) 32%); }
+    .nf-body { width: 100%; }
+    .nf-wrap { padding-top: 56px; padding-bottom: 56px; }
+    .nf-title, .nf-headline, .nf-meta, .nf-format, .nf-status, .nf-actions, .nf-count { max-width: min(600px, 46vw); }
+    .nf-name { font-size: clamp(2.6rem, 4.6vw, 4.4rem); }
+    .nf-year { font-size: clamp(3.6rem, 7vw, 6.4rem); }
+  }
+  @media (prefers-reduced-motion: reduce) { .nf-video { transition: none; } }
+  @media (forced-colors: active) { .nf-btn { border: 1px solid ButtonText; } }
+</style>

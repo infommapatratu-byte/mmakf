@@ -1,0 +1,24 @@
+---
+// /nkl/2027 — the short address of an edition, sent to its page
+// (/national-karate-league/<event code>), which stays the canonical address.
+import Base from '@/layouts/Base.astro';
+import PageHero from '@/components/PageHero.astro';
+import { isConfigured, db } from '@/db';
+import { editionForYear } from '@/db/campaigns';
+import { carryTags } from '@/lib/nkl-campaign';
+
+export const prerender = false;
+const year = String(Astro.params.year ?? '');
+let code: string | null = null;
+try {
+  code = isConfigured() ? ((await editionForYear(db(), year)) as any)?.code ?? null : null;
+} catch { code = null; }
+if (code) return Astro.redirect(`/national-karate-league/${encodeURIComponent(code)}${carryTags(Astro.url.searchParams)}`, 308);
+Astro.response.status = 404;
+---
+<Base title="Edition not found — National Karate League" description="This edition of the National Karate League is not published." noindex>
+  <PageHero eyebrow="National Karate League" title="Edition not found" lead={`No ${year.replace(/[^0-9]/g, '').slice(0, 4)} edition is published.`} />
+  <div class="container" style="padding:24px 0 64px">
+    <p><a class="btn btn-primary" href="/national-karate-league">The National Karate League</a></p>
+  </div>
+</Base>

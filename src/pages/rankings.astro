@@ -41,6 +41,7 @@
  * instead. See sharedFileEdits.
  */
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { explainRanking, type RankingExplanation } from '@/db/rankings';
@@ -255,6 +256,7 @@ const pills: string[] =
     lead="A ranking nobody can audit is a ranking nobody should trust. Every position in every table below was computed from finalised results only, under a ruleset the federation approved, and the whole working behind each position is kept — which events counted, what each was worth, and what was left out and why."
     pills={pills}
   />
+  <NklInvite audience="rankings" />
 
   {state === 'not_configured' && (
     <section>

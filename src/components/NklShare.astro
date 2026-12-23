@@ -1,0 +1,54 @@
+---
+// Share the edition: WhatsApp, Facebook, X, LinkedIn, email, the phone's own
+// share sheet (which reaches Instagram), a copied link, and the printable
+// poster. Every link carries the campaign's tags, so a visit it brings is
+// counted by where it came from (src/db/campaigns.ts). Nothing is sent
+// anywhere until the visitor chooses to share.
+import { shareLinks, tagged, type FlagshipView } from '@/lib/nkl-campaign';
+import { SITE_ORIGIN } from '@/lib/brand';
+
+interface Props { view: FlagshipView }
+const { view: v } = Astro.props;
+const url = `${SITE_ORIGIN}/national-karate-league/${encodeURIComponent(v.facts.code)}`;
+const text = [v.name, v.placeText, v.datesText].filter(Boolean).join(' · ');
+const links = shareLinks(url, text, v.tag);
+const copyUrl = tagged(url, 'copy', v.tag);
+const nativeUrl = tagged(url, 'native', v.tag);
+const poster = v.year ? `/nkl/${v.year}/poster.svg` : null;
+---
+<section class="nsh" aria-labelledby="nsh-h">
+  <h2 id="nsh-h" class="nsh-h">Share {v.short}</h2>
+  <ul class="nsh-list" role="list">
+    <li class="nsh-native" hidden><button type="button" class="nsh-a" data-share-native={nativeUrl} data-share-text={text} data-nkl-track="share_native">Share…</button></li>
+    {links.map((l) => (
+      <li><a class="nsh-a" href={l.href} target="_blank" rel="noopener noreferrer" data-nkl-track={`share_${l.channel}`}>{l.label}</a></li>
+    ))}
+    <li><button type="button" class="nsh-a" data-share-copy={copyUrl} data-nkl-track="share_copy">Copy link</button></li>
+    {poster && <li><a class="nsh-a" href={`${poster}?download=1`} download data-nkl-track="poster_download">Poster (A4)</a></li>}
+  </ul>
+  <p class="nsh-note" role="status" data-share-status></p>
+</section>
+
+<script>
+  import '@/lib/nkl-track';
+  const status = document.querySelector<HTMLElement>('[data-share-status]');
+  const native = document.querySelector<HTMLButtonElement>('[data-share-native]');
+  if (native && typeof navigator.share === 'function') {
+    native.closest('li')!.hidden = false;
+    native.addEventListener('click', () => { void navigator.share({ title: native.dataset.shareText, text: native.dataset.shareText, url: native.dataset.shareNative }).catch(() => {}); });
+  }
+  document.querySelector<HTMLButtonElement>('[data-share-copy]')?.addEventListener('click', async (e) => {
+    const link = (e.currentTarget as HTMLButtonElement).dataset.shareCopy!;
+    try { await navigator.clipboard.writeText(link); if (status) status.textContent = 'Link copied.'; }
+    catch { if (status) status.textContent = link; }
+  });
+</script>
+
+<style>
+  .nsh { margin: 28px 0; }
+  .nsh-h { margin: 0 0 10px; font-size: 1rem; }
+  .nsh-list { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .nsh-a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--bg-2); color: var(--white); font: inherit; font-size: .9rem; cursor: pointer; text-decoration: none; }
+  .nsh-a:hover, .nsh-a:focus-visible { border-color: var(--white); }
+  .nsh-note { min-height: 1.2em; margin: 8px 0 0; font-size: .85rem; color: var(--off-white); word-break: break-all; }
+</style>

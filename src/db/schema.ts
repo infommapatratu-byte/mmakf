@@ -584,6 +584,8 @@ export * from './auth-recovery.schema';
 export * from './nkl.schema';
 // Encrypted API credentials and personal-data requests (0101). No eager references.
 export * from './privacy.schema';
+// The championship campaign and its anonymous counts (0145). Lazy references only.
+export * from './campaign.schema';
 
 // THE OPERATIONAL FEDERATION TEAM — who runs the media desk, the competition
 // office, the credential registry. Kept apart from governance.schema.ts for the

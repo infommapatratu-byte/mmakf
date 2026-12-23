@@ -1,0 +1,54 @@
+---
+// The championship's one-line strip, under the masthead on every public page
+// except the homepage while its hero is on, the league's own pages, and pages
+// where somebody is filling in a form or paying (src/lib/nkl-campaign.ts
+// placementFor). An emergency notice from the office takes its place, on every
+// page. In the page's flow rather than fixed: it scrolls away with the page,
+// so it never takes a line of a phone's screen for good.
+import type { FlagshipView } from '@/lib/nkl-campaign';
+
+interface Props { view: FlagshipView; emergency?: boolean }
+const { view: v, emergency = false } = Astro.props;
+const action = v.actions[0];
+const kind = action.kind === 'register' ? 'register' : action.kind === 'team' ? 'team' : action.kind === 'explore' ? 'explore' : 'other';
+// The parts between the dots each stay on one line ("9–11 April 2027" never splits into "202…"); on a
+// phone the strip takes two lines rather than cutting the dates off.
+const rest = v.strip.startsWith(v.short) ? v.strip.slice(v.short.length).replace(/^\s*·\s*/, '') : v.strip;
+const bits = rest.split(/\s+·\s+/).filter(Boolean);
+---
+{emergency && v.emergency ? (
+  <div class="nks nks-alert" role="status">
+    <div class="container nks-in">
+      <p class="nks-t"><strong>{v.short}:</strong> {v.emergency}</p>
+      <a class="nks-a" href={`/national-karate-league/${encodeURIComponent(v.facts.code)}`}>Details</a>
+    </div>
+  </div>
+) : (
+  <aside class="nks" aria-label={`${v.name} announcement`} data-nkl-view="strip_view">
+    <div class="container nks-in">
+      <p class="nks-t"><span class="nks-k">{v.short}</span><span class="nks-x">{bits.map((b, i) => <>{i > 0 && ' · '}<span class:list={[b.length <= 32 && 'nks-b']}>{b}</span></>)}</span></p>
+      <a class="nks-a" href={action.href} data-nkl-track="click_strip" data-kind={kind}>{action.kind === 'register' ? 'Register' : action.label}<span aria-hidden="true"> →</span></a>
+    </div>
+  </aside>
+)}
+
+<script>
+  import '@/lib/nkl-track';
+</script>
+
+<style>
+  .nks { background: #141210; color: #f2eee8; border-bottom: 2px solid #b3141b; }
+  .nks-alert { background: #7a0f13; border-bottom-color: #d7b45e; }
+  .nks-in { display: flex; align-items: center; gap: 12px; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+  .nks-t { flex: 1; min-width: 0; margin: 0; font-size: .84rem; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nks-alert .nks-t { white-space: normal; }
+  .nks-b { white-space: nowrap; }
+  @media (max-width: 640px) {
+    .nks-t { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  }
+  .nks-k { margin-right: 8px; font-family: var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: #d7b45e; }
+  .nks-a { flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 4px; background: #b3141b; color: #fff; font-family: var(--font-display); font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; text-decoration: none; }
+  .nks-alert .nks-a { background: transparent; border: 1px solid rgba(255, 255, 255, .7); }
+  .nks-a:hover, .nks-a:focus-visible { background: #c8181f; color: #fff; }
+  .nks-a:focus-visible { outline: 2px solid #d7b45e; outline-offset: 2px; }
+</style>

@@ -42,6 +42,7 @@
  * which reads as "the federation does not do this".
  */
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import EmptyState from '@/components/states/EmptyState.astro';
 import ErrorState from '@/components/states/ErrorState.astro';
@@ -133,6 +134,7 @@ const activeFilters = [
     lead="Every MMAKF club sets its own timings, its own classes and its own age groups. Search by where you are, who is training, and what they want to train for."
     pills={['Affiliated clubs only', 'Own timings per club']}
   />
+  <NklInvite audience="clubs" />
 
   <section>
     <div class="container">

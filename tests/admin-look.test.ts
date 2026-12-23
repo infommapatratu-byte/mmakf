@@ -30,7 +30,8 @@ describe('scoped to the operations pages', () => {
     const base = read('src/layouts/Base.astro');
     expect(base).toContain("import '@/styles/admin.css';");
     expect(base).toContain("const adminUi = surface === 'admin' || currentPath === '/admin' || currentPath.startsWith('/admin/');");
-    expect(base).toContain("class:list={[adminUi && 'admin-ui']}");
+    // The html element also carries the NKL phone button's padding class (src/components/NklMobileCta.astro).
+    expect(base).toContain("class:list={[adminUi && 'admin-ui'");
   });
 
   it('every rule in the sheet is scoped, so the public site is untouched', () => {

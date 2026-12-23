@@ -10,6 +10,7 @@
 // refusal records nothing but its reasons. The office decides the team in
 // /admin/nkl. Signed-in only, and never indexed.
 import Base from '@/layouts/Base.astro';
+import NklPageView from '@/components/NklPageView.astro';
 import { isConfigured, db } from '@/db';
 import * as s from '@/db/schema';
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
@@ -236,6 +237,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
 ---
 
 <Base title={event ? `Register a team — ${event.title}` : 'Competition not found — MMAKF'} description="Team registration for an MMAKF competition." noindex>
+  {event?.seriesCode === 'NKL' && <NklPageView action="compete_view" />}
   <section class="tw">
     <div class="container">
       <p class="tw-crumb"><a href="/compete">Online registration</a></p>

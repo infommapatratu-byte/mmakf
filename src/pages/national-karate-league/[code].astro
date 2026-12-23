@@ -19,6 +19,9 @@ import { parsePlan, priceBoard, usdText } from '@/db/registration-pricing';
 import { awardCatalogue, categoryCounts, awardReach, publicWinners, payoutsOf } from '@/db/edition-awards';
 import EventSponsors from '@/components/EventSponsors.astro';
 import { publicSponsorship } from '@/db/sponsors';
+import NklShare from '@/components/NklShare.astro';
+import { siteFlagship, editionFlagship } from '@/db/campaigns';
+import { DEFAULT_HERO, isMediaImage, type FlagshipView } from '@/lib/nkl-campaign';
 
 export const prerender = false;
 
@@ -153,7 +156,21 @@ const jsonLd = v && v.confirmedStart ? {
 } : null;
 // The title a results page shows: the edition, what it is and where.
 const cityShort = cityParts[0] ?? null;
-const pageTitle = v ? firstFitting([
+// The campaign (src/db/campaigns.ts): the share block and the sharing card;
+// its title and description, when the office has set them for this edition
+// and they passed the check against the record when it was published.
+let share: FlagshipView | null = null;
+let live: FlagshipView | null = null;
+if (found) {
+  try {
+    live = await siteFlagship(db());
+    (Astro.locals as any).nklFlagship = live;
+    share = live && live.facts.code === v!.code ? live : await editionFlagship(db(), v!.code);
+  } catch { share = null; }
+}
+const own = live && v && live.facts.code === v.code && live.campaign.state === 'published' ? live.campaign : null;
+const cardImage = `${SITE_ORIGIN}${own?.shareImage && isMediaImage(own.shareImage) ? own.shareImage : DEFAULT_HERO.src}`;
+const pageTitle = own?.seoTitle ? own.seoTitle : v ? firstFitting([
   ...(cityShort ? [`${editionName} — Karate Championship in ${cityShort}`] : []),
   `${editionName} — National Karate Championship`,
   `${editionName} — Registration, categories and awards`,
@@ -161,7 +178,8 @@ const pageTitle = v ? firstFitting([
 ---
 <Base
   title={pageTitle}
-  description={v ? `${editionName}, ${when}${where}: MMAKF's national karate championship. ${STATUS[v.status] ?? v.status}: ${found!.categories.length} kata and kumite categories in WKF age groups and weight divisions; athletes and teams enter online. Fees, awards, results and sponsorship.` : 'This NKL edition is not published.'}
+  ogImage={v ? cardImage : null}
+  description={own?.seoDescription ? own.seoDescription : v ? `${editionName}, ${when}${where}: MMAKF's national karate championship. ${STATUS[v.status] ?? v.status}: ${found!.categories.length} kata and kumite categories in WKF age groups and weight divisions; athletes and teams enter online. Fees, awards, results and sponsorship.` : 'This NKL edition is not published.'}
   breadcrumbs={v ? [{ name: 'National Karate League', url: '/national-karate-league' }, { name: v.title, url: `/national-karate-league/${encodeURIComponent(v.code)}` }] : [{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
   {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
@@ -174,7 +192,7 @@ const pageTitle = v ? firstFitting([
   <div class="container ne">
     {v ? (
       <>
-        <dl class="ne-facts">
+        <dl class="ne-facts" data-nkl-view="edition_view">
           {Object.values(v.facts).map((f) => <div><dt>{f.label}</dt><dd>{f.confirmed ? f.value : f.proposed ? <>{f.proposed} <em class="ne-proposed">Proposed</em></> : 'To be confirmed'}</dd></div>)}
           <div><dt>Event code</dt><dd>{v.code}</dd></div>
         </dl>
@@ -183,9 +201,11 @@ const pageTitle = v ? firstFitting([
           <section class="ne-box">
             <h2>Enter</h2>
             <p>An athlete registers on one page: your details, your category, the entry fee paid online. A club or state association registers its whole team on the team desk. Every entry is checked for age, division, weight and grade.</p>
-            <p class="ne-actions"><a class="btn btn-primary" href={`/enter/${encodeURIComponent(v.code)}`}>Register as an athlete</a> <a class="btn btn-ghost" href={`/compete/${encodeURIComponent(v.code)}`}>Register a team</a></p>
+            <p class="ne-actions"><a class="btn btn-primary" href={`/enter/${encodeURIComponent(v.code)}`} data-nkl-track="click_register">Register as an athlete</a> <a class="btn btn-ghost" href={`/compete/${encodeURIComponent(v.code)}`} data-nkl-track="click_team">Register a team</a></p>
           </section>
         )}
+
+        {share && <NklShare view={share} />}
 
         <EventSponsors sponsors={sponsorship.sponsors} packages={sponsorship.packages} eventTitle={editionName} show="sponsors" />
 

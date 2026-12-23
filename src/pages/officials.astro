@@ -29,6 +29,7 @@
  * nothing about what it entitles the holder to do.
  */
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { publicOfficialsDirectory, type Registry } from '@/db/officials';
@@ -155,6 +156,7 @@ const pills: string[] =
     lead="Who the federation licenses to officiate, to examine and to instruct — checked against the register at the moment you load this page. Only current licences appear. Nothing here is a contact directory: no telephone number, email or address is published for any official."
     pills={pills}
   />
+  <NklInvite audience="officials" />
 
   {/* ═══════ THE DATE IS PART OF THE ANSWER ═══════ */}
   <section>

@@ -27,6 +27,7 @@
  * the query, what may be returned. The page never filters rows itself.
  */
 import Base from '@/layouts/Base.astro';
+import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db, schema as s } from '@/db';
 import { searchAthletes } from '@/db/athletes';
@@ -197,6 +198,7 @@ const pills: string[] = mayBrowse
     lead="Every member the federation has entered has a public register entry: name, federation ID, city and state, and the current grade together with how that grade is known. Look one up by federation ID below. No contact details are published, and never a full date of birth — the year of birth alone."
     pills={pills}
   />
+  <NklInvite audience="athletes" />
 
   {/* ═══════ LOOKUP BY FEDERATION ID ═══════ */}
   <section>
