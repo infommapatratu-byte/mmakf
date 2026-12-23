@@ -14,7 +14,7 @@ import { createAccount, credentialMessage } from '../src/db/accounts';
 import { signInBase, allocateSignInId, ensureSignInIds, contactEmail, userBySignIn } from '../src/db/sign-in-ids';
 import { accountCandidates, createAccountsFor } from '../src/db/account-candidates';
 import { linkTo } from '../src/lib/surface';
-import { sendResetCode, resetWithCode, sendNewPassword, setRecoveryAnswers, resetWithAnswers, CODE_TRIES, SENDS_PER_HOUR } from '../src/db/account-recovery';
+import { sendResetCode, resetWithCode, sendNewPassword, setRecoveryAnswers, resetWithAnswers, CODE_TRIES, SENDS_PER_HOUR, sendResetLink, resetLinkWorks, resetWithLink, LINK_HOURS } from '../src/db/account-recovery';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
 
 process.env.DATABASE_URL = 'postgresql://sign-in-test/pglite';
@@ -220,6 +220,95 @@ describe('getting back into an account', () => {
     expect(await sendResetCode(db, 'nobody@mmakf.in')).toBe('not-sent');
   });
 
+  // Owner, 23 December 2026: "that reset link should be valid for whole day", "one time only".
+  const linkOf = (text: string) => /[?&]link=([A-Za-z0-9_-]{43})\b/.exec(text)?.[1] ?? '';
+
+  it('1. an emailed link works for a whole day, and once; opening it spends nothing', async () => {
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Lata Mehra', email: 'lata@example.com' });
+    const t0 = new Date();
+    expect(await sendResetLink(db, signInOf(r), t0)).toBe('sent');
+    expect(sent[0].to).toBe('lata@example.com');
+    expect(sent[0].text).toContain('https://www.mmakf.in/account/recover?link=');
+    expect(sent[0].text).toContain(`It works for ${LINK_HOURS} hours, and only once.`);
+    expect(sent[0].text).toContain(`You sign in with: ${signInOf(r)}`);
+    const token = linkOf(sent[0].text);
+    expect(token).toHaveLength(43);
+    // Only its hash is kept.
+    expect(JSON.stringify(await db.select().from(s.authCodes))).not.toContain(token);
+    // Opening it, as a mail scanner does, many times, spends nothing.
+    for (let i = 0; i < 3; i++) expect(await resetLinkWorks(db, token)).toBe(true);
+    // A day less a minute later it still works; a day and a minute later it does not.
+    expect(await resetLinkWorks(db, token, new Date(t0.getTime() + (LINK_HOURS * 60 - 1) * 60_000))).toBe(true);
+    expect(await resetLinkWorks(db, token, new Date(t0.getTime() + (LINK_HOURS * 60 + 1) * 60_000))).toBe(false);
+    expect(await resetWithLink(db, token, 'a brand new passphrase 1', new Date(t0.getTime() + (LINK_HOURS * 60 + 1) * 60_000))).toBe(false);
+    // Twenty-three hours later, it changes the password, once.
+    const later = new Date(t0.getTime() + 23 * 3_600_000);
+    expect(await resetWithLink(db, token, 'a brand new passphrase 1', later)).toBe(true);
+    expect(await resetWithLink(db, token, 'a brand new passphrase 2', later)).toBe(false);
+    expect(await resetLinkWorks(db, token, later)).toBe(false);
+    expect((await signIn(db, signInOf(r), 'a brand new passphrase 1')).ok).toBe(true);
+    // Rubbish, a truncated link or nothing at all opens nothing.
+    for (const bad of ['', 'x', token.slice(0, 42), `${token}x`, null]) expect(await resetLinkWorks(db, bad)).toBe(false);
+  });
+
+  it('1. a reset by any way spends every other link and code that was sent', async () => {
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Neha Rao', email: 'neha.rao.link@example.com' });
+    await sendResetLink(db, signInOf(r));
+    await sendResetLink(db, signInOf(r));
+    const [first, second] = sent.map((m) => linkOf(m.text));
+    expect(first).not.toBe(second);
+    expect(await resetWithLink(db, second, 'a brand new passphrase 1')).toBe(true);
+    expect(await resetLinkWorks(db, first)).toBe(false);
+    // A link sent before a password change made some other way stops working too.
+    sent.length = 0;
+    await sendResetLink(db, signInOf(r));
+    const third = linkOf(sent[0].text);
+    expect(await resetPasswordByDob(db, signInOf(r), '1990-01-01', 'a brand new passphrase 2')).toBe(false);   // no DOB on record: refused, nothing changes
+    expect(await resetLinkWorks(db, third)).toBe(true);
+    const [u] = await db.select().from(s.users).where(eq(s.users.id, r.userId));
+    await db.update(s.users).set({ sessionEpoch: (u.sessionEpoch ?? 0) + 1 } as any).where(eq(s.users.id, r.userId));   // as a password change does
+    expect(await resetLinkWorks(db, third)).toBe(false);
+    expect(await resetWithLink(db, third, 'a brand new passphrase 3')).toBe(false);
+  });
+
+  it('1. a link already sent still works after five wrong passwords lock the account, and lifts the lock', async () => {
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Omkar Jain', email: 'omkar@example.com' });
+    await sendResetLink(db, signInOf(r));
+    const token = linkOf(sent[0].text);
+    await db.update(s.users).set({ lockedUntil: new Date(Date.now() + 15 * 60_000) } as any).where(eq(s.users.id, r.userId));
+    expect(await resetWithLink(db, token, 'a brand new passphrase 1')).toBe(true);
+    const [u] = await db.select().from(s.users).where(eq(s.users.id, r.userId));
+    expect(u.lockedUntil).toBeNull();
+    // A disabled account is not reopened by a link.
+    sent.length = 0;
+    await sendResetLink(db, signInOf(r));
+    const again = linkOf(sent[0].text);
+    await db.update(s.users).set({ status: 'disabled' } as any).where(eq(s.users.id, r.userId));
+    expect(await resetWithLink(db, again, 'a brand new passphrase 2')).toBe(false);
+  });
+
+  it('1. a link asked for on karate.net.in is Karate India Network\'s own email and page', async () => {
+    mailbox();
+    sent.length = 0;
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Pooja Sen', email: 'pooja.sen.link@example.com' });
+    expect(await sendResetLink(db, signInOf(r), new Date(), 'kin')).toBe('sent');
+    expect(sent[0].text).toContain('https://www.karate.net.in/recover?link=');
+    expect(`${sent[0].subject} ${sent[0].text.replace(/You sign in with: .*/, '')}`).not.toMatch(/MMAKF|mmakf\.in/);
+    expect(await resetWithLink(db, linkOf(sent[0].text), 'a brand new passphrase 1')).toBe(true);
+    // No email of its own, no account: nothing is sent, and the answer is the same.
+    const noMail = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Ravi Kumar', phone: '9876500402' });
+    sent.length = 0;
+    expect(await sendResetLink(db, signInOf(noMail))).toBe('not-sent');
+    expect(await sendResetLink(db, 'nobody@mmakf.in')).toBe('not-sent');
+    expect(sent).toHaveLength(0);
+  });
+
   it('1. five wrong tries spend a code', async () => {
     mailbox();
     sent.length = 0;
@@ -321,6 +410,8 @@ describe('getting back into an account', () => {
     const user = await userBySignIn(db, signInId);
     const rows = await db.select().from(s.auditEvents).where(and(eq(s.auditEvents.entityType, 'user'), eq(s.auditEvents.entityId, String(user.id)), eq(s.auditEvents.action, 'password_reset')));
     expect(rows.map((r: any) => r.newValue?.via).filter(Boolean)).toEqual(expect.arrayContaining(['emailed_code', 'emailed_new_password', 'recovery_questions']));
+    const all = await db.select().from(s.auditEvents).where(and(eq(s.auditEvents.entityType, 'user'), eq(s.auditEvents.action, 'password_reset')));
+    expect(all.map((r: any) => r.newValue?.via)).toContain('emailed_link');
     expect(user.sessionEpoch).toBeGreaterThan(0);
   });
 
@@ -343,7 +434,8 @@ describe('getting back into an account', () => {
     expect(kin).toContain('<a href="/recover">Forgotten your password?</a>');
     const page = readFileSync('src/pages/kin/recover.astro', 'utf8');
     expect(page).toContain('noindex');
-    for (const action of ['send-code', 'reset-with-code']) expect(page).toContain(`action: '${action}'`);
+    for (const action of ['send-link', 'reset-with-link']) expect(page).toContain(`action: '${action}'`);
+    expect(page).toContain("'Referrer-Policy', 'no-referrer'");
     // The commonest mistake is said on both pages, for every refusal alike.
     for (const p of [admin, kin]) expect(p).toContain('not the password of your email mailbox');
     // A locked account is sent no code; the page says when to ask again.
@@ -383,6 +475,13 @@ describe('getting back into an account', () => {
     expect(my).toContain('not the password of your email mailbox');
     const page = readFileSync('src/pages/account/recover.astro', 'utf8');
     expect(page).toContain("'X-Robots-Tag', 'noindex'");
-    for (const step of ['send-code-whatsapp', 'send-code', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);
+    for (const step of ['send-link', 'reset-with-link', 'send-code-whatsapp', 'reset-with-code', 'send-new-password', 'dob', 'reset-with-answers']) expect(page).toContain(`data-step="${step}"`);
+    // The link is the first way, open; its secret leaves the address bar and is never sent on as a referrer.
+    expect(page.indexOf('data-step="send-link"')).toBeLessThan(page.indexOf('data-step="send-code-whatsapp"'));
+    expect(page).toContain("'Referrer-Policy', 'no-referrer'");
+    expect(page).toContain("history.replaceState(null, '', location.pathname)");
+    // The API takes the link without a sign-in name, before it asks for one.
+    const api = readFileSync('src/pages/api/auth/recover.ts', 'utf8');
+    expect(api.indexOf("action === 'reset-with-link'")).toBeLessThan(api.indexOf('const signIn ='));
   });
 });

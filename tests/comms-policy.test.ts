@@ -440,6 +440,28 @@ describe('mail problems are explained, alerted and recovered', () => {
     expect((await task(`notification:${stuck.id}`)).status).toBe('open');
   });
 
+  it('a mailbox that keeps refusing keeps ONE open task, not one a day', async () => {
+    // Sixteen identical tasks piled up on /admin while a wrong password went unfixed (December 2026).
+    const { alertFailedCritical } = await import('../src/lib/notifications');
+    await clearEmailPause(db);
+    process.env.EMAIL_FROM = 'office@mmakf.in';
+    Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_USER: 'admin@mmakf.in', SMTP_PASS: 'wrong' });
+    const open = async () => (await db.select().from(tasks)).filter((t: any) => String(t.idempotencyKey).startsWith('comms:email-config:') && ['open', 'in_progress', 'blocked'].includes(t.status));
+    try {
+      for (const t of await open()) await db.update(tasks).set({ status: 'done' } as any).where(eq(tasks.id, t.id));
+      // Yesterday's task is still open...
+      await alertFailedCritical(db, { key: 'email-config:2026-12-01', title: 'Email cannot be sent: the mailbox setting needs correcting', detail: 'd' });
+      expect(await open()).toHaveLength(1);
+      // ...so today's refusal adds none.
+      expect((await sendEmailNow('a@example.com', 'Code', 't', { db, priority: 'high' })).sent).toBe(false);
+      expect(await open()).toHaveLength(1);
+      for (const t of await open()) await db.update(tasks).set({ status: 'done' } as any).where(eq(tasks.id, t.id));
+    } finally {
+      for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS']) delete process.env[k];
+      await clearEmailPause(db);
+    }
+  }, 60_000);
+
   it('a mailbox that refuses again the same day, after its task closed itself, raises a new one', async () => {
     const { closeResolvedMailTasks } = await import('../src/lib/notifications');
     await clearEmailPause(db);

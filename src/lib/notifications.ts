@@ -403,6 +403,12 @@ async function noteMailboxRefusal(db: DB, kind: EmailPause['kind'], message: str
   let key = `email-${kind}:${day}`;
   try {
     const o = await import('@/db/operations.schema');
+    // ONE OPEN TASK PER PROBLEM. A new one each day piled up sixteen identical
+    // tasks while a wrong mailbox password went unfixed (December 2026); the
+    // open one already says what to do, and closes itself when email goes.
+    const [open] = await db.select({ n: sql<number>`count(*)::int` }).from(o.tasks)
+      .where(and(sql`${o.tasks.idempotencyKey} like ${`comms:email-${kind}:%`}`, inArray(o.tasks.status, ['open', 'in_progress', 'blocked'])));
+    if (Number(open?.n ?? 0) > 0) return pause;
     const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(o.tasks)
       .where(and(sql`${o.tasks.idempotencyKey} like ${`comms:${key}%`}`, inArray(o.tasks.status, ['done', 'cancelled'])));
     const closed = Number(row?.n ?? 0);

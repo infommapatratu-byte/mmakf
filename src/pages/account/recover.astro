@@ -1,90 +1,129 @@
 ---
-// /account/recover — every way back into an account (src/db/account-recovery.ts):
-// a code on WhatsApp or by email, an emailed new password, the date of birth,
-// two recovery questions, or the office. One page for learners, instructors and staff alike,
-// linked from both sign-in forms and from every sign-in message.
+// /account/recover — every way back into an account (src/db/account-recovery.ts).
+// First and simplest: a LINK to the person's own email that works for 24 hours
+// and once (owner, 23 December 2026). Then a code on WhatsApp, an emailed new
+// password, the date of birth, two recovery questions, or the office. One page
+// for learners, instructors and staff alike, linked from every sign-in form.
+//
+// Opened from the email (?link=…), the page shows only "choose a new password".
+// Opening it spends nothing (mail scanners open links too); the new password does.
 import Base from '@/layouts/Base.astro';
-import { RECOVERY_QUESTIONS } from '@/db/account-recovery';
+import { RECOVERY_QUESTIONS, LINK_HOURS, resetLinkWorks } from '@/db/account-recovery';
+import { isConfigured, db } from '@/db';
 
 export const prerender = false;
 Astro.response.headers.set('X-Robots-Tag', 'noindex');
 Astro.response.headers.set('Cache-Control', 'no-store');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+
+const link = (Astro.url.searchParams.get('link') ?? '').trim().slice(0, 100);
+let linkWorks = false;
+if (link && isConfigured()) {
+  try { linkWorks = await resetLinkWorks(db(), link); } catch { linkWorks = false; }
+}
 ---
 
-<Base title="Get back into your account — MMAKF" description="Reset a forgotten MMAKF password: a code or a new password by email, your date of birth, your recovery questions, or the office.">
+<Base title="Get back into your account — MMAKF" description="Reset a forgotten MMAKF password: a link by email, a code on WhatsApp, your date of birth, your recovery questions, or the office.">
   <section class="rc container">
-    <h1>Get back into your account</h1>
-    <p class="rc-lead">You sign in with your own <strong>email</strong>, your <strong>member number</strong> (MMAKF-MEM-…) or your <strong>phone number</strong>; staff, officials, instructors and coaches with their <strong>name@department.mmakf.in</strong>. Choose any one way below.</p>
+    {linkWorks ? (
+      <>
+        <h1>Choose a new password</h1>
+        <form class="rc-form" data-step="reset-with-link">
+          <input type="hidden" name="token" value={link} />
+          <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+          <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+          <button class="btn btn-primary" type="submit">Change my password</button>
+        </form>
+        <p class="rc-msg" role="status" aria-live="polite" hidden></p>
+        <p class="rc-back" data-done hidden><a class="btn" href="/my">Sign in</a></p>
+      </>
+    ) : (
+      <>
+        <h1>Get back into your account</h1>
+        {link && <p class="rc-msg bad">This link has been used or is out of date: a link works for {LINK_HOURS} hours, and once. Ask for a new one below.</p>}
+        <p class="rc-lead">You sign in with your own <strong>email</strong>, your <strong>member number</strong> (MMAKF-MEM-…) or your <strong>phone number</strong>; staff, officials, instructors and coaches with their <strong>name@department.mmakf.in</strong>.</p>
 
-    <details class="rc-way" open>
-      <summary>Send me a code on WhatsApp or by email</summary>
-      <p>A six-digit code that works for 15 minutes. On WhatsApp it goes to the number on your MMAKF record (a parent's, for a child), if that number has agreed to messages from MMAKF; by email, to your own email.</p>
-      <form class="rc-form" data-step="send-code-whatsapp">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <button class="btn btn-primary" type="submit">Send the code on WhatsApp</button>
-      </form>
-      <form class="rc-form" data-step="send-code">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <button class="btn" type="submit">Email me the code</button>
-      </form>
-      <form class="rc-form" data-step="reset-with-code">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <label>The code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
-        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
-        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
-        <button class="btn" type="submit">Change my password</button>
-      </form>
-    </details>
+        <details class="rc-way" open>
+          <summary>Email me a link</summary>
+          <p>A link to choose a new password, sent to your own email. It works for {LINK_HOURS} hours, and once.</p>
+          <form class="rc-form" data-step="send-link">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <button class="btn btn-primary" type="submit">Email me a link</button>
+          </form>
+        </details>
 
-    <details class="rc-way">
-      <summary>Email me a new password</summary>
-      <p>A new password is made for you and sent to your own email. It works for a day, and your old password keeps working until you use the new one. When you sign in with it, you choose your own.</p>
-      <form class="rc-form" data-step="send-new-password">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <button class="btn btn-primary" type="submit">Send me a new password</button>
-      </form>
-    </details>
+        <p class="rc-other">Other ways</p>
 
-    <details class="rc-way">
-      <summary>Use my date of birth</summary>
-      <p>The date of birth on your member record.</p>
-      <form class="rc-form" data-step="dob">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <label>Date of birth<input class="input" name="dob" type="date" required /></label>
-        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
-        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
-        <button class="btn" type="submit">Change my password</button>
-      </form>
-    </details>
+        <details class="rc-way">
+          <summary>Send me a code on WhatsApp</summary>
+          <p>A six-digit code that works for 15 minutes, to the number on your MMAKF record (a parent's, for a child), if that number has agreed to messages from MMAKF.</p>
+          <form class="rc-form" data-step="send-code-whatsapp">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <button class="btn" type="submit">Send the code on WhatsApp</button>
+          </form>
+          <form class="rc-form" data-step="reset-with-code">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <label>The code<input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></label>
+            <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+            <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+            <button class="btn" type="submit">Change my password</button>
+          </form>
+        </details>
 
-    <details class="rc-way">
-      <summary>Answer my recovery questions</summary>
-      <p>The two questions you chose after signing in (set them on your password page). If your member record has a date of birth, it is asked too.</p>
-      <form class="rc-form" data-step="reset-with-answers">
-        <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
-        <label>Date of birth<input class="input" name="dob" type="date" /></label>
-        <label>First question<select class="input" name="q1">{RECOVERY_QUESTIONS.map((q) => <option value={q.key}>{q.label}</option>)}</select></label>
-        <label>Your answer<input class="input" name="a1" autocomplete="off" required /></label>
-        <label>Second question<select class="input" name="q2">{RECOVERY_QUESTIONS.map((q, i) => <option value={q.key} selected={i === 1}>{q.label}</option>)}</select></label>
-        <label>Your answer<input class="input" name="a2" autocomplete="off" required /></label>
-        <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
-        <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
-        <button class="btn" type="submit">Change my password</button>
-      </form>
-    </details>
+        <details class="rc-way">
+          <summary>Email me a new password</summary>
+          <p>A new password is made for you and sent to your own email. It works for a day, and your old password keeps working until you use the new one. When you sign in with it, you choose your own.</p>
+          <form class="rc-form" data-step="send-new-password">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <button class="btn" type="submit">Send me a new password</button>
+          </form>
+        </details>
 
-    <details class="rc-way">
-      <summary>Ask the office</summary>
-      <p>The federation office can give you a new temporary password and send it to you on WhatsApp. Write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> or <a href="/contact">contact the office</a> with your name and member ID.</p>
-    </details>
+        <details class="rc-way">
+          <summary>Use my date of birth</summary>
+          <p>The date of birth on your member record.</p>
+          <form class="rc-form" data-step="dob">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <label>Date of birth<input class="input" name="dob" type="date" required /></label>
+            <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+            <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+            <button class="btn" type="submit">Change my password</button>
+          </form>
+        </details>
 
-    <p class="rc-msg" role="status" aria-live="polite" hidden></p>
-    <p class="rc-back"><a href="/my">Back to sign in</a></p>
+        <details class="rc-way">
+          <summary>Answer my recovery questions</summary>
+          <p>The two questions you chose after signing in (set them on your password page). If your member record has a date of birth, it is asked too.</p>
+          <form class="rc-form" data-step="reset-with-answers">
+            <label>Email, member number or phone<input class="input" name="signIn" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required /></label>
+            <label>Date of birth<input class="input" name="dob" type="date" /></label>
+            <label>First question<select class="input" name="q1">{RECOVERY_QUESTIONS.map((q) => <option value={q.key}>{q.label}</option>)}</select></label>
+            <label>Your answer<input class="input" name="a1" autocomplete="off" required /></label>
+            <label>Second question<select class="input" name="q2">{RECOVERY_QUESTIONS.map((q, i) => <option value={q.key} selected={i === 1}>{q.label}</option>)}</select></label>
+            <label>Your answer<input class="input" name="a2" autocomplete="off" required /></label>
+            <label>New password<input class="input" name="newPassword" type="password" autocomplete="new-password" required /></label>
+            <label>New password again<input class="input" name="confirm" type="password" autocomplete="new-password" required /></label>
+            <button class="btn" type="submit">Change my password</button>
+          </form>
+        </details>
+
+        <details class="rc-way">
+          <summary>Ask the office</summary>
+          <p>The federation office can give you a new temporary password and send it to you on WhatsApp. Write to <a href="mailto:admin@mmakf.in">admin@mmakf.in</a> or <a href="/contact">contact the office</a> with your name and member ID.</p>
+        </details>
+
+        <p class="rc-msg" role="status" aria-live="polite" hidden></p>
+        <p class="rc-back"><a href="/my">Back to sign in</a></p>
+      </>
+    )}
   </section>
 </Base>
 
 <script>
-  const msg = document.querySelector<HTMLElement>('.rc-msg');
+  // The link's secret leaves the address bar as soon as the page has it, so it
+  // is not kept in the history or shown over a shoulder.
+  if (new URLSearchParams(location.search).has('link')) history.replaceState(null, '', location.pathname);
+  const msg = document.querySelector<HTMLElement>('.rc-msg[role="status"]');
   const say = (text: string, ok: boolean) => { if (!msg) return; msg.textContent = text; msg.className = `rc-msg ${ok ? 'ok' : 'bad'}`; msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
   // What was typed in one form's sign-in box fills the others, so it is typed once.
   document.querySelectorAll<HTMLInputElement>('input[name="signIn"]').forEach((input) => input.addEventListener('input', () => {
@@ -103,14 +142,18 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         : await fetch('/api/auth/recover', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: step, signIn, code: f.get('code'), dob: f.get('dob'), newPassword: f.get('newPassword'), confirm: f.get('confirm'),
+            action: step, signIn, token: f.get('token'), code: f.get('code'), dob: f.get('dob'), newPassword: f.get('newPassword'), confirm: f.get('confirm'),
             answers: step === 'reset-with-answers' ? [{ key: f.get('q1'), answer: f.get('a1') }, { key: f.get('q2'), answer: f.get('a2') }] : undefined,
           }),
         });
       const body = await res.json().catch(() => null);
       if (res.ok) {
         say(body?.message ?? 'Done.', true);
-        if (!step.startsWith('send-')) form.reset();
+        if (step === 'reset-with-link') {
+          form.hidden = true;
+          const done = document.querySelector<HTMLElement>('[data-done]');
+          if (done) done.hidden = false;
+        } else if (!step.startsWith('send-')) form.reset();
       } else say(body?.error ?? 'That could not be done.', false);
     } catch { say('No connection. Try again.', false); }
     button.disabled = false;
@@ -121,6 +164,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .rc { max-width: 640px; padding-top: 32px; padding-bottom: 48px; display: grid; gap: 14px; }
   .rc h1 { font-family: var(--font-display); margin: 0; }
   .rc-lead { margin: 0; color: var(--muted); }
+  .rc-other { margin: 8px 0 0; font-weight: 700; color: var(--muted); font-size: .88rem; text-transform: uppercase; letter-spacing: .04em; }
   .rc-way { border: 1px solid var(--border); border-radius: 12px; background: var(--card); padding: 12px 16px; }
   .rc-way summary { cursor: pointer; font-weight: 700; min-height: 32px; }
   .rc-way p { color: var(--muted); font-size: .92rem; }

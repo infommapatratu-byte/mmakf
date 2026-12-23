@@ -2,10 +2,13 @@
 // reset by one-time authentication, DOB, some question based password, or
 // automated regeneration of new password".
 //
-//   1. A ONE-TIME CODE, emailed to the person's own email or (1b) sent on
-//      WhatsApp to a number on their record that agreed to messages: six
-//      digits, valid for fifteen minutes, five tries; then they choose a new
-//      password.
+//   1. A RESET LINK, emailed to the person's own email (owner, 23 December
+//      2026: "that reset link should be valid for whole day", "one time
+//      only"). It works for 24 hours and once: choosing a new password with
+//      it, or changing the password any other way, spends it.
+//   1b. A ONE-TIME CODE on WhatsApp, to a number on their record that agreed
+//      to messages (or by email, the older way): six digits, valid for
+//      fifteen minutes, five tries; then they choose a new password.
 //   2. A NEW PASSWORD, made for them and emailed: it works beside the old one
 //      for a day, so a stranger asking for one locks nobody out; signing in
 //      with it means choosing a new password at once (src/db/users.ts).
@@ -68,13 +71,18 @@ async function sendsInLastHour(db: DB, userId: number, now: Date): Promise<numbe
   return Number(r?.n ?? 0);
 }
 
-/** Set a new password and end every session; the failure counter and any lock are cleared. */
+/**
+ * Set a new password and end every session; the failure counter and any lock
+ * are cleared, and every code and link still waiting for this account is spent,
+ * so a reset can be done once with what was sent, never twice.
+ */
 async function setPassword(db: DB, userId: number, newPassword: string) {
   await db.update(s.users).set({
     passwordHash: await hashPassword(newPassword), mustChangePassword: 'no', failedAttempts: 0, lockedUntil: null,
     tempPasswordHash: null, tempPasswordExpiresAt: null,
     sessionEpoch: sql`${s.users.sessionEpoch} + 1`, updatedAt: new Date(),
   }).where(eq(s.users.id, userId));
+  await db.update(s.authCodes).set({ usedAt: new Date() }).where(and(eq(s.authCodes.userId, userId), isNull(s.authCodes.usedAt)));
 }
 
 async function usable(db: DB, signIn: unknown, now: Date) {
@@ -93,7 +101,75 @@ const RESET_MAIL: Record<RecoverySite, { subject: string; of: string; page: stri
   kin: { subject: 'Your Karate India Network password reset code', of: 'your Karate India Network password', page: 'https://www.karate.net.in/recover', signature: 'Karate India Network' },
 };
 
-/** 1. Email a six-digit code. Answers the same whether or not the account exists. */
+/** How long an emailed reset link works. */
+export const LINK_HOURS = 24;
+const LINK_PURPOSE = 'reset_link';
+const LINK_MAIL: Record<RecoverySite, { subject: string; of: string; page: string; signature: string }> = {
+  mmakf: { subject: 'Reset your MMAKF password', of: 'your MMAKF account', page: 'https://www.mmakf.in/account/recover', signature: 'Modern Martial Arts Karate-Do Federation of India' },
+  kin: { subject: 'Reset your Karate India Network password', of: 'your Karate India Network account', page: 'https://www.karate.net.in/recover', signature: 'Karate India Network' },
+};
+// The link carries 32 random bytes; only their hash is kept, so the table
+// cannot be used to reset anybody's password.
+const linkHash = (token: string) => crypto.createHash('sha256').update(`mmakf-reset-link:${token}`).digest('hex');
+const cleanToken = (t: unknown) => { const v = String(t ?? '').trim(); return /^[A-Za-z0-9_-]{43}$/.test(v) ? v : ''; };
+// The account's session count when the link was made rides in the purpose
+// ("reset_link:3"). Any password change, sign-out everywhere or two-step change
+// raises it, and the link stops working: once used, it is spent.
+const linkPurpose = (epoch: unknown) => `${LINK_PURPOSE}:${Number(epoch ?? 0)}`;
+
+/** 1. Email a reset link that works for a day and once. Answers the same whether or not the account exists. */
+export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
+  const user = await usable(db, signIn, now);
+  if (!user) return 'not-sent';
+  const to = await contactEmail(db, user);
+  if (!to || (await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
+  const token = crypto.randomBytes(32).toString('base64url');
+  await db.insert(s.authCodes).values({ userId: user.id, purpose: linkPurpose(user.sessionEpoch), codeHash: linkHash(token), expiresAt: new Date(now.getTime() + LINK_HOURS * 3_600_000) });
+  const mail = LINK_MAIL[site];
+  // Staff sign in with their name@department.mmakf.in, which is not this mailbox: say which.
+  const signInWith = user.username ?? (String(user.email ?? '').includes('@') ? user.email : String(user.email ?? '').toUpperCase());
+  const r = await sendEmailNow(to, mail.subject,
+    `To choose a new password for ${mail.of}, open this link:\n\n${mail.page}?link=${token}\n\nIt works for ${LINK_HOURS} hours, and only once.\n\nYou sign in with: ${signInWith}\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
+    { db, priority: 'high', label: 'Password reset link' }).catch(() => ({ sent: false }));
+  return (r as any).sent ? 'sent' : 'not-sent';
+}
+
+/** The waiting link and its account, or null when it is unknown, used, out of date, or the account changed since. */
+async function linkFor(db: DB, token: unknown, now: Date) {
+  const t = cleanToken(token);
+  if (!t) return null;
+  const [row] = await db.select().from(s.authCodes)
+    .where(and(eq(s.authCodes.codeHash, linkHash(t)), isNull(s.authCodes.usedAt), gt(s.authCodes.expiresAt, now))).limit(1);
+  if (!row || !String(row.purpose).startsWith(`${LINK_PURPOSE}:`)) return null;
+  const [user] = await db.select().from(s.users).where(eq(s.users.id, row.userId)).limit(1);
+  if (!user || user.status === 'disabled' || String(row.purpose) !== linkPurpose(user.sessionEpoch)) return null;
+  return { row, user };
+}
+
+/** Does this link still work? Reading it spends nothing: mail scanners open links too. */
+export async function resetLinkWorks(db: DB, token: unknown, now: Date = new Date()): Promise<boolean> {
+  return !!(await linkFor(db, token, now));
+}
+
+/**
+ * 1, continued. The link and a new password. A lock from wrong passwords does
+ * not stop it: whoever opened the link has the account's own email.
+ */
+export async function resetWithLink(db: DB, token: unknown, newPassword: string, now: Date = new Date()): Promise<boolean> {
+  const problem = passwordProblem(newPassword);
+  if (problem) throw new RecoveryError('weak_password', problem);
+  const found = await linkFor(db, token, now);
+  if (!found) { await equalizeTiming(newPassword); return false; }
+  // Spent first, and only if still unspent: two tabs sending at once change the password once.
+  const spent = await db.update(s.authCodes).set({ usedAt: now })
+    .where(and(eq(s.authCodes.id, found.row.id), isNull(s.authCodes.usedAt))).returning({ id: s.authCodes.id });
+  if (!spent.length) return false;
+  await setPassword(db, found.user.id, newPassword);
+  await audit(db, found.user.id, 'emailed_link');
+  return true;
+}
+
+/** 1b. Email a six-digit code (the older way; the pages now send a link). Answers the same whether or not the account exists. */
 export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
   const user = await usable(db, signIn, now);
   if (!user) return 'not-sent';
