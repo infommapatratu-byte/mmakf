@@ -502,6 +502,7 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
 </Base>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
   // Entry fees: the server lists what is due; the browser only names the
   // entries and their fee codes. The checkout prices every line from the fee
@@ -535,10 +536,10 @@ const day = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00Z`).toLocale
       const r = await openCheckout(data, box, {
         description: `NKL fees · ${lines.length} item${lines.length === 1 ? '' : 's'}`,
         onPaid: () => {
-          say('Payment received. Each entry is confirmed as soon as the bank confirms the payment; this page refreshes in a moment.');
+          say(paymentSubmitted(data.orderNo, 'Each entry is confirmed when the payment provider confirms the payment. This page refreshes in a moment.'));
           setTimeout(() => location.reload(), 6000);
         },
-        onClosed: () => { say('The payment window was closed. Nothing was charged.'); btn.disabled = false; },
+        onClosed: () => { say(paymentWindowClosed(data.orderNo)); btn.disabled = false; },
       });
       if (r.kind === 'unavailable') { say('Online payment is not available just now. Please try again shortly.'); btn.disabled = false; }
       if (r.kind === 'upi') say('');

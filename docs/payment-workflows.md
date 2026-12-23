@@ -1,6 +1,6 @@
 # Payment workflows
 
-How money is taken on www.mmakf.in, as of 23 December 2026. Each statement names the file that does the work. Brief section 08 is the requirement; the last section lists the gaps found against it. **No real transaction was made to check any of this.**
+How money is taken on www.mmakf.in, as of 24 December 2026. Each statement names the file that does the work. Brief section 08 is the requirement; the last section lists the gaps found against it. **No real transaction was made to check any of this.**
 
 ## Rules the code already keeps
 
@@ -35,7 +35,14 @@ Order states today (`order_status`): `draft`, `awaiting_payment`, `paid`, `fulfi
 
 Each gap is also in docs/remaining-work.md.
 
-1. **"Your payment is being verified. Please do not pay again."** No page says this when money may have left the account. After the payment window reports success, the pages say "Payment submitted…". When the window is closed they say "Nothing has been charged", which may be untrue for a UPI payment finished in the app. Needed: this wording, the reference number and a live status link on `/checkout`, `/fees`, `/my/courses`, `/pay/<token>`, `/shop/checkout` and `src/scripts/pay-checkout.ts`. Also needed: no new payment for the same purchase while an earlier attempt is unresolved.
+1. **"Your payment is being verified. Please do not pay again."**
+   - **The words: done 24 December 2026 (not deployed).** All twelve pages that open a payment window take them from `src/lib/payment-messages.ts`:
+     - when the window reports a payment: "Your payment is being verified. Please do not pay again. Reference: <order number>.", then what happens next on that page. Before, eleven pages said "Payment received", "Renewal paid" or "Payment submitted".
+     - when the window closes: the same words for someone who paid in their bank or UPI app, then "If you did not pay, nothing has been charged." Before, the pages said "Nothing was charged", which may be untrue for a UPI payment finished in the app.
+     - back from the gateway by its cancel address (`/checkout?unpaid=`): the same words, brought into view, with a link to the order's status. The cancel address now carries the order's signed token, as the return address already did.
+   - **Live status:** `/checkout`, `/events` and `/enter/<event>` link to `/shop/order/<no>?t=…`. That page now says "Order", not "Shop", when the order holds no shop item. An expired order's page no longer promises "nothing was charged".
+   - **Tests:** `tests/payment-messages.test.ts` reads every page that opens a payment window and fails on the old wording.
+   - **Still open: no replacement payment while the first one's outcome is unclear.** The brief: "Never create a replacement payment while the original payment outcome is ambiguous." Today every press of Pay on an open order opens a new gateway order.
 2. **States.** There is no `PROCESSING`, `AUTHORISED`, `DISPUTED` or `MANUAL_REVIEW` on the order itself. Disputes live in their own table, and payment and enrolment states are separate only in places. A transition map should be written down and enforced.
 3. **The basket lives in the browser** (`mmakf.basket.v1`, `mmakf.basket.fees.v1`). It survives sign-in, registration and refresh on one device, but not a change of device. Needed: a server-side basket with price snapshots and quote expiry.
 4. **A transactional outbox for emails after capture.** To verify: the webhook marks the order paid and then emails the receipt. An email failure must never undo a capture. Check that this order holds on every path.

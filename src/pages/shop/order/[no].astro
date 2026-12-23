@@ -2,7 +2,9 @@
 // /shop/order/[no]?t=… — one order's state, for the buyer who placed it.
 //
 // Reached from a signed link (src/lib/order-token.ts): the redirect checkout's
-// return, and the checkout page after a payment. It says whether the payment
+// return, and the checkout, competition entry and event pages after a payment.
+// It is not only for the shop, so it says "Shop" only when the order holds a
+// shop item. It says whether the payment
 // has been confirmed by the gateway, what was charged and in which currency,
 // and what happens next. Nothing here takes or changes anything.
 import Base from '@/layouts/Base.astro';
@@ -23,13 +25,14 @@ let lines: any[] = [];
 if (isConfigured() && checkOrderToken(no, t)) {
   try {
     [order] = await db().select().from(s.orders).where(eq(s.orders.orderNo, no)).limit(1);
-    if (order) lines = await db().select({ d: s.orderLines.description, q: s.orderLines.quantity, r: s.orderLines.refType }).from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
+    if (order) lines = await db().select({ d: s.orderLines.description, q: s.orderLines.quantity, r: s.orderLines.refType, k: s.orderLines.kind }).from(s.orderLines).where(eq(s.orderLines.orderId, order.id));
   } catch { order = null; }
 }
 if (!order) Astro.response.status = 404;
 const p: any = order?.presentment ?? null;
 const charge = order ? expectedCharge(order) : null;
 const total = order && charge ? (p ? formatMoney(charge.amountMinor, { code: charge.currency, minorUnit: charge.minorUnit, symbol: p.symbol }) : formatINR(order.totalPaise)) : '';
+const shop = lines.some((l) => l.k === 'product');
 const paid = order && ['paid', 'fulfilled'].includes(order.status);
 const closed = order && ['cancelled', 'expired', 'refunded'].includes(order.status);
 const STATUS: Record<string, string> = {
@@ -37,12 +40,12 @@ const STATUS: Record<string, string> = {
   fulfilled: 'Paid and dispatched.',
   awaiting_payment: 'Waiting for the payment to be confirmed by the payment provider. This page updates when it is.',
   cancelled: 'Not paid. The order was closed.',
-  expired: 'Not paid in time. The order was closed; nothing was charged.',
+  expired: 'Not paid in time, so the order was closed. If money left your account for it, contact the office quoting the order number.',
   refunded: 'Refunded.',
   partially_refunded: 'Partly refunded.',
 };
 ---
-<Base title={order ? `Order ${order.orderNo} — MMAKF Shop` : 'Order not found — MMAKF'} description="Your MMAKF shop order." noindex>
+<Base title={order ? `Order ${order.orderNo} — ${shop ? 'MMAKF Shop' : 'MMAKF'}` : 'Order not found — MMAKF'} description={shop ? 'Your MMAKF shop order.' : 'Your MMAKF order.'} noindex>
   <section class="od">
     <div class="container">
       {!order ? (
@@ -52,7 +55,7 @@ const STATUS: Record<string, string> = {
         </>
       ) : (
         <>
-          <p class="eyebrow">Shop · order</p>
+          <p class="eyebrow">{shop ? 'Shop · order' : 'Order'}</p>
           <h1 class="od-h1">Order {order.orderNo}</h1>
           <p class:list={['od-state', paid ? 'od-ok' : closed ? 'od-bad' : 'od-wait']} role="status">{STATUS[order.status] ?? order.status}</p>
           <dl class="od-dl">
@@ -63,7 +66,7 @@ const STATUS: Record<string, string> = {
           <h2 class="od-h2">What you ordered</h2>
           <ul class="od-list">{lines.filter((l) => l.r !== 'import_tax').map((l) => <li>{l.q > 1 ? `${l.q} × ` : ''}{l.d}</li>)}</ul>
           {!paid && !closed && <p class="body-txt"><a href={Astro.url.pathname + Astro.url.search}>Check again</a></p>}
-          <p class="body-txt"><a class="btn btn-gold" href="/shop">Back to the shop</a> {paid && <a class="btn-link" href="/my/orders">My orders</a>}</p>
+          <p class="body-txt">{shop ? <a class="btn btn-gold" href="/shop">Back to the shop</a> : <a class="btn btn-gold" href="/">Back to the website</a>} {paid && <a class="btn-link" href="/my/orders">My orders</a>}</p>
         </>
       )}
     </div>

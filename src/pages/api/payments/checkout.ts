@@ -177,7 +177,7 @@ export const POST: APIRoute = async ({ request, url }) => {
       notes: { orderNo: order.orderNo },
       idempotencyKey,
       returnUrl: `${url.origin}/api/payments/return?provider=${provider.id}&order=${encodeURIComponent(order.orderNo)}&t=${token}`,
-      cancelUrl: `${url.origin}/checkout?unpaid=${encodeURIComponent(order.orderNo)}`,
+      cancelUrl: `${url.origin}/checkout?unpaid=${encodeURIComponent(order.orderNo)}&t=${token}`,
     });
 
     await beginPayment(db(), order.id, {

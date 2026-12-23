@@ -184,6 +184,7 @@ Astro.response.headers.set('Cache-Control', 'no-store, private');
 </style>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   // ── The marketplace basket ────────────────────────────────────────────────
   //
   // NAMESPACED KEY. `mmakf.market.basket.v1` is not `mmakf.basket.v1`: that one
@@ -285,10 +286,8 @@ Astro.response.headers.set('Cache-Control', 'no-store, private');
           const box = document.getElementById('mkPayState');
           if (box) {
             box.innerHTML =
-              '<p>The payment of ' + esc(amount) + ' has been submitted. MMAKF confirms it against ' +
-              'the payment provider’s own record before the order is marked paid and your receipt ' +
-              'is issued — a confirmation on this page is not proof of payment.</p>' +
-              '<p><a class="btn btn-gold" href="/my/orders">See it in your orders</a></p>';
+              '<p><strong>' + esc(paymentSubmitted(orderNo, 'The payment of ' + amount + ' is marked paid, and your receipt issued, when the payment provider confirms it.')) + '</strong></p>' +
+              '<p><a class="btn btn-gold" href="/my/orders">See its status in your orders</a></p>';
           }
         },
         modal: {
@@ -296,10 +295,8 @@ Astro.response.headers.set('Cache-Control', 'no-store, private');
             const box = document.getElementById('mkPayState');
             if (box) {
               box.innerHTML =
-                '<p>The payment window was closed before payment completed, so ' +
-                '<strong>nothing has been charged</strong>. Your order is held with its stock ' +
-                'reserved until the deadline above. ' +
-                '<a href="/my/orders">Open it from your orders</a> to try again.</p>';
+                '<p>' + esc(paymentWindowClosed(orderNo, 'Your order is held with its stock reserved until the deadline above.')) + ' ' +
+                '<a href="/my/orders">Open it from your orders</a> to see its status or pay.</p>';
             }
           },
         },
@@ -506,7 +503,7 @@ Astro.response.headers.set('Cache-Control', 'no-store, private');
           if (state && html.indexOf('mkPayState') === -1) state.innerHTML = html;
         }
       } catch {
-        fail('The connection failed. If you did not see a confirmation, nothing was charged.');
+        fail('The connection failed. If you paid, your payment is being verified: please do not pay again, and see its status in your orders. If you did not pay, nothing has been charged.');
       } finally {
         submit.disabled = false;
         submit.textContent = label;

@@ -317,6 +317,7 @@ const news = withPress(newsItems);
 </Base>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
   import { formatMinor } from '@/lib/inr';
   // A calendar row's Register link selects that competition's first category,
@@ -346,6 +347,8 @@ const news = withPress(newsItems);
   const payEl = document.getElementById('evPay') as HTMLElement | null;
   const payMsg = document.getElementById('evPayMsg') as HTMLElement | null;
   const paySay = (t: string) => { if (payMsg) { payMsg.textContent = t; payMsg.hidden = !t; } };
+  // The order page reads the gateway-confirmed state: the live status the brief asks for (section 08).
+  const payStatus = (url?: string) => { const m = payMsg; if (!m || !url) return; const a = document.createElement('a'); a.href = url; a.textContent = 'See the payment status'; m.append(' ', a); };
   function showPay(fee: typeof payFee, ref: string) {
     payFee = fee; payRef = ref;
     if (!payEl) return;
@@ -369,8 +372,8 @@ const news = withPress(newsItems);
       if (!res.ok || !data?.ok) { paySay(data?.error || 'The payment could not be started. Please try again.'); btn.disabled = false; return; }
       const r = await openCheckout(data, document.getElementById('evPayBox') as HTMLElement, {
         description: `Entry fee · ${payRef}`,
-        onPaid: () => { paySay(`Payment received. Entry ${payRef} is confirmed as soon as the bank confirms the payment, and the receipt is sent to you.`); btn.hidden = true; },
-        onClosed: () => { paySay('The payment window was closed. Nothing was charged.'); btn.disabled = false; },
+        onPaid: () => { paySay(paymentSubmitted(data.orderNo, `Entry ${payRef} is confirmed when the payment provider confirms the payment, and the receipt is sent to you.`)); payStatus(data.orderUrl); btn.hidden = true; },
+        onClosed: () => { paySay(paymentWindowClosed(data.orderNo)); payStatus(data.orderUrl); btn.disabled = false; },
       });
       if (r.kind === 'unavailable') { paySay('Online payment is not available just now. Please try again shortly.'); btn.disabled = false; }
       if (r.kind === 'upi') paySay('');

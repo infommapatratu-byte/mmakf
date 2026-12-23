@@ -111,6 +111,7 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
 </dialog>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
   const dialog = document.getElementById('enrol-dialog') as HTMLDialogElement | null;
   if (dialog) {
@@ -227,8 +228,8 @@ const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : !ctx.online
         }
         const r = await openCheckout(data, q('[data-ed-box]') as HTMLElement, {
           description: data.description || cur.label,
-          onPaid: () => { err(''); (q('[data-ed-box]') as HTMLElement).textContent = `Payment submitted. MMAKF confirms it and emails the receipt to ${email}. Your order number is ${data.orderNo}.`; btn.hidden = true; },
-          onClosed: () => err(`The payment window was closed, so nothing has been charged. Order ${data.orderNo} stays open; press Confirm and pay to finish.`),
+          onPaid: () => { err(''); (q('[data-ed-box]') as HTMLElement).textContent = paymentSubmitted(data.orderNo, `The receipt is emailed to ${email} once the payment provider confirms it.`); btn.hidden = true; },
+          onClosed: () => err(paymentWindowClosed(data.orderNo, 'To pay, press Confirm and pay.')),
         });
         if (r.kind === 'unavailable') err('The payment window could not be loaded. Nothing has been charged. Please try again.');
       } catch {

@@ -57,9 +57,32 @@ Run `node scripts/inventory.ts` again after adding a page, an endpoint or a role
   - registration and recovery: 28 of 28;
   - NKL campaign: 94 of 94.
 
+### Done, 24 December 2026 (not deployed)
+
+- **Payment wording** (brief section 08). Every page that opens a payment window now says "Your payment is being verified. Please do not pay again.", with the order number as the reference:
+  - when the window reports a payment;
+  - when it closes, for anyone who paid in their bank or UPI app.
+
+  The words are in `src/lib/payment-messages.ts`. The pages:
+  - checkout and the shop checkout;
+  - fees and `/my/courses`;
+  - `/pay/<token>`;
+  - events, competition entries and team entries;
+  - affiliation, its renewal, and NKL sponsorship;
+  - the enrol window.
+
+  Checkout, events and entries link to the order's status page. That page says "Shop" only for a shop order. Coming back by the gateway's cancel address shows the same words, brought into view, with a status link.
+
+#### Checks
+
+- `tests/payment-messages.test.ts`, 10 tests. Run against the pages before the change, the same checks find all 12 old success messages and all 12 old close messages.
+- Full suite: 6,617 tests in 271 files, all passed. One old test pinned "has been submitted"; it now pins the new words.
+- Typecheck and build clean.
+- Browser check on the local preview: 20 of 20. A donation order was placed by manual UPI on the throwaway database; nothing was charged.
+
 ### Next, in order
 
-1. **Payment wording**: "Your payment is being verified. Please do not pay again." with the reference number and a live status link wherever money may have left the account. Also stop a new attempt while one is unresolved (docs/payment-workflows.md, gap 1).
+1. **No replacement payment while the first is unresolved** (docs/payment-workflows.md, gap 1): before a new gateway order for the same purchase, ask the gateway about the earlier one.
 2. **Registration Centre** (issue 8): six guided entry points instead of the dropdown.
 3. **Karate India Network** direct purchase and customer accounts (issues 9–11).
 4. **NKL sponsorship visibility** (issue 13), then deploy the campaign when the owner says so.

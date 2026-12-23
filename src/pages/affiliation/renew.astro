@@ -89,6 +89,7 @@ const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace
 </Base>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
 
   const $ = (id: string) => document.getElementById(id)!;
@@ -157,8 +158,8 @@ const prefill = (Astro.url.searchParams.get('code') ?? '').toUpperCase().replace
       const box = document.createElement('div');
       const opened = await openCheckout(body, box, {
         description: `${unitName} — affiliation renewal`,
-        onPaid: () => show(`<h2 class="rn-h2">Renewal paid</h2><p>MMAKF confirms the payment with Razorpay, extends <strong>${esc(unitName)}</strong>'s charter by one year, and emails the receipt to ${esc(data.email)}. Order ${esc(body.orderNo)}.</p>`),
-        onClosed: () => show(`<p>The payment window was closed, so nothing was charged. Choose <strong>Pay and renew</strong> again when you are ready.</p>`),
+        onPaid: () => show(`<h2 class="rn-h2">Payment being verified</h2><p>${esc(paymentSubmitted(body.orderNo, `When the payment provider confirms it, ${unitName}'s charter is extended by one year and the receipt is emailed to ${data.email}.`))}</p>`),
+        onClosed: () => show(`<p>${esc(paymentWindowClosed(body.orderNo, 'To pay, choose Pay and renew again.'))}</p>`),
       });
       if (opened.kind === 'upi') show(box.innerHTML);
       if (opened.kind === 'unavailable') { err.textContent = 'The payment window could not be opened in this browser. Nothing has been charged — please try another browser.'; err.hidden = false; }

@@ -795,6 +795,7 @@ const payNote = pay.automatic
 </style>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed, paymentUnconfirmed } from '@/lib/payment-messages';
   // The ONE rupee formatter. src/lib/inr.ts exists precisely because
   // formatINR() lives in the database layer and cannot ship to a browser — which
   // is what a hand-rolled copy here used to work around. formatMinor does no
@@ -1199,10 +1200,18 @@ const payNote = pay.automatic
     }
     countrySel?.addEventListener('change', applyCountry);
 
-    // Back from a payment page without paying.
-    const unpaid = new URLSearchParams(location.search).get('unpaid');
+    // Back from the payment page by its cancel address. Coming back is not proof
+    // either way (brief, section 08): the order's own page has the confirmed state.
+    const backParams = new URLSearchParams(location.search);
+    const unpaid = backParams.get('unpaid');
     if (unpaid) {
-      resultBox.innerHTML = `<div class="co-panel bad"><h3>Order ${esc(unpaid)} was not paid</h3><p>Nothing was charged. Your basket is still here: you can place the order again.</p></div>`;
+      const t = backParams.get('t');
+      const status = t ? `<p><a class="btn-link" href="/shop/order/${encodeURIComponent(unpaid)}?t=${encodeURIComponent(t)}">See the order’s status →</a></p>` : '';
+      resultBox.innerHTML = `<div class="co-panel bad"><h3>Order ${esc(unpaid)}: the payment was not finished</h3><p>${esc(paymentUnconfirmed(unpaid, 'Your basket is still here: you can place the order again.'))}</p>${status}</div>`;
+      // It sits below the form: once the page has laid out, it is brought into
+      // view, or "do not pay again" goes unread.
+      const bring = () => resultBox.scrollIntoView({ block: 'center' });
+      if (document.readyState === 'complete') bring(); else window.addEventListener('load', bring, { once: true });
     }
 
     // ── Result panels ──
@@ -1280,9 +1289,9 @@ const payNote = pay.automatic
         ...data.checkout,
         handler: () => {
           showResult(panelHtml(
-            `Payment submitted for order ${data.orderNo}`,
+            `Payment being verified: order ${data.orderNo}`,
             orderLine +
-              `<p>The payment has been submitted. The federation confirms it against the payment provider’s own record before the order is marked paid and the receipt is issued — a confirmation from this page is not proof of payment.</p>` +
+              `<p><strong>${esc(paymentSubmitted(data.orderNo, 'The order is marked paid, and the receipt issued, when the payment provider confirms it.'))}</strong></p>` +
               (data.orderUrl ? `<p><a class="btn-link" href="${esc(data.orderUrl)}">See the order’s status →</a></p>` : '') +
               `<p>Any query — ${officeLine()}, quoting order ${esc(data.orderNo)}.</p>`,
           ));
@@ -1290,9 +1299,10 @@ const payNote = pay.automatic
         modal: {
           ondismiss: () => {
             showResult(panelHtml(
-              `Order ${data.orderNo} is awaiting payment`,
+              `Order ${data.orderNo}: the payment window was closed`,
               orderLine +
-                `<p>The payment window was closed before payment completed. Nothing has been charged. Contact the office quoting the order number to complete it — ${officeLine()}.</p>`,
+                `<p>${esc(paymentWindowClosed(data.orderNo))} To finish, contact the office quoting the order number — ${officeLine()}.</p>` +
+                (data.orderUrl ? `<p><a class="btn-link" href="${esc(data.orderUrl)}">See the order’s status →</a></p>` : ''),
               true,
             ));
           },

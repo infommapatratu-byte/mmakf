@@ -402,7 +402,9 @@ const serviceLd = v && pkg ? {
   // applicant's key go to /api/sponsorship/confirm, which prices the order from
   // the fee register; Razorpay (or UPI) opens here. The receipt follows the
   // provider's confirmation, never this page's word.
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
+  const esc = (t: string) => t.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c] as string);
   const box = document.querySelector<HTMLElement>('.pk-pay');
   const out = box?.querySelector<HTMLElement>('.pk-pay-out');
   const btn = box?.querySelector<HTMLButtonElement>('[data-pay]');
@@ -422,8 +424,8 @@ const serviceLd = v && pkg ? {
       const holder = document.createElement('div');
       const opened = await openCheckout(body, holder, {
         description: box.dataset.desc || 'Sponsorship confirmation',
-        onPaid: () => { say('<p><strong>Payment received.</strong> MMAKF confirms it with the payment provider and sends the receipt. The office will be in touch with the agreement.</p>'); btn.remove(); },
-        onClosed: () => say('<p>The payment window was closed, so nothing was charged. You can pay from this page at any time.</p>'),
+        onPaid: () => { say(`<p><strong>${esc(paymentSubmitted(String(body.orderNo ?? ''), 'MMAKF sends the receipt when the payment provider confirms it. The office will be in touch with the agreement.'))}</strong></p>`); btn.remove(); },
+        onClosed: () => say(`<p>${esc(paymentWindowClosed(String(body.orderNo ?? ''), 'You can pay from this page at any time.'))}</p>`),
       });
       if (opened.kind === 'upi') say(holder.innerHTML);
       if (opened.kind === 'unavailable') say('<p>The payment window could not be opened in this browser; nothing was charged. Please try another browser, or the office will contact you.</p>');

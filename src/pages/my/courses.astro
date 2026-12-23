@@ -715,6 +715,7 @@ const learnable = (e: any): boolean => {
 </style>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   // Nothing here is optimistic. Every control asks the server, prints exactly
   // what the server said, and — where the answer changes a derived number such
   // as a progress percentage — reloads so the figure on screen is the one the
@@ -836,12 +837,12 @@ const learnable = (e: any): boolean => {
       const rzp = new (window as any).Razorpay({
         ...result.data.checkout,
         handler: () => {
-          say('Payment submitted. MMAKF confirms it with Razorpay and activates your enrolment within a minute; your receipt is emailed to you. Refreshing shortly…');
+          say(paymentSubmitted(String(result.data.orderNo ?? ''), 'Your enrolment opens when the payment provider confirms it, usually within a minute, and the receipt is emailed to you. This page refreshes shortly.'));
           window.setTimeout(() => window.location.reload(), 8000);
         },
         modal: {
           ondismiss: () => {
-            say('The payment window was closed, so nothing has been charged. You can complete payment from this page at any time.');
+            say(paymentWindowClosed(String(result.data.orderNo ?? ''), 'You can pay from this page at any time.'));
             button.disabled = false;
             button.textContent = original;
           },

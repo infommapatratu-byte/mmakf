@@ -345,6 +345,7 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
 </Base>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   const dialog = document.getElementById('pay-dialog') as HTMLDialogElement | null;
   const form = document.getElementById('pay-form') as HTMLFormElement | null;
   const $ = (id: string) => document.getElementById(id);
@@ -522,11 +523,11 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
         ...result.checkout,
         description: result.description || result.checkout.description,
         handler: () => {
-          say(`Payment submitted for ${result.description}. MMAKF confirms it with Razorpay and emails the receipt to ${email} within a few minutes. Your order number is ${result.orderNo}.`);
+          say(paymentSubmitted(result.orderNo, `${result.description}: the receipt is emailed to ${email} once the payment provider confirms it. Its status is in My MMAKF, under Orders.`));
           form.reset();
         },
         modal: {
-          ondismiss: () => say(`The payment window was closed, so nothing has been charged. Order ${result.orderNo} stays open; choose Pay online again to finish.`),
+          ondismiss: () => say(paymentWindowClosed(result.orderNo, 'To pay, choose Pay online again.')),
         },
       });
       rzp.open();

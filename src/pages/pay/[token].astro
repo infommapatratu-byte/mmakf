@@ -191,7 +191,7 @@ const upiInstruction = typeof (upi as any)?.instruction === 'string' ? String((u
                 The payment window opens with the federation's payment provider. Your card details are
                 entered there and never reach MMAKF.
               </p>
-              <button id="payBtn" class="btn btn-primary" type="button">Pay {view.amountLabel}</button>
+              <button id="payBtn" class="btn btn-primary" type="button" data-order={view.orderNo}>Pay {view.amountLabel}</button>
               <LegalNote kind="payment" />
               <p class="pay-note" id="payNote">
                 Your invoice is marked paid as soon as the payment provider confirms the payment.
@@ -247,12 +247,13 @@ const upiInstruction = typeof (upi as any)?.instruction === 'string' ? String((u
             }
             var rzp = new window.Razorpay(Object.assign({}, params, {
               handler: function () {
-                say('The payment has been submitted. The federation confirms it against the payment provider’s own record before this invoice is marked paid — a message on this page is not proof of payment.');
+                // Master corrective brief, section 08: the words when money may have left the account (src/lib/payment-messages.ts).
+                say('Your payment is being verified. Please do not pay again. Reference: ' + (btn.dataset.order || '') + '. This invoice is marked paid when the payment provider confirms it.');
               },
               modal: {
                 ondismiss: function () {
                   btn.removeAttribute('disabled');
-                  say('The payment window was closed before payment completed. Nothing has been charged.');
+                  say('The payment window was closed. If you paid in your bank or UPI app, your payment is being verified. Please do not pay again. Reference: ' + (btn.dataset.order || '') + '. If you did not pay, nothing has been charged.');
                 },
               },
             }));

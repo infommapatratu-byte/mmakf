@@ -183,6 +183,7 @@ const faqLd = {
 </Base>
 
 <script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
   import { openCheckout } from '@/scripts/pay-checkout';
 
   const form = document.getElementById('af-form') as HTMLFormElement | null;
@@ -258,8 +259,8 @@ const faqLd = {
       const upiBox = document.createElement('div');
       const opened = await openCheckout(body, upiBox, {
         description: `${label} — affiliation`,
-        onPaid: () => done(`${head}<p><strong>Payment received.</strong> MMAKF confirms it with Razorpay and emails the receipt to ${esc(data.email)}. Order ${esc(body.orderNo)}.</p><p>The office now reviews your application.${track}</p>`),
-        onClosed: () => done(`${head}<p>The payment window was closed, so nothing was charged. Your application is saved under <strong>${esc(body.ref)}</strong>; the federation office will contact you to collect the fee.${track}</p>`),
+        onPaid: () => done(`${head}<p><strong>${esc(paymentSubmitted(body.orderNo, `The receipt is emailed to ${data.email} once the payment provider confirms it.`))}</strong></p><p>The office now reviews your application.${track}</p>`),
+        onClosed: () => done(`${head}<p>${esc(paymentWindowClosed(body.orderNo))} Your application is saved under <strong>${esc(body.ref)}</strong>; the federation office will contact you about the fee.${track}</p>`),
       });
       if (opened.kind === 'upi') done(`${head}${upiBox.innerHTML}<p>${track}</p>`);
       if (opened.kind === 'unavailable') done(`${head}<p>The payment window could not be opened in this browser, so nothing was charged. Your application is saved; the federation office will contact you to collect the fee.${track}</p>`);

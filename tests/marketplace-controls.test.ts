@@ -242,9 +242,13 @@ describe('the chain each control belongs to actually reaches its surface', () =>
     // Only confirmPayment(), from a signature-verified webhook or the reconcile
     // cron, marks an order paid. A page that told the buyer otherwise would be
     // asserting the outcome of something that has only been submitted.
+    // Since 24 December 2026 the words are the master corrective brief's
+    // (section 08): "Your payment is being verified. Please do not pay again.",
+    // from src/lib/payment-messages.ts (tests/payment-messages.test.ts).
     const page = readFileSync(join('src', 'pages', 'shop', 'checkout.astro'), 'utf8');
-    expect(page).toMatch(/has been submitted/i);
-    expect(page).toMatch(/not proof of payment/i);
+    expect(page).toMatch(/paymentSubmitted\(orderNo/);
+    expect(page).toMatch(/marked paid, and your receipt issued, when the payment provider confirms it/i);
+    expect(page).not.toMatch(/Payment received|payment successful/i);
   });
 
   it('the federation checkout has always opened it — the same handler, on the same terms', () => {
