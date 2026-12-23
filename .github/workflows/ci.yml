@@ -1,19 +1,131 @@
-name: CI
+name: CI/CD
 
+# ONE PIPELINE (owner, 23 December 2026: "proper pipeline CI/CD ... miswired and
+# complex things is creating difficulty for people").
+#
+# Before this there were two workflows (this one and security.yml) that ran only
+# when GitHub was pushed to, and it had not been since November, while production
+# was deployed from one laptop with scripts/deploy.ps1. Nobody could see from
+# GitHub what was live or whether it had passed its checks.
+#
+# Now every push to main runs, in order:
+#   1. checks    typecheck, the whole test suite, a production build
+#   2. security  dependency audit, secret scan, migration safety, SBOM
+#                (also weekly: new advisories appear without any code change)
+#   3. deploy    only after 1 and 2 pass, only for a push to main, and only once
+#                the repository has the secret VERCEL_TOKEN and the variables
+#                VERCEL_ORG_ID and VERCEL_PROJECT_ID (Settings > Secrets and
+#                variables > Actions; the two ids are in .vercel/project.json on
+#                the computer that deploys today). Without them the job says so
+#                and stops; scripts/deploy.ps1 remains the way to deploy.
+#
+# The deploy is the same as deploy.ps1's: the exact commit is uploaded, the
+# production build on Vercel applies database migrations itself
+# (scripts/migrate-on-deploy.mjs), and the job fails unless
+# https://www.mmakf.in/api/health then reports this commit.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
+  checks:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm install
-      - run: npm test
-      - run: npm run build
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx -y -p typescript@5.9 tsc -p tsconfig.check.json
+      - name: Tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Dependency audit (production; a critical advisory fails)
+        run: npm audit --omit=dev --audit-level=critical
+      - name: Secret scan (the repository is public)
+        run: node scripts/security/secret-scan.mjs
+      - name: Migration safety (no destructive migration without an approval line)
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=$(git rev-parse HEAD~1); fi
+          node scripts/security/migration-check.mjs --base "$BASE"
+      - name: Software bill of materials
+        run: node scripts/security/sbom.mjs sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  deploy:
+    needs: [checks, security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Ready to deploy?
+        id: ready
+        run: |
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=no" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not deployed: the repository has no VERCEL_TOKEN secret, or no VERCEL_ORG_ID / VERCEL_PROJECT_ID variable. Deploy with scripts/deploy.ps1, or add them (see the top of this file)."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.go == 'yes'
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.go == 'yes'
+        with:
+          node-version: 22
+      - name: Deploy this commit to production
+        if: steps.ready.outputs.go == 'yes'
+        run: |
+          COMMIT=$(git rev-parse --short HEAD)
+          echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          npx -y vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" --build-env MMAKF_COMMIT=$COMMIT --env MMAKF_COMMIT=$COMMIT
+      - name: The live site reports this commit
+        if: steps.ready.outputs.go == 'yes'
+        run: |
+          for i in $(seq 1 24); do
+            LIVE=$(curl -fsS --max-time 15 https://www.mmakf.in/api/health | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{console.log("")}})') || LIVE=""
+            if [ "$LIVE" = "$COMMIT" ]; then echo "Verified: www.mmakf.in reports $COMMIT."; exit 0; fi
+            sleep 5
+          done
+          echo "::error::www.mmakf.in reports '$LIVE', not $COMMIT. Check the deployment (scripts/rollback.ps1 rolls back)."
+          exit 1

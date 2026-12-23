@@ -3,7 +3,7 @@
 // without an explicit approval line, a software bill of materials, and the
 // gates in CI and in the deploy script.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -85,8 +85,15 @@ describe('software bill of materials', () => {
 
 describe('the gates are wired', () => {
   it('CI runs the audit, the secret scan, the migration check, the SBOM and CodeQL', () => {
-    const sec = readFileSync('.github/workflows/security.yml', 'utf8');
+    // One pipeline since 23 December 2026: checks and security in ci.yml, deploy after both.
+    const sec = readFileSync('.github/workflows/ci.yml', 'utf8');
     for (const step of ['npm audit --omit=dev --audit-level=critical', 'scripts/security/secret-scan.mjs', 'scripts/security/migration-check.mjs', 'scripts/security/sbom.mjs']) expect(sec).toContain(step);
+    for (const step of ['tsc -p tsconfig.check.json', 'npm test', 'npm run build']) expect(sec).toContain(step);
+    expect(sec).toContain('needs: [checks, security]');
+    expect(sec).toMatch(/if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+    expect(sec).toContain('https://www.mmakf.in/api/health');
+    expect(sec).not.toMatch(/VERCEL_TOKEN: [^\n]*[A-Za-z0-9]{20}/);
+    expect(existsSync('.github/workflows/security.yml')).toBe(false);
     expect(readFileSync('.github/workflows/codeql.yml', 'utf8')).toContain('github/codeql-action/analyze');
   });
 
