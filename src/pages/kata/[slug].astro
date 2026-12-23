@@ -52,6 +52,7 @@ const placement = placeKata(await syllabusRows(), kata);
 // organisations' own uploads), and links for third-party uploads.
 const shelf = kataShelf(kata.slug);
 const playable = kata.video ? [footageItem(kata.video), ...shelf.play] : shelf.play;
+const kataPhoto = kata.series === 'Tekki' ? '/media/shotokan/tekki-kata.webp' : '/media/shotokan/kata-practice.webp';
 
 // The addresses below are the SURFACE's own, not literals. They were written
 // as https://www.mmakf.in/... , so the copy of this page served from learn
@@ -80,6 +81,7 @@ if (kata.kanji) jsonLd.alternateName = kata.kanji;
   ]}
 >
   <PageHero
+    image={kataPhoto}
     eyebrow={kata.series ? `${kata.series} series` : 'Shotokan kata'}
     title={`${kata.name} <em class="r">${kata.kanji ?? ''}</em>`}
     lead={kata.meaning}

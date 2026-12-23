@@ -8,10 +8,12 @@
 // as light bands using the global ink tokens, or, with `dark`, as the same
 // dark band without a photograph.
 //
-// A photograph here is the federation's own (/media/archive/…). Stock
-// photographs of boxing, yoga, gyms and grappling stood behind these titles
-// until November 2026 and said nothing true about MMAKF; a page with no
-// fitting photograph of its own uses `dark` instead.
+// Contextual photographs here are either from the federation's own archive or
+// openly licensed karate photographs. Non-CC0 photographs carry their credit
+// below the hero, and a picture made with AI says so. Transactional, account,
+// legal and support pages stay text-led.
+
+import { PHOTO_CREDITS, needsCredit, isAiImage, AI_IMAGE_NOTE } from '@/data/photo-credits';
 
 interface Props {
   eyebrow: string;
@@ -23,12 +25,51 @@ interface Props {
   dark?: boolean;
 }
 const { eyebrow, title, lead, pills = [], image, dark = false } = Astro.props;
+
+const path = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const isOneOf = (...paths: string[]) => paths.includes(path);
+const isUnder = (...prefixes: string[]) => prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+
+// Keep image choices tied to what the page is about. A page that passes an
+// image keeps it. A page that asks for the dark band (`dark`) gets no
+// photograph: it is about a place or a body of MMAKF's own (the headquarters,
+// a club, governance) that no other photograph shows.
+//
+// ONLY WHAT IS TRUE OF MMAKF: the federation's own photographs, or Shotokan
+// (JKA) events, which the homepage already shows. The two Musha Dojo pictures
+// from La Paz are of a Kyokushin dojo (its name is on the wall and on the black
+// belt), so they stay on the Karate India Network homepage and head no MMAKF
+// page (review, 22 December 2026). Pages about a place (a club, a state, the
+// list of dojos) stay text-led.
+let contextualPhoto: { src: string; srcset?: string } | null = null;
+if (isUnder('/courses/programmes/womens-self-defence')) {
+  contextualPhoto = { src: '/media/archive/selfdefence-school-class.jpg' };
+} else if (isUnder('/competitions', '/compete', '/events', '/calendar', '/athletes', '/rankings', '/national-karate-league', '/enter') ||
+    isOneOf('/shotokan/competition') || isUnder('/shotokan/kumite')) {
+  contextualPhoto = PHOTO_CREDITS['jka-world-cup-2024'];
+} else if (isUnder('/belt-system', '/belt-record', '/black-belts')) {
+  contextualPhoto = { src: '/media/archive/grading-certificate-ceremony.jpg' };
+} else if (isUnder('/shotokan', '/kata', '/encyclopaedia', '/knowledge')) {
+  contextualPhoto = PHOTO_CREDITS['jka-budokan-2012'];
+} else if (isUnder('/training', '/courses', '/programs', '/join') || isOneOf('/karate-for-schools', '/karate-for-universities') ||
+           path === '/careers' || (isUnder('/careers') && path !== '/careers/application')) {
+  contextualPhoto = { src: '/media/archive/selfdefence-school-class.jpg' };
+} else if (isUnder('/people', '/team', '/teachers', '/officials', '/governance', '/directory', '/network', '/affiliation', '/gallery', '/press')) {
+  contextualPhoto = { src: '/media/archive/selfdefence-school-class.jpg' };
+}
+
+const heroImage = image ?? (dark ? undefined : contextualPhoto?.src);
+// A registered photograph brings its smaller copies (a phone loads about 50 KB
+// of a 300 KB original) and, when its licence asks for one, its credit.
+const known = heroImage ? Object.values(PHOTO_CREDITS).find((photo) => photo.src === heroImage) : undefined;
+const heroSrcset = known?.srcset;
+const imageCredits = known && needsCredit(known) ? known : undefined;
 ---
 
-<section class="page-hero" class:list={[{ 'has-img': !!image, 'is-dark': !image && dark }]}>
-  {image && (
+<section class="page-hero" class:list={[{ 'has-img': !!heroImage, 'is-dark': !heroImage && dark }]}>
+  {heroImage && (
     <div class="page-hero-photo" aria-hidden="true">
-      <img src={image} alt="" loading="eager" fetchpriority="high" />
+      <img src={heroImage} srcset={heroSrcset} sizes="100vw" alt="" loading="eager" fetchpriority="high" decoding="async" />
       <div class="page-hero-shade"></div>
     </div>
   )}
@@ -43,6 +84,15 @@ const { eyebrow, title, lead, pills = [], image, dark = false } = Astro.props;
     <div class="rule"></div>
     {lead && <p class="lead">{lead}</p>}
   </div>
+  {imageCredits && (
+    <p class="page-hero-credit">
+      <a href={imageCredits.sourceUrl} target="_blank" rel="noopener noreferrer">{imageCredits.caption}</a>
+      {' · '}{imageCredits.author}
+      {' · '}
+      <a href={imageCredits.licenceUrl ?? imageCredits.sourceUrl} target="_blank" rel="noopener noreferrer">{imageCredits.licence}</a>
+    </p>
+  )}
+  {isAiImage(heroImage) && <p class="page-hero-credit">{AI_IMAGE_NOTE}</p>}
 </section>
 
 <style>
@@ -77,6 +127,22 @@ const { eyebrow, title, lead, pills = [], image, dark = false } = Astro.props;
     background:
       linear-gradient(90deg, rgba(16, 14, 11, 0.92) 0%, rgba(16, 14, 11, 0.78) 45%, rgba(16, 14, 11, 0.45) 100%),
       linear-gradient(180deg, rgba(16, 14, 11, 0.5) 0%, transparent 35%, rgba(16, 14, 11, 0.85) 100%);
+  }
+  .page-hero-credit {
+    position: absolute;
+    right: max(24px, calc((100vw - 1200px) / 2));
+    bottom: 10px;
+    z-index: 2;
+    margin: 0;
+    color: rgba(247, 244, 238, .76);
+    font-size: .7rem;
+    line-height: 1.4;
+    text-align: right;
+  }
+  .page-hero-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .page-hero-credit a:hover { color: #F7F4EE; }
+  @media (max-width: 640px) {
+    .page-hero-credit { right: 18px; bottom: 8px; font-size: .64rem; }
   }
 
   /* Light text inside dark photo heroes */

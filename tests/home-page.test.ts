@@ -3,8 +3,8 @@
 // previous tag of forging warriors", "why these names are here", "make it
 // world grade".
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
-import { PHOTO_CREDITS, creditLine } from '../src/data/photo-credits';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { PHOTO_CREDITS, creditLine, AI_IMAGES, isAiImage } from '../src/data/photo-credits';
 
 const home = readFileSync('src/pages/index.astro', 'utf8');
 // What a visitor can read or load: the page without its comments.
@@ -57,6 +57,45 @@ describe('the home page', () => {
       else expect(creditLine(c)).toBe(`Photo: ${c.author}, ${c.licence}`);
     }
     expect(home).toContain('creditLine(ARENA)');
-    expect(home).toContain('credit: creditLine(KATA)');
+    // The Kihon tile's picture (a punch, made with AI) is marked as such under the tiles;
+    // the La Paz dojo photograph it had first is of a Kyokushin dojo.
+    expect(home).toContain("img: '/media/shotokan/karate-punch.webp'");
+    expect(home).toContain('{x.t}: {AI_IMAGE_NOTE}');
+    expect(home).toContain('{x.photoCredit.author}');
+  });
+
+  it('a page about one technique never shows a picture made with AI: its section\'s Shotokan photograph heads it', () => {
+    // The AI punch was a right fist over the right front foot, which is not
+    // gyaku-zuki, and it headed the Gyaku-zuki page.
+    const page = readFileSync('src/pages/shotokan/techniques/[slug].astro', 'utf8');
+    const hero = page.slice(page.indexOf('<PageHero'), page.indexOf('/>', page.indexOf('<PageHero')));
+    expect(hero).not.toContain('image=');
+    for (const src of AI_IMAGES) expect(page).not.toContain(src);
+    expect([...AI_IMAGES].some((src) => /gyaku|zuki/.test(src))).toBe(false);
+    const ph = readFileSync('src/components/PageHero.astro', 'utf8');
+    expect(ph).toContain("} else if (isUnder('/shotokan', '/kata', '/encyclopaedia', '/knowledge')) {\n  contextualPhoto = PHOTO_CREDITS['jka-budokan-2012'];");
+  });
+
+  it('the La Paz dojo pictures (a Kyokushin dojo) head no MMAKF page, and a page that asks for the dark band gets no photograph', () => {
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+    const files = [...walk('src/pages'), ...walk('src/components'), ...walk('src/layouts')].filter((f) => /\.(astro|ts)$/.test(f) && !/\/kin\/|Kin[A-Z]/.test(f));
+    for (const f of files) {
+      const t = readFileSync(f, 'utf8');
+      for (const k of ['kihon-kiai-dojo', 'instructor-blocks-dojo', 'musha-dojo']) expect(t.includes(k), `${f} uses ${k}`).toBe(false);
+    }
+    expect(readFileSync('src/components/PageHero.astro', 'utf8')).toContain('const heroImage = image ?? (dark ? undefined : contextualPhoto?.src);');
+  });
+
+  it('a picture made with AI says so wherever it is printed', () => {
+    // Every file in the two folders of AI pictures is registered as one, so a
+    // new one cannot be added without its note.
+    for (const dir of ['public/media/shotokan', 'public/media/home']) {
+      for (const f of readdirSync(dir)) expect(isAiImage(`${dir.replace('public', '')}/${f}`), `${dir}/${f}`).toBe(true);
+    }
+    for (const src of AI_IMAGES) expect(existsSync(`public${src}`), src).toBe(true);
+    expect(home).toContain('SPORT.filter((x) => isAiImage(x.img)).map((x) => <li>{x.t}: {AI_IMAGE_NOTE}</li>)');
+    expect(readFileSync('src/components/PageHero.astro', 'utf8')).toContain('{isAiImage(heroImage) && <p class="page-hero-credit">{AI_IMAGE_NOTE}</p>}');
+    // The kata cards show the same AI pictures as the kata heroes: one note above the groups covers them.
+    expect(readFileSync('src/pages/kata/index.astro', 'utf8')).toContain('{AI_IMAGE_NOTE}');
   });
 });

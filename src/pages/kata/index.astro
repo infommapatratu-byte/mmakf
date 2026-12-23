@@ -15,9 +15,10 @@
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import VideoShelf from '@/components/VideoShelf.astro';
-import { kataDemonstrations, footageItem } from '@/lib/video-shelf';
+import { kataDemonstrations, footageItem, kataShelf } from '@/lib/video-shelf';
 import { KATA, TERMS, FEDERATION_KATA_FOOTAGE, kataGroups, VIDEO_POSITION, MOVEMENT_COUNT_NOTE } from '@/data/kata';
 import { canonicalFor, type Surface } from '@/lib/surface';
+import { AI_IMAGE_NOTE } from '@/data/photo-credits';
 
 export const prerender = false;
 
@@ -26,7 +27,10 @@ const groups = kataGroups();
 // The best playable demonstration of each kata that has one, and MMAKF's own
 // training footage. Pictures from YouTube; the player loads only on a press.
 const demonstrations = kataDemonstrations();
-const withVideo = new Set(demonstrations.map((d) => d.href));
+const withVideo = new Set(KATA.filter((k) => {
+  const shelf = kataShelf(k.slug);
+  return Boolean(k.video || shelf.play.length || shelf.links.length);
+}).map((k) => `/kata/${k.slug}`));
 const footage = FEDERATION_KATA_FOOTAGE.map((f) => footageItem(f, { note: 'MMAKF training footage · general kata practice' }));
 const termCount = Object.keys(TERMS).length;
 
@@ -67,6 +71,7 @@ const jsonLd = {
   ]}
 >
   <PageHero
+    image="/media/shotokan/kata-practice.webp"
     eyebrow="Kata"
     title={`The <em class="r">twenty-six</em> forms of Shotokan.`}
     lead="Every kata in the canon: what it is, where its name comes from, what it builds in the person who practises it, and the Japanese a student meets on the way through it — translated and explained."
@@ -108,7 +113,7 @@ const jsonLd = {
   </section>
 
   {/* ═══════ THE CANON ═══════ */}
-  {groups.map((g) => (
+  {groups.map((g, i) => (
     <section class="bg2">
       <div class="container">
         <div class="section-head fade">
@@ -116,10 +121,18 @@ const jsonLd = {
           <h2 class="display-2">{g.title}</h2>
           <div class="rule"></div>
           <p class="lead">{g.blurb}</p>
+          {i === 0 && <p class="text-muted" style="font-size:.8rem">Pictures on the kata cards: {AI_IMAGE_NOTE}. They show practice, not a position from the kata named.</p>}
         </div>
         <div class="grid grid-3">
           {g.members.map((k) => (
             <a class="card hoverable kata-card fade" href={`/kata/${k.slug}`}>
+              <img
+                class="kata-card-photo"
+                src={k.series === 'Tekki' ? '/media/shotokan/tekki-kata.webp' : '/media/shotokan/kata-practice.webp'}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
               <div class="kata-card-top">
                 <span class="kata-kanji" lang="ja">{k.kanji}</span>
                 {k.movements !== null && <span class="pill">{k.movements} movements</span>}
@@ -252,6 +265,7 @@ const jsonLd = {
   }
 
   .kata-card { display: block; text-decoration: none; }
+  .kata-card-photo { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin: 0 0 18px; border-radius: 8px; }
   .kata-card-top {
     display: flex;
     align-items: center;

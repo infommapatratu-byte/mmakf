@@ -96,6 +96,25 @@ export const PHOTO_CREDITS: Record<string, PhotoCredit> = {
   },
 };
 
+/**
+ * Pictures made with AI, not photographs (6 December 2026: the kata, punch,
+ * open-hand and horse-stance pictures). Every page that prints one says so:
+ * the owner's rule is that AI-made content is disclosed. They head general
+ * pages only (the kata, the technique index, the homepage Kata tile), never a
+ * page about one technique: none shows a named technique reliably, and the
+ * open-hand picture is not used at all.
+ */
+export const AI_IMAGES = new Set([
+  '/media/home/shotokan-kata-card-320.webp',
+  '/media/home/shotokan-kata-card-640.webp',
+  '/media/shotokan/kata-practice.webp',
+  '/media/shotokan/tekki-kata.webp',
+  '/media/shotokan/karate-punch.webp',
+  '/media/shotokan/uchi-open-hand.webp',
+]);
+export const AI_IMAGE_NOTE = 'Image created with AI';
+export const isAiImage = (src: string | null | undefined): boolean => !!src && AI_IMAGES.has(src);
+
 /** Does the licence ask for the author to be credited? CC0 does not. */
 export const needsCredit = (c: PhotoCredit) => !/^CC0\b|public domain/i.test(c.licence);
 

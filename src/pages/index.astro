@@ -37,7 +37,7 @@ import { seriesEditions, publicEdition } from '@/db/nkl';
 import { publicEvents } from '@/pages/api/competition/[...action]';
 import { isProposed } from '@/lib/event-facts';
 import { EVENT_KIND_LABEL, openRegistrationCodes } from '@/db/event-registrations';
-import { PHOTO_CREDITS, creditLine } from '@/data/photo-credits';
+import { PHOTO_CREDITS, creditLine, isAiImage, AI_IMAGE_NOTE } from '@/data/photo-credits';
 import { withPress } from '@/data/press-news';
 
 export const prerender = false;
@@ -118,14 +118,13 @@ const SPORT_TABS = [
 const HERO = PHOTO_CREDITS['jka-world-cup-2024'];
 const ARENA = PHOTO_CREDITS['jka-budokan-2012'];
 const KUMITE = PHOTO_CREDITS['international-kumite'];
-const KATA = PHOTO_CREDITS['kata-em-2011'];
 
 // The sport, in its three parts and its grades (the kanji are the words' own).
 const SPORT = [
-  { href: '/kata', kanji: '型', t: 'Kata', d: 'The forms of the Shotokan syllabus, from Heian to the senior kata.', img: KATA.src as string | null, credit: creditLine(KATA) },
-  { href: '/shotokan/kumite', kanji: '組手', t: 'Kumite', d: 'Partner practice, tactics and competition to the WKF rules.', img: KUMITE.src, credit: creditLine(KUMITE) },
-  { href: '/shotokan/kihon', kanji: '基本', t: 'Kihon', d: 'Stances, punches, blocks, strikes and kicks.', img: null, credit: null },
-  { href: '/belt-system', kanji: '帯', t: 'Grades and belts', d: 'Every grade from white belt to Dan, examined by the federation.', img: '/media/archive/grading-certificate-ceremony.jpg', credit: null },
+  { href: '/kata', kanji: '型', t: 'Kata', d: 'The forms of the Shotokan syllabus, from Heian to the senior kata.', img: '/media/home/shotokan-kata-card-640.webp', srcset: '/media/home/shotokan-kata-card-320.webp 320w, /media/home/shotokan-kata-card-640.webp 640w', photoCredit: null },
+  { href: '/shotokan/kumite', kanji: '組手', t: 'Kumite', d: 'Partner practice, tactics and competition to the WKF rules.', img: KUMITE.src, srcset: KUMITE.srcset, photoCredit: null },
+  { href: '/shotokan/kihon', kanji: '基本', t: 'Kihon', d: 'Stances, punches, blocks, strikes and kicks.', img: '/media/shotokan/karate-punch.webp', srcset: null, photoCredit: null },
+  { href: '/belt-system', kanji: '帯', t: 'Grades and belts', d: 'Every grade from white belt to Dan, examined by the federation.', img: '/media/archive/grading-certificate-ceremony.jpg', srcset: null, photoCredit: null },
 ];
 
 const EXPLORE = [
@@ -306,7 +305,7 @@ const more = news.slice(1, 3);
           <li>
             <a href={x.href} class:list={['hp-sp', { 'hp-sp-photo': !!x.img }]}>
               <span class="hp-sp-media">
-                {x.img && <img src={x.img} alt="" loading="lazy" decoding="async" />}
+                {x.img && <img src={x.img} srcset={x.srcset ?? undefined} sizes="(max-width: 640px) 44vw, (max-width: 899px) 44vw, 25vw" alt="" loading="lazy" decoding="async" />}
                 <span class="hp-sp-kanji" lang="ja" aria-hidden="true">{x.kanji}</span>
               </span>
               <span class="hp-sp-t">{x.t}</span>
@@ -315,9 +314,16 @@ const more = news.slice(1, 3);
           </li>
         ))}
       </ul>
-      {SPORT.some((x) => x.credit) && (
+      {SPORT.some((x) => x.photoCredit || isAiImage(x.img)) && (
         <ul class="hp-sp-credits" role="list">
-          {SPORT.filter((x) => x.credit).map((x) => <li>{x.t}: {x.credit}</li>)}
+          {SPORT.filter((x) => isAiImage(x.img)).map((x) => <li>{x.t}: {AI_IMAGE_NOTE}</li>)}
+          {SPORT.filter((x) => x.photoCredit).map((x) => x.photoCredit && (
+            <li>
+              {x.t}: <a href={x.photoCredit.sourceUrl} target="_blank" rel="noopener noreferrer">{x.photoCredit.caption}</a>
+              {' · '}{x.photoCredit.author}
+              {' · '}<a href={x.photoCredit.licenceUrl ?? x.photoCredit.sourceUrl} target="_blank" rel="noopener noreferrer">{x.photoCredit.licence}</a>
+            </li>
+          ))}
         </ul>
       )}
     </div>

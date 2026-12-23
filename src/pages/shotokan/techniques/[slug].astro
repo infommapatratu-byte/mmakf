@@ -52,6 +52,12 @@ if (!graph) {
 
 const { technique: t, kata, kumite, systems, glossary, videos, siblings, combinations } = graph;
 const family = familyByKey(t.family);
+// NO PICTURE OF ITS OWN. The section's photograph heads the page (PageHero: a
+// Shotokan event, credited). A picture made with AI cannot be trusted to show
+// the named technique: the punch it drew (right fist over the right front foot)
+// is not gyaku-zuki, and its horse stance would have headed every stance page,
+// zenkutsu-dachi included. Technical content made with AI needs a qualified
+// person's approval first.
 // Recordings tagged with this technique, then a demonstration of each kata its
 // own record names. Organisations' own uploads play; third-party uploads link.
 const shelf = techniqueShelf(videos, kata, h);
