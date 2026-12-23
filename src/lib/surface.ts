@@ -491,7 +491,11 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // Owner, 27 November 2026: every approval in one place, first in the menu.
       { href: '/admin/approval-centre', label: 'Approval centre', action: 'hiring:decide', anyOf: APPROVAL_CENTRE_ACTIONS, note: 'Everything waiting for your approval' },
       { href: '/admin/command', label: 'Command centre', action: 'content:read' },
-      { href: '/admin/queue', label: 'Approval queue', action: 'content:read' },
+      // Was "Approval queue", one line below "Approval centre" and beside
+      // "Approvals" further down: three names for three different screens
+      // (owner, 6 December 2026). This one is membership applications, event
+      // entries and unit submissions.
+      { href: '/admin/queue', label: 'Registrations and submissions', action: 'content:read' },
       { href: '/admin/report', label: 'Reports', action: 'report:read' },
       // Where people ask for karate, the trend ahead (Holt), and the states short of clubs (src/db/demand.ts).
       { href: '/admin/demand', label: 'Demand', action: 'report:read' },
@@ -744,7 +748,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // for the federation's record of its own decisions was sent to a list of
       // pending requests and found nothing. Two different screens with two
       // different jobs.
-      { href: '/admin/approvals', label: 'Approvals', action: 'audit:read' },
+      { href: '/admin/approvals', label: 'Two-person control', action: 'audit:read', note: 'Acts that need a second person to agree' },
       { href: '/admin/audit', label: 'Audit log', action: 'audit:read' },
     ],
   },

@@ -89,11 +89,83 @@ describe('one header, one menu', () => {
     }
   });
 
-  it('the shell folds its menu on a phone and keeps it whole without JavaScript', () => {
+  it('the menu folds on a phone and keeps it whole without JavaScript', () => {
+    const menu = read('src/components/AdminMenu.astro');
+    expect(menu).toContain('<details class="ad-menu" open>');
+    expect(menu).toContain("var phone = window.matchMedia('(max-width: 900px)');");
+    // …and opens again when the window grows to desktop width, where its button is hidden.
+    expect(menu).toContain('var fit = function () { d.open = !phone.matches; };');
+    expect(menu).toContain("phone.addEventListener('change', fit)");
+    // A printed page is the page: the menu does not print.
+    expect(menu).toContain('@media print { .ad-side { display: none !important; } }');
+    expect(menu).toContain('<span class="ad-menu-lbl">All modules</span>');
+    // Home is always first, so every page is one click from the operations home.
+    expect(menu).toContain("<a href={h('/admin')} class:list={['ad-home', { active: atHome }]}");
+  });
+
+  // Owner, 6 December 2026: "complete everything, all redesign of admin panel".
+  // Twelve pages drew a sidebar of their own (or none at all); now every
+  // operations page shows the one module menu.
+  it('every operations page shows the same module menu', () => {
+    expect(read('src/components/AdminShell.astro')).toContain('<AdminMenu principal={principal} />');
+    const pages: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = `${dir}/${e.name}`;
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith('.astro')) pages.push(p);
+      }
+    };
+    walk('src/pages/admin');
+    expect(pages.length).toBeGreaterThan(90);
+    const own = pages.filter((f) => !read(f).includes('<AdminShell'));
+    expect(own.map((f) => f.replace('src/pages/admin/', '')).sort()).toEqual([
+      'approvals.astro', 'cases.astro', 'competition.astro', 'governance.astro', 'grading.astro', 'index.astro',
+      'listings.astro', 'membership.astro', 'onboarding.astro', 'password.astro', 'queue.astro', 'report.astro',
+    ]);
+    for (const f of own) {
+      const src = read(f);
+      expect(src, f).toContain('<AdminMenu principal=');
+      expect(src, f).not.toContain('<aside class="admin-side"');
+      // No page-level "Logout" button: the header's menu signs out, through the one handler.
+      expect(src, f).not.toMatch(/<button[^>]*id="logoutBtn"/);
+      if (f.endsWith('/index.astro')) expect(src).toContain('<OperationsBar');
+      else expect(src, f).toMatch(/<Base [^>]*opsBar>/);
+    }
+  });
+
+  it('an operations page is a workspace: no public footer once signed in', () => {
     const shell = read('src/components/AdminShell.astro');
-    expect(shell).toContain('<details class="ad-menu" open>');
-    expect(shell).toContain("window.matchMedia('(max-width: 900px)').matches) d.open = false");
-    expect(shell).toContain('<span class="ad-menu-lbl">All modules</span>');
+    expect(shell).toContain('showNav={!identity} showFooter={!identity}');
+  });
+
+  it('the header is the brand, the search, the bell and one menu', () => {
+    const bar = read('src/components/OperationsBar.astro');
+    const markup = bar.slice(bar.indexOf('<header class="ob"'), bar.indexOf('</header>'));
+    // Nothing else stands in the bar…
+    for (const gone of ['class="ob-org', 'ob-products', 'class="ob-help"', 'aria-label="Switch product"']) expect(markup).not.toContain(gone);
+    // …and nothing that was reachable from it is lost: it is in the menu.
+    const menu = markup.slice(markup.indexOf('<details class="ob-menu ob-account">'));
+    for (const kept of ['data-command-open', "h('/faq')", "h('/admin/password')", 'moreProducts.map((p)', 'orgList.length > 1', 'data-signout', 'areas.map((g)']) expect(menu).toContain(kept);
+  });
+
+  it('the search opened from the account menu gives focus back to the menu\'s button', () => {
+    expect(read('src/components/OperationsBar.astro')).toContain("t.closest('details.ob-menu')?.querySelector(':scope > summary')");
+  });
+
+  it('the registrations queue is called what the menu calls it', () => {
+    expect(read('src/pages/admin/queue.astro')).not.toContain('Approval Queue');
+  });
+
+  it('no two entries in the module menu share a name', () => {
+    const src = read('src/lib/surface.ts');
+    const block = src.slice(src.indexOf('export const ADMIN_GROUPS'), src.indexOf('export function adminNavFor'));
+    const labels = [...block.matchAll(/\{ href: '[^']+', label: '([^']+)'/g)].map((m) => m[1]);
+    expect(labels.length).toBeGreaterThan(60);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels).toContain('Registrations and submissions');
+    expect(labels).toContain('Two-person control');
+    expect(labels).not.toContain('Approval queue');
   });
 
   it('the operations home opens on every area the account can reach', () => {

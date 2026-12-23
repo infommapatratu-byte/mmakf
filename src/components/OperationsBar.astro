@@ -83,6 +83,10 @@ const PRODUCTS: Array<{ label: string; href: string; action: Action | null; note
 ];
 
 const products = PRODUCTS.filter((p) => p.action === null || can(p.action));
+// In the account menu, a product the account's own areas already list (by
+// address or by name) is not listed twice.
+const areaLinks = areas.flatMap((g) => g.links);
+const moreProducts = products.filter((p) => !areaLinks.some((l) => l.href === p.href || l.label === p.label));
 
 /**
  * The organisations this account belongs to, from their own role bindings.
@@ -104,16 +108,6 @@ const orgs = (principal?.bindings ?? [])
 
 // De-duplicate: several roles at the same scope is one organisation, not three.
 const orgList = [...new Map(orgs.map((o) => [o.key, o])).values()];
-
-/**
- * The current organisation, for display.
- *
- * NOT a stored preference and NOT switchable state — switching genuinely means
- * different data, and until every query respects a chosen organisation, a
- * switcher that only changed a label would be a lie. It renders as a
- * disclosure of what this account can reach, which is true today.
- */
-const currentOrg = orgList[0] ?? null;
 ---
 
 <header class="ob" role="banner">
@@ -127,27 +121,6 @@ const currentOrg = orgList[0] ?? null;
       </span>
     </a>
 
-    {orgList.length > 1 ? (
-      <details class="ob-org">
-        <summary aria-label={`Organisation: ${currentOrg?.label ?? 'none'}. Show all`}>
-          <span>{currentOrg?.label}</span>
-          <span class="ob-caret" aria-hidden="true">▾</span>
-        </summary>
-        <div class="ob-pop" role="group" aria-label="Organisations you belong to">
-          <p class="ob-pop-h">This account reaches</p>
-          <ul>
-            {orgList.map((o) => <li>{o.label}</li>)}
-          </ul>
-          <p class="ob-pop-note">
-            Records from all of these are already included wherever you have the
-            authority to see them. There is nothing to switch between.
-          </p>
-        </div>
-      </details>
-    ) : currentOrg ? (
-      <span class="ob-org-static">{currentOrg.label}</span>
-    ) : null}
-
     <div class="ob-search">
       <GlobalSearch
         label="Search the federation"
@@ -155,44 +128,31 @@ const currentOrg = orgList[0] ?? null;
       />
     </div>
 
+    {/* THE BAR (owner, 6 December 2026: "complete everything, all redesign of
+        admin panel"; 27 November: one Menu button). The brand, the search, the
+        bell and one menu. It also carried the organisation, a Products menu,
+        a Ctrl K chip and Help: each is still here, inside the account menu,
+        so nothing that was reachable is gone. */}
     <nav class="ob-right" aria-label="Account and tools">
-      {products.length > 1 && (
-        <details class="ob-menu ob-products">
-          <summary aria-label="Switch product">
-            <span class="ob-menu-lbl">Products</span>
-            <span class="ob-caret" aria-hidden="true">▾</span>
-          </summary>
-          <div class="ob-pop ob-pop-right" role="group" aria-label="Products">
-            <ul class="ob-plist">
-              {products.map((p) => (
-                <li><a href={h(p.href)}>{p.label}</a></li>
-              ))}
-            </ul>
-          </div>
-        </details>
-      )}
-
-      {/* The palette is the accelerator; this is how somebody discovers it
-          exists. Hidden from assistive technology because the shortcut is
-          already announced on the palette's own trigger. */}
-      <button type="button" class="ob-k" data-command-open aria-label="Open the command palette">
-        <kbd aria-hidden="true">Ctrl</kbd><kbd aria-hidden="true">K</kbd>
-      </button>
-
-      <a class="ob-help" href={h('/faq')}>Help</a>
-
       {/* The person's own notices, pop-ups and browser notifications. */}
       {principal?.userId != null && <NotificationBell />}
 
       <details class="ob-menu ob-account">
-        <summary aria-label="Account">
+        <summary aria-label="Account and menu">
           <span class="ob-avatar" aria-hidden="true">
             {initialsOf(accountLabel ?? principal?.label ?? '?')}
           </span>
+          <span class="ob-menu-word">Menu</span>
         </summary>
         <div class="ob-pop ob-pop-right" role="group" aria-label="Account">
           <p class="ob-pop-h">{accountLabel ?? principal?.label ?? 'Signed in'}</p>
           {accountSubtitle && <p class="ob-pop-sub">{accountSubtitle}</p>}
+          {/* Derived from the account's own role bindings and never switchable:
+              records from all of them are already included wherever this
+              account may see them. */}
+          {orgList.length > 1 && (
+            <p class="ob-pop-sub ob-pop-orgs">Reaches {orgList.map((o) => o.label).join(', ')}</p>
+          )}
           {areas.length > 0 ? areas.map((g) => (
             <>
               <p class="ob-pop-group">{g.title}</p>
@@ -206,7 +166,20 @@ const currentOrg = orgList[0] ?? null;
               <li><a href={h('/admin')}>Operations home</a></li>
             </ul>
           )}
+          {/* Folded: every one of these is also in the module menu beside the page. */}
+          {products.length > 1 && moreProducts.length > 0 && (
+            <details class="ob-sub">
+              <summary>Products</summary>
+              <ul class="ob-plist">
+                {moreProducts.map((p) => <li><a href={h(p.href)}>{p.label}</a></li>)}
+              </ul>
+            </details>
+          )}
           <ul class="ob-plist ob-plist-foot">
+            {/* The palette is the accelerator; this is how somebody discovers it. */}
+            <li><button type="button" class="ob-k" data-command-open>Find anything <kbd aria-hidden="true">Ctrl K</kbd></button></li>
+            {principal?.userId != null && <li><a href={h('/admin/password')}>Change password</a></li>}
+            <li><a href={h('/faq')}>Help</a></li>
             {principal?.userId != null && <li><a href={h('/portal')}>All my sections</a></li>}
             <li><a href="/">Public website</a></li>
             <li><a href="/api/auth/logout" data-signout>Sign out</a></li>
@@ -250,19 +223,6 @@ const currentOrg = orgList[0] ?? null;
     color: var(--white);
   }
   .ob-brand-product { font-size: var(--text-xs); color: var(--muted); }
-
-  .ob-org-static, .ob-org > summary {
-    font-size: var(--text-sm);
-    color: var(--off-white);
-    padding: var(--space-1) var(--space-3);
-    border-left: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  .ob-org > summary {
-    display: flex; align-items: center; gap: var(--space-2);
-    cursor: pointer; list-style: none; border-radius: var(--radius-sm);
-  }
-  .ob-org > summary::-webkit-details-marker { display: none; }
 
   .ob-search { flex: 1 1 auto; min-width: 0; max-width: 460px; margin: 0 auto; }
 
@@ -318,24 +278,25 @@ const currentOrg = orgList[0] ?? null;
     line-height: var(--leading-normal);
   }
 
+  /* "Find anything" opens the command palette; it sits in the menu like a link. */
   .ob-k {
-    display: inline-flex; align-items: center; gap: 2px;
-    background: transparent;
-    border: 1px solid var(--border-2);
-    border-radius: var(--radius-sm);
-    padding: var(--space-1) var(--space-2);
-    cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+    width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-xs);
+    background: transparent; color: var(--off-white);
+    font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
   }
-  .ob-k:hover { border-color: var(--gold-dim); }
-  .ob-k kbd {
-    font-family: var(--font-body);
-    font-size: 0.66rem;
-    color: var(--muted);
-    background: transparent;
-  }
-
-  .ob-help { font-size: var(--text-sm); color: var(--off-white); padding: var(--space-2); text-decoration: none; }
-  .ob-help:hover { color: var(--gold-2); }
+  .ob-k:hover { background: var(--bg); color: var(--gold-2); }
+  .ob-k kbd { font-family: var(--font-body); font-size: 0.72rem; color: var(--muted); background: transparent; }
+  .ob-menu-word { font-size: var(--text-sm); font-weight: 500; }
+  .ob-sub { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .ob-sub > summary { cursor: pointer; list-style: none; padding: var(--space-2); border-radius: var(--radius-xs); font-size: var(--text-sm); color: var(--off-white); display: flex; justify-content: space-between; align-items: center; }
+  .ob-sub > summary::-webkit-details-marker { display: none; }
+  .ob-sub > summary::after { content: '›'; color: var(--muted); transition: transform .2s; }
+  .ob-sub[open] > summary::after { transform: rotate(90deg); }
+  .ob-sub > summary:hover { background: var(--bg); color: var(--gold-2); }
+  .ob-pop-orgs { word-break: normal; }
+  .ob-account > summary { gap: var(--space-2); padding-left: var(--space-1); }
+  .ob-account .ob-pop { max-height: calc(100vh - var(--shell-header-h, 56px) - 24px); overflow-y: auto; min-width: 260px; }
 
   .ob-avatar {
     display: grid; place-items: center;
@@ -353,8 +314,10 @@ const currentOrg = orgList[0] ?? null;
      every one of them unusable rather than one of them absent. */
   @media (max-width: 900px) {
     .ob-inner { flex-wrap: wrap; padding: var(--space-2) var(--gutter-sm); }
-    .ob-org, .ob-org-static, .ob-help, .ob-k { display: none; }
+    .ob-menu-word { display: none; }
     .ob-search { order: 3; flex-basis: 100%; max-width: none; margin: var(--space-2) 0 0; }
+    /* On the right edge, so the menu, which opens leftwards, stays on the screen. */
+    .ob-right { margin-left: auto; }
   }
 </style>
 
@@ -367,6 +330,11 @@ const currentOrg = orgList[0] ?? null;
     const t = (e.target as HTMLElement | null)?.closest('[data-command-open]');
     if (!t) return;
     e.preventDefault();
+    // Opened from inside the account menu, the palette hands focus back to the
+    // menu's own button when it closes: the menu shuts as the palette takes
+    // focus, and an item inside a shut menu cannot take focus again.
+    const summary = t.closest('details.ob-menu')?.querySelector(':scope > summary');
+    if (summary instanceof HTMLElement) summary.focus();
     document.dispatchEvent(new CustomEvent('mmakf:command-palette:open'));
   });
 
@@ -382,13 +350,13 @@ const currentOrg = orgList[0] ?? null;
   // page until the next click lands somewhere unrelated.
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    document.querySelectorAll<HTMLDetailsElement>('.ob-menu[open], .ob-org[open]')
+    document.querySelectorAll<HTMLDetailsElement>('.ob-menu[open]')
       .forEach((d) => { d.open = false; });
   });
   document.addEventListener('focusout', (e) => {
     const from = e.target as HTMLElement | null;
     const to = (e as FocusEvent).relatedTarget as HTMLElement | null;
-    const menu = from?.closest('.ob-menu, .ob-org') as HTMLDetailsElement | null;
+    const menu = from?.closest('.ob-menu') as HTMLDetailsElement | null;
     if (menu && menu.open && (!to || !menu.contains(to))) menu.open = false;
   });
 </script>

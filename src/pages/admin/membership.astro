@@ -24,6 +24,7 @@
  * problem that would otherwise be invisible precisely because it looks fine.
  */
 import Base from '@/layouts/Base.astro';
+import AdminMenu from '@/components/AdminMenu.astro';
 import Icon from '@/components/Icon.astro';
 import { identify } from '@/lib/session';
 import { ForbiddenError } from '@/lib/rbac';
@@ -154,20 +155,19 @@ const q = (extra: Record<string, string | number | undefined>) => {
 const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'muted');
 ---
 
-<Base title="Renewals — MMAKF administration" showNav={false} showFooter={false} opsBar>
+<Base title="Members — MMAKF operations" showNav={false} showFooter={false} opsBar>
+  {/* The operations frame: the module menu beside the page, as on every other
+      operations page (owner, 6 December 2026). Signed out, one column. */}
+  <div class:list={['admin-wrap', { 'admin-wrap-solo': !identity }]}>
+  {identity && <AdminMenu principal={identity.principal} />}
+  <div class="admin-main">
   <section class="ms">
-    <div class="container">
-      <nav class="crumbs" aria-label="Breadcrumb">
-        <a href="/admin">Administration</a>
-        <span aria-hidden="true">/</span>
-        <span aria-current="page">Renewals</span>
-      </nav>
-
-      <div class="eyebrow">Membership</div>
-      <h1 class="display-1 ms-title">The renewals <em>desk</em>.</h1>
-      <p class="lead" style="max-width:60ch">
-        Everything on this page is answered as at <strong>{asAt}</strong> — including questions about
-        a day that has already passed, which is the form the question usually arrives in.
+    <div>
+      <h1 class="admin-h">Members</h1>
+      <p class="admin-sub" style="max-width:62ch">
+        Renewals and standing. Everything on this page is answered as at <strong class="ms-date">{asAt}</strong> —
+        including questions about a day that has already passed, which is the form the question
+        usually arrives in.
       </p>
 
       <form class="asat-form" method="get" action="/admin/membership">
@@ -219,8 +219,8 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
 
   {/* ═══════ ONE PERSON, IN FULL ═══════ */}
   {(found || lookupProblem) && (
-    <section class="bg2">
-      <div class="container">
+    <section class="ms-block">
+      <div>
         {lookupProblem ? (
           <div class="notice bad" role="alert">
             <Icon name="shield" size={22} color="var(--red)" />
@@ -228,10 +228,9 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
           </div>
         ) : (
           <>
-            <div class="section-head">
-              <div class="eyebrow">{found!.person.federationId}</div>
-              <h2 class="display-2" style="font-size:clamp(1.4rem,2.6vw,2rem)">{found!.person.fullName}</h2>
-              <div class="rule gold"></div>
+            <div class="ms-head">
+              <h2 class="admin-h">{found!.person.fullName}</h2>
+              <p class="admin-sub">{found!.person.federationId}</p>
             </div>
 
             {found!.record.byCategory.length === 0 ? (
@@ -294,14 +293,10 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
 
   {/* ═══════ THE LIST TO WORK DOWN ═══════ */}
   {(lapsing || lapsingProblem) && (
-    <section>
-      <div class="container">
-        <div class="section-head">
-          <div class="eyebrow">Lapsing soon</div>
-          <h2 class="display-2" style="font-size:clamp(1.4rem,2.6vw,2rem)">
-            Within the next <em>{withinDays} days</em>.
-          </h2>
-          <div class="rule"></div>
+    <section class="ms-block">
+      <div>
+        <div class="ms-head">
+          <h2 class="admin-h">Lapsing within {withinDays} days</h2>
         </div>
 
         <div class="win-bar" role="group" aria-label="Window">
@@ -317,7 +312,7 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
           </div>
         ) : lapsing!.rows.length === 0 ? (
           <p class="lead">
-            Nothing in your scope lapses in the next {withinDays} days, counting from {asAt}.
+            Nothing in your scope lapses in the next {withinDays} days, counting from <span class="ms-date">{asAt}</span>.
           </p>
         ) : (
           <>
@@ -374,32 +369,25 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
       </div>
     </section>
   )}
+  </div>
+  </div>
 </Base>
 
 <style>
-  .ms { padding-top: clamp(80px, 10vw, 120px); }
-
-  .crumbs {
-    font-family: var(--font-display); font-size: .72rem;
-    letter-spacing: .14em; text-transform: uppercase;
-    display: flex; gap: 10px; align-items: center; margin-bottom: 26px;
-  }
-  .crumbs a { color: var(--gold); text-decoration: none; }
-  .crumbs a:hover { text-decoration: underline; }
-  .crumbs span[aria-current] { color: var(--muted); }
-
-  .ms-title { font-size: clamp(2rem, 5vw, 3rem); margin: 6px 0 14px; }
+  /* Blocks of work, close together, as on every operations page. */
+  .ms-block { padding-top: 40px; margin-top: 36px; border-top: 1px solid var(--border); }
+  .ms-head { margin-bottom: 18px; }
+  /* A date is never broken at its hyphens. */
+  .ms-date { white-space: nowrap; }
 
   .asat-form {
     display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end;
-    margin-top: 30px; padding: 22px 24px;
-    background: var(--card); border: 1px solid var(--border-2); border-radius: var(--radius);
+    margin-top: 24px; padding: 20px 22px;
+    background: var(--card); border: 0; border-radius: var(--radius-lg);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .05), 0 1px 3px rgba(0, 0, 0, .04);
   }
   .field { display: flex; flex-direction: column; gap: 7px; flex: 1 1 220px; min-width: 0; }
-  .field label {
-    font-family: var(--font-display); font-size: .64rem;
-    letter-spacing: .18em; text-transform: uppercase; color: var(--gold);
-  }
+  .field label { font-family: var(--font-body); font-size: .82rem; font-weight: 600; color: var(--muted); }
   .field input {
     padding: 13px 15px; background: var(--bg-2); color: var(--white);
     border: 1px solid var(--border-2); border-radius: var(--radius);
@@ -420,16 +408,12 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
 
   .cat { margin-bottom: 40px; }
   .cat-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
-  .cat-title {
-    font-family: var(--font-display); font-size: .76rem;
-    letter-spacing: .22em; text-transform: uppercase; color: var(--gold); margin: 0;
-  }
+  .cat-title { font-family: var(--font-display); font-size: 1.02rem; font-weight: 600; color: var(--white); margin: 0; }
   .cat-note { font-size: .9rem; color: var(--muted); margin: 0 0 18px; max-width: 72ch; line-height: 1.6; }
 
   .tag {
-    display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 100px;
-    font-family: var(--font-display); font-size: .6rem; font-weight: 500;
-    letter-spacing: .14em; text-transform: uppercase;
+    display: inline-flex; align-items: center; padding: 3px 11px; border-radius: 100px;
+    font-family: var(--font-body); font-size: .8rem; font-weight: 500;
     border: 1px solid var(--border-2); color: var(--muted);
   }
   .tag.good { color: var(--gold-2); border-color: var(--gold-dim); }
@@ -440,29 +424,26 @@ const urgency = (days: number) => (days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'mu
 
   .ms-tbl {
     width: 100%; border-collapse: collapse;
-    background: var(--card); border: 1px solid var(--border); min-width: 640px;
+    background: var(--card); border: 0; border-radius: var(--radius-lg); overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .05); min-width: 640px;
   }
   .ms-tbl th, .ms-tbl td {
     padding: 13px 18px; text-align: left;
     border-bottom: 1px solid var(--border); font-size: .88rem; vertical-align: middle;
   }
-  .ms-tbl th {
-    background: var(--bg-2); font-family: var(--font-display);
-    font-size: .62rem; letter-spacing: .2em; text-transform: uppercase;
-    color: var(--gold); font-weight: 500;
-  }
+  .ms-tbl th { background: var(--bg-2); font-family: var(--font-body); font-size: .82rem; color: var(--muted); font-weight: 600; }
   .ms-tbl tr:last-child td { border-bottom: 0; }
   .none { color: var(--muted); font-style: italic; }
 
   .win-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
   .win-chip {
-    font-family: var(--font-display); font-size: .7rem;
-    letter-spacing: .14em; text-transform: uppercase;
-    padding: 9px 15px; border: 1px solid var(--border-2); border-radius: 999px;
-    color: var(--muted); text-decoration: none; background: var(--card);
+    display: inline-flex; align-items: center; min-height: 36px;
+    font-family: var(--font-body); font-size: .88rem;
+    padding: 6px 14px; border: 0; border-radius: 999px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
+    color: var(--white); text-decoration: none; background: var(--card);
   }
-  .win-chip:hover { color: var(--white); border-color: var(--gold-dim); }
-  .win-chip.on { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+  .win-chip:hover { color: var(--gold); background: rgba(0, 113, 227, .08); }
+  .win-chip.on { color: var(--gold-3); background: rgba(0, 113, 227, .1); font-weight: 600; }
 
   .noexp {
     display: flex; gap: 18px; align-items: flex-start;

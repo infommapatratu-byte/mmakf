@@ -1,0 +1,13 @@
+---
+// "Forgotten your password?" under an operations sign-in form.
+//
+// THROUGH linkTo(), NOT A BARE PATH. On admin.mmakf.in every path that is not
+// shared is served from under /admin, so a bare "/account/recover" opened
+// /admin/account/recover, a page that does not exist (review, 22 December
+// 2026). linkTo() keeps the path as it is on www.mmakf.in and points to www
+// from the admin host: the account is the same on both.
+import { linkTo, type Surface } from '@/lib/surface';
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+---
+<p style="margin:14px 0 0;text-align:center"><a class="text-gold" href={linkTo(surface, '/account/recover')}>Forgotten your password?</a></p>

@@ -29,6 +29,8 @@
 // nobody approved.
 
 import Base from '@/layouts/Base.astro';
+import AdminMenu from '@/components/AdminMenu.astro';
+import RecoverLink from '@/components/RecoverLink.astro';
 import { identify } from '@/lib/session';
 import { can, canAnywhere, ForbiddenError } from '@/lib/rbac';
 import { isConfigured, db, schema as sch } from '@/db';
@@ -202,6 +204,7 @@ const matBoard = detail
           <input class="input" type="password" id="login-password" name="password" autocomplete="current-password" required />
           <div id="loginErr" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
           <button type="submit" class="btn btn-primary" style="width:100%;margin-top:20px;justify-content:center;min-height:44px">Sign in</button>
+          <RecoverLink />
           <p style="margin-top:20px;font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6">
             Authorised personnel only. Every entry, point and result is recorded against the credential used to record it.
           </p>
@@ -210,25 +213,7 @@ const matBoard = detail
     </section>
   ) : (
     <div class="admin-wrap">
-      <aside class="admin-side">
-        <div class="admin-brand">
-          <div class="admin-brand-1">MMAKF</div>
-          <div class="admin-brand-2">Competition Control</div>
-        </div>
-        <nav class="admin-nav" aria-label="Sections">
-          <a href="/admin/competition" class={eventId ? '' : 'active'}>All events</a>
-          {detail && <a href={`/admin/competition?event=${detail.event.id}`} class={eventId && !categoryId && !matchId ? 'active' : ''}>{detail.event.code}</a>}
-          {detail && <a href={`/admin/competition?event=${detail.event.id}#categories`}>Categories &amp; draws</a>}
-          {detail && <a href={`/admin/competition?event=${detail.event.id}#mats`}>Mats &amp; matches</a>}
-          {detail && <a href={`/admin/competition?event=${detail.event.id}#ruleset`}>Scoring ruleset</a>}
-          <a href="/admin/queue" style="margin-top:12px">← Approval queue</a>
-          <a href="/admin">← Content admin</a>
-        </nav>
-        <div style="padding:16px;border-top:1px solid var(--border)">
-          <button class="btn btn-ghost" style="width:100%;justify-content:center;min-height:44px" id="logoutBtn">Logout</button>
-          <a href="/competitions" target="_blank" rel="noopener" class="btn-link" style="display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:6px">Public page →</a>
-        </div>
-      </aside>
+      <AdminMenu principal={identity.principal} />
 
       <!-- WCAG 1.3.1: Base.astro already renders the page's main landmark.
            A second one nested inside it is invalid and ambiguous. -->
@@ -241,6 +226,14 @@ const matBoard = detail
             entry before it is sanctioned, a result cannot be finalised twice, and a recorded point is
             never deleted, only reversed.
           </p>
+          <nav class="admin-tabs" aria-label="Events">
+            <a href="/admin/competition" class={eventId ? '' : 'active'}>All events</a>
+            {detail && <a href={`/admin/competition?event=${detail.event.id}`} class={eventId && !categoryId && !matchId ? 'active' : ''}>{detail.event.code}</a>}
+            {detail && <a href={`/admin/competition?event=${detail.event.id}#categories`}>Categories &amp; draws</a>}
+            {detail && <a href={`/admin/competition?event=${detail.event.id}#mats`}>Mats &amp; matches</a>}
+            {detail && <a href={`/admin/competition?event=${detail.event.id}#ruleset`}>Scoring ruleset</a>}
+            <a href="/competitions" target="_blank" rel="noopener">Public page ↗</a>
+          </nav>
           <p class="q-signed">Signed in as {signedInAs}</p>
 
           {!configured && (
@@ -939,6 +932,10 @@ const matBoard = detail
         const body = await r.json().catch(() => null);
         if (body && body.error) message = String(body.error);
         else if (r.status === 429) message = 'Too many attempts. Wait a minute and try again.';
+        // The mailbox's password is a different one: the mistake that kept the
+        // owner out (6 December 2026). Said for every refusal alike, so it tells
+        // nobody whether the account exists.
+        if (r.status === 401 && !(body && body.mfaRequired)) message = message.replace(/\.$/, '') + '. Use your MMAKF account password, not the password of your email mailbox.';
       } else {
         message = 'Could not reach the server. Check your connection.';
       }
@@ -1154,22 +1151,6 @@ const matBoard = detail
   .admin-wrap > * { min-width: 0; }
   @media (max-width: 900px) { .admin-wrap { grid-template-columns: 1fr; } }
 
-  .admin-side {
-    background: var(--bg-2); border-right: 1px solid var(--border);
-    padding: 24px 0; display: flex; flex-direction: column;
-    position: sticky; top: 0; align-self: start; height: 100vh;
-  }
-  @media (max-width: 900px) { .admin-side { position: static; height: auto; } }
-  .admin-brand { padding: 0 24px 24px; border-bottom: 1px solid var(--border); }
-  .admin-brand-1 { font-family: var(--font-display); font-size: 1.4rem; font-weight: 700; letter-spacing: .06em; }
-  .admin-brand-2 { font-family: var(--font-display); font-size: .66rem; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); margin-top: 4px; }
-  .admin-nav { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 2px; }
-  .admin-nav a {
-    padding: 12px 14px; min-height: 44px; display: flex; align-items: center;
-    font-family: var(--font-display); font-size: .78rem; letter-spacing: .08em;
-    color: var(--off-white); border-radius: var(--radius); transition: all .18s;
-  }
-  .admin-nav a:hover, .admin-nav a.active { background: var(--card); color: var(--gold); }
 
   .admin-main { padding: 32px 36px 64px; max-width: 1180px; }
   @media (max-width: 640px) { .admin-main { padding: 22px 16px 48px; } }
@@ -1203,7 +1184,7 @@ const matBoard = detail
   .c-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 24px; margin-top: 20px; }
   @media (max-width: 760px) { .c-facts { grid-template-columns: 1fr 1fr; } }
   @media (max-width: 460px) { .c-facts { grid-template-columns: 1fr; } }
-  .c-facts dt { font-size: .68rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .c-facts dt { font-size: 0.78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
   .c-facts dd { font-size: .9rem; color: var(--white); margin-top: 2px; overflow-wrap: anywhere; }
 
   .c-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
@@ -1220,7 +1201,7 @@ const matBoard = detail
 
   .c-tbl { width: 100%; border-collapse: collapse; font-size: .84rem; min-width: 640px; }
   .c-tbl th {
-    text-align: left; font-family: var(--font-display); font-weight: 500; font-size: .68rem;
+    text-align: left; font-family: var(--font-display); font-weight: 500; font-size: 0.78rem;
     letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
     border-bottom: 1px solid var(--border-2); padding: 8px 10px; white-space: nowrap;
   }
@@ -1251,7 +1232,7 @@ const matBoard = detail
   .c-side { border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; background: var(--card); }
   .c-side.c-red { border-top: 4px solid var(--red); }
   .c-side.c-blue { border-top: 4px solid #1D4E89; }
-  .c-side-l { font-family: var(--font-display); font-size: .68rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  .c-side-l { font-family: var(--font-display); font-size: 0.78rem; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
   .c-side-n { font-size: 1rem; font-weight: 600; margin-top: 4px; overflow-wrap: anywhere; }
   .c-side-s { font-family: var(--font-display); font-size: 3.4rem; line-height: 1; font-variant-numeric: tabular-nums; margin-top: 8px; }
   .c-side-p { font-size: .74rem; color: var(--muted); margin-top: 6px; }

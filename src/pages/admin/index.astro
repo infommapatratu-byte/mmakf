@@ -6,11 +6,12 @@ import Base from '@/layouts/Base.astro';
 import { scriptJson } from '@/lib/script-json';
 import ListPanel from '@/components/ListPanel.astro';
 import OperationsBar from '@/components/OperationsBar.astro';
+import AdminMenu from '@/components/AdminMenu.astro';
 import { getAll } from '@/lib/storage';
 import { identify } from '@/lib/session';
 import { canAnywhere, type Action } from '@/lib/rbac';
 import { viewerFor } from '@/lib/viewer';
-import { adminNavFor, href as surfaceHref, APPROVAL_CENTRE_ACTIONS, type Surface } from '@/lib/surface';
+import { adminNavFor, href as surfaceHref, linkTo, APPROVAL_CENTRE_ACTIONS, type Surface } from '@/lib/surface';
 import { isConfigured as dbConfigured, db as fedDb } from '@/db';
 import { approvalCounts } from '@/db/approval-centre';
 
@@ -44,6 +45,14 @@ const authed = !!identity?.principal && canAnywhere(identity.principal, 'content
 // page used to show the sign-in form again with no reason given, which read
 // as "I cannot log in" (owner, 6 December 2026). Send them to set it up.
 if (!authed && identity?.principal?.mfaSetupRequired) return Astro.redirect('/my/security?from=admin', 303);
+// A signed-in account that holds modules but not this page (finance, people, a
+// state office) was shown the bare sign-in form here, and signing in again only
+// reloaded it; the module menu's "Home" leads here too. Its home is its own
+// first module, as in the header (viewer.facts.adminHome). Review, 22 December 2026.
+if (!authed && identity?.principal) {
+  const own = adminNavFor((a) => canAnywhere(identity.principal!, a as Action))[0]?.modules[0]?.href;
+  if (own && own !== '/admin') return Astro.redirect(surfaceHref((Astro.locals as any)?.surface ?? 'public', own), 303);
+}
 const data = authed ? await getAll() : null;
 
 let leadList: any[] = [];
@@ -89,6 +98,42 @@ let approvals: { ready: number; look: number } | null = null;
 if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhere(principal, a as Action))) {
   try { approvals = await approvalCounts(fedDb(), principal); } catch { approvals = null; }
 }
+
+// THE WEBSITE'S OWN CONTENT, edited further down this page. It had a sidebar
+// of its own — thirty-four links where every other operations page shows the
+// module menu. Now the module menu is here too, and these are cards like the
+// ones above, grouped the way the public site is (owner, 6 December 2026:
+// "complete everything, all redesign of admin panel"). Same anchors as before.
+const WEBSITE_PARTS: Array<{ label: string; links: Array<{ href: string; label: string }> }> = [
+  { label: 'Federation', links: [
+    { href: '#federation', label: 'Federation profile' }, { href: '#leadership', label: 'Leadership' },
+    { href: '#facilities', label: 'Facilities' }, { href: '#stateUnits', label: 'State units' },
+    { href: '#branches', label: 'Branches' }, { href: '#achievements', label: 'Achievements' },
+    { href: '#testimonials', label: 'Testimonials' }, { href: '#social', label: 'Social channels' },
+    { href: '#press', label: 'Press coverage' }, { href: '#stats', label: 'Homepage statistics' },
+  ] },
+  { label: 'Training', links: [
+    { href: '#programs', label: 'Programs' }, { href: '#schedule', label: 'Schedule' },
+    { href: '#syllabus', label: 'Syllabus' }, { href: '#kyuGrades', label: 'Kyu ranks & fees' },
+    { href: '#danGrades', label: 'Dan ranks' }, { href: '#courses', label: 'Academy courses' },
+    { href: '#lessons', label: 'Academy lessons' },
+  ] },
+  { label: 'News and events', links: [
+    { href: '#news', label: 'News' }, { href: '#events', label: 'Events' },
+    { href: '#circulars', label: 'Circulars' }, { href: '#gallery', label: 'Gallery' },
+    { href: '#results', label: 'Results' }, { href: '#documents', label: 'Documents' },
+    { href: '#faqs', label: 'FAQs' },
+  ] },
+  { label: 'Registers', links: [
+    { href: '#members', label: 'Members register' }, { href: '#applications', label: 'Applications' },
+    { href: opsHref('/admin/queue#registrations'), label: 'Work the registrations queue →' },
+    { href: '#eventRegs', label: 'Event entries' }, { href: '#unitAccess', label: 'Unit access' },
+    { href: '#submissions', label: 'Unit submissions' }, { href: '#leads', label: 'Enrolment leads' },
+  ] },
+  { label: 'Shop', links: [
+    { href: '#products', label: 'Shop products' }, { href: opsHref('/admin/shop-catalogue'), label: 'Federation shop catalogue →' },
+  ] },
+];
 ---
 
 <Base title="MMAKF Admin" showNav={false} showFooter={false}>
@@ -137,45 +182,14 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
               </div>
               <div id="resetErr" role="alert" style="color:var(--red-2);font-size:.85rem;margin-top:12px;display:none"></div>
               <button type="button" id="resetSubmit" class="btn btn-ghost" style="width:100%;margin-top:14px;justify-content:center">Reset password</button>
-              <p style="margin:10px 0 0;font-size:.8rem"><a class="text-gold" href="/account/recover">Other ways back in: a code or a new password by email, recovery questions</a></p>
+              <p style="margin:10px 0 0;font-size:.8rem"><a class="text-gold" href={linkTo(surface, '/account/recover')}>Other ways back in: a code or a new password by email, recovery questions</a></p>
             </div>
           </details>
 
-          <!--
-            Recovery, stated rather than hidden — and SHORT.
-
-            This was a hundred and fifty words on a sign-in page: why there is
-            no reset link, why a security question would be weaker than the
-            password it replaced, what the reset does to existing sessions.
-            Every sentence true, and none of it what somebody staring at a
-            rejected password can act on. A page that explains itself at length
-            to a person who is locked out is not being helpful, it is being read
-            past — and the one line that mattered, the command, was buried in
-            the fourth sentence of the second paragraph.
-
-            The reasoning still exists; it lives beside the rule it explains, in
-            src/lib/auth.ts and docs/DEPLOYMENT.md. What is left here is what the
-            reader can do about it.
-          -->
-          <details style="margin-top:18px">
-            <summary style="cursor:pointer;font-size:.78rem;color:var(--gold);font-family:var(--font-display);letter-spacing:.04em">Forgotten your password?</summary>
-            <div style="margin-top:10px;font-size:.75rem;color:var(--muted);line-height:1.7">
-              <p style="margin:0 0 10px">
-                Use this address exactly: <a class="text-gold" href="/admin">mmakf.in/admin</a>.
-                The old shared office password is retired after the first personal account is created.
-                Enter the email address belonging to your administrator account above.
-              </p>
-              <p style="margin:0">
-                Password reset is handled securely by the MMAKF system maintainer.
-                Contact the federation office and include the email address used for
-                your administrator account. Do not send a password by email or chat.
-              </p>
-              <p style="margin:8px 0 0;opacity:.8">
-                If every administrator is locked out, the maintainer will verify the
-                account and issue a temporary sign-in credential.
-              </p>
-            </div>
-          </details>
+          {/* One press to the page that works (owner, 6 December 2026: "unable to
+              access the admin portal"). This used to open a note saying to
+              contact the federation office, which the owner of a locked account IS. */}
+          <p style="margin:18px 0 0"><a class="btn btn-ghost" style="width:100%;justify-content:center" href={linkTo(surface, '/account/recover')}>Forgotten your password?</a></p>
 
           <p style="margin-top:20px;font-size:.75rem;color:var(--muted);text-align:center;line-height:1.6">
             Authorised personnel only. Every action is recorded against your account.
@@ -281,6 +295,10 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
           const body = await r.json().catch(() => null);
           if (body && body.error) message = body.error;
           else if (r.status === 429) message = 'Too many attempts. Wait a minute and try again.';
+          // The mailbox's password is a different one: the mistake that kept
+          // the owner out. Said for every refusal alike, so it tells nobody
+          // whether the account exists.
+          if (r.status === 401 && !(body && body.mfaRequired)) message += '. Use your MMAKF account password, not the password of your email mailbox.';
         } else {
           message = 'Could not reach the server. Check your connection.';
         }
@@ -331,54 +349,7 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
       areas={viewer?.areas ?? []}
     />
     <div class="admin-wrap admin-wrap-home">
-      <aside class="admin-side" aria-label="Website content">
-        <div class="admin-brand">
-          <div class="admin-brand-1">Website content</div>
-          <div class="admin-brand-2">What the public site shows</div>
-        </div>
-        <nav class="admin-nav" aria-label="Content sections">
-          <a href="#home" class="active">Home</a>
-          <a href="#dashboard">At a glance</a>
-          <a href="#federation">Federation Profile</a>
-          <a href="#leadership">Leadership</a>
-          <a href="#programs">Programs</a>
-          <a href="#schedule">Schedule</a>
-          <a href="#events">Events</a>
-          <a href="#news">News</a>
-          <a href="#facilities">Facilities</a>
-          <a href="#faqs">FAQs</a>
-          <a href="#gallery">Gallery</a>
-          <a href="#syllabus">Syllabus</a>
-          <a href="#stats">Homepage Statistics</a>
-          <a href="#kyuGrades">Kyu Ranks & Fees</a>
-          <a href="#danGrades">Dan Ranks</a>
-          <a href="#courses">Academy Courses</a>
-          <a href="#lessons">Academy Lessons</a>
-          <a href="#circulars">Circulars</a>
-          <a href="#members">Members Register</a>
-          <a href="#applications">Applications</a>
-          <a href="/admin/queue#registrations">Work registration queue →</a>
-          <a href="#eventRegs">Event Entries</a>
-          <a href="#unitAccess">Unit Access</a>
-          <a href="#submissions">Unit Submissions</a>
-          <a href="#documents">Documents</a>
-          <a href="#results">Results</a>
-          <a href="#stateUnits">State Units</a>
-          <a href="#branches">Branches</a>
-          <a href="#products">Shop Products</a>
-          <a href="/admin/shop-catalogue">Federation shop catalogue →</a>
-          <a href="#achievements">Achievements</a>
-          <a href="#testimonials">Testimonials</a>
-          <a href="#social">Social Channels</a>
-          <a href="#press">Press Coverage</a>
-          <a href="#leads">Enrolment Leads</a>
-        </nav>
-        <div class="admin-side-foot">
-          <a class="btn btn-ghost btn-sm" href="/admin/password">Change password</a>
-          <button class="btn btn-ghost btn-sm" id="logoutBtn">Sign out</button>
-          <a href="/" target="_blank" class="btn-link">View the website ↗</a>
-        </div>
-      </aside>
+      <AdminMenu principal={principal} />
 
       <div class="admin-main">
         <div class="admin-toast" id="toast" role="status" aria-live="polite">Saved</div>
@@ -436,6 +407,29 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
               )}
             </div>
           )}
+        </section>
+
+        <section id="website" class="admin-panel" aria-labelledby="website-h">
+          <h2 id="website-h" class="admin-h">Website content</h2>
+          <p class="admin-sub">What the public site shows. Open a part to edit it further down this page; <a href="#dashboard">the website at a glance</a> comes first.</p>
+          <div class="home-grid">
+            {WEBSITE_PARTS.map((g) => (
+              <div class="home-card">
+                <h3 class="home-card-h">{g.label}</h3>
+                <ul class="home-links">
+                  {g.links.slice(0, 5).map((l) => <li><a href={l.href}>{l.label}</a></li>)}
+                </ul>
+                {g.links.length > 5 && (
+                  <details class="home-more">
+                    <summary>{g.links.length - 5} more</summary>
+                    <ul class="home-links">
+                      {g.links.slice(5).map((l) => <li><a href={l.href}>{l.label}</a></li>)}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            ))}
+          </div>
         </section>
 
         <section id="dashboard" class="admin-panel">
@@ -813,6 +807,7 @@ if (principal && dbConfigured() && APPROVAL_CENTRE_ACTIONS.some((a) => canAnywhe
     .home-approvals-t { flex: 1 1 auto; min-width: 0; font-size: 1.02rem; font-weight: 600; }
     .home-approvals-go { flex: 0 0 auto; font-weight: 600; color: #0066cc; }
     .home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; margin-top: 32px; }
+    #website .home-grid { margin-top: 20px; }
     .home-note { margin: 10px 0 8px; font-size: .92rem; line-height: 1.55; color: var(--muted); }
     .home-card {
       background: var(--card); border-radius: 18px; padding: 20px 22px 14px;

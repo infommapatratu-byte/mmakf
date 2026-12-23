@@ -652,8 +652,8 @@ const NUM = new Intl.NumberFormat('en-IN');
             : approvals && approvals.state !== 'ready' ? approvals.message : null
         }
         tone="attention"
-        href={h('/admin/queue')}
-        hrefLabel="Approval queue"
+        href={h('/admin/approvals')}
+        hrefLabel="Two-person control"
         note={approvals?.state === 'ready' ? approvals.value.note : null}
       />
       <StatCard

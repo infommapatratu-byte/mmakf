@@ -131,12 +131,12 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
     <h2 id="sec-mfa">Two-step sign-in</h2>
     <p><strong>{enrolled} of {required.length}</strong> active accounts that need two-step sign-in have set it up. An account that has not has its administrator permissions paused until it does.</p>
     {required.length > 0 && (
-      <table class="sec-table">
+      <div class="tbl-scroll"><table class="sec-table">
         <thead><tr><th scope="col">Account</th><th scope="col">Roles</th><th scope="col">Two-step</th></tr></thead>
         <tbody>
           {required.map((c) => <tr><td>{c.email}</td><td>{c.roles.join(', ').toLowerCase().replace(/_/g, ' ')}</td><td>{c.enrolled ? <span class="sec-yes">Set up</span> : <span class="sec-no">Not set up</span>}</td></tr>)}
         </tbody>
-      </table>
+      </table></div>
     )}
     <p class="sec-small">Your own: <a href="/my/security">two-step sign-in for this account</a>.</p>
   </section>
@@ -144,10 +144,10 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
   <section class="sec-block" aria-labelledby="sec-events">
     <h2 id="sec-events">Security events</h2>
     {kinds.length === 0 ? <p>No security events recorded yet. Failed and locked sign-ins, two-step failures, set-ups, resets and new-network sign-ins to privileged accounts appear here as they happen.</p> : (
-      <table class="sec-table">
+      <div class="tbl-scroll"><table class="sec-table">
         <thead><tr><th scope="col">Event</th><th scope="col">Last 24 hours</th><th scope="col">Last 7 days</th></tr></thead>
         <tbody>{kinds.map((k) => <tr><td>{EVENT_LABEL[k] ?? k}</td><td>{day[k] ?? 0}</td><td>{week[k] ?? 0}</td></tr>)}</tbody>
-      </table>
+      </table></div>
     )}
     {events.length > 0 && (
       <ol class="sec-list">
@@ -197,13 +197,13 @@ const kinds = [...new Set([...Object.keys(week), ...Object.keys(day)])].sort((a,
   <section class="sec-block" aria-labelledby="sec-sessions">
     <h2 id="sec-sessions">Administrators' signed-in sessions</h2>
     {adminSessions.length === 0 ? <p>No listed session in the last seven days. Sessions are listed from each administrator's next sign-in.</p> : (
-      <table class="sec-table">
+      <div class="tbl-scroll"><table class="sec-table">
         <thead><tr><th scope="col">Account</th><th scope="col">Device</th><th scope="col">Last active</th><th scope="col">Network</th>{isSuper && <th scope="col">End</th>}</tr></thead>
         <tbody>{adminSessions.map((r) => (
           <tr><td>{r.email}</td><td>{r.device}</td><td>{when(r.lastSeenAt)}</td><td>{r.ip ?? ''}</td>
             {isSuper && <td><form method="post" class="sec-inline"><input type="hidden" name="act" value="end-session" /><input type="hidden" name="sid" value={r.id} /><input type="hidden" name="uid" value={r.userId} /><label class="sr-only" for={`c-${r.id}`}>Your two-step code</label><input id={`c-${r.id}`} name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required placeholder="code" /><button type="submit">End</button></form></td>}</tr>
         ))}</tbody>
-      </table>
+      </table></div>
     )}
   </section>
 

@@ -1092,7 +1092,11 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
           window.location.reload();
           return;
         }
-        err.textContent = data.error || 'Sign-in failed.';
+        let message = String(data.error || 'Sign-in failed.');
+        // The mailbox's password is a different one (as on /admin): said for
+        // every refusal alike, so it tells nobody whether the account exists.
+        if (response.status === 401 && !data.mfaRequired) message = message.replace(/\.$/, '') + '. Use your MMAKF account password, not the password of your email mailbox.';
+        err.textContent = message;
         err.style.display = 'block';
       } catch {
         err.textContent = 'The sign-in request could not be sent. Check your connection and try again.';

@@ -31,6 +31,7 @@
  * says so rather than letting a reader draw the other conclusion.
  */
 import Base from '@/layouts/Base.astro';
+import AdminMenu from '@/components/AdminMenu.astro';
 import Icon from '@/components/Icon.astro';
 import { identify } from '@/lib/session';
 import { ForbiddenError } from '@/lib/rbac';
@@ -108,19 +109,18 @@ const cell = (v: unknown) =>
 const yearHref = (y: number) => `/admin/report?year=${y}`;
 ---
 
-<Base title={`Annual report ${year} — MMAKF`} showNav={false} showFooter={false}>
+{/* The operations header and module menu, as on every operations page. This
+    page had neither: no way back but the browser's own button (owner,
+    6 December 2026: "complete everything, all redesign of admin panel"). */}
+<Base title={`Annual report ${year} — MMAKF operations`} showNav={false} showFooter={false} opsBar>
+  <div class:list={['admin-wrap', { 'admin-wrap-solo': !identity }]}>
+  {identity && <AdminMenu principal={identity.principal} />}
+  <div class="admin-main">
   <section class="rpt">
-    <div class="container">
-      <nav class="crumbs" aria-label="Breadcrumb">
-        <a href="/admin">Administration</a>
-        <span aria-hidden="true">/</span>
-        <span aria-current="page">Annual report</span>
-      </nav>
-
+    <div>
       <div class="rpt-head">
         <div>
-          <div class="eyebrow">Federation annual report</div>
-          <h1 class="display-1 rpt-title">{year}</h1>
+          <h1 class="admin-h">Annual report {year}</h1>
           {report && (
             <p class="rpt-period">
               {report.periodFrom} to {report.periodTo} · {report.scope.label} ·
@@ -187,8 +187,8 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
 
   {report && (
     <>
-      <section class="bg2">
-        <div class="container">
+      <section class="rpt-block">
+        <div>
           <div class="coverage">
             <Icon name="book" size={26} color="var(--gold)" />
             <div>
@@ -207,12 +207,10 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
       </section>
 
       {reported.map((s) => (
-        <section>
-          <div class="container">
+        <section class="rpt-block">
+          <div>
             <div class="section-head">
-              <div class="eyebrow">Reported</div>
-              <h2 class="display-2" style="font-size:clamp(1.4rem,2.6vw,2rem)">{s.title}</h2>
-              <div class="rule gold"></div>
+              <h2 class="admin-h">{s.title}</h2>
             </div>
 
             {s.figures.length > 0 && (
@@ -253,15 +251,11 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
       ))}
 
       {empty.length > 0 && (
-        <section class="bg2">
-          <div class="container">
+        <section class="rpt-block">
+          <div>
             <div class="section-head">
-              <div class="eyebrow">Nothing recorded</div>
-              <h2 class="display-2" style="font-size:clamp(1.4rem,2.6vw,2rem)">
-                No records in {year} for <em>these</em>.
-              </h2>
-              <div class="rule"></div>
-              <p class="lead">
+              <h2 class="admin-h">No records in {year} for these</h2>
+              <p class="admin-sub">
                 Not "none happened" — nothing was entered into this system for the period. The
                 distinction is why no figure is printed here: a zero would be a measurement, and
                 the register cannot support one.
@@ -277,15 +271,11 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
       )}
 
       {withheld.length > 0 && (
-        <section>
-          <div class="container">
+        <section class="rpt-block">
+          <div>
             <div class="section-head">
-              <div class="eyebrow">Withheld from you</div>
-              <h2 class="display-2" style="font-size:clamp(1.4rem,2.6vw,2rem)">
-                Sections you may <em class="r">not</em> read.
-              </h2>
-              <div class="rule"></div>
-              <p class="lead">
+              <h2 class="admin-h">Sections you may not read</h2>
+              <p class="admin-sub">
                 These exist and were deliberately not shown. A report in which they silently did not
                 appear would be the more dangerous document — a reader would conclude the federation
                 keeps no such record.
@@ -300,8 +290,8 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
         </section>
       )}
 
-      <section class="bg2">
-        <div class="container">
+      <section class="rpt-block">
+        <div>
           <div class="rpt-foot">
             <p class="text-muted" style="font-size:.86rem;max-width:70ch">
               This report is generated on request from the live register, so a figure will change if
@@ -319,6 +309,8 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
       </section>
     </>
   )}
+  </div>
+  </div>
 </Base>
 
 <script>
@@ -326,32 +318,25 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
 </script>
 
 <style>
-  .rpt { padding-top: clamp(80px, 10vw, 120px); }
-
-  .crumbs {
-    font-family: var(--font-display); font-size: .72rem;
-    letter-spacing: .14em; text-transform: uppercase;
-    display: flex; gap: 10px; align-items: center; margin-bottom: 26px;
-  }
-  .crumbs a { color: var(--gold); text-decoration: none; }
-  .crumbs a:hover { text-decoration: underline; }
-  .crumbs span[aria-current] { color: var(--muted); }
+  /* Blocks of work, close together, as on every operations page. */
+  .rpt-block { padding-top: 36px; margin-top: 36px; border-top: 1px solid var(--border); }
+  .section-head { margin-bottom: 18px; }
 
   .rpt-head {
     display: flex; justify-content: space-between; align-items: flex-end;
     gap: 24px; flex-wrap: wrap;
   }
-  .rpt-title { font-size: clamp(2.6rem, 8vw, 4.4rem); line-height: 1; margin: 6px 0 10px; }
-  .rpt-period { font-size: .88rem; color: var(--muted); }
+  .rpt-period { font-size: .9rem; color: var(--muted); margin-top: 8px; }
 
   .year-bar { display: flex; flex-wrap: wrap; gap: 8px; }
   .year-chip {
-    font-family: var(--font-display); font-size: .74rem; letter-spacing: .1em;
-    padding: 9px 15px; border: 1px solid var(--border-2); border-radius: 999px;
-    color: var(--muted); text-decoration: none; background: var(--card);
+    display: inline-flex; align-items: center; min-height: 36px;
+    font-family: var(--font-body); font-size: .88rem;
+    padding: 6px 14px; border: 0; border-radius: 999px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
+    color: var(--white); text-decoration: none; background: var(--card);
   }
-  .year-chip:hover { color: var(--white); border-color: var(--gold-dim); }
-  .year-chip.on { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+  .year-chip:hover { color: var(--gold); background: rgba(0, 113, 227, .08); }
+  .year-chip.on { color: var(--gold-3); background: rgba(0, 113, 227, .1); font-weight: 600; }
 
   .notice {
     display: flex; gap: 16px; align-items: flex-start;
@@ -384,17 +369,10 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
     font-family: var(--font-display); font-weight: 700;
     font-size: clamp(1.9rem, 4vw, 2.6rem); line-height: 1; color: var(--gold);
   }
-  .fig-label {
-    font-family: var(--font-display); font-size: .72rem;
-    letter-spacing: .16em; text-transform: uppercase;
-    color: var(--white); margin: 12px 0 16px;
-  }
+  .fig-label { font-family: var(--font-body); font-size: .92rem; font-weight: 500; color: var(--white); margin: 12px 0 16px; }
   .fig-src { margin: 0; padding-top: 14px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
   .fig-src > div { display: grid; grid-template-columns: 56px 1fr; gap: 10px; }
-  .fig-src dt {
-    font-family: var(--font-display); font-size: .58rem;
-    letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
-  }
+  .fig-src dt { font-family: var(--font-body); font-size: .74rem; font-weight: 600; color: var(--muted); }
   .fig-src dd { margin: 0; font-size: .74rem; color: var(--muted); line-height: 1.45; word-break: break-word; }
 
   .rpt-tbl {
@@ -405,11 +383,7 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
     padding: 13px 18px; text-align: left;
     border-bottom: 1px solid var(--border); font-size: .88rem;
   }
-  .rpt-tbl th {
-    background: var(--bg-2); font-family: var(--font-display);
-    font-size: .62rem; letter-spacing: .2em; text-transform: uppercase;
-    color: var(--gold); font-weight: 500;
-  }
+  .rpt-tbl th { background: var(--bg-2); font-family: var(--font-body); font-size: .82rem; color: var(--muted); font-weight: 600; }
   .rpt-tbl tr:last-child td { border-bottom: 0; }
 
   .plain-list { list-style: none; padding: 0; margin: 0; }
@@ -435,7 +409,8 @@ const yearHref = (y: number) => `/admin/report?year=${y}`;
      meeting. Provenance stays on the page when it does; the year picker and the
      navigation do not. */
   @media print {
-    .year-bar, .crumbs, .rpt-foot .btn, #printReport { display: none !important; }
+    .year-bar, .rpt-foot .btn, #printReport, .ad-side { display: none !important; }
+    .admin-wrap { display: block !important; padding: 0 !important; }
     .fig, .coverage, .rpt-tbl { break-inside: avoid; }
     section { padding: 24px 0 !important; border: 0 !important; }
   }

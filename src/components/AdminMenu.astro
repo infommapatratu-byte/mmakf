@@ -1,0 +1,180 @@
+---
+// The operations menu: every module this account can reach, grouped, with the
+// page you are on marked.
+//
+// ONE COMPONENT, SO ONE MENU. It was drawn inside AdminShell, and twelve
+// operations pages that predate the shell (the home, two-person control,
+// cases, competition, governance, grading, item review, members, role
+// applications, the password page, the registrations queue and the annual
+// report) each drew a sidebar of their own — "MMAKF / Two-person control",
+// three cross-links and a Logout button — or none at all. Owner, 6 December
+// 2026: "complete everything, all redesign of admin panel". Every operations
+// page now shows this, and the page's own sections sit in a row of links at
+// the top of the page instead.
+//
+// THE MENU IS FILTERED, AND THAT IS NOT THE CONTROL. adminNavFor() hides the
+// modules this principal cannot reach; every page still makes its own check.
+import { canAnywhere, type Action, type Principal } from '@/lib/rbac';
+import { adminNavFor, href as surfaceHref, type Surface } from '@/lib/surface';
+
+export interface Props {
+  principal: Principal | null;
+}
+
+const { principal } = Astro.props;
+const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
+const h = (p: string) => surfaceHref(surface, p);
+
+const groups = principal ? adminNavFor((a) => canAnywhere(principal, a as Action)) : [];
+const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+const atHome = currentPath === '/admin';
+// The sidebar entry for THIS page. Several entries can share a path and differ
+// by query (/admin/hiring, /admin/hiring?view=applications), so an entry with a
+// query is current only when its parameters match, and the most specific
+// matching entry wins (29 November 2026).
+const entryIsOn = (href: string) => {
+  const [p, q] = href.split('?');
+  if (currentPath !== p) return false;
+  if (!q) return true;
+  for (const [k, v] of new URLSearchParams(q)) if (Astro.url.searchParams.get(k) !== v) return false;
+  return true;
+};
+const all = groups.flatMap((g) => g.modules);
+const activeHref = all.filter((m) => entryIsOn(m.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href ?? null;
+// The module this page is, named on the folded phone menu.
+const here = all.find((m) => m.href === activeHref)
+  ?? all.find((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) ?? null;
+const hereLabel = atHome ? 'Home' : here?.label ?? null;
+---
+
+<aside class="ad-side" aria-label="Operations modules">
+  {groups.length === 0 ? (
+    <p class="ad-side-empty">No modules are available to this account.</p>
+  ) : (
+    // ONE MENU, FOLDED ON A PHONE. On a desktop it is the sidebar, always
+    // open. On a phone it was a wall of links above the page, so the work
+    // started a screen and a half down; there it folds to one line, "All
+    // modules", naming the page you are on, and the page comes first.
+    // Rendered open, so a phone without JavaScript still has every link.
+    <>
+      <details class="ad-menu" open>
+        <summary class="ad-menu-btn">
+          <svg class="ad-menu-ico" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><path d="M2.5 4.5h13M2.5 9h13M2.5 13.5h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+          <span class="ad-menu-lbl">All modules</span>
+          {hereLabel && <span class="ad-menu-here">{hereLabel}</span>}
+        </summary>
+        <div class="ad-groups">
+          <a href={h('/admin')} class:list={['ad-home', { active: atHome }]} aria-current={atHome ? 'page' : undefined}>Home</a>
+          {groups.map((g) => (
+            // CURATED, NOT A WALL OF LINKS. Each group is a disclosure: the
+            // one holding this page is open, the rest show only their name.
+            <details class="ad-group" open={g.modules.some((m) => currentPath === m.href || currentPath.startsWith(m.href + '/')) || groups.length <= 2}>
+              <summary class="ad-group-h">{g.label}</summary>
+              <ul aria-label={g.label}>
+                {g.modules.map((m) => (
+                  <li>
+                    <a
+                      href={h(m.href)}
+                      class={m.href === activeHref ? 'active' : ''}
+                      aria-current={m.href === activeHref ? 'page' : undefined}
+                    >{m.label}</a>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </div>
+      </details>
+      <script is:inline>
+        (function () {
+          var d = document.currentScript && document.currentScript.previousElementSibling;
+          if (!d) return;
+          // Folded on a phone, open on a desktop, and kept so when the width
+          // changes: a desktop hides the button that opens the menu, so a tablet
+          // turned from upright to sideways kept an empty sidebar it could not open.
+          var phone = window.matchMedia('(max-width: 900px)');
+          var fit = function () { d.open = !phone.matches; };
+          fit();
+          if (phone.addEventListener) phone.addEventListener('change', fit);
+          else if (phone.addListener) phone.addListener(fit);
+        })();
+      </script>
+    </>
+  )}
+</aside>
+
+<style>
+  /* A quiet sidebar like a settings window (src/styles/admin.css). It stays in
+     view under the operations header while the page scrolls. */
+  .ad-side {
+    position: sticky; top: calc(var(--shell-header-h, 56px) + 24px); align-self: start;
+    max-height: calc(100vh - var(--shell-header-h, 56px) - 40px);
+    /* 10px each side holds the rows' highlight, which a scrolling box would cut off. */
+    overflow-y: auto; padding: 0 10px 24px; margin-left: -10px; min-width: 0;
+  }
+  .ad-side-empty { color: var(--muted); font-size: .88rem; line-height: 1.6; }
+
+  /* On a desktop the menu is simply the sidebar: no button. */
+  .ad-menu > summary { display: none; }
+  .ad-menu-btn {
+    list-style: none; cursor: pointer;
+    align-items: center; gap: 10px;
+    min-height: 44px; padding: 10px 16px;
+    background: var(--card); border-radius: 12px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
+    font-size: .95rem; font-weight: 600; color: var(--white);
+  }
+  .ad-menu-btn::-webkit-details-marker { display: none; }
+  .ad-menu-ico { flex: none; color: var(--gold-2); }
+  .ad-menu-here { margin-left: auto; font-weight: 400; color: var(--muted); font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+
+  .ad-home {
+    display: block; padding: 7px 10px; margin: 0 -10px 6px;
+    border-radius: 8px; font-size: .9rem; font-weight: 600; text-decoration: none;
+    color: var(--white); line-height: 1.35;
+  }
+  .ad-home:hover { background: rgba(0, 0, 0, .04); }
+
+  .ad-group { margin: 0 0 4px; }
+  .ad-group-h {
+    list-style: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; margin: 0 -10px; border-radius: 8px;
+    font-size: .8rem; font-weight: 600; color: var(--muted);
+  }
+  .ad-group-h:hover { background: rgba(0, 0, 0, .04); color: var(--white); }
+  .ad-group-h::-webkit-details-marker { display: none; }
+  .ad-group-h::after {
+    content: ''; width: 6px; height: 6px; flex: none;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg); opacity: .55; transition: transform .2s;
+  }
+  .ad-group[open] > .ad-group-h::after { transform: rotate(45deg); }
+  .ad-group[open] > .ad-group-h { color: var(--white); }
+  .ad-group ul { list-style: none; margin: 2px 0 8px; padding: 0; }
+  .ad-group a {
+    display: block; padding: 7px 10px; margin: 1px -10px;
+    border-radius: 8px; font-size: .9rem; text-decoration: none;
+    color: var(--off-white); line-height: 1.35;
+  }
+  .ad-group a:hover { background: rgba(0, 0, 0, .04); color: var(--white); }
+  :is(.ad-group a, .ad-home).active { background: rgba(0, 113, 227, .1); color: var(--gold-3); font-weight: 600; }
+
+  /* A printed page is the page itself: the menu stays on the screen (the annual
+     report's own print rule cannot reach this component's scoped markup). */
+  @media print { .ad-side { display: none !important; } }
+
+  /* ── Phone ────────────────────────────────────────────────────────────────
+     PART AL: admin critical actions must work on mobile. The menu folds to one
+     line above the page instead of filling the first screen with links. */
+  @media (max-width: 900px) {
+    .ad-side { position: static; max-height: none; overflow: visible; padding: 0; margin-left: 0; }
+    .ad-menu > summary { display: flex; }
+    .ad-menu[open] > .ad-groups {
+      margin-top: 8px; padding: 8px 16px 4px;
+      background: var(--card); border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .06);
+    }
+    .ad-group a, .ad-group-h, .ad-home { min-height: 44px; display: flex; align-items: center; }
+    .ad-home { margin-bottom: 0; }
+  }
+</style>

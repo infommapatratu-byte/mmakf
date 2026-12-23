@@ -158,13 +158,14 @@ html.admin-ui .ob {
 html.admin-ui .ob-inner { gap: 12px; padding-top: 6px; padding-bottom: 6px; }
 html.admin-ui .ob-brand-name { font-family: var(--font-display); font-weight: 600; font-size: 0.98rem; }
 html.admin-ui .ob-brand-product { font-size: 0.78rem; }
-html.admin-ui :is(.ob-menu > summary, .ob-help) { font-size: 0.88rem; color: var(--white); border-radius: 980px; }
-html.admin-ui .ob-menu > summary:hover, html.admin-ui .ob-help:hover { background: rgba(0, 0, 0, 0.05); color: var(--white); }
+html.admin-ui .ob-menu > summary { font-size: 0.88rem; color: var(--white); border-radius: 980px; }
+html.admin-ui .ob-menu > summary:hover { background: rgba(0, 0, 0, 0.05); color: var(--white); }
 html.admin-ui .ob-pop { border: 0; border-radius: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 12px 40px rgba(0, 0, 0, 0.14); }
 html.admin-ui .ob-pop-h, html.admin-ui .ob-pop-group { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
 html.admin-ui .ob-plist a { border-radius: 8px; color: var(--white); }
 html.admin-ui .ob-plist a:hover { background: rgba(0, 113, 227, 0.08); color: var(--gold); }
-html.admin-ui .ob-k { border-radius: 8px; border-color: var(--border-2); }
+html.admin-ui .ob-k { border-radius: 8px; color: var(--white); }
+html.admin-ui .ob-k:hover { background: rgba(0, 113, 227, 0.08); color: var(--gold); }
 html.admin-ui .ob-avatar { background: #E8E8ED; border: 0; font-weight: 600; color: var(--white); }
 
 /* The search: a pill field with a small button, on one line. */
@@ -198,58 +199,50 @@ html.admin-ui :where(.ad-main, .admin-main) section + section { border-top: 0; }
 html.admin-ui .ad-main > :is(section, form, .card, .panel, div):not(:first-child) { scroll-margin-top: 80px; }
 
 /* ── The older operations pages ───────────────────────────────────────────
-   The content editor at /admin and ten more pages (grading, competition,
-   governance, cases, approvals, the approval queue …) draw their own sidebar
-   as .admin-wrap / .admin-side, each with its own copy of the styles. They
-   now sit under the same header (Base.astro, opsBar) and share one layout:
-   a quiet sidebar beside a main column, as in AdminShell. */
+   The home at /admin and eleven more pages (grading, competition, governance,
+   cases, two-person control, the registrations queue, members, the annual
+   report …) draw their own frame rather than using AdminShell. They sit under
+   the same header (Base.astro, opsBar), show the same module menu
+   (AdminMenu.astro) beside a main column, and list their own sections in a
+   row of links at the top of the page (.admin-tabs). Owner, 6 December 2026:
+   "complete everything, all redesign of admin panel". */
 html.admin-ui .admin-wrap {
-  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 0 48px;
+  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 0 48px; align-items: start;
   max-width: var(--max-w-wide); margin: 0 auto; padding: 36px var(--gutter) 0;
   min-height: calc(100vh - var(--shell-header-h));
 }
+/* Signed out there is no menu: the page is one column. */
+html.admin-ui .admin-wrap.admin-wrap-solo { grid-template-columns: minmax(0, 1fr); }
 html.admin-ui .admin-wrap > * { min-width: 0; }
-html.admin-ui .admin-side {
-  background: transparent; border: 0; padding: 0;
-  display: flex; flex-direction: column;
-  position: sticky; top: calc(var(--shell-header-h) + 24px); align-self: start;
-  height: auto; max-height: calc(100vh - var(--shell-header-h) - 40px);
-}
-html.admin-ui .admin-brand { padding: 0 0 12px; border: 0; }
-html.admin-ui .admin-brand-1 { font-family: var(--font-display); font-size: 0.95rem; font-weight: 600; color: var(--white); }
-html.admin-ui .admin-brand-2 { font-family: var(--font-body); font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
-html.admin-ui .admin-nav { flex: 1; overflow-y: auto; padding: 4px 0 16px; display: flex; flex-direction: column; gap: 1px; }
-html.admin-ui .admin-nav a {
-  padding: 7px 10px; margin: 0 -10px;
-  font-family: var(--font-body); font-size: 0.9rem; line-height: 1.35;
-  color: var(--off-white); border-radius: 8px; background: transparent;
-}
-html.admin-ui .admin-nav a:hover { background: rgba(0, 0, 0, 0.04); color: var(--white); }
-html.admin-ui .admin-nav a.active, html.admin-ui .admin-nav a[aria-current] { background: rgba(0, 113, 227, 0.1); color: var(--gold-3); font-weight: 600; }
-html.admin-ui :is(.admin-foot, .admin-side-foot) { padding: 12px 0 0; border-top: 1px solid var(--border); display: grid; gap: 8px; }
 html.admin-ui .admin-main { padding: 0 0 72px; max-width: 1080px; }
 html.admin-ui .admin-panel { padding: 40px 0; border-bottom: 1px solid var(--border); scroll-margin-top: calc(var(--shell-header-h) + 16px); }
 html.admin-ui .admin-panel:first-of-type { padding-top: 0; }
 html.admin-ui .admin-h { font-family: var(--font-display); font-size: 1.6rem; font-weight: 700; }
+/* The page's title is the size of every other operations page's title, and
+   each section's heading one size, whichever class the page gave it. */
+html.admin-ui h1.admin-h { font-size: clamp(1.9rem, 3.2vw, 2.6rem); line-height: 1.1; }
+html.admin-ui h2:is(.admin-h, .admin-h2) { font-size: 1.35rem; font-weight: 700; line-height: 1.25; }
 html.admin-ui .admin-sub { color: var(--muted); font-size: 0.95rem; margin-top: 6px; }
+
+/* The page's own sections: a row of quiet pills under the title. */
+html.admin-ui .admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; padding: 0; }
+html.admin-ui .admin-tabs a {
+  display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px;
+  border-radius: 980px; background: var(--card); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+  font-family: var(--font-body); font-size: 0.88rem; line-height: 1.3; color: var(--white); text-decoration: none;
+}
+html.admin-ui .admin-tabs a:hover { background: rgba(0, 113, 227, 0.08); color: var(--gold); }
+html.admin-ui .admin-tabs a:is(.active, [aria-current]) { background: rgba(0, 113, 227, 0.1); color: var(--gold-3); font-weight: 600; }
 
 @media (max-width: 900px) {
   html.admin-ui body { font-size: 15px; }
   html.admin-ui .ob .gs-submit { padding: 6px 12px; }
 
-  html.admin-ui .admin-wrap { grid-template-columns: minmax(0, 1fr); padding: 20px var(--gutter-sm) 0; gap: 0; }
-  html.admin-ui .admin-side { position: static; max-height: none; margin: 0 0 20px; }
-  /* The page's own sections become a row of chips, not a column of links. */
-  html.admin-ui .admin-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; overflow: visible; padding: 0; }
-  html.admin-ui .admin-nav a {
-    margin: 0; min-height: 40px; display: flex; align-items: center;
-    background: var(--card); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
-  }
-  /* On the content editor the home cards come first and its sections follow. */
-  html.admin-ui .admin-wrap-home .admin-side { order: 2; margin: 8px 0 32px; }
-  /* Elsewhere the page's own sections stay first, without the name and the
-     sign-out button above the work: the header carries both. */
-  html.admin-ui .admin-wrap:not(.admin-wrap-home) :is(.admin-brand, .admin-foot) { display: none; }
+  html.admin-ui .admin-wrap { grid-template-columns: minmax(0, 1fr); padding: 14px var(--gutter-sm) 0; gap: 0; }
+  /* The folded module menu (AdminMenu) above the page, as in AdminShell. */
+  html.admin-ui .admin-wrap > .ad-side { margin: 0 0 18px; }
+  html.admin-ui .admin-tabs { gap: 6px; margin-bottom: 22px; }
+  html.admin-ui .admin-tabs a { min-height: 40px; }
 }
 
 @media print {
