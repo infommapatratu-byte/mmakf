@@ -114,6 +114,9 @@ export async function shopInsights(db: DB, principal: Principal, days = 30) {
 
   // From the federation's own records: shop orders only (lines that are products).
   const shopOrder = sql`exists (select 1 from order_lines ol where ol.order_id = ${s.orders.id} and ol.kind = 'product')`;
+  // The same test for the queries below that call the table "o". PostgreSQL refuses
+  // the full name once a table has a short one, so the whole report failed.
+  const shopOrderO = sql`exists (select 1 from order_lines ol where ol.order_id = o.id and ol.kind = 'product')`;
   const placed = await db.select({ status: s.orders.status, n: sql<number>`count(*)::int`, total: sql<number>`coalesce(sum(${s.orders.totalPaise}), 0)::bigint` })
     .from(s.orders).where(and(gte(s.orders.createdAt, since), shopOrder)).groupBy(s.orders.status);
   const byStatus = Object.fromEntries(placed.map((r: any) => [r.status, { n: Number(r.n), total: Number(r.total) }]));
@@ -126,17 +129,17 @@ export async function shopInsights(db: DB, principal: Principal, days = 30) {
     GROUP BY 1 ORDER BY 3 DESC`);
   const revenueByCountry = await db.execute(sql`
     SELECT coalesce(o.presentment->>'country', 'IN') AS country, count(*)::int AS orders, coalesce(sum(o.total_paise), 0)::bigint AS paise
-    FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrder}
+    FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrderO}
     GROUP BY 1 ORDER BY 3 DESC`);
   const failures = Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.payments).where(and(eq(s.payments.status, 'failed'), gte(s.payments.createdAt, since))))[0]?.n ?? 0);
   const repeat = await db.execute(sql`
     SELECT count(*)::int AS n FROM (
-      SELECT lower(o.email) FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.email IS NOT NULL AND ${shopOrder}
+      SELECT lower(o.email) FROM orders o WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.email IS NOT NULL AND ${shopOrderO}
       GROUP BY lower(o.email) HAVING count(*) >= 2) x`);
   const refunds = Number((await db.select({ n: sql<number>`count(*)::int` }).from(s.refunds).where(gte(s.refunds.createdAt, since)))[0]?.n ?? 0);
   const delivery = await db.execute(sql`
     SELECT o.fulfilment AS stage, count(*)::int AS n FROM orders o
-    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrder} GROUP BY 1`);
+    WHERE o.status IN ('paid', 'fulfilled', 'partially_refunded') AND o.paid_at >= ${since.toISOString()}::timestamptz AND ${shopOrderO} GROUP BY 1`);
   const rows = (r: any) => (Array.isArray(r) ? r : r?.rows ?? []);
 
   const paidN = (byStatus.paid?.n ?? 0) + (byStatus.fulfilled?.n ?? 0) + (byStatus.partially_refunded?.n ?? 0);

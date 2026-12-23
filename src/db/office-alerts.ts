@@ -108,7 +108,7 @@ async function officeUserIds(db: DB, roles: string[]): Promise<number[]> {
   const rows = await db.select({ userId: s.roleBindings.userId }).from(s.roleBindings)
     .innerJoin(s.users, eq(s.users.id, s.roleBindings.userId))
     .where(and(inArray(s.roleBindings.role, roles), eq(s.roleBindings.status, 'active'), eq(s.users.status, 'active')));
-  return [...new Set(rows.map((r: any) => Number(r.userId)))];
+  return [...new Set<number>(rows.map((r: any) => Number(r.userId)))];
 }
 
 function summary(titles: string[]): string {

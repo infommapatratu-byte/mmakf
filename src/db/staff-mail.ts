@@ -307,7 +307,7 @@ export async function myMailbox(db: DB, userId: number): Promise<MailboxView | n
     connectedAt: staffMailboxes.connectedAt, lastSentAt: staffMailboxes.lastSentAt, sealed: staffMailboxes.secretSealed,
   }).from(staffMailboxes).where(eq(staffMailboxes.userId, userId)).limit(1);
   if (!b) return null;
-  const provider = isMailProvider(b.provider) ? b.provider : null;
+  const provider: MailProvider | null = isMailProvider(b.provider) ? b.provider : null;
   return {
     address: b.address, provider, providerLabel: provider ? MAIL_PROVIDERS[provider].label : null,
     status: !b.sealed ? 'disconnected' : b.status === 'failing' ? 'failing' : 'connected',

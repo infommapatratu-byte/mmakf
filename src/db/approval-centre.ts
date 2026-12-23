@@ -133,7 +133,7 @@ function sources(): Source[] {
         href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(PENDING_VAC).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
-      approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids, 'approve')).moved, failed: [] }),
+      approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids.map(Number), 'approve')).moved, failed: [] }),
     },
     {
       key: 'publish', group: 'Recruitment', label: 'Approved vacancies to publish', icon: 'megaphone', path: '/admin/hiring?view=vacancies&status=approved',
@@ -145,7 +145,7 @@ function sources(): Source[] {
         href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(TO_PUBLISH).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
-      approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids, 'publish')).moved, failed: [] }),
+      approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids.map(Number), 'publish')).moved, failed: [] }),
     },
     {
       key: 'salaries', group: 'Recruitment', label: 'Salaries to approve', icon: 'coins', path: '/admin/hiring?view=vacancies',
@@ -169,7 +169,7 @@ function sources(): Source[] {
         href: link('/admin/hiring?view=pay'),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.recruitmentPayScales.id }).from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.status, 'proposed')).limit(limit)).map((r: any) => r.id),
-      approve: async (db, ctx, ids) => ({ approved: (await approvePayScales(db, ctx, ids)).approved, failed: [] }),
+      approve: async (db, ctx, ids) => ({ approved: (await approvePayScales(db, ctx, ids.map(Number))).approved, failed: [] }),
     },
     // ── Money ──
     {

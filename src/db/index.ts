@@ -19,6 +19,9 @@ import * as schema from './schema';
 
 export { schema };
 
+/** The database a function is handed: postgres.js in production, PGlite in the tests. */
+export type DB = any;
+
 let cached: ReturnType<typeof drizzle> | null = null;
 let client: ReturnType<typeof postgres> | null = null;
 

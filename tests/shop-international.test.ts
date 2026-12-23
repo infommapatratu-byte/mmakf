@@ -37,7 +37,7 @@ import { upsertCurrency, rateAsOf } from '../src/db/currency';
 import { applyFactor, taxOnMinor } from '../src/db/fees';
 import { createCoupon } from '../src/db/offers';
 import { submitReview, moderateReview, approvedReviews, ratingSummary, voteReview, reviewToken, askQuestion, answerQuestion, answeredQuestions } from '../src/db/shop-reviews';
-import { cleanQuery, recordEvents, popularSearches, sourceOf } from '../src/db/shop-analytics';
+import { cleanQuery, recordEvents, popularSearches, sourceOf, shopInsights } from '../src/db/shop-analytics';
 import { feedProducts, renderFeed } from '../src/db/shop-feed';
 import { verifyStripeSignature, stripeForm } from '../src/lib/payments/stripe';
 import { captureToPayment } from '../src/lib/payments/paypal';
@@ -325,5 +325,29 @@ describe('the gateways abroad', () => {
     expect(decimalToMinor('65.001', 2)).toBeNaN();
     expect(captureToPayment({ id: 'CAP1', status: 'COMPLETED', amount: { currency_code: 'GBP', value: '96.40' } }, 'ORD1', 2)).toMatchObject({ amountPaise: 9640, currency: 'GBP', status: 'captured', providerOrderId: 'ORD1' });
     expect(captureToPayment({ id: 'CAP2', status: 'COMPLETED', amount: { currency_code: 'JPY', value: '12000' } }, 'ORD2', 2).amountPaise).toBe(12000);
+  });
+});
+
+describe('the shop report at /admin/shop-insights', () => {
+  // It failed for everybody and said only "could not be read just now": three of
+  // its queries named the orders table in full after giving it a short name.
+  it('reads sales by country, repeat buyers and delivery from paid shop orders', async () => {
+    const staff: any = { userId: null, label: 'shop desk', bindings: [{ role: 'SUPER_ADMIN', scopeType: 'national', scopeId: null, status: 'active' }] };
+    const at = (rows: any[], key: string, v: string, n: string) => Number(rows.find((r) => r[key] === v)?.[n] ?? 0);
+    const before = await shopInsights(db, staff, 30);
+    let seq = 0;
+    const paid = async (email: string, paise: number, extra: any = {}, kind: any = 'product') => {
+      const [o] = await db.insert(s.orders).values({ orderNo: `T-INSIGHT-${++seq}`, email, status: 'paid', paidAt: new Date(), totalPaise: paise, subtotalPaise: paise, ...extra }).returning();
+      await db.insert(s.orderLines).values({ orderId: o.id, kind, description: 'test line', unitPricePaise: paise, totalPaise: paise });
+    };
+    await paid('asha@example.test', 120_000, { fulfilment: 'pending' });
+    await paid('Asha@example.test', 80_000, { fulfilment: 'pending' });
+    await paid('kenji@example.test', 500_000, { fulfilment: 'pending', presentment: { country: 'JP', currency: 'JPY' } });
+    await paid('fee-only@example.test', 900_000, {}, 'membership');
+    const now = await shopInsights(db, staff, 30);
+    expect(at(now.revenueByCountry, 'country', 'IN', 'paise') - at(before.revenueByCountry, 'country', 'IN', 'paise')).toBe(200_000);
+    expect(at(now.revenueByCountry, 'country', 'JP', 'orders') - at(before.revenueByCountry, 'country', 'JP', 'orders')).toBe(1);
+    expect(now.repeatCustomers - before.repeatCustomers).toBe(1);
+    expect(at(now.delivery, 'stage', 'pending', 'n') - at(before.delivery, 'stage', 'pending', 'n')).toBe(3);
   });
 });

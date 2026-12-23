@@ -593,7 +593,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   }
 
   // ── A course paid before its course page exists: once ──
-  const prepay = fee.action.prepay;
+  const prepay = fee.action.kind === 'pay' && fee.action.prepay;
   await assertNotPrepaidTwice(db, personId, fee);
   const quantity = feeQuantity(fee, { months: input.months, classes: input.classes });
 

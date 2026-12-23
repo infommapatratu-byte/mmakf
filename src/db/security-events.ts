@@ -128,7 +128,7 @@ async function alertNow(db: DB, e: SecurityEventInput, depsIn?: Partial<AlertDep
   const admins = await db.select({ userId: s.roleBindings.userId }).from(s.roleBindings)
     .innerJoin(s.users, eq(s.users.id, s.roleBindings.userId))
     .where(and(eq(s.roleBindings.role, 'SUPER_ADMIN'), eq(s.roleBindings.status, 'active'), eq(s.users.status, 'active')));
-  for (const id of [...new Set(admins.map((a: any) => Number(a.userId)))]) {
+  for (const id of [...new Set<number>(admins.map((a: any) => Number(a.userId)))]) {
     try { await deps.push(db, { userId: id, topic: 'OFFICE_ACTIVITY', title: `Security ${severity}: ${what}`, body, url: '/admin/security' }); sent = true; }
     catch (err) { console.error('[security] push', err); }
   }
