@@ -44,11 +44,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+      # The lock file is written by npm 11; npm 10 (bundled with Node 22) reads the
+      # optional esbuild peer of vite differently and refuses it (23 December 2026).
+      - run: npm install -g npm@11 --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npx -y -p typescript@5.9 tsc -p tsconfig.check.json
@@ -61,13 +64,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+      # The lock file is written by npm 11; npm 10 (bundled with Node 22) reads the
+      # optional esbuild peer of vite differently and refuses it (23 December 2026).
+      - run: npm install -g npm@11 --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
       - name: Dependency audit (production; a critical advisory fails)
         run: npm audit --omit=dev --audit-level=critical
@@ -107,9 +113,9 @@ jobs:
             echo "go=no" >> "$GITHUB_OUTPUT"
             echo "::notice::Not deployed: the repository has no VERCEL_TOKEN secret, or no VERCEL_ORG_ID / VERCEL_PROJECT_ID variable. Deploy with scripts/deploy.ps1, or add them (see the top of this file)."
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.ready.outputs.go == 'yes'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.ready.outputs.go == 'yes'
         with:
           node-version: 22
