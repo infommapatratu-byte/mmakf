@@ -52,6 +52,7 @@ import crypto from 'node:crypto';
 import { tlsFor, tlsHint } from './db-tls.mjs';
 import { hashPassword } from '../src/lib/password.ts';
 import { ROLES } from '../src/lib/rbac.ts';
+import { isKinStaffEmail, isKinStaffRole, kinStaffAddress } from '../src/lib/kin-staff-email.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -83,6 +84,11 @@ if (!email || !email.includes('@')) {
 }
 if (!ROLES.includes(role as any)) {
   console.error(`--role must be one of:\n  ${ROLES.join('\n  ')}`);
+  process.exit(1);
+}
+// Karate India Network staff use their own name@karate.net.in address (src/lib/kin-staff-email.ts).
+if (isKinStaffRole(role) && !isKinStaffEmail(email)) {
+  console.error(`${role} is for Karate India Network staff, who use their own ${kinStaffAddress()} address. Give that address as --email.`);
   process.exit(1);
 }
 

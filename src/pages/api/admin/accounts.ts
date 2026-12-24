@@ -22,6 +22,7 @@ import { createAccount, addRole, removeRole, resetPassword, setStatus, isAccount
 import { CANDIDATE_KINDS, createAccountsFor, type CandidateKind } from '@/db/account-candidates';
 import { sendEmailNow } from '@/lib/notifications';
 import { toWaId } from '@/lib/whatsapp';
+import { isKinStaffRole } from '@/lib/kin-staff-email';
 
 export const prerender = false;
 
@@ -44,7 +45,7 @@ async function deliver(
   // is counted in the day's email; the text is not kept. Only to their own
   // email: the sign-in ID is not a mailbox.
   const emailed = sendEmail && r.email
-    ? await sendEmailNow(r.email, msg.subject, msg.text, { db: db(), priority: 'high', label: 'Sign-in details for a new account' })
+    ? await sendEmailNow(r.email, msg.subject, msg.text, { db: db(), priority: 'high', label: 'Sign-in details for a new account', brand: isKinStaffRole(r.role) ? 'kin' : 'mmakf' })
     : { sent: false, reason: sendEmail && !r.email ? 'No email of their own on record: send it on WhatsApp.' : null };
   const wa = toWaId(r.phone ?? null);
   return {

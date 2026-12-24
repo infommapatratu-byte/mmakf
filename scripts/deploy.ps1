@@ -18,7 +18,7 @@
 # so changes are recrawled at once. Skip it with:  .\scripts\deploy.ps1 -SkipIndexNow
 #
 # KIN Global Security's first director is named once, by the owner, with:
-#   .\scripts\deploy.ps1 -GsecFirstDirector <account email> -GsecFirstDirectorName "Full Name"
+#   .\scripts\deploy.ps1 -GsecFirstDirector <name@karate.net.in> -GsecFirstDirectorName "Full Name"
 # The production build, which holds the database, enrols that existing account
 # (scripts/migrate-on-deploy.mjs runs scripts/gsec-bootstrap.ts). Refused once
 # any director is in force; after that, directors are made in /security/admin.
@@ -36,6 +36,8 @@ try {
   $gsecArgs = @()
   if ($GsecFirstDirector) {
     if ($GsecFirstDirector -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'GsecFirstDirector must be the email address of an existing account - nothing was deployed.' }
+    # KIN staff use their own name@karate.net.in (src/lib/kin-staff-email.ts); the build refuses any other address, so say so now.
+    if ($GsecFirstDirector -notmatch '@karate\.net\.in$') { throw 'GsecFirstDirector must be a name@karate.net.in account - nothing was deployed.' }
     if ($GsecFirstDirectorName.Trim().Length -lt 2) { throw 'GsecFirstDirectorName must be the director''s name - nothing was deployed.' }
     $gsecArgs = @('--build-env', "GSEC_FIRST_DIRECTOR=$GsecFirstDirector", '--build-env', "GSEC_FIRST_DIRECTOR_NAME=$($GsecFirstDirectorName.Trim())")
   }

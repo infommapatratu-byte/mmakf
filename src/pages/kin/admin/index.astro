@@ -8,6 +8,7 @@ import KinLayout from '@/layouts/KinLayout.astro';
 import { isConfigured, db } from '@/db';
 import { identify, clientIp } from '@/lib/session';
 import { canAnywhere } from '@/lib/rbac';
+import { kinStaffAddress } from '@/lib/kin-staff-email';
 import { readSubmission } from '@/lib/form-intake';
 import { rateLimit } from '@/lib/ratelimit';
 import {
@@ -86,7 +87,7 @@ const detailRows = (e: KinEnquiryView) => KIN_DETAIL_FIELDS[e.kind].flatMap((f) 
         <div class="k-note" role="alert">
           {principal.mfaSetupRequired
             ? <p>Your access to the desk is paused until this account has two-step sign-in. <a href="/security">Set it up now</a>; it takes two minutes.</p>
-            : <p>Your account has no access to the Karate India Network desk. Access is given by a super administrator, as a KIN administrator or KIN staff role.</p>}
+            : <p>Your account has no access to the Karate India Network desk. Access is given by a super administrator, as a KIN administrator or KIN staff role, to the person’s own {kinStaffAddress()} account.</p>}
           <form method="post" action="/api/auth/logout" data-kin-signout style="margin-top:12px"><button class="k-btn-line" type="submit">Sign out</button></form>
         </div>
       )}

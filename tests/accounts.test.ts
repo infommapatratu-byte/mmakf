@@ -206,4 +206,34 @@ describe('the office creates and manages accounts', () => {
     for (const name of ['fullName', 'phone', 'dob', 'bulk', 'sendEmail']) expect(page).toContain(`name="${name}"`);
     expect(page).toContain('Send on WhatsApp');
   });
+
+  // Owner, 24 December 2026: "all name@karate.net.in for employee of kin" (src/lib/kin-staff-email.ts).
+  it('Karate India Network roles go only to accounts with their own name@karate.net.in address', async () => {
+    const ctx = await ctxOf(superId);
+    await expect(createAccount(db, ctx, { email: 'desk.person@example.com', typeKey: 'kin_admin' })).rejects.toMatchObject({ code: 'kin_email' });
+    await expect(createAccount(db, ctx, { fullName: 'Desk Person', typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
+    await expect(createAccount(db, ctx, { email: 'desk@karate.net.in.example.com', typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
+    const made = await createAccount(db, ctx, { email: 'Meera.Iyer@Karate.Net.In', typeKey: 'kin_admin', fullName: 'Meera Iyer' });
+    expect(made).toMatchObject({ email: 'meera.iyer@karate.net.in', signInId: null, role: 'KIN_ADMIN' });
+    // An existing account: the role is refused without the address, given with it.
+    const own = (await createUser(db, { email: 'someone@example.com', password: 'correct horse battery staple 8' } as any)).id;
+    await expect(addRole(db, ctx, { userId: own, typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
+    const kin = (await createUser(db, { email: 'ravi.das@karate.net.in', password: 'correct horse battery staple 8' } as any)).id;
+    await expect(addRole(db, ctx, { userId: kin, typeKey: 'kin_staff' })).resolves.toBeTruthy();
+    // Other roles are unchanged: any email will do.
+    await expect(addRole(db, ctx, { userId: own, typeKey: 'support', scopeType: 'national' })).resolves.toBeTruthy();
+  });
+
+  it('KIN staff get their sign-in details in KIN’s words, from KIN’s mailbox', async () => {
+    const { credentialMessage } = await import('../src/db/accounts');
+    const m = credentialMessage({ fullName: 'Meera Iyer', email: 'meera.iyer@karate.net.in', password: 'Abc234-Def567-Ghj892', federationId: 'MMAKF-MEM-2026-000999', role: 'KIN_ADMIN' });
+    expect(m.subject).toBe('Your Karate India Network account');
+    expect(m.text).toContain('https://www.karate.net.in/sign-in');
+    expect(m.text).toContain('https://www.karate.net.in/recover');
+    expect(m.text).toContain('Sign in with your email: meera.iyer@karate.net.in');
+    expect(m.text).toContain('Temporary password: Abc234-Def567-Ghj892');
+    expect(m.text).not.toMatch(/MMAKF|mmakf/);
+    const api = readFileSync('src/pages/api/admin/accounts.ts', 'utf8');
+    expect(api).toContain("brand: isKinStaffRole(r.role) ? 'kin' : 'mmakf'");
+  });
 });

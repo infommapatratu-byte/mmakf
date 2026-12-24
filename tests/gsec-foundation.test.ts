@@ -3,6 +3,8 @@
 // sensitive changes, and the tamper-evident audit — on a throwaway PGlite with
 // every migration. Section 38's first required test is here: an ordinary KIN
 // or MMAKF administrator, the super administrator included, gets nothing.
+// KIN staff use their own name@karate.net.in (owner, 24 December 2026), so the
+// people here have such addresses, and an account without one is turned away.
 process.env.ADMIN_SESSION_SECRET = 'gsec-foundation-secret-0123456789abcdef';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -42,7 +44,7 @@ const code = (userId: number, when: Date) => totp(secrets.get(userId)!, when);
 const bootstrap = (input: { email: string; displayName: string; operator: string }, now: Date) =>
   client.transaction((tx) => bootstrapFirstDirector((text, params) => tx.query(text, params as any[]).then((r) => r.rows as any[]), input, now));
 
-let SUPER: number, KINADM: number, FEDADM: number, DIR: number, DIR2: number, ANALYST: number, NOMFA: number;
+let SUPER: number, KINADM: number, FEDADM: number, DIR: number, DIR2: number, ANALYST: number, NOMFA: number, OUTSIDE: number;
 
 beforeAll(async () => {
   client = new PGlite();
@@ -50,13 +52,14 @@ beforeAll(async () => {
   for (const f of readdirSync('drizzle').filter((x) => x.endsWith('.sql')).sort()) {
     for (const st of read(`drizzle/${f}`).split('--> statement-breakpoint')) if (st.trim()) await client.exec(st.trim());
   }
-  SUPER = await account('root@example.test', ['SUPER_ADMIN']);
-  KINADM = await account('kin@example.test', ['KIN_ADMIN']);
-  FEDADM = await account('fed@example.test', ['FEDERATION_ADMIN']);
-  DIR = await account('director@example.test');
-  DIR2 = await account('director2@example.test');
-  ANALYST = await account('analyst@example.test');
-  NOMFA = await account('nomfa@example.test', [], false);
+  SUPER = await account('root@karate.net.in', ['SUPER_ADMIN']);
+  KINADM = await account('desk@karate.net.in', ['KIN_ADMIN']);
+  FEDADM = await account('fed@karate.net.in', ['FEDERATION_ADMIN']);
+  DIR = await account('director@karate.net.in');
+  DIR2 = await account('director2@karate.net.in');
+  ANALYST = await account('analyst@karate.net.in');
+  NOMFA = await account('nomfa@karate.net.in', [], false);
+  OUTSIDE = await account('personal@example.test', ['SUPER_ADMIN']);
 });
 
 describe('configuration: no domain is written into the code', () => {
@@ -82,6 +85,7 @@ describe('configuration: no domain is written into the code', () => {
 
 describe('the separate directory', () => {
   it('ATTACK: the super administrator, a KIN administrator and a federation administrator get nothing', async () => {
+    // All three sign in with karate.net.in addresses: what stops them is the directory, not the address.
     for (const u of [SUPER, KINADM, FEDADM]) {
       const a = await gsecAccess(db, me(u), T0);
       expect(a, String(u)).toEqual({ ok: false, reason: 'not_staff' });
@@ -96,12 +100,14 @@ describe('the separate directory', () => {
   });
 
   it('the first director is enrolled from the command line, once', async () => {
-    await expect(bootstrap({ email: 'nobody@example.test', displayName: 'Nobody', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'no_account' });
-    const r = await bootstrap({ email: 'Director@Example.test', displayName: 'First Director', operator: 'owner' }, T0);
+    await expect(bootstrap({ email: 'nobody@karate.net.in', displayName: 'Nobody', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'no_account' });
+    // An account that exists, but not on KIN's domain: refused before it is looked up.
+    await expect(bootstrap({ email: 'personal@example.test', displayName: 'Personal', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'not_kin_email' });
+    const r = await bootstrap({ email: 'Director@Karate.Net.In', displayName: 'First Director', operator: 'owner' }, T0);
     expect(r.userId).toBe(DIR);
     const [b] = await db.select().from(s.gsecBindings).where(eq(s.gsecBindings.id, r.bindingId));
     expect(b.role).toBe('GSEC_DIRECTOR');
-    await expect(bootstrap({ email: 'director2@example.test', displayName: 'Second', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'already_bootstrapped' });
+    await expect(bootstrap({ email: 'director2@karate.net.in', displayName: 'Second', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'already_bootstrapped' });
     // A refused attempt leaves nothing behind.
     expect(await db.select().from(s.gsecStaff)).toHaveLength(1);
     const a = await gsecAccess(db, me(DIR), T0);
@@ -111,7 +117,7 @@ describe('the separate directory', () => {
 
   it('a member with a role but no two-step sign-in is held at the gate', async () => {
     const dir = await gsecAccess(db, me(DIR), T0);
-    const st = await enrolGsecStaff(db, dir, { email: 'nomfa@example.test', displayName: 'No Code Yet' }, T0);
+    const st = await enrolGsecStaff(db, dir, { email: 'nomfa@karate.net.in', displayName: 'No Code Yet' }, T0);
     expect(await gsecAccess(db, me(NOMFA), T0)).toEqual({ ok: false, reason: 'no_role' });
     await grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'Analyst for the pilot', code: code(DIR, at(60)) }, at(60));
     expect(await gsecAccess(db, me(NOMFA), at(61))).toEqual({ ok: false, reason: 'mfa_required' });
@@ -119,7 +125,7 @@ describe('the separate directory', () => {
 
   it('grants need a fresh code, a reason and another person; the code is single-use', async () => {
     const dir = await gsecAccess(db, me(DIR), at(120));
-    const st = await enrolGsecStaff(db, dir, { email: 'analyst@example.test', displayName: 'Analyst One' }, at(120));
+    const st = await enrolGsecStaff(db, dir, { email: 'analyst@karate.net.in', displayName: 'Analyst One' }, at(120));
     await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'Pilot analyst', code: '000000' }, at(120))).rejects.toMatchObject({ code: 'bad_code' });
     await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'NOT_A_ROLE', reason: 'Pilot analyst', code: code(DIR, at(120)) }, at(120))).rejects.toMatchObject({ code: 'bad_role' });
     await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'x', code: code(DIR, at(120)) }, at(120))).rejects.toMatchObject({ code: 'reason_required' });
@@ -135,12 +141,12 @@ describe('the separate directory', () => {
     for (const x of ['staff:read', 'staff:write', 'access:grant', 'audit:read'] as const) expect(gsecCan(an, x)).toBe(false);
     await expect(listGsecStaff(db, an, at(190))).rejects.toMatchObject({ code: 'forbidden' });
     await expect(listGsecAudit(db, an)).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(enrolGsecStaff(db, an, { email: 'kin@example.test', displayName: 'Sneaky' }, at(190))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(enrolGsecStaff(db, an, { email: 'desk@karate.net.in', displayName: 'Sneaky' }, at(190))).rejects.toMatchObject({ code: 'forbidden' });
   });
 
   it('an expired or revoked role closes the gate; the last director cannot be removed', async () => {
     const dir = await gsecAccess(db, me(DIR), at(240));
-    const st2 = await enrolGsecStaff(db, dir, { email: 'director2@example.test', displayName: 'Second Director' }, at(240));
+    const st2 = await enrolGsecStaff(db, dir, { email: 'director2@karate.net.in', displayName: 'Second Director' }, at(240));
     const b = await grantGsecRole(db, dir, { staffId: st2.id, role: 'GSEC_AUDITOR', reason: 'Audit for a week', expiresAt: at(3600).toISOString(), code: code(DIR, at(240)) }, at(240));
     expect((await gsecAccess(db, me(DIR2), at(300))).ok).toBe(true);
     expect(await gsecAccess(db, me(DIR2), at(3601))).toEqual({ ok: false, reason: 'no_role' });
@@ -175,6 +181,40 @@ describe('the separate directory', () => {
   });
 });
 
+describe('KIN’s own addresses only (owner: "all name@karate.net.in for employee of kin")', () => {
+  it('an account without a karate.net.in address is turned away before the directory is read, super administrator or not', async () => {
+    // The answer depends only on the person's own address: it says nothing about who is in the directory.
+    expect(await gsecAccess(db, me(OUTSIDE), at(600))).toEqual({ ok: false, reason: 'not_kin_email' });
+    const frame = read('src/components/kin/GsecFrame.astro');
+    expect(frame).toContain("access.reason === 'not_kin_email'");
+    expect(frame).toContain('signed in with their own {kinStaffAddress()} account');
+  });
+
+  it('only karate.net.in accounts can be added, and no look-alike gets through', async () => {
+    const dir = await gsecAccess(db, me(DIR), at(600));
+    for (const email of ['personal@example.test', 'someone@karate.net.in.evil.example', 'someone@evilkarate.net.in', 'someone@mail.karate.net.in']) {
+      await expect(enrolGsecStaff(db, dir, { email, displayName: 'Not KIN' }, at(600)), email).rejects.toMatchObject({ code: 'not_kin_email' });
+    }
+    // Nothing was added by the refusals.
+    expect((await gsecOverview(db, dir, at(600))).activeStaff).toBe(3);
+  });
+
+  it('the gate asks again each time, so a changed rule (KIN_STAFF_EMAIL_DOMAIN) takes effect at once', async () => {
+    const before = process.env.KIN_STAFF_EMAIL_DOMAIN;
+    try {
+      process.env.KIN_STAFF_EMAIL_DOMAIN = 'kin-elsewhere.example';
+      expect(await gsecAccess(db, me(DIR), at(610))).toEqual({ ok: false, reason: 'not_kin_email' });
+      // A value that is not a domain never switches the rule off: karate.net.in again.
+      process.env.KIN_STAFF_EMAIL_DOMAIN = 'not a domain';
+      expect((await gsecAccess(db, me(DIR), at(611))).ok).toBe(true);
+      expect(await gsecAccess(db, me(OUTSIDE), at(611))).toEqual({ ok: false, reason: 'not_kin_email' });
+    } finally {
+      if (before === undefined) delete process.env.KIN_STAFF_EMAIL_DOMAIN; else process.env.KIN_STAFF_EMAIL_DOMAIN = before;
+    }
+    expect((await gsecAccess(db, me(DIR), at(612))).ok).toBe(true);
+  });
+});
+
 describe('the audit chain', () => {
   it('links every row to the one before, and verifies', async () => {
     const v = await verifyGsecAudit(db);
@@ -184,7 +224,7 @@ describe('the audit chain', () => {
     for (let i = 1; i < rows.length; i++) expect(rows[i].prevHash).toBe(rows[i - 1].hash);
     expect(rows.map((r: any) => r.action)).toEqual(expect.arrayContaining(['director.bootstrap', 'staff.enrol', 'role.grant', 'role.revoke', 'staff.offboard']));
     // No email address or free text from a form in the audit: references only.
-    expect(JSON.stringify(rows)).not.toMatch(/@example\.test|Contract ended|Pilot analyst/);
+    expect(JSON.stringify(rows)).not.toMatch(/@karate\.net\.in|@example\.test|Contract ended|Pilot analyst/);
   });
 
   it('ATTACK: rows cannot be edited or deleted, and a forged row breaks the chain', async () => {

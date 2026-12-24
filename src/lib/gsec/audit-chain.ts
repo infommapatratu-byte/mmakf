@@ -5,6 +5,7 @@
 // application share one definition of a row's hash: a row written by either
 // verifies with verifyGsecAudit (src/db/gsec.ts).
 import crypto from 'node:crypto';
+import { isKinStaffEmail, kinStaffAddress } from '../kin-staff-email.ts';
 
 // No parameter properties: Node runs this file with its types stripped (scripts/gsec-bootstrap.ts).
 export class GsecError extends Error {
@@ -58,6 +59,7 @@ export async function bootstrapFirstDirector(
   if (Number(dirs?.n ?? 0) > 0) throw new GsecError('already_bootstrapped', 'A director is already in force; directors are now made inside the security administration.');
   const email = String(input.email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new GsecError('bad_email', 'Give the email address of the director’s account.');
+  if (!isKinStaffEmail(email)) throw new GsecError('not_kin_email', `The director’s account must use a ${kinStaffAddress()} address. Make that account at www.mmakf.in/register, then name it.`);
   const [user] = await run('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
   if (!user) throw new GsecError('no_account', 'No account uses that email. Use the email of an account that signs in at karate.net.in (accounts are made at www.mmakf.in/register, or by an operator with npm run user:create).');
   const name = String(input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);

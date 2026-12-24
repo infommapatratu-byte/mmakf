@@ -222,7 +222,7 @@ export function kinSmtpConfig(): { host: string; port: number; secure: boolean; 
 export function kinMailStatus(): { configured: boolean; reason: string } {
   const kin = kinSmtpConfig();
   return kin
-    ? { configured: true, reason: `Password links, codes and "password changed" notices asked for on karate.net.in go from Karate India Network's own mailbox, ${kin.user}, via ${kin.host}. Its other email still goes from the federation mailbox.` }
+    ? { configured: true, reason: `Password links, codes and "password changed" notices asked for on karate.net.in, and KIN staff sign-in details, go from Karate India Network's own mailbox, ${kin.user}, via ${kin.host}. Its other email still goes from the federation mailbox.` }
     : { configured: false, reason: "Karate India Network has no mailbox of its own yet, so its email goes from the federation mailbox. To send it from connect@karate.net.in, add KIN_SMTP_USER, KIN_SMTP_PASS and KIN_EMAIL_FROM in Vercel's Production settings." };
 }
 

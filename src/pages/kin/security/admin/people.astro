@@ -18,6 +18,7 @@ import {
 } from '@/db/gsec';
 import { gsecPath } from '@/lib/gsec/config';
 import { GSEC_ROLES, GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
+import { kinStaffAddress, kinStaffDomains } from '@/lib/kin-staff-email';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
@@ -156,11 +157,11 @@ const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'n
         {canWrite && (
           <>
             <h2>Add a person</h2>
-            <p class="k-small">Use the email the person signs in with on karate.net.in. Adding them gives no access; a role does, once their two-step sign-in is on.</p>
+            <p class="k-small">Use the person’s own {kinStaffAddress()} address. Adding them gives no access; a role does, once their two-step sign-in is on.</p>
             <form method="post" class="k-form">
               <input type="hidden" name="op" value="enrol" />
               <div class="k-form-2">
-                <div class="k-field"><label for="en-email">Account email</label><input class="k-input" id="en-email" name="email" type="email" required autocomplete="off" maxlength="200" /></div>
+                <div class="k-field"><label for="en-email">Account email</label><input class="k-input" id="en-email" name="email" type="email" required autocomplete="off" maxlength="200" placeholder={`name@${kinStaffDomains()[0]}`} /></div>
                 <div class="k-field"><label for="en-name">Name in the directory</label><input class="k-input" id="en-name" name="displayName" required minlength="2" maxlength="120" autocomplete="off" /></div>
               </div>
               <div><button class="k-btn" type="submit">Add</button></div>

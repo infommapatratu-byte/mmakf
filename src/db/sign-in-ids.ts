@@ -14,6 +14,8 @@
 //     their member number (MMAKF-MEM-2026-000123) or their phone number. An
 //     account made for someone with no email keeps its member number in the
 //     required users.email; it has no '@', so nothing mistakes it for a mailbox.
+//     Karate India Network staff's own email is their name@karate.net.in
+//     (owner, 24 December 2026; src/lib/kin-staff-email.ts).
 //
 // NOBODY IS LOCKED OUT. A name an account stops carrying (a learner's old
 // name@mmakf.in, a staff member's plain name before it was given a department)

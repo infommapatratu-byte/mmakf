@@ -24,12 +24,19 @@ import * as s from '@/db/schema';
 import { mfaEnrolled, verifyLoginCode } from '@/db/mfa-accounts';
 import { GSEC_ROLES, actionsOf, isGsecRole, type GsecAction, type GsecRole } from '@/lib/gsec/roles';
 import { GsecError, GSEC_AUDIT_GENESIS, GSEC_AUDIT_LOCK, gsecRowHash, bootstrapFirstDirector } from '@/lib/gsec/audit-chain';
+import { isKinStaffEmail, kinStaffAddress } from '@/lib/kin-staff-email';
 
 export { GsecError, bootstrapFirstDirector, GSEC_ROLES };
 
 // ─── The gate ──────────────────────────────────────────────────────────────
 
-export type GsecDenial = 'signed_out' | 'not_staff' | 'suspended' | 'no_role' | 'mfa_required';
+/**
+ * not_kin_email: the account signed in is not one of KIN's own name@karate.net.in
+ * accounts (src/lib/kin-staff-email.ts). Asked before the directory is read, so
+ * the answer depends only on the person's own address and says nothing about
+ * who is in the directory.
+ */
+export type GsecDenial = 'signed_out' | 'not_kin_email' | 'not_staff' | 'suspended' | 'no_role' | 'mfa_required';
 export type GsecAccess =
   | { ok: true; userId: number; staffId: number; displayName: string; roles: GsecRole[]; actions: Set<GsecAction> }
   | { ok: false; reason: GsecDenial };
@@ -51,6 +58,8 @@ async function rolesInForce(db: DB, staffId: number, now: Date): Promise<GsecRol
 export async function gsecAccess(db: DB, identity: IdentityLike | null, now = new Date()): Promise<GsecAccess> {
   const userId = identity?.via === 'user' ? identity.principal?.userId ?? null : null;
   if (!userId) return { ok: false, reason: 'signed_out' };
+  const [account] = await db.select({ email: s.users.email }).from(s.users).where(eq(s.users.id, userId)).limit(1);
+  if (!isKinStaffEmail(account?.email)) return { ok: false, reason: 'not_kin_email' };
   const [staff] = await db.select().from(s.gsecStaff).where(eq(s.gsecStaff.userId, userId)).limit(1);
   if (!staff || staff.status === 'offboarded') return { ok: false, reason: 'not_staff' };
   if (staff.status !== 'active') return { ok: false, reason: 'suspended' };
@@ -128,6 +137,7 @@ const reasonOf = (v: unknown) => {
 async function userByEmail(db: DB, email: unknown) {
   const e = String(email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new GsecError('bad_email', 'Enter the email address of the person’s account.');
+  if (!isKinStaffEmail(e)) throw new GsecError('not_kin_email', `Only ${kinStaffAddress()} accounts can be added.`);
   const [u] = await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(sql`lower(${s.users.email}) = ${e}`).limit(1);
   if (!u) throw new GsecError('no_account', 'No account uses that email. Use the email the person signs in with on karate.net.in.');
   return u;

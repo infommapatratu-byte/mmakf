@@ -7,6 +7,7 @@
 import { gsecCan, type GsecAccess } from '@/db/gsec';
 import { gsecConfig, gsecPath } from '@/lib/gsec/config';
 import { GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
+import { kinStaffAddress } from '@/lib/kin-staff-email';
 
 interface Props { access: GsecAccess | null; current: 'overview' | 'people' | 'audit'; heading: string }
 const { access, current, heading } = Astro.props;
@@ -36,7 +37,9 @@ const nav = [
     ) : !access.ok ? (
       access.reason === 'mfa_required'
         ? <div class="k-note" role="alert"><p>This account needs two-step sign-in before the security administration opens. <a href="/security">Set it up</a>, then come back.</p></div>
-        : <div class="k-note" role="alert"><p>This account has no access to the security administration.</p></div>
+        : access.reason === 'not_kin_email'
+          ? <div class="k-note" role="alert"><p>The security administration is for KIN staff, signed in with their own {kinStaffAddress()} account. Sign out, then sign in with that account.</p></div>
+          : <div class="k-note" role="alert"><p>This account has no access to the security administration.</p></div>
     ) : (
       <slot />
     )}
