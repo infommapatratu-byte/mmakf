@@ -20,8 +20,11 @@ import {
 import {
   phaseOf, statusLine, actionsFor, countdownFor, placementFor, buildFlagship, defaultCampaign, factConflicts, datesIn, amountsIn,
   NKL_SECTIONS, carryTags, withTags, shareLinks, inviteFor, editionName, shortName, remaining, isMediaImage,
+  moreFor, ctaGroups, trackFor,
   type EditionFacts,
 } from '../src/lib/nkl-campaign';
+import { CAMPAIGN_ACTIONS, countable } from '../src/db/campaigns';
+import { kinLeagueLinks, leagueHref } from '../src/lib/kin-league';
 import type { Principal } from '../src/lib/rbac';
 
 const read = (p: string) => readFileSync(p, 'utf8');
@@ -65,12 +68,31 @@ describe('the stage of an edition', () => {
     const last = facts({ board: { ...facts().board!, current: { key: 'final', label: 'Final', endsOn: '2027-03-15', index: 2 } } });
     expect(statusLine(last, 'registration_regular')).toBe('Registration open · closes 15 March 2027');
     expect(statusLine(facts(), 'registration_late')).toBe('Late applications · until 25 March 2027, with approval');
-    expect(actionsFor(facts(), 'registration_early').map((a) => a.label)).toEqual(['Register Now', 'Register a Team', 'Explore the League']);
+    expect(actionsFor(facts(), 'registration_early').map((a) => a.label)).toEqual(['Register as Athlete', 'Register a Team', 'Explore Championship']);
     expect(actionsFor(facts({ disciplines: { kata: true, kumite: true, individual: true, team: false } }), 'registration_early').map((a) => a.kind)).toEqual(['register', 'explore']);
     expect(actionsFor(facts(), 'registration_closed').map((a) => a.kind)).toEqual(['explore']);
     expect(actionsFor(facts(), 'live')[0]).toMatchObject({ kind: 'live', href: '/live' });
     expect(actionsFor(facts(), 'results_final')[0]).toMatchObject({ label: 'Official results', href: '/competitions?event=7' });
     expect(actionsFor(facts(), 'results_provisional')[0].label).toBe('Provisional results');
+  });
+
+  it('puts the five actions on the first screen in the owner’s order, while each can still be used', () => {
+    // Owner, 24 December 2026: "Register as Athlete, Register a Team, Become a Sponsor, Coach Accreditation, Explore Championship".
+    const five = ['Register as Athlete', 'Register a Team', 'Become a Sponsor', 'Coach Accreditation', 'Explore Championship'];
+    const g = ctaGroups({ actions: actionsFor(facts(), 'registration_early'), more: moreFor(facts(), 'registration_early') });
+    expect([g.primary, ...g.second, ...g.links].map((a) => a.label)).toEqual(five);
+    expect([g.primary, ...g.second].map((a) => a.href)).toEqual(['/enter/MMAKF-EVT-2026-000001', '/compete/MMAKF-EVT-2026-000001']);
+    expect(g.links.map((a) => a.href)).toEqual(['/sponsorship?edition=MMAKF-EVT-2026-000001', '/national-karate-league/MMAKF-EVT-2026-000001#coaches', '/national-karate-league/MMAKF-EVT-2026-000001']);
+    expect([g.primary, ...g.second, ...g.links].map(trackFor)).toEqual(['click_register', 'click_team', 'click_sponsor', 'click_coach', 'click_explore']);
+    // Registration closed: the championship's page is the button; sponsoring and coaches stay until the first day.
+    const closed = ctaGroups({ actions: actionsFor(facts(), 'registration_closed'), more: moreFor(facts(), 'registration_closed') });
+    expect([closed.primary, ...closed.second, ...closed.links].map((a) => a.kind)).toEqual(['explore', 'sponsor', 'coach']);
+    // From the first day on there is nothing to sponsor or accredit; the results lead.
+    for (const p of ['live', 'results_provisional', 'results_final', 'archived'] as const) expect(moreFor(facts(), p), p).toEqual([]);
+    const results = ctaGroups({ actions: actionsFor(facts(), 'results_final'), more: moreFor(facts(), 'results_final') });
+    expect([results.primary, ...results.second, ...results.links].map((a) => a.kind)).toEqual(['results', 'explore']);
+    // Every count a click adds is one the endpoint keeps.
+    for (const a of ['click_sponsor', 'click_coach', 'kin_view', 'kin_click_register', 'kin_click_team', 'kin_click_explore', 'kin_click_sponsor', 'kin_click_coach', 'kin_click_other']) expect(CAMPAIGN_ACTIONS as readonly string[], a).toContain(a);
   });
 
   it('counts down to the first day in India, or to the deadline, and never past it', () => {
@@ -200,10 +222,11 @@ describe('short addresses and sharing', () => {
     expect(NKL_SECTIONS.eligibility.to!({ ...e, hasPolicy: false })).toMatch(/#cat-h$/);
     expect(NKL_SECTIONS.results.to!(e)).toBe('/competitions?event=7');
     expect(NKL_SECTIONS.sponsors.to!(e)).toBe('/national-karate-league/MMAKF-EVT-2026-000001/sponsorship');
+    expect(NKL_SECTIONS.coaches.to!(e)).toBe('/national-karate-league/MMAKF-EVT-2026-000001#coaches');
     for (const k of ['accommodation', 'travel', 'athletes', 'teams', 'media', 'volunteers']) expect(NKL_SECTIONS[k].to).toBeNull();
     // Every anchor the map uses is on the edition page or the fees component.
     const page = read('src/pages/national-karate-league/[code].astro') + read('src/components/RegistrationFees.astro');
-    for (const id of ['cat-h', 'aw-h', 'faq-h', 'pol-h', 'rf-h']) expect(page).toContain(`id="${id}"`);
+    for (const id of ['cat-h', 'aw-h', 'faq-h', 'pol-h', 'rf-h', 'coaches']) expect(page).toContain(`id="${id}"`);
   });
 
   it('passes the campaign tags on, and only clean ones', () => {
@@ -376,7 +399,7 @@ describe('the campaign’s anonymous counts', () => {
     expect(rep.byAction.find((r: any) => r.action === 'click_register').n).toBe(2);
     expect(rep.byAction.find((r: any) => r.action === 'hero_view').n).toBe(2);
     expect(rep.byRef).toEqual([{ ref: 'dj-01', n: 1 }]);
-    expect(rep.entries).toMatchObject({ started: 0, done: 0, stale: 0 });
+    expect(rep.entries).toMatchObject({ started: 0, done: 0, paid: 0, stale: 0 });
   });
 });
 
@@ -400,9 +423,12 @@ describe('wired into the site', () => {
     expect(hero).toContain('prefers-reduced-motion');
     expect(hero).toContain('saveData');
     expect(hero).not.toMatch(/class="[^"]*(carousel|slider)|setInterval\([^)]*slide/i);
+    // The floating menu dot glides clear of both rows; on a 360-pixel phone it sat on Explore Championship.
+    expect(hero).toContain('<div class="nf-actions" data-dock-avoid>');
+    expect(hero).toMatch(/<ul class="nf-more"[^>]*data-dock-avoid/);
   });
 
-  it('draws the strip, the masthead link and the phone button from one record, never on karate.net.in', () => {
+  it('draws the strip, the masthead link and the phone button from one record, and none of them on karate.net.in', () => {
     const base = read('src/layouts/Base.astro');
     expect(base).toContain('<NklStrip');
     expect(base).toContain('<NklMobileCta');
@@ -411,6 +437,49 @@ describe('wired into the site', () => {
     expect(base).toContain('placementFor(');
     expect(read('src/components/NklMobileCta.astro')).toContain('safe-area-inset-bottom');
     expect(read('src/components/NklMobileCta.astro')).toContain('data-dock-avoid');
+  });
+
+  it('puts the league first on karate.net.in too, in its own band, linking only to the league’s site with its tags', () => {
+    const v = buildFlagship(defaultCampaign('MMAKF-EVT-2026-000001'), facts(), NOW)!;
+    const { buttons, links } = kinLeagueLinks(v);
+    expect([...buttons, ...links].map((a) => a.label)).toEqual(['Register as Athlete', 'Register a Team', 'Become a Sponsor', 'Coach Accreditation', 'Explore Championship']);
+    for (const a of [...buttons, ...links]) {
+      const u = new URL(a.href);
+      expect(u.origin, a.label).toBe('https://www.mmakf.in');
+      expect([u.searchParams.get('utm_source'), u.searchParams.get('utm_medium'), u.searchParams.get('utm_campaign')], a.label).toEqual(['karate.net.in', 'referral', 'nkl2027']);
+      expect(a.track, a.label).toMatch(/^kin_click_(register|team|sponsor|coach|explore)$/);
+    }
+    // The tags go before the anchor, and the sponsor's edition is kept.
+    expect(links[1].href).toBe('https://www.mmakf.in/national-karate-league/MMAKF-EVT-2026-000001?utm_source=karate.net.in&utm_medium=referral&utm_campaign=nkl2027#coaches');
+    expect(links[0].href).toBe('https://www.mmakf.in/sponsorship?edition=MMAKF-EVT-2026-000001&utm_source=karate.net.in&utm_medium=referral&utm_campaign=nkl2027');
+    expect(() => leagueHref('https://elsewhere.example/x', 'nkl2027')).toThrow();
+    // First on the homepage (above the network's own hero) and on the events page; never waiting on a slow database.
+    const home = read('src/pages/kin/index.astro');
+    expect(home.indexOf('<KinNklBand')).toBeGreaterThan(-1);
+    expect(home.indexOf('<KinNklBand')).toBeLessThan(home.indexOf('<section class="k-hero k-hero-full"'));
+    expect(home).toContain('siteFlagship(db(), new Date(), { timeoutMs: 1500 })');
+    const events = read('src/pages/kin/events/index.astro');
+    expect(events.indexOf('<KinNklBand')).toBeGreaterThan(-1);
+    expect(events.indexOf('<KinNklBand')).toBeLessThan(events.indexOf('<KinPageHead'));
+    const band = read('src/components/kin/KinNklBand.astro');
+    expect(band).toContain('Organised by MMAKF');
+    expect(band).toContain('data-nkl-view="kin_view"');
+    expect(band).not.toMatch(/href="\//);
+    expect(band).not.toMatch(/<h1/);
+  });
+
+  it('explains on the edition page how a coach is accredited, and sends a sponsor to the edition asked for', () => {
+    const page = read('src/pages/national-karate-league/[code].astro');
+    expect(page).toContain('<section id="coaches"');
+    expect(page).toContain('<h2 id="coach-h">Coach accreditation</h2>');
+    expect(page).toContain('href="/join?role=INSTRUCTOR#apply"');
+    expect(page).toContain("['published', 'registration_open', 'registration_closed', 'check_in'].includes(v.status)");
+    // No accreditation fee is stated: it is shown with the fees once approved.
+    const coach = page.slice(page.indexOf('<section id="coaches"'), page.indexOf('</section>', page.indexOf('<section id="coaches"')));
+    expect(coach).not.toMatch(/₹|Rs\.?\s?\d|\d+\s?(rupees|INR)/i);
+    const go = read('src/pages/sponsorship.astro');
+    expect(go).toContain('const latest = editions.find((e) => e.code === asked) ?? editions[0];');
+    expect(go).toContain('withTags(code');
   });
 
   it('has its admin page, in the NKL tabs and the operations menu', () => {
@@ -424,7 +493,28 @@ describe('wired into the site', () => {
   it('answers the short addresses and the poster', () => {
     for (const f of ['src/pages/nkl/index.astro', 'src/pages/nkl/[year]/index.astro', 'src/pages/nkl/[year]/[section].astro', 'src/pages/nkl/[year]/poster.svg.ts', 'src/pages/api/campaign/event.ts']) expect(existsSync(f), f).toBe(true);
     expect(read('src/pages/nkl/[year]/poster.svg.ts')).toContain("'X-Content-Type-Options': 'nosniff'");
-    expect(read('src/pages/api/campaign/event.ts')).toContain("sec-gpc");
+    expect(read('src/pages/api/campaign/event.ts')).toContain('if (!countable(request.headers)) return done();');
+    expect(read('src/lib/nkl-track.ts')).toContain('(navigator as any).webdriver === true');
+  });
+
+  it('counts people only: not those who asked to go uncounted, nor crawlers, monitors or automated browsers', () => {
+    const h = (ua: string, extra: Record<string, string> = {}) => new Headers({ ...(ua ? { 'user-agent': ua } : {}), ...extra });
+    const phone = 'Mozilla/5.0 (Linux; Android 14; SM-A155F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    expect(countable(h(phone))).toBe(true);
+    expect(countable(h('Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'))).toBe(true);
+    expect(countable(h('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'))).toBe(true);
+    expect(countable(h(phone, { 'sec-gpc': '1' }))).toBe(false);
+    expect(countable(h(phone, { dnt: '1' }))).toBe(false);
+    for (const ua of [
+      '',
+      'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+      'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Chrome-Lighthouse',
+      'Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)',
+      'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)',
+      'curl/8.7.1', 'python-requests/2.32.3', 'node-fetch/1.0', 'axios/1.7.7',
+    ]) expect(countable(h(ua)), ua || '(no user agent)').toBe(false);
   });
 
   it('invites each audience on its own pages', () => {

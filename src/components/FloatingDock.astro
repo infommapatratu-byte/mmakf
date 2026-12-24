@@ -339,7 +339,9 @@ const DOTS = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ r, c })));
     // ── Staying out of the way ────────────────────────────────────────────
     function covers(atY: number): boolean {
       const s = size();
-      const points: Array<[number, number]> = [[x + s / 2, atY + s / 2], [x + 8, atY + 8], [x + s - 8, atY + 8], [x + 8, atY + s - 8], [x + s - 8, atY + s - 8]];
+      // The centre, the four corners of the round dot's box, and the dot's own top, bottom, left and right
+      // edges: with the corners alone its rim settled 6 px onto a button below it (390×664).
+      const points: Array<[number, number]> = [[x + s / 2, atY + s / 2], [x + 8, atY + 8], [x + s - 8, atY + 8], [x + 8, atY + s - 8], [x + s - 8, atY + s - 8], [x + s / 2, atY + 1], [x + s / 2, atY + s - 1], [x + 1, atY + s / 2], [x + s - 1, atY + s / 2]];
       for (const [px, py] of points) {
         for (const el of document.elementsFromPoint(px, py)) {
           if (dock.contains(el)) continue;

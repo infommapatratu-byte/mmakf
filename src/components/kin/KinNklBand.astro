@@ -1,0 +1,50 @@
+---
+// The National Karate League on karate.net.in's first screen (owner, 24
+// December 2026: "Make NKL 2027 prominently visible within the first screen of
+// BOTH websites on desktop and mobile", with "Register as Athlete, Register a
+// Team, Become a Sponsor, Coach Accreditation, Explore Championship").
+//
+// The league is organised by MMAKF and runs on its site, so every link goes
+// there (src/lib/kin-league.ts) and the organiser is named once, as the
+// organiser. Every fact is the edition's record as the campaign reads it
+// (src/db/campaigns.ts siteFlagship): a date or a city the record does not
+// confirm is not stated. Shown while the campaign is on; a page whose
+// database is slow goes without it rather than wait.
+import type { FlagshipView } from '@/lib/nkl-campaign';
+import { remaining } from '@/lib/nkl-campaign';
+import { kinLeagueLinks } from '@/lib/kin-league';
+
+interface Props { view: FlagshipView }
+const { view: v } = Astro.props;
+const { buttons, links } = kinLeagueLinks(v);
+const words = v.year ? v.name.replace(new RegExp(`\\s*${v.year}\\s*$`), '').trim() : v.name;
+const days = v.countdown ? remaining(v.countdown.target, new Date()).days : null;
+const open = v.phase.startsWith('registration_') && v.phase !== 'registration_closed';
+---
+<section class="k-nkl" aria-labelledby="k-nkl-h" data-nkl-view="kin_view">
+  <div class="k-wrap k-nkl-in">
+    <div class="k-nkl-text">
+      <p class="k-nkl-kicker">Championship <span aria-hidden="true">·</span> Organised by MMAKF</p>
+      <h2 class="k-nkl-h" id="k-nkl-h">{words}{v.year && <> <span>{v.year}</span></>}</h2>
+      <p class="k-nkl-facts"><span>{v.placeText ?? 'City to be confirmed'}</span> <span>{v.datesText ?? 'Dates to be confirmed'}</span></p>
+      <p class="k-nkl-status">
+        <span class:list={['k-nkl-dot', { 'k-nkl-dot-on': open }]} aria-hidden="true"></span>
+        <span>{v.status}{days != null && days > 0 && v.countdown && <> · <strong>{days} {days === 1 ? 'day' : 'days'}</strong> {v.countdown.label}</>}</span>
+      </p>
+    </div>
+    <div class="k-nkl-go">
+      <div class="k-nkl-btns">
+        {buttons.map((a, i) => <a class:list={['k-btn', { 'k-btn-line': i > 0 }]} href={a.href} data-nkl-track={a.track}>{a.label}</a>)}
+      </div>
+      {links.length > 0 && (
+        <ul class="k-nkl-links" aria-label="More about the championship">
+          {links.map((a) => <li><a href={a.href} data-nkl-track={a.track}>{a.label}</a></li>)}
+        </ul>
+      )}
+    </div>
+  </div>
+</section>
+
+<script>
+  import '@/lib/nkl-track';
+</script>

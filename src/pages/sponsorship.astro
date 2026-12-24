@@ -7,16 +7,21 @@
 import { isConfigured, db } from '@/db';
 import { seriesEditions } from '@/db/nkl';
 import { publicSponsorship } from '@/db/sponsors';
+import { withTags } from '@/lib/nkl-campaign';
 
 export const prerender = false;
 let code: string | null = null;
 try {
   if (isConfigured()) {
-    const latest = ((await seriesEditions(db())) as any[])[0];
+    // ?edition=<code> (the campaign's "Become a Sponsor") names the edition; else the newest.
+    const editions = (await seriesEditions(db())) as any[];
+    const asked = Astro.url.searchParams.get('edition');
+    const latest = editions.find((e) => e.code === asked) ?? editions[0];
     if (latest && (await publicSponsorship(db(), latest.id)).packages.length > 0) code = latest.code;
   }
 } catch { code = null; }
-return Astro.redirect(code
+// The campaign's tags go along, so a sponsor's visit is still counted by where it came from.
+return Astro.redirect(withTags(code
   ? `/national-karate-league/${encodeURIComponent(code)}/sponsorship`
-  : `/support?about=sponsorship&subject=${encodeURIComponent('Sponsoring an MMAKF event')}`, 302);
+  : `/support?about=sponsorship&subject=${encodeURIComponent('Sponsoring an MMAKF event')}`, Astro.url.searchParams), 302);
 ---

@@ -10,12 +10,14 @@
 // for a visitor who has not asked for reduced motion or reduced data. No
 // carousel; the league is the first screen.
 import type { FlagshipView } from '@/lib/nkl-campaign';
-import { remaining, DEFAULT_HERO } from '@/lib/nkl-campaign';
+import { remaining, DEFAULT_HERO, ctaGroups, trackFor } from '@/lib/nkl-campaign';
 
 interface Props { view: FlagshipView; preview?: boolean }
 const { view: v, preview = false } = Astro.props;
-const primary = v.actions[0];
-const rest = v.actions.slice(1);
+// Register as Athlete and Register a Team as buttons; Become a Sponsor, Coach
+// Accreditation and Explore Championship as the links under them (owner, 24
+// December 2026), all on the first screen.
+const { primary, second, links } = ctaGroups(v);
 const left = v.countdown ? remaining(v.countdown.target, new Date()) : null;
 const pad = (n: number) => String(n).padStart(2, '0');
 const titleWords = v.facts.title.replace(new RegExp(`\\s*${v.year ?? '\\b\\B'}\\s*$`), '').trim() || 'National Karate League';
@@ -59,11 +61,14 @@ const titleWords = v.facts.title.replace(new RegExp(`\\s*${v.year ?? '\\b\\B'}\\
       )}
       <p class="nf-status"><span class:list={['nf-dot', { 'nf-dot-on': v.phase.startsWith('registration_') && v.phase !== 'registration_closed' }]} aria-hidden="true"></span>{v.status}</p>
       <div class="nf-actions" data-dock-avoid>
-        <a class="nf-btn nf-btn-primary" href={primary.href} data-nkl-track={`click_${primary.kind === 'register' ? 'register' : primary.kind === 'team' ? 'team' : primary.kind === 'explore' ? 'explore' : 'other'}`}>{primary.label}</a>
-        {rest.map((a) => (
-          <a class:list={['nf-btn', a.kind === 'explore' ? 'nf-btn-text' : 'nf-btn-line']} href={a.href} data-nkl-track={a.kind === 'team' ? 'click_team' : a.kind === 'explore' ? 'click_explore' : 'click_other'}>{a.label}</a>
-        ))}
+        <a class="nf-btn nf-btn-primary" href={primary.href} data-nkl-track={trackFor(primary)}>{primary.label}</a>
+        {second.map((a) => <a class="nf-btn nf-btn-line" href={a.href} data-nkl-track={trackFor(a)}>{a.label}</a>)}
       </div>
+      {links.length > 0 && (
+        <ul class="nf-more" aria-label="More about the championship" data-dock-avoid>
+          {links.map((a) => <li><a href={a.href} data-nkl-track={trackFor(a)}>{a.label}</a></li>)}
+        </ul>
+      )}
       {v.countdown && left && (
         <div class="nf-count" data-countdown={v.countdown.target}>
           <p class="nf-count-h" id="nf-count-h">{v.countdown.label}</p>
@@ -155,8 +160,11 @@ const titleWords = v.facts.title.replace(new RegExp(`\\s*${v.year ?? '\\b\\B'}\\
   .nf-btn-primary:hover, .nf-btn-primary:focus-visible { background: var(--nf-red-2); color: #fff; }
   .nf-btn-line { border: 1px solid rgba(255, 255, 255, .55); color: #fff; flex: 1 1 auto; }
   .nf-btn-line:hover, .nf-btn-line:focus-visible { border-color: #fff; background: rgba(255, 255, 255, .08); color: #fff; }
-  .nf-btn-text { color: var(--nf-gold); padding: 0 4px; min-height: 44px; }
-  .nf-btn-text:hover, .nf-btn-text:focus-visible { color: #f0d488; text-decoration: underline; text-underline-offset: 4px; }
+  /* The three links under the buttons: one row where it fits, gold on charcoal, plain until pointed at. */
+  .nf-more { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 8px 0 0; padding: 0; list-style: none; }
+  .nf-more a { display: inline-flex; align-items: center; min-height: 40px; color: var(--nf-gold); font-family: var(--font-display); font-size: .84rem; letter-spacing: .1em; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
+  .nf-more a:hover, .nf-more a:focus-visible { color: #f0d488; text-decoration: underline; text-underline-offset: 4px; }
+  .nf-more a:focus-visible { outline: 2px solid var(--nf-gold); outline-offset: 3px; }
   .nf-btn:focus-visible { outline: 2px solid var(--nf-gold); outline-offset: 3px; }
   .nf-count { order: 2; margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, .14); }
   .nf-count-h { margin: 0 0 8px; font-size: .74rem; letter-spacing: .2em; text-transform: uppercase; color: #bdb6ab; }
@@ -165,6 +173,19 @@ const titleWords = v.facts.title.replace(new RegExp(`\\s*${v.year ?? '\\b\\B'}\\
   .nf-count-list strong { font-family: var(--font-display); font-weight: 500; font-size: clamp(1.6rem, 7vw, 2.4rem); line-height: 1; color: #fff; font-variant-numeric: tabular-nums; }
   .nf-count-list span { margin-top: 4px; font-size: .7rem; letter-spacing: .16em; text-transform: uppercase; color: #bdb6ab; }
   .nf-calm .nf-sec { display: none; }
+  /* Phones: all five actions on the first screen (owner, 24 December 2026). The two registrations side by
+     side, the three links in one row under them, each label free to take two lines; one column each per
+     action there is, so a phase with fewer actions fills the row. */
+  @media (max-width: 699px) {
+    .nf-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+    .nf-btn { padding: 4px 10px; font-size: .8rem; letter-spacing: .06em; line-height: 1.15; white-space: normal; text-align: center; }
+    .nf-more { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+    .nf-more li { display: flex; }
+    .nf-more a { flex: 1; justify-content: center; min-height: 44px; padding: 4px 6px; border: 1px solid rgba(215, 180, 94, .45); border-radius: 6px; font-family: inherit; font-size: .78rem; font-weight: 600; letter-spacing: 0; line-height: 1.2; text-transform: none; text-align: center; white-space: normal; }
+  }
+  /* Short phones: the photograph gives way first, so the name, the facts and the actions still fit. */
+  @media (max-width: 699px) and (max-height: 760px) { .nf-media { height: 18svh; min-height: 96px; } }
+  @media (max-width: 699px) and (max-height: 600px) { .nf-media { height: 14svh; min-height: 72px; } }
 
   /* Tablets held upright: the same band, taller; the format line back under the place and dates. */
   @media (min-width: 700px) {

@@ -36,7 +36,8 @@ record (`factConflicts` in `src/lib/nkl-campaign.ts`).
 
 | Where | What | When |
 |---|---|---|
-| Homepage | A full-width hero as the first screen: "MMAKF presents", the edition's name and year, city, dates, individual/team and kata/kumite (from its categories), the stage, Register Now / Register a Team / Explore the League, and a countdown. The federation's introduction (tagline, Register, search) follows straight after it. | While the campaign is on and "homepage first screen" is ticked |
+| Homepage | A full-width hero as the first screen: "MMAKF presents", the edition's name and year, city, dates, individual/team and kata/kumite (from its categories), the stage, the five actions in the owner's order (24 December 2026) — Register as Athlete, Register a Team, Become a Sponsor, Coach Accreditation, Explore Championship — and a countdown. Sponsor and coach show until the event starts. The federation's introduction (tagline, Register, search) follows straight after it. | While the campaign is on and "homepage first screen" is ticked |
+| karate.net.in home and events pages | A band above the page's own hero: "Championship · Organised by MMAKF", the name and year, place, dates, stage, days to the first day, and the same five actions. Every link is an absolute www.mmakf.in address tagged `utm_source=karate.net.in&utm_medium=referral&utm_campaign=nkl2027` (`src/lib/kin-league.ts`). | Whenever the homepage hero would show (`siteFlagship`, 1.5 s limit; hidden if the database is slow or down) |
 | Every public MMAKF page | A one-line strip under the masthead: NKL 2027, city, dates, stage, and the right action | Not on the homepage while its hero is on, not on the league's own pages, not on forms or payments |
 | Masthead | An "NKL 2027" link in the bar, outside the menu, with a green dot while registration is open; first item in the menu panel; a footer link | Hidden on phones narrower than 400 px, where the phone button does the job |
 | Phones and small tablets | A register button at the foot of the screen, clear of the safe areas and the floating dock; it hides while typing, while the homepage hero's own button is visible and while the menu is open, and stays closed for the visit once dismissed | While registration is open; never on forms, payments or account pages |
@@ -150,6 +151,9 @@ Indian state the request came from (Vercel's header), as a count per day.
 
 - There is no cookie and no identifier.
 - Nothing is sent when the browser sends Global Privacy Control or Do Not Track.
+- Only people are counted: a browser driven by a program (`navigator.webdriver`) sends nothing, and the endpoint drops crawlers, monitors, scripts and headless browsers by their user agent (`countable` in `src/db/campaigns.ts`). Our own checks of the live site are therefore not in the figures.
+- karate.net.in's band is counted apart: `kin_view` and `kin_click_*`.
+- The admin report's "Entries paid" counts entries with an active fee entitlement (refunds revoke it); free entries are not in it.
 - Requests are rate-limited.
 
 The figures are a floor, not a total.
@@ -182,7 +186,11 @@ Both migrations only add things.
   - `tests/nkl-campaign.test.ts`
 - **Changed:**
   - `src/layouts/Base.astro`: strip, bar link, menu item, footer link, phone
-    button. Never on karate.net.in or the operations surface.
+    button. Never on karate.net.in (which has its own band, below) or the
+    operations surface.
+  - `src/components/kin/KinNklBand.astro`, `src/lib/kin-league.ts`,
+    `src/pages/kin/index.astro`, `src/pages/kin/events/index.astro`,
+    `src/styles/kin.css`: karate.net.in's band (24 December 2026).
   - `src/pages/index.astro`: the hero first; the federation introduction under
     it without repeating the photograph.
   - `src/pages/national-karate-league/[code].astro`: sharing, card, search
@@ -198,8 +206,9 @@ Both migrations only add things.
 
 Registration (`/enter`, `/compete`), payments, the fee register, edition
 settings, awards, sponsors, draws, results, the edition page's content and
-structured data, the federation's homepage sections, the floating dock and
-karate.net.in are all unchanged in behaviour.
+structured data and the federation's homepage sections are unchanged in
+behaviour. The floating dock keeps clear of the hero's link row and tests its
+round rim, not only its corners. karate.net.in gained only the band.
 
 The strip sits under the masthead rather than above it. The masthead is fixed,
 so a strip above it would also have to be fixed and would cost every phone
@@ -216,6 +225,7 @@ On 23 December 2026, on a local build with a throwaway database:
 The walk-through covered:
 
 - **Five widths**: phone 390 × 664, small 360 × 640, tablet 768 × 1024, desk 1440 × 900, laptop 1280 × 720. The name, dates, place and Register button sit above the fold at each.
+- **24 December 2026, both sites**: twelve sizes from 320 × 568 to 1920 × 1080 on www.mmakf.in's homepage and karate.net.in's home and events pages. The name and all five actions are inside the first screen at every size, and a grid of hit-tests inside each action finds nothing floating over it (the dock had sat on Explore Championship at 360 × 640).
 - **Layout**: no sideways scroll; at 1000 px and wider, the words stand clear of the athletes in the picture.
 - **The phone register button**: it waits while the hero's own button is on screen. It stays out of the way of forms, of typing (including a field focused on arrival, as on /search) and of the dock.
 - **The strip** keeps to two lines on a phone.
@@ -232,7 +242,7 @@ How the first screen is laid out:
 
 | Item | Needs |
 |---|---|
-| QR codes linking to the registration page | A QR library. Adding one needs the owner's approval. The tagged "for a QR code" link is ready in the kit. |
+| Downloadable QR codes per coach and academy | No library is needed: `src/lib/qr.ts` encodes QR codes in the repository. The referral links and their download page are the next batch. |
 | Hindi and Assamese pages | Reviewed translations from the office. Machine translation would be AI content and would need review and disclosure first. |
 | Hero video, campaign photography | Licensed footage or the federation's own photographs, uploaded under `/media/nkl/`. |
 | Shareable graphics per result, medal or academy | Built on the poster pattern once draws and results exist. |
@@ -250,4 +260,3 @@ How the first screen is laid out:
    stage line and the deadline countdown follow them.
 4. Provide photographs or video you hold the rights to, if the default
    photograph is to be replaced.
-5. Decide on the QR library.

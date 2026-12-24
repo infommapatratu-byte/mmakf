@@ -7,6 +7,9 @@ import KinPageHead from '@/components/kin/KinPageHead.astro';
 import { isConfigured, db } from '@/db';
 import { seriesEditions, publicEdition } from '@/db/nkl';
 import { KIN_ORIGIN } from '@/lib/kin';
+import { siteFlagship } from '@/db/campaigns';
+import KinNklBand from '@/components/kin/KinNklBand.astro';
+import type { FlagshipView } from '@/lib/nkl-campaign';
 
 export const prerender = false;
 const TYPES = [
@@ -33,8 +36,12 @@ const eventsLd = listed.filter((e) => e.confirmedStart).map((e) => ({
   ...(e.facts.city.confirmed ? { location: { '@type': 'Place', name: e.facts.venue.confirmed ? e.facts.venue.value : e.facts.city.value, address: { '@type': 'PostalAddress', addressLocality: e.facts.city.value, addressCountry: 'IN' } } } : {}),
 }));
 const crumbs = [{ name: 'Events', url: '/events' }];
+// The National Karate League first, as on the homepage (src/components/kin/KinNklBand.astro).
+let league: FlagshipView | null = null;
+try { league = isConfigured() ? await siteFlagship(db(), new Date(), { timeoutMs: 1500 }) : null; } catch { league = null; }
 ---
 <KinLayout title={type ? `${type.label} — Karate events` : 'Karate events'} description="Karate championships, leagues, camps, seminars, workshops and corporate events. Only confirmed events are listed, with their dates and venues as they are confirmed." path="/events" breadcrumbs={crumbs} jsonLd={eventsLd}>
+  {league?.active && <KinNklBand view={league} />}
   <KinPageHead eyebrow="Events" title={type ? type.label : 'Events'} lead="Championships, leagues, camps, seminars and workshops. Only confirmed events are listed here." crumbs={crumbs} />
   <div class="k-band">
     <div class="k-wrap">

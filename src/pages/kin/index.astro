@@ -11,12 +11,19 @@ import { readKinFees, kinProgrammePrice, kinPriceLine } from '@/lib/kin-fees';
 import { isConfigured, db } from '@/db';
 import { seriesEditions, publicEdition } from '@/db/nkl';
 import { PHOTO_CREDITS, needsCredit } from '@/data/photo-credits';
+import { siteFlagship } from '@/db/campaigns';
+import KinNklBand from '@/components/kin/KinNklBand.astro';
+import type { FlagshipView } from '@/lib/nkl-campaign';
 
 export const prerender = false;
 
 let editions: Array<ReturnType<typeof publicEdition>> = [];
 try { editions = isConfigured() ? ((await seriesEditions(db())) as any[]).slice(0, 2).map(publicEdition) : []; } catch { editions = []; }
 const fact = (f: any) => (f.confirmed ? f.value : f.proposed ? `${f.proposed} (proposed)` : 'to be confirmed');
+// The National Karate League first, while its campaign is on (owner, 24
+// December 2026). A slow database means the page goes without it, not waits.
+let league: FlagshipView | null = null;
+try { league = isConfigured() ? await siteFlagship(db(), new Date(), { timeoutMs: 1500 }) : null; } catch { league = null; }
 
 // Six programmes and what they cost, read from the approved register. The band
 // is left out while the register cannot be read.
@@ -41,6 +48,7 @@ const credits = [hero, ...pillars.map((p) => p.img)].filter((c: any) => c && 'au
 const people = ['Students and practitioners', 'Athletes and competitors', 'Instructors and coaches', 'Academies and dojos', 'Technical officials', 'Educational institutions', 'Corporate organisations', 'Partners and contributors'];
 ---
 <KinLayout title="Karate India Network — Karate India. Move forward." description="Karate India Network: a national-facing institutional network bringing together Karate learning, training, progression, instructors, academies, organisations, events and development programmes." path="/">
+  {league?.active && <KinNklBand view={league} />}
   <section class="k-hero k-hero-full" aria-labelledby="k-hero-h">
     <img class="k-hero-bg" src={hero.src} srcset={hero.srcset} sizes="100vw" alt="A karate class of black and coloured belts doing kihon with a shout of kiai" width="1600" height="767" fetchpriority="high" />
     <div class="k-wrap k-hero-inner">

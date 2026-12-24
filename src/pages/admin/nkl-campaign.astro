@@ -125,8 +125,10 @@ const STATE_LABEL: Record<string, string> = { draft: 'Draft', published: 'Live',
 const sum = (action: string) => report?.byAction.find((r: any) => r.action === action)?.n ?? 0;
 const sumOf = (list: string[]) => list.reduce((t, a) => t + Number(sum(a)), 0);
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : '—');
-const views = sumOf(['hero_view', 'strip_view', 'invite_view']);
-const clicks = sumOf(['click_register', 'click_team', 'click_explore', 'click_strip', 'click_nav', 'click_invite', 'click_mobile_cta']);
+const views = sumOf(['hero_view', 'strip_view', 'invite_view', 'kin_view']);
+// karate.net.in's band (src/components/kin/KinNklBand.astro) is counted with its own names.
+const kinClicks = CAMPAIGN_ACTIONS.filter((a) => a.startsWith('kin_click_'));
+const clicks = sumOf(['click_register', 'click_team', 'click_explore', 'click_sponsor', 'click_coach', 'click_strip', 'click_nav', 'click_invite', 'click_mobile_cta', ...kinClicks]);
 const shares = CAMPAIGN_ACTIONS.filter((a) => a.startsWith('share_'));
 const deviceRows = ['mobile', 'tablet', 'desktop'].map((d) => {
   const v = (report?.byDevice ?? []).filter((r: any) => r.device === d);
@@ -275,8 +277,8 @@ const fieldLabel: Record<string, string> = { headline: 'Headline', stripText: 'S
         <h2 id="rep-h">Report, last {report.days} days</h2>
         <p class="nk-dim">Counted without cookies or identifiers, and not at all for browsers that ask not to be tracked, so the figures are a floor, not a total. Entries are counted from the register.</p>
         <div class="nk-kpis">
-          <div class="nk-kpi"><span>Seen</span><strong>{views}</strong><em>homepage {sum('hero_view')} · strip {sum('strip_view')} · invitations {sum('invite_view')} · edition page {sum('edition_view')}</em></div>
-          <div class="nk-kpi"><span>Clicked</span><strong>{clicks}</strong><em>register {sum('click_register')} · team {sum('click_team')} · phone button {sum('click_mobile_cta')} · NKL link {sum('click_nav')}</em></div>
+          <div class="nk-kpi"><span>Seen</span><strong>{views}</strong><em>homepage {sum('hero_view')} · karate.net.in {sum('kin_view')} · strip {sum('strip_view')} · invitations {sum('invite_view')} · edition page {sum('edition_view')}</em></div>
+          <div class="nk-kpi"><span>Clicked</span><strong>{clicks}</strong><em>register {sum('click_register')} · team {sum('click_team')} · sponsor {sum('click_sponsor')} · coach {sum('click_coach')} · phone button {sum('click_mobile_cta')} · NKL link {sum('click_nav')} · from karate.net.in {sumOf(kinClicks)}</em></div>
           <div class="nk-kpi"><span>Registration pages opened</span><strong>{sumOf(['enter_view', 'compete_view'])}</strong><em>athlete {sum('enter_view')} · team {sum('compete_view')}</em></div>
           <div class="nk-kpi"><span>Shared</span><strong>{sumOf(shares)}</strong><em>{shares.map((a) => `${a.slice(6)} ${sum(a)}`).join(' · ')} · posters {sum('poster_download')}</em></div>
         </div>
@@ -284,6 +286,7 @@ const fieldLabel: Record<string, string> = { headline: 'Headline', stripText: 'S
           <div class="nk-kpis">
             <div class="nk-kpi"><span>Entries started</span><strong>{report.entries.started}</strong><em>every entry on the register for this edition</em></div>
             <div class="nk-kpi"><span>Entries confirmed</span><strong>{report.entries.done}</strong><em>individual {report.entries.individual} · team {report.entries.team} · {pct(report.entries.done, report.entries.started)} of those started</em></div>
+            <div class="nk-kpi"><span>Entries paid</span><strong>{report.entries.paid}</strong><em>the fee taken and the entry cleared · {pct(report.entries.paid, report.entries.started)} of those started; free entries are not counted here</em></div>
             <div class="nk-kpi"><span>Waiting for payment over a day</span><strong>{report.entries.stale}</strong><em>abandoned or delayed at the fee</em></div>
           </div>
         )}

@@ -160,6 +160,8 @@ describe('the markup', () => {
 
   it('keeps clear of the shop basket and remembers its place safely', () => {
     expect(readFileSync('src/pages/shop.astro', 'utf8')).toContain('data-dock-avoid');
+    // The dot's rim counts, not only its box's corners.
+    expect(readFileSync('src/components/FloatingDock.astro', 'utf8')).toContain('[x + s / 2, atY + s - 1]');
     expect(dock).toContain('try { return readDockPref(window.localStorage.getItem(DOCK_PREF_KEY)); } catch { return readDockPref(null); }');
   });
 

@@ -143,18 +143,18 @@ export function formatLine(d: EditionFacts['disciplines']): { who: string | null
 
 // ─── Actions ───────────────────────────────────────────────────────────────
 
-export type ActionKind = 'register' | 'team' | 'explore' | 'draws' | 'live' | 'results';
+export type ActionKind = 'register' | 'team' | 'explore' | 'draws' | 'live' | 'results' | 'sponsor' | 'coach';
 export interface CampaignAction { kind: ActionKind; label: string; href: string }
 
 export function actionsFor(f: EditionFacts, phase: Phase): CampaignAction[] {
   const code = encodeURIComponent(f.code);
-  const explore: CampaignAction = { kind: 'explore', label: 'Explore the League', href: `/national-karate-league/${code}` };
+  const explore: CampaignAction = { kind: 'explore', label: 'Explore Championship', href: `/national-karate-league/${code}` };
   const results = `/competitions?event=${f.eventId}`;
   switch (phase) {
     case 'registration_early':
     case 'registration_regular':
       return [
-        { kind: 'register', label: 'Register Now', href: `/enter/${code}` },
+        { kind: 'register', label: 'Register as Athlete', href: `/enter/${code}` },
         ...(f.disciplines.team || !f.disciplines.individual ? [{ kind: 'team' as const, label: 'Register a Team', href: `/compete/${code}` }] : []),
         explore,
       ];
@@ -177,6 +177,43 @@ export function actionsFor(f: EditionFacts, phase: Phase): CampaignAction[] {
       return [explore];
   }
 }
+
+/** Until the competition starts: while sponsoring and accrediting a coach are still open. */
+const BEFORE_EVENT: Phase[] = ['announcement', 'registration_early', 'registration_regular', 'registration_late', 'registration_closed', 'draws_published', 'check_in'];
+
+/**
+ * The league's other two doors (owner, 24 December 2026: "Become a Sponsor,
+ * Coach Accreditation"), until the competition starts. A sponsor goes to
+ * /sponsorship, which always lands on a page that takes the application (the
+ * edition's packages, or the office); a coach goes to the edition page's
+ * account of how a coach is accredited, which is through the team.
+ */
+export function moreFor(f: Pick<EditionFacts, 'code'>, phase: Phase): CampaignAction[] {
+  if (!BEFORE_EVENT.includes(phase)) return [];
+  const code = encodeURIComponent(f.code);
+  return [
+    { kind: 'sponsor', label: 'Become a Sponsor', href: `/sponsorship?edition=${code}` },
+    { kind: 'coach', label: 'Coach Accreditation', href: `/national-karate-league/${code}#coaches` },
+  ];
+}
+
+/**
+ * The first screen's actions in the owner's order (24 December 2026: "Register
+ * as Athlete, Register a Team, Become a Sponsor, Coach Accreditation, Explore
+ * Championship"): the buttons (athlete, then team; or the draws, live or the
+ * results), then the links (sponsor, coach, then the championship's page).
+ * With no button to show, the championship's page is the button.
+ */
+export function ctaGroups(v: Pick<FlagshipView, 'actions' | 'more'>): { primary: CampaignAction; second: CampaignAction[]; links: CampaignAction[] } {
+  const buttons = v.actions.filter((a) => a.kind !== 'explore');
+  const explore = v.actions.find((a) => a.kind === 'explore');
+  const primary = buttons[0] ?? explore ?? v.more[0];
+  const links = [...v.more, ...(explore ? [explore] : [])].filter((a) => a !== primary);
+  return { primary, second: buttons.slice(1), links };
+}
+
+/** The count a click adds (src/db/campaigns.ts CAMPAIGN_ACTIONS): click_register … click_coach, else click_other. */
+export const trackFor = (a: Pick<CampaignAction, 'kind'>) => `click_${['register', 'team', 'explore', 'sponsor', 'coach'].includes(a.kind) ? a.kind : 'other'}`;
 
 // ─── The countdown ─────────────────────────────────────────────────────────
 
@@ -290,6 +327,8 @@ export interface FlagshipView {
   status: string;
   format: { who: string | null; what: string | null };
   actions: CampaignAction[];
+  /** Sponsor and coach, until the competition starts (moreFor). */
+  more: CampaignAction[];
   countdown: Countdown | null;
   headline: string | null;
   strip: string;
@@ -323,6 +362,7 @@ export function buildFlagship(c: CampaignRow, f: EditionFacts, now: Date, opts: 
     status: statusLine(f, phase),
     format: formatLine(f.disciplines),
     actions: actionsFor(f, phase),
+    more: moreFor(f, phase),
     countdown: countdownFor(f, phase, c.countdownTo, now),
     headline: c.headline?.trim() || null,
     strip: c.stripText?.trim() || stripBits.join(' · '),
@@ -440,6 +480,7 @@ export const NKL_SECTIONS: Record<string, { label: string; to: ((e: { code: stri
   live: { label: 'Live', to: () => '/live' },
   sponsors: { label: 'Sponsors', to: (e) => `/national-karate-league/${encodeURIComponent(e.code)}/sponsorship` },
   sponsorship: { label: 'Sponsorship', to: (e) => `/national-karate-league/${encodeURIComponent(e.code)}/sponsorship` },
+  coaches: { label: 'Coach accreditation', to: (e) => `/national-karate-league/${encodeURIComponent(e.code)}#coaches` },
   contact: { label: 'Contact', to: () => '/contact' },
   // Not published yet: these answer 404 with a way back, until there is something real to show.
   accommodation: { label: 'Accommodation', to: null },

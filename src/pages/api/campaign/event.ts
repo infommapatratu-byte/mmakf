@@ -6,12 +6,13 @@
  * a share. Kept as a count per day with the campaign tag or the kind of site
  * the visit came from, the size of screen, and the Indian state the request
  * came from. No cookie is read or set; no address or identifier is stored.
+ * Crawlers, monitors and automated browsers are not counted (countable).
  * Answers 204 whatever happens.
  */
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { rateLimit } from '@/lib/ratelimit';
-import { recordMetric } from '@/db/campaigns';
+import { recordMetric, countable } from '@/db/campaigns';
 import { sourceOf } from '@/db/shop-analytics';
 
 export const prerender = false;
@@ -19,7 +20,8 @@ const done = () => new Response(null, { status: 204, headers: { 'Cache-Control':
 
 export const POST: APIRoute = async ({ request }) => {
   if (!isConfigured()) return done();
-  if (request.headers.get('sec-gpc') === '1' || request.headers.get('dnt') === '1') return done();
+  // Nobody who asked not to be counted, and no crawler, monitor or automated browser.
+  if (!countable(request.headers)) return done();
   const rl = await rateLimit(request, 'campaign-event', 40, 60);
   if (!rl.ok) return done();
   try {

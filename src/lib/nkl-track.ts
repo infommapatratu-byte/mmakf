@@ -5,13 +5,14 @@
 // from, and whether the screen is a phone's, a tablet's or a desk's. Nothing
 // is stored on the device; no cookie; nothing that identifies anybody. Sends
 // nothing when the browser asks not to be tracked (Global Privacy Control or
-// Do Not Track).
+// Do Not Track), or when it is driven by a program (a test run, a crawler):
+// the counts are of people.
 
 const ENDPOINT = '/api/campaign/event';
 
 function blocked(): boolean {
   try {
-    return (navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1' || (window as any).doNotTrack === '1';
+    return (navigator as any).webdriver === true || (navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1' || (window as any).doNotTrack === '1';
   } catch {
     return false;
   }

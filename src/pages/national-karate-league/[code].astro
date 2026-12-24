@@ -110,6 +110,8 @@ const STATUS: Record<string, string> = {
   check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
   results_final: 'Completed', archived: 'Archive',
 };
+// How a coach is accredited, until the competition starts (owner, 24 December 2026: "Coach Accreditation").
+const coachDoor = Boolean(v && ['published', 'registration_open', 'registration_closed', 'check_in'].includes(v.status));
 const DISCIPLINE: Record<string, string> = { kata: 'Kata', kumite: 'Kumite', team_kata: 'Team kata', team_kumite: 'Team kumite' };
 const kg = (g: number | null) => (g == null ? null : `${(g / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg`);
 const limits = (c: any) => {
@@ -202,6 +204,21 @@ const pageTitle = own?.seoTitle ? own.seoTitle : v ? firstFitting([
             <h2>Enter</h2>
             <p>An athlete registers on one page: your details, your category, the entry fee paid online. A club or state association registers its whole team on the team desk. Every entry is checked for age, division, weight and grade.</p>
             <p class="ne-actions"><a class="btn btn-primary" href={`/enter/${encodeURIComponent(v.code)}`} data-nkl-track="click_register">Register as an athlete</a> <a class="btn btn-ghost" href={`/compete/${encodeURIComponent(v.code)}`} data-nkl-track="click_team">Register a team</a></p>
+          </section>
+        )}
+
+        {coachDoor && (
+          <section id="coaches" class="ne-box" aria-labelledby="coach-h">
+            <h2 id="coach-h">Coach accreditation</h2>
+            <p>A coach is accredited with the team. Your club’s administrator, or your state’s team manager, names you as Coach when they register the team on the team desk; a team is not submitted without a coach or a team manager.</p>
+            <ol class="ne-steps">
+              <li>Be on the federation’s register with your club. Coaches are registered as instructors.</li>
+              <li>Your team names you as Coach on the team desk.</li>
+              <li>The office checks the team and approves it.</li>
+              <li>The event desk issues the team’s credentials, yours with them.</li>
+            </ol>
+            <p>Any accreditation fee is shown under the fees on this page once the federation approves it.</p>
+            <p class="ne-actions"><a class="btn btn-primary" href={`/compete/${encodeURIComponent(v.code)}`} data-nkl-track="click_team">Register a team</a> <a class="btn btn-ghost" href="/join?role=INSTRUCTOR#apply">Register as a coach</a></p>
           </section>
         )}
 
@@ -350,6 +367,7 @@ const pageTitle = own?.seoTitle ? own.seoTitle : v ? firstFitting([
   .ne-box h2 { margin-top: 0; }
   .ne-box p { max-width: 64ch; line-height: 1.7; }
   .ne-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .ne-steps { display: grid; gap: 6px; max-width: 64ch; margin: 12px 0; padding-left: 1.4em; line-height: 1.6; }
   .ne-scroll { overflow-x: auto; }
   .ne-t { width: 100%; border-collapse: collapse; }
   .ne-t th, .ne-t td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); }

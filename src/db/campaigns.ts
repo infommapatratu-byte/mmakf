@@ -350,10 +350,23 @@ export async function previewFlagship(db: DB, id: number, now = new Date()): Pro
 
 export const CAMPAIGN_ACTIONS = [
   'hero_view', 'strip_view', 'invite_view', 'enter_view', 'compete_view', 'edition_view',
-  'click_register', 'click_team', 'click_explore', 'click_strip', 'click_nav', 'click_invite', 'click_mobile_cta', 'click_other',
+  'click_register', 'click_team', 'click_explore', 'click_sponsor', 'click_coach', 'click_strip', 'click_nav', 'click_invite', 'click_mobile_cta', 'click_other',
+  // karate.net.in's band (src/components/kin/KinNklBand.astro): seen, and each of its actions.
+  'kin_view', 'kin_click_register', 'kin_click_team', 'kin_click_explore', 'kin_click_sponsor', 'kin_click_coach', 'kin_click_other',
   'share_whatsapp', 'share_facebook', 'share_x', 'share_linkedin', 'share_email', 'share_copy', 'share_native', 'poster_download',
 ] as const;
 export type CampaignAction = (typeof CAMPAIGN_ACTIONS)[number];
+
+// Automated visitors: crawlers, uptime monitors, scripts and headless browsers, our own checks
+// among them. "bot" only before / ; ) or at the end, so a CUBOT phone still counts.
+const AUTOMATED = /bot[/;)]|bot$|crawler|spider|slurp|headless|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|^curl\/|^wget\/|python-|node-fetch|axios\/|go-http-client|okhttp|^java\//i;
+
+/** Whether a count is a person's who has not asked to go uncounted (Global Privacy Control, Do Not Track). */
+export function countable(headers: Headers): boolean {
+  if (headers.get('sec-gpc') === '1' || headers.get('dnt') === '1') return false;
+  const ua = headers.get('user-agent') ?? '';
+  return ua.length > 0 && !AUTOMATED.test(ua);
+}
 
 const tok = (v: unknown, max: number) => (typeof v === 'string' && new RegExp(`^[A-Za-z0-9_.-]{1,${max}}$`).test(v) ? v.toLowerCase() : '');
 
@@ -391,7 +404,7 @@ export async function campaignReport(db: DB, eventId: number | null, days = 30, 
   const daily = await db.select({ day: s.campaignMetrics.day, action: s.campaignMetrics.action, n: sum }).from(s.campaignMetrics)
     .where(where).groupBy(s.campaignMetrics.day, s.campaignMetrics.action).orderBy(asc(s.campaignMetrics.day));
 
-  let entries: { byStatus: Array<{ status: string; n: number }>; team: number; individual: number; started: number; done: number; stale: number; byState: Array<{ state: string | null; n: number }> } | null = null;
+  let entries: { byStatus: Array<{ status: string; n: number }>; team: number; individual: number; started: number; done: number; paid: number; stale: number; byState: Array<{ state: string | null; n: number }> } | null = null;
   if (eventId) {
     const n = sql<number>`count(*)::int`;
     const byStatus = await db.select({ status: s.eventEntries.status, n }).from(s.eventEntries).where(eq(s.eventEntries.eventId, eventId)).groupBy(s.eventEntries.status);
@@ -406,6 +419,12 @@ export async function campaignReport(db: DB, eventId: number | null, days = 30, 
       .leftJoin(s.stateUnits, eq(s.stateUnits.id, s.eventEntries.stateUnitId))
       .where(and(eq(s.eventEntries.eventId, eventId), inArray(s.eventEntries.status, DONE as any)))
       .groupBy(s.stateUnits.state).orderBy(desc(n)).limit(15);
+    // Paid: an entry whose fee was taken and that the payment cleared (an active
+    // entitlement, src/db/entitlements.ts). A refund revokes it; a free entry has
+    // none. "Confirmed" alone is not "paid".
+    const [paid] = await db.select({ n: sql<number>`count(distinct ${s.entitlements.subjectId})::int` }).from(s.entitlements)
+      .innerJoin(s.eventEntries, eq(s.eventEntries.id, s.entitlements.subjectId))
+      .where(and(eq(s.entitlements.subject, 'event_entry' as any), eq(s.entitlements.status, 'active' as any), eq(s.eventEntries.eventId, eventId)));
     const count = (list: string[]) => byStatus.filter((r: any) => list.includes(r.status)).reduce((t: number, r: any) => t + Number(r.n), 0);
     entries = {
       byStatus,
@@ -413,6 +432,7 @@ export async function campaignReport(db: DB, eventId: number | null, days = 30, 
       individual: Number(kinds.find((k: any) => k.team === false)?.n ?? 0),
       started: byStatus.reduce((t: number, r: any) => t + Number(r.n), 0),
       done: count(DONE),
+      paid: Number(paid?.n ?? 0),
       stale: Number(stale?.n ?? 0),
       byState,
     };
