@@ -26,6 +26,7 @@
     "user:status": "node scripts/user-status.ts",
     "user:disable": "node scripts/disable-user.ts",
     "user:mfa-reset": "node scripts/mfa-reset.ts",
+    "gsec:bootstrap": "node scripts/gsec-bootstrap.ts",
     "security:secrets": "node scripts/security/secret-scan.mjs",
     "security:migrations": "node scripts/security/migration-check.mjs",
     "security:sbom": "node scripts/security/sbom.mjs",

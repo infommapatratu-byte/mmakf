@@ -20,6 +20,12 @@ try {
 // The editions as a list a search or answer engine can read (rows already read).
 const editionName = (e: (typeof editions)[number]) => (e.editionLabel && !e.title.includes(e.editionLabel) ? `${e.title} ${e.editionLabel}` : e.title);
 const listLd = itemListGraph(editions.map((e) => ({ name: editionName(e), url: `/national-karate-league/${encodeURIComponent(e.code)}` })));
+// The search title names the year people search for ("national karate league 2027"): the year of the
+// edition open for entries, else the next announced one, from confirmed dates only.
+const upcoming = editions.find((e) => e.registrationOpen) ?? editions.find((e) => e.status === 'published');
+const upYear = upcoming?.confirmedStart?.slice(0, 4) ?? null;
+const pageTitle = upYear ? `National Karate League ${upYear} (NKL) — MMAKF karate championship` : 'National Karate League (NKL) — MMAKF karate championship';
+const pageDescription = `${upcoming?.registrationOpen && upYear ? `Registration is open for the National Karate League ${upYear}. ` : ''}The National Karate League (NKL), the national karate championship of MMAKF, the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team. Online registration, categories, entry fees, awards, results and sponsorship.`;
 const STATUS: Record<string, string> = {
   published: 'Announced', registration_open: 'Registration open', registration_closed: 'Registration closed',
   check_in: 'Check-in and weigh-in', live: 'Competition live', results_pending: 'Results being confirmed',
@@ -27,8 +33,8 @@ const STATUS: Record<string, string> = {
 };
 ---
 <Base
-  title="National Karate League (NKL) — MMAKF karate championship"
-  description="The National Karate League (NKL), the national karate championship of MMAKF, the Modern Martial Arts Karate-Do Federation of India: kata and kumite, individual and team. Online registration, categories, entry fees, awards, results and sponsorship."
+  title={pageTitle}
+  description={pageDescription}
   breadcrumbs={[{ name: 'National Karate League', url: '/national-karate-league' }]}
 >
   {listLd && <script type="application/ld+json" set:html={JSON.stringify(listLd).replace(/</g, '\\u003c')} />}

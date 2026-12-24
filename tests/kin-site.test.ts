@@ -192,6 +192,10 @@ describe('SEO: KIN has its own sitemap, robots and llms.txt', () => {
     expect(t.startsWith('# Karate India Network')).toBe(true);
     expect(t).toContain(`${KIN_ORIGIN}/fees`);
     expect(t).not.toMatch(/₹|recogni[sz]ed by|WKF/);
+    // The championship is named for answer engines, credited as the rule allows, linked to the league's site.
+    expect(t).toContain('## Championship');
+    expect(t).toContain('[National Karate League](https://www.mmakf.in/national-karate-league): the national karate championship, Organised by MMAKF.');
+    for (const l of t.split('\n').filter((x) => /MMAKF/.test(x))) expect(l).toMatch(/Organised by MMAKF/);
   });
 
   it('MMAKF\'s own sitemap policy keeps /kin out of MMAKF\'s sitemap', () => {

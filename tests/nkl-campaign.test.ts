@@ -490,6 +490,13 @@ describe('wired into the site', () => {
     for (const call of ['saveDraft(db(), ctx,', 'publishCampaign(db(), ctx,', 'retireCampaign(db(), ctx,', 'campaign-preview=']) expect(page).toContain(call);
   });
 
+  it('names the open edition\'s year in the hub\'s search title, from confirmed dates only', () => {
+    const hub = read('src/pages/national-karate-league/index.astro');
+    expect(hub).toContain("const upYear = upcoming?.confirmedStart?.slice(0, 4) ?? null;");
+    expect(hub).toContain('title={pageTitle}');
+    expect(hub).toContain('description={pageDescription}');
+  });
+
   it('answers the short addresses and the poster', () => {
     for (const f of ['src/pages/nkl/index.astro', 'src/pages/nkl/[year]/index.astro', 'src/pages/nkl/[year]/[section].astro', 'src/pages/nkl/[year]/poster.svg.ts', 'src/pages/api/campaign/event.ts']) expect(existsSync(f), f).toBe(true);
     expect(read('src/pages/nkl/[year]/poster.svg.ts')).toContain("'X-Content-Type-Options': 'nosniff'");

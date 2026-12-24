@@ -32,16 +32,17 @@ describe('migration safety check', () => {
       const base = git('rev-parse', 'HEAD').trim();
 
       // A comment that mentions DROP is not a DROP; an additive change passes.
-      writeFileSync(join(dir, 'drizzle', '0002_b.sql'), '-- we never DROP TABLE here\nALTER TABLE a ADD COLUMN IF NOT EXISTS b int;\nUPDATE a SET b = 1 WHERE b IS NULL;\n');
+      writeFileSync(join(dir, 'drizzle', '0002_b.sql'), '-- we never DROP TABLE here\nALTER TABLE a ADD COLUMN IF NOT EXISTS b int;\nUPDATE a SET b = 1 WHERE b IS NULL;\nCREATE TRIGGER a_keep BEFORE TRUNCATE ON a FOR EACH STATEMENT EXECUTE FUNCTION keep();\n');
       git('add', '.'); git('commit', '-qm', 'additive');
       expect(node('scripts/security/migration-check.mjs', ['--base', base], dir).status).toBe(0);
 
-      writeFileSync(join(dir, 'drizzle', '0003_c.sql'), 'ALTER TABLE a DROP COLUMN b;\nDELETE FROM a;\n');
+      writeFileSync(join(dir, 'drizzle', '0003_c.sql'), 'ALTER TABLE a DROP COLUMN b;\nDELETE FROM a;\nTRUNCATE a;\n');
       git('add', '.'); git('commit', '-qm', 'destructive');
       const refused = node('scripts/security/migration-check.mjs', ['--base', base], dir);
       expect(refused.status).toBe(1);
       expect(refused.stderr).toMatch(/DROP COLUMN/);
       expect(refused.stderr).toMatch(/DELETE without WHERE/);
+      expect(refused.stderr).toMatch(/TRUNCATE: TRUNCATE a/);
 
       writeFileSync(join(dir, 'drizzle', '0003_c.sql'), '-- migration-safety: destructive approved by Test Owner on 2026-12-07: column retired after export\nALTER TABLE a DROP COLUMN b;\nDELETE FROM a;\n');
       git('add', '.'); git('commit', '-qm', 'approved');

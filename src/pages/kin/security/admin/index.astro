@@ -1,0 +1,45 @@
+---
+// karate.net.in/security/admin — KIN Global Security's own administration
+// (owner's directive, 24 December 2026, Sections 22 and 27). Its gate is the
+// security directory alone (src/db/gsec.ts): a KIN or MMAKF administrator's
+// role, the super administrator's included, opens nothing here. Every member
+// needs two-step sign-in. The figures are counts of the tables as they are.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { gsecAccess, gsecCan, gsecOverview, type GsecAccess } from '@/db/gsec';
+import { gsecPath } from '@/lib/gsec/config';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { console.error('[gsec/admin] gate', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok) Astro.response.status = 403;
+
+let overview: Awaited<ReturnType<typeof gsecOverview>> | null = null;
+if (gsecCan(access, 'overview:read')) {
+  try { overview = await gsecOverview(db(), access); } catch (err) { console.error('[gsec/admin] overview', err); }
+}
+---
+<KinLayout title="Security administration" description="KIN Global Security administration." path={here} noindex>
+  <GsecFrame access={access} current="overview" heading="Overview">
+    {overview ? (
+      <dl class="g-stats">
+        <div><dt>People in the directory</dt><dd>{overview.activeStaff}</dd></div>
+        <div><dt>Roles in force</dt><dd>{overview.rolesInForce}</dd></div>
+        <div><dt>Directors</dt><dd>{overview.directors}</dd></div>
+        <div><dt>Audit entries</dt><dd>{overview.auditRows}</dd></div>
+      </dl>
+    ) : (
+      <p class="k-note">The figures cannot be read just now.</p>
+    )}
+    <h2>What is here</h2>
+    <p>The security directory: who works in KIN Global Security, the roles each holds, and an audit that shows if any entry has been changed or removed. Roles are granted, revoked and ended here, each with a fresh code from the authenticator app.</p>
+    <p class="k-small">Services, cases and client areas open here as each is built and approved; nothing is listed before it works.</p>
+  </GsecFrame>
+</KinLayout>

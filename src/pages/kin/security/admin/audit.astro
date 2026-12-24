@@ -1,0 +1,79 @@
+---
+// karate.net.in/security/admin/audit — the security audit, newest first, and a
+// check of its chain from the first entry: each entry carries the hash of the
+// one before, so a changed or removed entry shows where it happened. Needs
+// 'audit:read' (src/lib/gsec/roles.ts). Entries hold references, not text from
+// forms: who, what, and the row it touched.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { gsecAccess, gsecCan, listGsecAudit, listGsecStaff, verifyGsecAudit, type GsecAccess } from '@/db/gsec';
+import { gsecPath } from '@/lib/gsec/config';
+import { GSEC_ROLE_LABEL, isGsecRole } from '@/lib/gsec/roles';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin/audit');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { console.error('[gsec/audit] gate', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok || !gsecCan(access, 'audit:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'audit:read');
+
+let rows: any[] = [];
+let chain: { ok: boolean; checked: number; brokenAtId: number | null } | null = null;
+const names = new Map<string, string>();
+let error: string | null = null;
+if (canRead) {
+  try {
+    [rows, chain] = await Promise.all([listGsecAudit(db(), access!, 200), verifyGsecAudit(db())]);
+    if (gsecCan(access, 'staff:read')) for (const p of await listGsecStaff(db(), access!)) names.set(`gsec:${p.id}`, p.displayName);
+  } catch (err) { console.error('[gsec/audit] read', err); error = 'The audit cannot be read just now.'; }
+}
+const ACTION: Record<string, string> = {
+  'director.bootstrap': 'First director enrolled',
+  'staff.enrol': 'Added to the directory',
+  'staff.reinstate': 'Returned to the directory',
+  'role.grant': 'Role granted',
+  'role.revoke': 'Role revoked',
+  'staff.offboard': 'Offboarded',
+};
+const when = (v: string | Date) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const detail = (d: unknown) => Object.entries((d ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => (k === 'role' && isGsecRole(v) ? `role ${GSEC_ROLE_LABEL[v]}` : `${k} ${v}`)).join(' · ');
+---
+<KinLayout title="Audit · Security administration" description="KIN Global Security audit." path={here} noindex>
+  <GsecFrame access={access} current="audit" heading="Audit">
+    {error && <p class="k-error" role="alert">{error}</p>}
+    {!canRead ? (
+      <p class="k-note">Your security role does not include the audit.</p>
+    ) : chain && (
+      <>
+        {chain.ok
+          ? <p class="k-success" role="status"><span class="g-ok">Chain intact.</span> All {chain.checked} entries checked from the first; none has been changed or removed.</p>
+          : <p class="k-error" role="alert"><span class="g-bad">Chain broken at entry {chain.brokenAtId}.</span> An entry there, or the one before it, was changed or removed outside this administration. Keep the database as it is and tell the director.</p>}
+        {rows.length === 0 ? <p class="k-note">No entries yet.</p> : (
+          <div class="g-scroll">
+            <table class="k-table">
+              <thead><tr><th scope="col">#</th><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Detail</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr>
+                    <td>{r.id}</td>
+                    <td>{when(r.at)}</td>
+                    <td>{names.get(r.actorLabel) ?? r.actorLabel}</td>
+                    <td>{ACTION[r.action] ?? r.action} <span class="k-small">({r.entity} {r.entityRef})</span></td>
+                    <td class="k-small">{detail(r.detail)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {rows.length >= 200 && <p class="k-small">The newest 200 entries are shown; the check above covers every entry.</p>}
+      </>
+    )}
+  </GsecFrame>
+</KinLayout>

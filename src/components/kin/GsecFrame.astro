@@ -1,0 +1,80 @@
+---
+// The frame of every KIN Global Security administration page: its own header,
+// a menu showing only what the person's security role allows, and the answer
+// for someone the gate refused. The page has already asked the gate
+// (gsecAccess) and set the status; this only renders. The refusal says no
+// more than it must: nobody learns from it who is in the directory.
+import { gsecCan, type GsecAccess } from '@/db/gsec';
+import { gsecConfig, gsecPath } from '@/lib/gsec/config';
+import { GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
+
+interface Props { access: GsecAccess | null; current: 'overview' | 'people' | 'audit'; heading: string }
+const { access, current, heading } = Astro.props;
+const cfg = gsecConfig();
+const nav = [
+  { key: 'overview', href: gsecPath('/admin', cfg), label: 'Overview', show: gsecCan(access, 'overview:read') },
+  { key: 'people', href: gsecPath('/admin/people', cfg), label: 'People and roles', show: gsecCan(access, 'staff:read') },
+  { key: 'audit', href: gsecPath('/admin/audit', cfg), label: 'Audit', show: gsecCan(access, 'audit:read') },
+].filter((n) => n.show);
+---
+<section class="g-head">
+  <div class="k-wrap">
+    <p class="g-eyebrow">{cfg.brand} · Administration</p>
+    <h1>{heading}</h1>
+    {access?.ok && <p class="g-who">{access.displayName} · {access.roles.map((r) => GSEC_ROLE_LABEL[r]).join(', ')}</p>}
+    {nav.length > 1 && (
+      <nav class="g-nav" aria-label="Security administration">
+        {nav.map((n) => <a href={n.href} aria-current={n.key === current ? 'page' : undefined}>{n.label}</a>)}
+      </nav>
+    )}
+  </div>
+</section>
+<section class="k-band k-band-tight g-body">
+  <div class="k-wrap">
+    {!access ? (
+      <div class="k-note" role="alert"><p>The security administration cannot be reached just now. Nothing was changed. Try again in a few minutes.</p></div>
+    ) : !access.ok ? (
+      access.reason === 'mfa_required'
+        ? <div class="k-note" role="alert"><p>This account needs two-step sign-in before the security administration opens. <a href="/security">Set it up</a>, then come back.</p></div>
+        : <div class="k-note" role="alert"><p>This account has no access to the security administration.</p></div>
+    ) : (
+      <slot />
+    )}
+    <form method="post" action="/api/auth/logout" data-gsec-signout class="g-out"><button class="k-btn k-btn-line" type="submit">Sign out</button></form>
+  </div>
+  <script is:inline>
+    document.querySelectorAll('form[data-gsec-signout]').forEach(function (f) {
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(function () { location.assign('/sign-in'); });
+      });
+    });
+  </script>
+</section>
+
+<style is:global>
+  /* Navy, graphite and white: the security area's own palette, inside KIN's frame. */
+  .g-head { background: #0f1b2d; color: #f5f7fa; padding: 28px 0 0; }
+  .g-head h1 { color: #fff; margin: 4px 0 6px; font-size: clamp(1.6rem, 4vw, 2.2rem); }
+  .g-eyebrow { margin: 0; font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; color: #a9b6c8; font-weight: 700; }
+  .g-who { margin: 0 0 14px; color: #c9d2de; font-size: 0.92rem; }
+  .g-nav { display: flex; gap: 4px; overflow-x: auto; margin-top: 10px; }
+  .g-nav a { color: #dfe5ee; text-decoration: none; padding: 10px 14px; border-bottom: 3px solid transparent; white-space: nowrap; font-weight: 600; }
+  .g-nav a[aria-current='page'] { color: #fff; border-bottom-color: #fff; }
+  .g-nav a:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  .g-body { background: #fff; }
+  .g-out { margin-top: 40px; }
+  .g-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 1px; background: #d5dbe3; border: 1px solid #d5dbe3; margin: 0 0 28px; }
+  .g-stats div { background: #fff; padding: 16px; }
+  .g-stats dt { font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; color: #4a5361; font-weight: 700; }
+  .g-stats dd { margin: 6px 0 0; font-size: 1.8rem; font-weight: 700; color: #0f1b2d; }
+  .g-card { border: 1px solid #d5dbe3; padding: 16px; margin: 0 0 16px; }
+  .g-card h3 { margin: 0 0 4px; font-size: 1.05rem; }
+  .g-roles { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
+  .g-roles li { border: 1px solid #b8c2cf; padding: 6px 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .g-ok { color: #1d6b3a; font-weight: 700; }
+  .g-bad { color: #a12b2b; font-weight: 700; }
+  .g-scroll { overflow-x: auto; }
+  .g-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; word-break: break-all; }
+  .g-body details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+</style>

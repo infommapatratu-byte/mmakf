@@ -580,6 +580,9 @@ describe('WCAG 2.4.6 — every surface has a top-level heading', () => {
     // Karate India Network's inner-page head (karate.net.in): breadcrumbs,
     // eyebrow and the page's h1.
     { tag: 'KinPageHead', file: 'src/components/kin/KinPageHead.astro' },
+    // KIN Global Security's administration frame (karate.net.in/security/admin):
+    // its header prints the page's heading as the h1.
+    { tag: 'GsecFrame', file: 'src/components/kin/GsecFrame.astro' },
   ];
 
   for (const c of HEADING_COMPONENTS) {

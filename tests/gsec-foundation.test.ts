@@ -1,0 +1,232 @@
+// KIN Global Security, foundation (owner's directive, 24 December 2026):
+// its configuration, its separate directory and gate, the fresh code for
+// sensitive changes, and the tamper-evident audit — on a throwaway PGlite with
+// every migration. Section 38's first required test is here: an ordinary KIN
+// or MMAKF administrator, the super administrator included, gets nothing.
+process.env.ADMIN_SESSION_SECRET = 'gsec-foundation-secret-0123456789abcdef';
+import { describe, it, expect, beforeAll } from 'vitest';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { eq, sql } from 'drizzle-orm';
+import * as s from '../src/db/schema';
+import { totp } from '../src/lib/mfa';
+import { startMfaEnrolment, confirmMfaEnrolment } from '../src/db/mfa-accounts';
+import { gsecConfig, gsecPath, gsecHref, GsecPathError } from '../src/lib/gsec/config';
+import { GSEC_ROLES, GSEC_ROLE_ACTIONS } from '../src/lib/gsec/roles';
+import {
+  gsecAccess, gsecCan, enrolGsecStaff, grantGsecRole, revokeGsecRole, offboardGsecStaff, bootstrapFirstDirector,
+  appendGsecAudit, verifyGsecAudit, listGsecStaff, listGsecAudit, gsecOverview, GsecError,
+} from '../src/db/gsec';
+import { renderKinRobots } from '../src/lib/kin-seo';
+
+const read = (f: string) => readFileSync(f, 'utf8');
+let db: any; let client: PGlite;
+const T0 = new Date('2026-12-24T06:00:00Z');
+const at = (sec: number) => new Date(T0.getTime() + sec * 1000);
+const secrets = new Map<number, string>();
+const me = (userId: number) => ({ via: 'user', principal: { userId } });
+
+async function account(email: string, roles: string[] = [], mfa = true) {
+  const [u] = await db.insert(s.users).values({ email }).returning({ id: s.users.id });
+  for (const role of roles) await db.insert(s.roleBindings).values({ userId: u.id, role, scopeType: 'national', scopeId: null, status: 'active' } as any);
+  if (mfa) {
+    const e = await startMfaEnrolment(db, u.id);
+    await confirmMfaEnrolment(db, u.id, totp(e.secret, T0), T0);
+    secrets.set(u.id, e.secret);
+  }
+  return u.id as number;
+}
+const code = (userId: number, when: Date) => totp(secrets.get(userId)!, when);
+// The owner-run script's own statements, on this database, in one transaction.
+const bootstrap = (input: { email: string; displayName: string; operator: string }, now: Date) =>
+  client.transaction((tx) => bootstrapFirstDirector((text, params) => tx.query(text, params as any[]).then((r) => r.rows as any[]), input, now));
+
+let SUPER: number, KINADM: number, FEDADM: number, DIR: number, DIR2: number, ANALYST: number, NOMFA: number;
+
+beforeAll(async () => {
+  client = new PGlite();
+  db = drizzle(client, { schema: s });
+  for (const f of readdirSync('drizzle').filter((x) => x.endsWith('.sql')).sort()) {
+    for (const st of read(`drizzle/${f}`).split('--> statement-breakpoint')) if (st.trim()) await client.exec(st.trim());
+  }
+  SUPER = await account('root@example.test', ['SUPER_ADMIN']);
+  KINADM = await account('kin@example.test', ['KIN_ADMIN']);
+  FEDADM = await account('fed@example.test', ['FEDERATION_ADMIN']);
+  DIR = await account('director@example.test');
+  DIR2 = await account('director2@example.test');
+  ANALYST = await account('analyst@example.test');
+  NOMFA = await account('nomfa@example.test', [], false);
+});
+
+describe('configuration: no domain is written into the code', () => {
+  it('defaults to karate.net.in/security and moves by settings alone', () => {
+    const d = gsecConfig({});
+    expect(d).toMatchObject({ origin: 'https://www.karate.net.in', basePath: '/security', brand: 'KIN Global Security', legalEntity: null, emailFrom: null });
+    expect(gsecPath('/admin', d)).toBe('/security/admin');
+    expect(gsecPath('/', d)).toBe('/security');
+    expect(gsecHref('/admin', d)).toBe('https://www.karate.net.in/security/admin');
+    const own = gsecConfig({ GSEC_ORIGIN: 'https://security.example.org', GSEC_BASE_PATH: '/' });
+    expect(gsecHref('/admin', own)).toBe('https://security.example.org/admin');
+    expect(gsecPath('/', own)).toBe('/');
+  });
+
+  it('refuses bad settings and paths that would leave the site', () => {
+    expect(gsecConfig({ GSEC_ORIGIN: 'http://evil.example' }).origin).toBe('https://www.karate.net.in');
+    expect(gsecConfig({ GSEC_ORIGIN: 'https://x.example/path' }).origin).toBe('https://www.karate.net.in');
+    expect(gsecConfig({ GSEC_BASE_PATH: '/Security/../x' }).basePath).toBe('/security');
+    expect(gsecConfig({ GSEC_EMAIL_FROM: 'not an address' }).emailFrom).toBeNull();
+    for (const p of ['//evil.example', 'https://evil.example', 'admin', '/../x', '/a/../b', '/a\\b']) expect(() => gsecPath(p), p).toThrow(GsecPathError);
+  });
+});
+
+describe('the separate directory', () => {
+  it('ATTACK: the super administrator, a KIN administrator and a federation administrator get nothing', async () => {
+    for (const u of [SUPER, KINADM, FEDADM]) {
+      const a = await gsecAccess(db, me(u), T0);
+      expect(a, String(u)).toEqual({ ok: false, reason: 'not_staff' });
+      expect(gsecCan(a, 'overview:read')).toBe(false);
+    }
+    expect(await gsecAccess(db, null, T0)).toEqual({ ok: false, reason: 'signed_out' });
+    expect(await gsecAccess(db, { via: 'shared-admin-password', principal: { userId: SUPER } }, T0)).toEqual({ ok: false, reason: 'signed_out' });
+    // No role in the shared RBAC names a security action, and no security role is a shared role.
+    const rbac = read('src/lib/rbac.ts');
+    expect(rbac).not.toMatch(/GSEC_|gsec:/);
+    for (const r of GSEC_ROLES) expect(r.startsWith('GSEC_')).toBe(true);
+  });
+
+  it('the first director is enrolled from the command line, once', async () => {
+    await expect(bootstrap({ email: 'nobody@example.test', displayName: 'Nobody', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'no_account' });
+    const r = await bootstrap({ email: 'Director@Example.test', displayName: 'First Director', operator: 'owner' }, T0);
+    expect(r.userId).toBe(DIR);
+    const [b] = await db.select().from(s.gsecBindings).where(eq(s.gsecBindings.id, r.bindingId));
+    expect(b.role).toBe('GSEC_DIRECTOR');
+    await expect(bootstrap({ email: 'director2@example.test', displayName: 'Second', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'already_bootstrapped' });
+    // A refused attempt leaves nothing behind.
+    expect(await db.select().from(s.gsecStaff)).toHaveLength(1);
+    const a = await gsecAccess(db, me(DIR), T0);
+    expect(a.ok && a.roles).toEqual(['GSEC_DIRECTOR']);
+    expect(gsecCan(a, 'access:grant')).toBe(true);
+  });
+
+  it('a member with a role but no two-step sign-in is held at the gate', async () => {
+    const dir = await gsecAccess(db, me(DIR), T0);
+    const st = await enrolGsecStaff(db, dir, { email: 'nomfa@example.test', displayName: 'No Code Yet' }, T0);
+    expect(await gsecAccess(db, me(NOMFA), T0)).toEqual({ ok: false, reason: 'no_role' });
+    await grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'Analyst for the pilot', code: code(DIR, at(60)) }, at(60));
+    expect(await gsecAccess(db, me(NOMFA), at(61))).toEqual({ ok: false, reason: 'mfa_required' });
+  });
+
+  it('grants need a fresh code, a reason and another person; the code is single-use', async () => {
+    const dir = await gsecAccess(db, me(DIR), at(120));
+    const st = await enrolGsecStaff(db, dir, { email: 'analyst@example.test', displayName: 'Analyst One' }, at(120));
+    await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'Pilot analyst', code: '000000' }, at(120))).rejects.toMatchObject({ code: 'bad_code' });
+    await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'NOT_A_ROLE', reason: 'Pilot analyst', code: code(DIR, at(120)) }, at(120))).rejects.toMatchObject({ code: 'bad_role' });
+    await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'x', code: code(DIR, at(120)) }, at(120))).rejects.toMatchObject({ code: 'reason_required' });
+    const dirStaff = dir.ok ? dir.staffId : 0;
+    await expect(grantGsecRole(db, dir, { staffId: dirStaff, role: 'GSEC_AUDITOR', reason: 'Myself as auditor', code: code(DIR, at(120)) }, at(120))).rejects.toMatchObject({ code: 'self_grant' });
+    await grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_ANALYST', reason: 'Pilot analyst', code: code(DIR, at(180)) }, at(180));
+    // The same code again, within its window: refused.
+    await expect(grantGsecRole(db, dir, { staffId: st.id, role: 'GSEC_AUDITOR', reason: 'Audit cover', code: code(DIR, at(180)) }, at(185))).rejects.toMatchObject({ code: 'bad_code' });
+    const an = await gsecAccess(db, me(ANALYST), at(190));
+    expect(an.ok && an.roles).toEqual(['GSEC_ANALYST']);
+    // An analyst sees the overview, not the directory, the audit or the grant form.
+    expect(gsecCan(an, 'overview:read')).toBe(true);
+    for (const x of ['staff:read', 'staff:write', 'access:grant', 'audit:read'] as const) expect(gsecCan(an, x)).toBe(false);
+    await expect(listGsecStaff(db, an, at(190))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(listGsecAudit(db, an)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(enrolGsecStaff(db, an, { email: 'kin@example.test', displayName: 'Sneaky' }, at(190))).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('an expired or revoked role closes the gate; the last director cannot be removed', async () => {
+    const dir = await gsecAccess(db, me(DIR), at(240));
+    const st2 = await enrolGsecStaff(db, dir, { email: 'director2@example.test', displayName: 'Second Director' }, at(240));
+    const b = await grantGsecRole(db, dir, { staffId: st2.id, role: 'GSEC_AUDITOR', reason: 'Audit for a week', expiresAt: at(3600).toISOString(), code: code(DIR, at(240)) }, at(240));
+    expect((await gsecAccess(db, me(DIR2), at(300))).ok).toBe(true);
+    expect(await gsecAccess(db, me(DIR2), at(3601))).toEqual({ ok: false, reason: 'no_role' });
+    const dirB = (await db.select().from(s.gsecBindings).where(eq(s.gsecBindings.role, 'GSEC_DIRECTOR')))[0];
+    await expect(revokeGsecRole(db, dir, { bindingId: dirB.id, reason: 'Stepping down', code: code(DIR, at(300)) }, at(300))).rejects.toMatchObject({ code: 'last_director' });
+    await revokeGsecRole(db, dir, { bindingId: b.id, reason: 'Audit finished early', code: code(DIR, at(330)) }, at(330));
+    expect(await gsecAccess(db, me(DIR2), at(340))).toEqual({ ok: false, reason: 'no_role' });
+  });
+
+  it('offboarding revokes every role and ends every session; never yourself', async () => {
+    const dir = await gsecAccess(db, me(DIR), at(400));
+    const an = (await db.select().from(s.gsecStaff).where(eq(s.gsecStaff.userId, ANALYST)))[0];
+    const [before] = await db.select({ e: s.users.sessionEpoch }).from(s.users).where(eq(s.users.id, ANALYST));
+    await expect(offboardGsecStaff(db, dir, { staffId: dir.ok ? dir.staffId : 0, reason: 'Leaving', code: code(DIR, at(400)) }, at(400))).rejects.toMatchObject({ code: 'self_offboard' });
+    await offboardGsecStaff(db, dir, { staffId: an.id, reason: 'Contract ended', code: code(DIR, at(420)) }, at(420));
+    const [after] = await db.select({ e: s.users.sessionEpoch }).from(s.users).where(eq(s.users.id, ANALYST));
+    expect(Number(after.e)).toBe(Number(before.e ?? 0) + 1);
+    expect(await gsecAccess(db, me(ANALYST), at(430))).toEqual({ ok: false, reason: 'not_staff' });
+    const open = await db.select().from(s.gsecBindings).where(sql`${s.gsecBindings.staffId} = ${an.id} AND ${s.gsecBindings.revokedAt} IS NULL`);
+    expect(open).toHaveLength(0);
+  });
+
+  it('the overview counts the tables as they are', async () => {
+    const dir = await gsecAccess(db, me(DIR), at(500));
+    const o = await gsecOverview(db, dir, at(500));
+    expect(o.directors).toBe(1);
+    expect(o.activeStaff).toBe(3); // the director, the second director (no role now), the member without a code
+    expect(o.auditRows).toBeGreaterThan(5);
+    const staff = await listGsecStaff(db, dir, at(500));
+    expect(staff.map((x) => x.displayName)).toContain('First Director');
+    expect(staff.find((x) => x.displayName === 'No Code Yet')?.mfa).toBe(false);
+  });
+});
+
+describe('the audit chain', () => {
+  it('links every row to the one before, and verifies', async () => {
+    const v = await verifyGsecAudit(db);
+    expect(v).toMatchObject({ ok: true, brokenAtId: null });
+    expect(v.checked).toBeGreaterThan(5);
+    const rows = await db.select().from(s.gsecAudit).orderBy(s.gsecAudit.id);
+    for (let i = 1; i < rows.length; i++) expect(rows[i].prevHash).toBe(rows[i - 1].hash);
+    expect(rows.map((r: any) => r.action)).toEqual(expect.arrayContaining(['director.bootstrap', 'staff.enrol', 'role.grant', 'role.revoke', 'staff.offboard']));
+    // No email address or free text from a form in the audit: references only.
+    expect(JSON.stringify(rows)).not.toMatch(/@example\.test|Contract ended|Pilot analyst/);
+  });
+
+  it('ATTACK: rows cannot be edited or deleted, and a forged row breaks the chain', async () => {
+    for (const q of ["UPDATE gsec_audit SET action = 'nothing' WHERE id = 1", 'DELETE FROM gsec_audit WHERE id = 1', 'TRUNCATE gsec_audit']) {
+      await expect(client.exec(q), q).rejects.toThrow(/append-only/);
+    }
+    const [last] = await db.select().from(s.gsecAudit).orderBy(sql`id desc`).limit(1);
+    await db.insert(s.gsecAudit).values({ actorUserId: null, actorLabel: 'forger', action: 'role.grant', entity: 'gsec_bindings', entityRef: '999', detail: {}, prevHash: last.hash, hash: 'f'.repeat(64) });
+    const v = await verifyGsecAudit(db);
+    expect(v.ok).toBe(false);
+    expect(v.brokenAtId).toBeGreaterThan(Number(last.id));
+    await expect(appendGsecAudit(db, { actorUserId: null, actorLabel: 'x', action: 'a', entity: 'e' }, at(900))).resolves.toBeTruthy();
+  });
+});
+
+describe('wired into karate.net.in, and private', () => {
+  const pages = ['src/pages/kin/security/admin/index.astro', 'src/pages/kin/security/admin/people.astro', 'src/pages/kin/security/admin/audit.astro'];
+
+  it('every admin page asks the security gate first, is not indexed, and is not stored by a cache', () => {
+    for (const f of pages) {
+      expect(existsSync(f), f).toBe(true);
+      const t = read(f);
+      expect(t, f).toContain('gsecAccess(db(), identity');
+      expect(t, f).toContain("'Cache-Control', 'no-store");
+      expect(t, f).toContain('noindex');
+      expect(t, f).not.toMatch(/canAnywhere|role_bindings|SUPER_ADMIN/);
+    }
+  });
+
+  it('robots keep crawlers out of the security administration', () => {
+    expect(renderKinRobots()).toContain('Disallow: /security/admin\n');
+  });
+
+  it('the first director is made by an owner-run script that prints no secret', () => {
+    const t = read('scripts/gsec-bootstrap.ts');
+    expect(t).toContain("from '../src/lib/gsec/audit-chain.ts'");
+    expect(t).toContain('bootstrapFirstDirector(');
+    expect(t).toContain('sql.begin(');
+    expect(t).not.toMatch(/console\.log\([^)]*(DATABASE_URL|password|secret)/i);
+  });
+
+  it('every role named has its actions written down', () => {
+    for (const r of GSEC_ROLES) expect(GSEC_ROLE_ACTIONS[r].length, r).toBeGreaterThan(0);
+  });
+});

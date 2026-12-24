@@ -1,0 +1,179 @@
+---
+// karate.net.in/security/admin/people — the security directory: add a person
+// (an existing karate.net.in account), grant or revoke a role, offboard.
+// Reading needs 'staff:read'; adding and offboarding 'staff:write'; roles
+// 'access:grant' (src/lib/gsec/roles.ts). Granting, revoking and offboarding
+// also need a fresh code from the authenticator app; nobody grants a role to
+// themselves or offboards themselves, and the last director stays. Every
+// change is written to the audit chain with the change itself.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import {
+  gsecAccess, gsecCan, listGsecStaff, enrolGsecStaff, grantGsecRole, revokeGsecRole, offboardGsecStaff, GsecError,
+  type GsecAccess, type GsecStaffView,
+} from '@/db/gsec';
+import { gsecPath } from '@/lib/gsec/config';
+import { GSEC_ROLES, GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin/people');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { console.error('[gsec/people] gate', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok || !gsecCan(access, 'staff:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'staff:read');
+const canWrite = gsecCan(access, 'staff:write');
+const canGrant = gsecCan(access, 'access:grant');
+
+const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 160) || null;
+let error: string | null = null;
+// An end date from the form is the end of that day in India.
+const endOfDay = (v: FormDataEntryValue | null) => {
+  const d = String(v ?? '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T23:59:59+05:30` : d || null;
+};
+
+if (Astro.request.method === 'POST') {
+  if (!access?.ok) { Astro.response.status = access ? 403 : 503; error = 'Nothing was changed.'; }
+  else {
+    const rl = await rateLimit(Astro.request, 'gsec-admin', 60, 3600);
+    if (!rl.ok) { Astro.response.status = 429; error = 'Too many changes in an hour. Try again shortly.'; }
+    else {
+      const f = await readSubmission(Astro.request);
+      const op = String(f.get('op') ?? '');
+      try {
+        let done: string;
+        if (op === 'enrol') {
+          const r = await enrolGsecStaff(db(), access, { email: f.get('email'), displayName: f.get('displayName') });
+          done = `${r.displayName} is in the directory. Grant a role next.`;
+        } else if (op === 'grant') {
+          await grantGsecRole(db(), access, { staffId: f.get('staffId'), role: f.get('role'), reason: f.get('reason'), expiresAt: endOfDay(f.get('expiresAt')), code: f.get('code') });
+          done = 'Role granted.';
+        } else if (op === 'revoke') {
+          await revokeGsecRole(db(), access, { bindingId: f.get('bindingId'), reason: f.get('reason'), code: f.get('code') });
+          done = 'Role revoked.';
+        } else if (op === 'offboard') {
+          await offboardGsecStaff(db(), access, { staffId: f.get('staffId'), reason: f.get('reason'), code: f.get('code') });
+          done = 'Offboarded: every role revoked and every session ended.';
+        } else {
+          throw new GsecError('bad_op', 'Choose what to do.');
+        }
+        return Astro.redirect(`${here}?done=${encodeURIComponent(done)}`, 303);
+      } catch (err) {
+        if (err instanceof GsecError) { Astro.response.status = err.code === 'forbidden' ? 403 : 400; error = err.message; }
+        else { console.error('[gsec/people] change', err); Astro.response.status = 500; error = 'That change could not be saved. Nothing was changed.'; }
+      }
+    }
+  }
+}
+
+let staff: GsecStaffView[] = [];
+if (canRead) {
+  try { staff = await listGsecStaff(db(), access!); } catch (err) { console.error('[gsec/people] list', err); error = error ?? 'The directory cannot be read just now.'; }
+}
+const active = staff.filter((p) => p.status === 'active');
+const former = staff.filter((p) => p.status !== 'active');
+const me = access?.ok ? access.staffId : null;
+const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+---
+<KinLayout title="People and roles · Security administration" description="KIN Global Security directory." path={here} noindex>
+  <GsecFrame access={access} current="people" heading="People and roles">
+    {notice && <p class="k-success" role="status">{notice}</p>}
+    {error && <p class="k-error" role="alert">{error}</p>}
+    {!canRead ? (
+      <p class="k-note">Your security role does not include the directory.</p>
+    ) : (
+      <>
+        {active.length === 0 && <p class="k-note">No one is in the directory yet.</p>}
+        {active.map((p) => (
+          <article class="g-card" id={`p-${p.id}`}>
+            <h3>{p.displayName}{p.id === me ? ' (you)' : ''}</h3>
+            <p class="k-small">{p.email} · two-step sign-in {p.mfa ? <span class="g-ok">on</span> : <span class="g-bad">not set up, so no access yet</span>}</p>
+            {p.roles.length === 0 ? <p class="k-small">No role in force.</p> : (
+              <ul class="g-roles">
+                {p.roles.map((r) => (
+                  <li>
+                    <span>{GSEC_ROLE_LABEL[r.role]}{r.expiresAt ? ` · until ${day(r.expiresAt)}` : ''}</span>
+                    {canGrant && (
+                      <details>
+                        <summary>Revoke</summary>
+                        <form method="post" class="k-form">
+                          <input type="hidden" name="op" value="revoke" />
+                          <input type="hidden" name="bindingId" value={r.bindingId} />
+                          <div class="k-field"><label for={`rr-${r.bindingId}`}>Reason</label><input class="k-input" id={`rr-${r.bindingId}`} name="reason" required minlength="5" maxlength="300" /></div>
+                          <div class="k-field"><label for={`rc-${r.bindingId}`}>Code from your authenticator app</label><input class="k-input" id={`rc-${r.bindingId}`} name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="24" /></div>
+                          <div><button class="k-btn" type="submit">Revoke this role</button></div>
+                        </form>
+                      </details>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canGrant && p.id !== me && (
+              <details>
+                <summary>Grant a role</summary>
+                <form method="post" class="k-form">
+                  <input type="hidden" name="op" value="grant" />
+                  <input type="hidden" name="staffId" value={p.id} />
+                  <div class="k-form-2">
+                    <div class="k-field">
+                      <label for={`gr-${p.id}`}>Role</label>
+                      <select class="k-input" id={`gr-${p.id}`} name="role" required>
+                        {GSEC_ROLES.filter((r) => !p.roles.some((x) => x.role === r)).map((r) => <option value={r}>{GSEC_ROLE_LABEL[r]}</option>)}
+                      </select>
+                    </div>
+                    <div class="k-field"><label for={`ge-${p.id}`}>Ends on (optional)</label><input class="k-input" id={`ge-${p.id}`} name="expiresAt" type="date" /></div>
+                  </div>
+                  <div class="k-field"><label for={`gw-${p.id}`}>Reason</label><input class="k-input" id={`gw-${p.id}`} name="reason" required minlength="5" maxlength="300" /></div>
+                  <div class="k-field"><label for={`gc-${p.id}`}>Code from your authenticator app</label><input class="k-input" id={`gc-${p.id}`} name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="24" /></div>
+                  <div><button class="k-btn" type="submit">Grant</button></div>
+                </form>
+              </details>
+            )}
+            {canWrite && p.id !== me && (
+              <details>
+                <summary>Offboard</summary>
+                <p class="k-small">Revokes every role and ends every session of this account. The account itself stays.</p>
+                <form method="post" class="k-form">
+                  <input type="hidden" name="op" value="offboard" />
+                  <input type="hidden" name="staffId" value={p.id} />
+                  <div class="k-field"><label for={`or-${p.id}`}>Reason</label><input class="k-input" id={`or-${p.id}`} name="reason" required minlength="5" maxlength="300" /></div>
+                  <div class="k-field"><label for={`oc-${p.id}`}>Code from your authenticator app</label><input class="k-input" id={`oc-${p.id}`} name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="24" /></div>
+                  <div><button class="k-btn k-btn-line" type="submit">Offboard {p.displayName}</button></div>
+                </form>
+              </details>
+            )}
+          </article>
+        ))}
+        {canWrite && (
+          <>
+            <h2>Add a person</h2>
+            <p class="k-small">The person signs up on karate.net.in first. Adding them gives no access; a role does, once their two-step sign-in is on.</p>
+            <form method="post" class="k-form">
+              <input type="hidden" name="op" value="enrol" />
+              <div class="k-form-2">
+                <div class="k-field"><label for="en-email">Account email</label><input class="k-input" id="en-email" name="email" type="email" required autocomplete="off" maxlength="200" /></div>
+                <div class="k-field"><label for="en-name">Name in the directory</label><input class="k-input" id="en-name" name="displayName" required minlength="2" maxlength="120" autocomplete="off" /></div>
+              </div>
+              <div><button class="k-btn" type="submit">Add</button></div>
+            </form>
+          </>
+        )}
+        {former.length > 0 && (
+          <details>
+            <summary>Former and suspended ({former.length})</summary>
+            <ul>{former.map((p) => <li>{p.displayName} · {p.status}</li>)}</ul>
+          </details>
+        )}
+      </>
+    )}
+  </GsecFrame>
+</KinLayout>

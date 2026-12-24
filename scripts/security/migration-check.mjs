@@ -47,7 +47,8 @@ const changed = git('diff', '--name-status', `${base}..HEAD`, '--', 'drizzle')
 const RULES = [
   { name: 'DROP TABLE', re: /\bdrop\s+table\b/i },
   { name: 'DROP COLUMN', re: /\bdrop\s+column\b/i },
-  { name: 'TRUNCATE', re: /\btruncate\b/i },
+  // A trigger that names TRUNCATE as its event guards against it (gsec_audit, 0147); it empties nothing.
+  { name: 'TRUNCATE', re: /\btruncate\b/i, unless: /^\s*create\s+(or\s+replace\s+)?(constraint\s+)?trigger\b/i },
   { name: 'DELETE without WHERE', re: /\bdelete\s+from\s+[^;]*?(;|$)/i, unless: /\bwhere\b/i },
   { name: 'UPDATE without WHERE', re: /\bupdate\s+[^;]*?\bset\b[^;]*?(;|$)/i, unless: /\bwhere\b/i },
   { name: 'ALTER COLUMN TYPE', re: /\balter\s+column\s+\S+\s+(set\s+data\s+)?type\b/i },
