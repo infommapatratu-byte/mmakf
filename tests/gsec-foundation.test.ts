@@ -21,6 +21,8 @@ import {
   appendGsecAudit, verifyGsecAudit, listGsecStaff, listGsecAudit, gsecOverview, GsecError,
 } from '../src/db/gsec';
 import { renderKinRobots } from '../src/lib/kin-seo';
+import { signIn } from '../src/db/users';
+import { userBySignIn, contactEmail } from '../src/db/sign-in-ids';
 
 const read = (f: string) => readFileSync(f, 'utf8');
 let db: any; let client: PGlite;
@@ -41,17 +43,21 @@ async function account(email: string, roles: string[] = [], mfa = true) {
 }
 const code = (userId: number, when: Date) => totp(secrets.get(userId)!, when);
 // The owner-run script's own statements, on this database, in one transaction.
-const bootstrap = (input: { email: string; displayName: string; operator: string }, now: Date) =>
-  client.transaction((tx) => bootstrapFirstDirector((text, params) => tx.query(text, params as any[]).then((r) => r.rows as any[]), input, now));
+const bootstrapOn = (c: PGlite, input: { email: string; displayName: string; operator: string; createAccount?: boolean }, now: Date) =>
+  c.transaction((tx) => bootstrapFirstDirector((text, params) => tx.query(text, params as any[]).then((r) => r.rows as any[]), input, now));
+const bootstrap = (input: { email: string; displayName: string; operator: string; createAccount?: boolean }, now: Date) => bootstrapOn(client, input, now);
+async function migrated(c: PGlite) {
+  for (const f of readdirSync('drizzle').filter((x) => x.endsWith('.sql')).sort()) {
+    for (const st of read(`drizzle/${f}`).split('--> statement-breakpoint')) if (st.trim()) await c.exec(st.trim());
+  }
+}
 
 let SUPER: number, KINADM: number, FEDADM: number, DIR: number, DIR2: number, ANALYST: number, NOMFA: number, OUTSIDE: number;
 
 beforeAll(async () => {
   client = new PGlite();
   db = drizzle(client, { schema: s });
-  for (const f of readdirSync('drizzle').filter((x) => x.endsWith('.sql')).sort()) {
-    for (const st of read(`drizzle/${f}`).split('--> statement-breakpoint')) if (st.trim()) await client.exec(st.trim());
-  }
+  await migrated(client);
   SUPER = await account('root@karate.net.in', ['SUPER_ADMIN']);
   KINADM = await account('desk@karate.net.in', ['KIN_ADMIN']);
   FEDADM = await account('fed@karate.net.in', ['FEDERATION_ADMIN']);
@@ -100,7 +106,9 @@ describe('the separate directory', () => {
   });
 
   it('the first director is enrolled from the command line, once', async () => {
-    await expect(bootstrap({ email: 'nobody@karate.net.in', displayName: 'Nobody', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'no_account' });
+    // An address with no account: refused, saying how it is made, unless that is asked for (below).
+    await expect(bootstrap({ email: 'nobody@karate.net.in', displayName: 'Nobody', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'no_account', message: expect.stringContaining('-GsecCreateAccount') });
+    expect(await db.select().from(s.users).where(eq(s.users.email, 'nobody@karate.net.in'))).toHaveLength(0);
     // An account that exists, but not on KIN's domain: refused before it is looked up.
     await expect(bootstrap({ email: 'personal@example.test', displayName: 'Personal', operator: 'owner' }, T0)).rejects.toMatchObject({ code: 'not_kin_email' });
     const r = await bootstrap({ email: 'Director@Karate.Net.In', displayName: 'First Director', operator: 'owner' }, T0);
@@ -215,6 +223,47 @@ describe('KIN’s own addresses only (owner: "all name@karate.net.in for employe
   });
 });
 
+describe('asked to, the first director’s account is made with them, with no password', () => {
+  it('only when asked; nobody can sign in until the mailbox’s holder chooses a password; recorded in both audits', async () => {
+    const c = new PGlite();
+    const d = drizzle(c, { schema: s });
+    await migrated(c);
+    const who = 'new.director@karate.net.in';
+    // A refusal for another reason makes nothing.
+    await expect(bootstrapOn(c, { email: who, displayName: 'x', operator: 'owner', createAccount: true }, T0)).rejects.toMatchObject({ code: 'name_required' });
+    await expect(bootstrapOn(c, { email: 'someone@gmail.com', displayName: 'Someone', operator: 'owner', createAccount: true }, T0)).rejects.toMatchObject({ code: 'not_kin_email' });
+    // An address that is another account's sign-in name, old or current, is not taken over.
+    const [other] = await d.insert(s.users).values({ email: 'other@example.com' }).returning({ id: s.users.id });
+    await c.query('INSERT INTO sign_in_aliases (user_id, address, reason) VALUES ($1, $2, $3)', [other.id, 'old.name@karate.net.in', 'renamed']);
+    await expect(bootstrapOn(c, { email: 'Old.Name@karate.net.in', displayName: 'Old Name', operator: 'owner', createAccount: true }, T0)).rejects.toMatchObject({ code: 'address_taken' });
+    expect((await d.select().from(s.users)).map((u: any) => u.email)).toEqual(['other@example.com']);
+
+    const r = await bootstrapOn(c, { email: 'New.Director@Karate.Net.In', displayName: 'New Director', operator: 'deploy-abc1234', createAccount: true }, T0);
+    expect(r.accountMade).toBe(true);
+    const [u] = await d.select().from(s.users).where(eq(s.users.id, r.userId));
+    expect(u).toMatchObject({ email: who, passwordHash: null, status: 'active', mustChangePassword: 'no', personId: null, username: null });
+    expect(await d.select().from(s.roleBindings).where(eq(s.roleBindings.userId, r.userId))).toHaveLength(0);
+    // No password works, so nobody (the operator included) is in until its holder sets one...
+    expect((await signIn(d, who, 'any password at all 123')).ok).toBe(false);
+    // ...with a link sent to the account's own address, the mailbox KIN controls.
+    const found = await userBySignIn(d, who);
+    expect(found?.id).toBe(r.userId);
+    expect(await contactEmail(d, found)).toBe(who);
+    // The office's audit records the account like any other; the security audit, that it was made here.
+    const [made] = await d.select().from(s.auditEvents).where(eq(s.auditEvents.entityId, String(r.userId)));
+    expect(made).toMatchObject({ entityType: 'user', action: 'create', actorLabel: 'operator:deploy-abc1234', newValue: { email: who, type: 'kin_employee', passwordSet: false, via: 'gsec-bootstrap' } });
+    const [row] = await d.select().from(s.gsecAudit);
+    expect(row.detail).toEqual({ staffId: r.staffId, userId: r.userId, accountMade: true });
+    expect(await verifyGsecAudit(d)).toMatchObject({ ok: true });
+    // And it is the director: the gate holds it only for its two-step sign-in.
+    expect(await gsecAccess(d, me(r.userId), T0)).toEqual({ ok: false, reason: 'mfa_required' });
+    // Once named, never again: not even for an account it would make.
+    await expect(bootstrapOn(c, { email: 'second@karate.net.in', displayName: 'Second', operator: 'owner', createAccount: true }, T0)).rejects.toMatchObject({ code: 'already_bootstrapped' });
+    expect(await d.select().from(s.users).where(eq(s.users.email, 'second@karate.net.in'))).toHaveLength(0);
+    await c.close();
+  });
+});
+
 describe('the audit chain', () => {
   it('links every row to the one before, and verifies', async () => {
     const v = await verifyGsecAudit(db);
@@ -254,6 +303,12 @@ describe('wired into karate.net.in, and private', () => {
     }
   });
 
+  it('the audit page counts its entries in words that fit one entry too', () => {
+    const page = read('src/pages/kin/security/admin/audit.astro');
+    expect(page).toContain("chain.checked === 1 ? 'Its one entry checked; it has not been changed or removed.'");
+    expect(page).toContain('All ${chain.checked} entries checked from the first');
+  });
+
   it('robots keep crawlers out of the security administration', () => {
     expect(renderKinRobots()).toContain('Disallow: /security/admin\n');
   });
@@ -270,7 +325,10 @@ describe('wired into karate.net.in, and private', () => {
     // scripts/deploy.ps1 -GsecFirstDirector <email> -GsecFirstDirectorName "<name>" passes both to the
     // production build, which already holds the database, and the same script does the work there.
     const ps = read('scripts/deploy.ps1');
-    expect(ps).toMatch(/param\(\[switch\]\$SkipIndexNow, \[string\]\$GsecFirstDirector = '', \[string\]\$GsecFirstDirectorName = ''\)/);
+    expect(ps).toMatch(/param\(\[switch\]\$SkipIndexNow, \[string\]\$GsecFirstDirector = '', \[string\]\$GsecFirstDirectorName = '', \[switch\]\$GsecCreateAccount\)/);
+    // Making the account is asked for in words, and only beside a director's address.
+    expect(ps).toContain("if ($GsecCreateAccount) { $gsecArgs += @('--build-env', 'GSEC_FIRST_DIRECTOR_CREATE=yes') }");
+    expect(ps).toContain("elseif ($GsecCreateAccount) { throw 'GsecCreateAccount goes with -GsecFirstDirector");
     expect(ps).toContain('"GSEC_FIRST_DIRECTOR=$GsecFirstDirector"');
     expect(ps).toContain('@gsecArgs @configArgs');
     // A bad value stops before the gates run or anything is uploaded.
@@ -281,6 +339,9 @@ describe('wired into karate.net.in, and private', () => {
     // Only after the migrations, in a build deploy.ps1 started, and it never ends the build.
     expect(m.indexOf("process.env.GSEC_FIRST_DIRECTOR || ''")).toBeGreaterThan(m.indexOf("console.log(`${tag} database up to date.`)"));
     expect(step).toContain("'scripts/gsec-bootstrap.ts', '--email', director");
+    expect(step).toContain("(process.env.GSEC_FIRST_DIRECTOR_CREATE || '').trim() === 'yes' ? ['--create-account'] : []");
+    expect(step).toContain('...create], { stdio');
+    expect(read('scripts/gsec-bootstrap.ts')).toContain("const createAccount = process.argv.includes('--create-account');");
     expect(step).not.toMatch(/process\.exit\(/);
   });
 

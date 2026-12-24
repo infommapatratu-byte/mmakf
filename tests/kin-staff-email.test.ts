@@ -60,20 +60,31 @@ describe('naming the first director at deploy time says whether it worked', () =
 
   it('a refusal, with its reason', () => {
     const o = directorOutcome(log(step, 'Refused: No account uses that email yet.', '[migrate-on-deploy] first director NOT named (the reason is above); the deploy goes on unchanged.'));
-    expect(o).toEqual({ ran: true, named: false, account: null, reason: 'No account uses that email yet.' });
+    expect(o).toEqual({ ran: true, named: false, account: null, made: false, reason: 'No account uses that email yet.' });
     expect(describeOutcome(o)).toContain('NOT named.\n  Why: No account uses that email yet.');
   });
 
   it('a director named, with the account and what to do next', () => {
     const o = directorOutcome(log(step, 'First director enrolled.', '  Account   connect@karate.net.in', '  Staff     #1', '[migrate-on-deploy] first director named.'));
-    expect(o).toEqual({ ran: true, named: true, account: 'connect@karate.net.in', reason: null });
+    expect(o).toEqual({ ran: true, named: true, account: 'connect@karate.net.in', made: false, reason: null });
     const text = describeOutcome(o);
     expect(text).toContain('first director named (connect@karate.net.in)');
     expect(text).toContain('https://www.karate.net.in/security');
   });
 
+  it('an account made in the step: its password is chosen first, with a link to that mailbox', () => {
+    const o = directorOutcome(log(step, 'First director enrolled.', '  Account   connect@karate.net.in', '  Made now  with no password yet', '  Staff     #1', '[migrate-on-deploy] first director named.'));
+    expect(o).toEqual({ ran: true, named: true, account: 'connect@karate.net.in', made: true, reason: null });
+    const text = describeOutcome(o);
+    expect(text).toContain('the account was made now, with no password yet');
+    expect(text).toContain('at https://www.karate.net.in/recover, "Email me a link" for connect@karate.net.in');
+    expect(text.indexOf('/recover')).toBeLessThan(text.indexOf('/security/admin'));
+    // The bootstrap prints that line with the gap the reader looks for.
+    expect(readFileSync('scripts/gsec-bootstrap.ts', 'utf8')).toContain("'\\n  Made now  with no password yet'");
+  });
+
   it('no director step, or no log at all, is never reported as success', () => {
-    expect(directorOutcome(log())).toEqual({ ran: false, named: false, account: null, reason: null });
+    expect(directorOutcome(log())).toEqual({ ran: false, named: false, account: null, made: false, reason: null });
     expect(describeOutcome(directorOutcome(''), { readable: false })).toContain('could not be read');
     expect(describeOutcome(directorOutcome(log()))).toContain('did not run the director step');
   });

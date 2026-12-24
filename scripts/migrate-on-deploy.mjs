@@ -87,20 +87,23 @@ if (run.status !== 0) {
 console.log(`${tag} database up to date.`);
 
 // KIN Global Security's first director, named by the owner at deploy time:
-//   .\scripts\deploy.ps1 -GsecFirstDirector <account email> -GsecFirstDirectorName "Full Name"
+//   .\scripts\deploy.ps1 -GsecFirstDirector <account email> -GsecFirstDirectorName "Full Name" [-GsecCreateAccount]
 // The build is the one place that holds the production database, so the owner
 // names the account without ever handling the connection string. The same
 // script an operator would run does the work (scripts/gsec-bootstrap.ts), and
 // it is refused once any director is in force, so a later deploy carrying the
 // same setting changes nothing. It never stops the build: the code deployed is
 // the same either way, and the outcome is written to the build log.
+// GSEC_FIRST_DIRECTOR_CREATE=yes (-GsecCreateAccount) also makes the account
+// when the address has none: with no password, chosen later by its holder.
 const director = (process.env.GSEC_FIRST_DIRECTOR || '').trim();
 if (director) {
   const name = (process.env.GSEC_FIRST_DIRECTOR_NAME || '').trim();
+  const create = (process.env.GSEC_FIRST_DIRECTOR_CREATE || '').trim() === 'yes' ? ['--create-account'] : [];
   // Node runs the script with its types stripped; older Node 22 needs the flag.
   const node = process.features?.typescript ? [] : ['--experimental-strip-types'];
   console.log(`${tag} naming the first KIN Global Security director.`);
-  const b = spawnSync(process.execPath, [...node, 'scripts/gsec-bootstrap.ts', '--email', director, '--name', name, '--operator', `deploy-${String(process.env.MMAKF_COMMIT).slice(0, 12)}`], { stdio: 'inherit', env: process.env });
+  const b = spawnSync(process.execPath, [...node, 'scripts/gsec-bootstrap.ts', '--email', director, '--name', name, '--operator', `deploy-${String(process.env.MMAKF_COMMIT).slice(0, 12)}`, ...create], { stdio: 'inherit', env: process.env });
   console.log(b.status === 0
     ? `${tag} first director named.`
     : `${tag} first director NOT named (the reason is above); the deploy goes on unchanged.`);

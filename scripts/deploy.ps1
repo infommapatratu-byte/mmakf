@@ -23,9 +23,11 @@
 # (scripts/migrate-on-deploy.mjs runs scripts/gsec-bootstrap.ts), and this
 # script then reads that build's log and says whether it worked
 # (scripts/gsec-director-outcome.mjs). Refused once any director is in force;
-# after that, directors are made in /security/admin.
+# after that, directors are made in /security/admin. Add -GsecCreateAccount
+# when the address has no account yet: it is made with no password, and its
+# holder chooses one with a link from https://www.karate.net.in/recover.
 
-param([switch]$SkipIndexNow, [string]$GsecFirstDirector = '', [string]$GsecFirstDirectorName = '')
+param([switch]$SkipIndexNow, [string]$GsecFirstDirector = '', [string]$GsecFirstDirectorName = '', [switch]$GsecCreateAccount)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -37,12 +39,14 @@ try {
   # Checked before anything else runs, so a typo never costs a deploy.
   $gsecArgs = @()
   if ($GsecFirstDirector) {
-    if ($GsecFirstDirector -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'GsecFirstDirector must be the email address of an existing account - nothing was deployed.' }
+    if ($GsecFirstDirector -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'GsecFirstDirector must be an email address - nothing was deployed.' }
     # KIN staff use their own name@karate.net.in (src/lib/kin-staff-email.ts); the build refuses any other address, so say so now.
     if ($GsecFirstDirector -notmatch '@karate\.net\.in$') { throw 'GsecFirstDirector must be a name@karate.net.in account - nothing was deployed.' }
     if ($GsecFirstDirectorName.Trim().Length -lt 2) { throw 'GsecFirstDirectorName must be the director''s name - nothing was deployed.' }
     $gsecArgs = @('--build-env', "GSEC_FIRST_DIRECTOR=$GsecFirstDirector", '--build-env', "GSEC_FIRST_DIRECTOR_NAME=$($GsecFirstDirectorName.Trim())")
+    if ($GsecCreateAccount) { $gsecArgs += @('--build-env', 'GSEC_FIRST_DIRECTOR_CREATE=yes') }
   }
+  elseif ($GsecCreateAccount) { throw 'GsecCreateAccount goes with -GsecFirstDirector - nothing was deployed.' }
 
   $commit = (git rev-parse --short HEAD 2>$null)
   if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "Not a git repository: $repo" }

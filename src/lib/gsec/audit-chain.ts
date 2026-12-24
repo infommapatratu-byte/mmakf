@@ -47,23 +47,50 @@ const DIRECTORS_IN_FORCE = `
  * in force: after that, directors are made only in the security
  * administration, with its codes and audit. Dates travel as ISO text and are
  * cast in SQL, so the same statements run on postgres.js and on PGlite.
+ *
+ * With createAccount, an address that has no account yet gets one here: a KIN
+ * employee's account (no role) with NO password, so nobody, the operator
+ * included, can sign in with it until the holder of that mailbox chooses a
+ * password with a link from https://www.karate.net.in/recover. Only asked for
+ * explicitly (deploy.ps1 -GsecCreateAccount), so a mistyped address is refused
+ * rather than made into the only director.
  */
 export async function bootstrapFirstDirector(
   run: GsecRun,
-  input: { email: unknown; displayName: unknown; operator: string },
+  input: { email: unknown; displayName: unknown; operator: string; createAccount?: boolean },
   now = new Date(),
-): Promise<{ staffId: number; bindingId: number; userId: number }> {
+): Promise<{ staffId: number; bindingId: number; userId: number; accountMade: boolean }> {
   const at = now.toISOString();
+  const actorLabel = `operator:${String(input.operator).replace(/[^\w.@-]/g, '').slice(0, 60) || 'unknown'}`;
   await run(`SELECT pg_advisory_xact_lock(${GSEC_AUDIT_LOCK})`);
   const [dirs] = await run(DIRECTORS_IN_FORCE, [at]);
   if (Number(dirs?.n ?? 0) > 0) throw new GsecError('already_bootstrapped', 'A director is already in force; directors are now made inside the security administration.');
   const email = String(input.email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new GsecError('bad_email', 'Give the email address of the director’s account.');
   if (!isKinStaffEmail(email)) throw new GsecError('not_kin_email', `The director’s account must use a ${kinStaffAddress()} address.`);
-  const [user] = await run('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
-  if (!user) throw new GsecError('no_account', 'No account uses that email yet. Make it first: a super administrator, at www.mmakf.in/admin/accounts, creates a KIN employee (or KIN administrator) account for that address. Then name the director again.');
   const name = String(input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.length < 2) throw new GsecError('name_required', 'Give the director’s name.');
+  let [user] = await run('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
+  let accountMade = false;
+  if (!user) {
+    if (!input.createAccount) throw new GsecError('no_account', 'No account uses that email yet. Make it first: a super administrator, at www.mmakf.in/admin/accounts, creates a KIN employee (or KIN administrator) account for that address. Or name the director again asking for the account to be made with it (deploy.ps1 -GsecCreateAccount), with no password: its holder chooses one at https://www.karate.net.in/recover.');
+    // Sign-in accepts a sign-in name, current or old, as well as an email: the
+    // address must be no other account's.
+    const [taken] = await run('SELECT 1 AS x FROM users WHERE lower(username) = $1 UNION ALL SELECT 1 AS x FROM sign_in_aliases WHERE lower(address) = $1 LIMIT 1', [email]);
+    if (taken) throw new GsecError('address_taken', 'That address is another account’s sign-in name. Name the director by their own address.');
+    [user] = await run(
+      `INSERT INTO users (email, password_hash, status, must_change_password, created_at, updated_at)
+       VALUES ($1, NULL, 'active', 'no', $2::timestamptz, $2::timestamptz) RETURNING id`,
+      [email, at],
+    );
+    // In the office's audit too, where every other account's making is.
+    await run(
+      `INSERT INTO audit_events (at, actor_user_id, actor_label, entity_type, entity_id, action, new_value)
+       VALUES ($1::timestamptz, NULL, $2, 'user', $3, 'create', $4::jsonb)`,
+      [at, actorLabel, String(user.id), JSON.stringify({ email, signInId: null, type: 'kin_employee', personId: null, passwordSet: false, via: 'gsec-bootstrap' })],
+    );
+    accountMade = true;
+  }
   const userId = Number(user.id);
   const [existing] = await run('SELECT id FROM gsec_staff WHERE user_id = $1', [userId]);
   const [staff] = existing
@@ -78,14 +105,14 @@ export async function bootstrapFirstDirector(
   const [last] = await run('SELECT hash FROM gsec_audit ORDER BY id DESC LIMIT 1');
   const prev = last?.hash ?? GSEC_AUDIT_GENESIS;
   const row: GsecChainRow = {
-    at: now, actorUserId: null,
-    actorLabel: `operator:${String(input.operator).replace(/[^\w.@-]/g, '').slice(0, 60) || 'unknown'}`,
-    action: 'director.bootstrap', entity: 'gsec_bindings', entityRef: String(bindingId), detail: { staffId, userId },
+    at: now, actorUserId: null, actorLabel,
+    action: 'director.bootstrap', entity: 'gsec_bindings', entityRef: String(bindingId),
+    detail: accountMade ? { staffId, userId, accountMade: true } : { staffId, userId },
   };
   await run(
     `INSERT INTO gsec_audit (at, actor_user_id, actor_label, action, entity, entity_ref, detail, prev_hash, hash)
      VALUES ($1::timestamptz, NULL, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
     [at, row.actorLabel, row.action, row.entity, row.entityRef, JSON.stringify(row.detail), prev, gsecRowHash(prev, row)],
   );
-  return { staffId, bindingId, userId };
+  return { staffId, bindingId, userId, accountMade };
 }

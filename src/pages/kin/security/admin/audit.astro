@@ -52,7 +52,7 @@ const detail = (d: unknown) => Object.entries((d ?? {}) as Record<string, unknow
     ) : chain && (
       <>
         {chain.ok
-          ? <p class="k-success" role="status"><span class="g-ok">Chain intact.</span> All {chain.checked} entries checked from the first; none has been changed or removed.</p>
+          ? <p class="k-success" role="status"><span class="g-ok">Chain intact.</span> {chain.checked === 1 ? 'Its one entry checked; it has not been changed or removed.' : `All ${chain.checked} entries checked from the first; none has been changed or removed.`}</p>
           : <p class="k-error" role="alert"><span class="g-bad">Chain broken at entry {chain.brokenAtId}.</span> An entry there, or the one before it, was changed or removed outside this administration. Keep the database as it is and tell the director.</p>}
         {rows.length === 0 ? <p class="k-note">No entries yet.</p> : (
           <div class="g-scroll">

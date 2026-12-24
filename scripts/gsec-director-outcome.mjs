@@ -21,25 +21,35 @@ const NOT_NAMED = '[migrate-on-deploy] first director NOT named';
 
 /**
  * What a build log says about the director step: whether it ran, whether the
- * director was named, the account, and the refusal's reason. Log lines may
+ * director was named, the account, whether that account was made in the step
+ * (with no password yet), and the refusal's reason. Log lines may
  * carry a timestamp in front; only the lines between the step's start and its
  * result are read, so nothing else in the build can be mistaken for them.
  */
 export function directorOutcome(log) {
   const lines = String(log ?? '').split(/\r?\n/);
   const start = lines.findIndex((l) => l.includes(STEP));
-  if (start < 0) return { ran: false, named: false, account: null, reason: null };
+  if (start < 0) return { ran: false, named: false, account: null, made: false, reason: null };
   let end = lines.findIndex((l, i) => i > start && (l.includes(NAMED) || l.includes(NOT_NAMED)));
   if (end < 0) end = lines.length;
   const step = lines.slice(start + 1, end);
   const named = end < lines.length && lines[end].includes(NAMED);
   const account = step.map((l) => /\bAccount\s{2,}(\S+@\S+)\s*$/.exec(l)?.[1]).find(Boolean) ?? null;
+  const made = step.some((l) => /\bMade now\s{2,}/.test(l));
   const reason = step.map((l) => /\b(?:Refused|Failed):\s*(.+?)\s*$/.exec(l)?.[1]).find(Boolean) ?? null;
-  return { ran: true, named, account, reason };
+  return { ran: true, named, account, made: named && made, reason };
 }
 
 /** The answer, in a few lines, for the person who deployed. */
 export function describeOutcome(o, { readable = true, target = 'www.mmakf.in' } = {}) {
+  if (o.named && o.made) {
+    return [
+      `KIN Global Security: first director named${o.account ? ` (${o.account})` : ''}; the account was made now, with no password yet.`,
+      `  Next: at https://www.karate.net.in/recover, "Email me a link" for ${o.account ?? 'that address'} and choose the password with it;`,
+      '  then sign in at https://www.karate.net.in/security and set up two-step sign-in,',
+      '  then sign in again and open https://www.karate.net.in/security/admin.',
+    ].join('\n');
+  }
   if (o.named) {
     return [
       `KIN Global Security: first director named${o.account ? ` (${o.account})` : ''}.`,
