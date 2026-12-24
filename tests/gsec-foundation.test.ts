@@ -226,6 +226,24 @@ describe('wired into karate.net.in, and private', () => {
     expect(t).not.toMatch(/console\.log\([^)]*(DATABASE_URL|password|secret)/i);
   });
 
+  it('or the owner names it at deploy time, so nobody handles the database password; never failing the build', () => {
+    // scripts/deploy.ps1 -GsecFirstDirector <email> -GsecFirstDirectorName "<name>" passes both to the
+    // production build, which already holds the database, and the same script does the work there.
+    const ps = read('scripts/deploy.ps1');
+    expect(ps).toMatch(/param\(\[switch\]\$SkipIndexNow, \[string\]\$GsecFirstDirector = '', \[string\]\$GsecFirstDirectorName = ''\)/);
+    expect(ps).toContain('"GSEC_FIRST_DIRECTOR=$GsecFirstDirector"');
+    expect(ps).toContain('@gsecArgs @configArgs');
+    // A bad value stops before the gates run or anything is uploaded.
+    expect(ps.indexOf("throw 'GsecFirstDirector must be")).toBeLessThan(ps.indexOf('secret-scan.mjs'));
+    const m = read('scripts/migrate-on-deploy.mjs');
+    const step = m.slice(m.indexOf("process.env.GSEC_FIRST_DIRECTOR || ''"));
+    expect(step.length).toBeLessThan(m.length);
+    // Only after the migrations, in a build deploy.ps1 started, and it never ends the build.
+    expect(m.indexOf("process.env.GSEC_FIRST_DIRECTOR || ''")).toBeGreaterThan(m.indexOf("console.log(`${tag} database up to date.`)"));
+    expect(step).toContain("'scripts/gsec-bootstrap.ts', '--email', director");
+    expect(step).not.toMatch(/process\.exit\(/);
+  });
+
   it('every role named has its actions written down', () => {
     for (const r of GSEC_ROLES) expect(GSEC_ROLE_ACTIONS[r].length, r).toBeGreaterThan(0);
   });

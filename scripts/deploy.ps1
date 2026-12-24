@@ -16,8 +16,14 @@
 # After a successful deploy, every page in the live sitemap is submitted to
 # IndexNow (Bing, Yandex, Seznam, Naver; ChatGPT search and Copilot read Bing),
 # so changes are recrawled at once. Skip it with:  .\scripts\deploy.ps1 -SkipIndexNow
+#
+# KIN Global Security's first director is named once, by the owner, with:
+#   .\scripts\deploy.ps1 -GsecFirstDirector <account email> -GsecFirstDirectorName "Full Name"
+# The production build, which holds the database, enrols that existing account
+# (scripts/migrate-on-deploy.mjs runs scripts/gsec-bootstrap.ts). Refused once
+# any director is in force; after that, directors are made in /security/admin.
 
-param([switch]$SkipIndexNow)
+param([switch]$SkipIndexNow, [string]$GsecFirstDirector = '', [string]$GsecFirstDirectorName = '')
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -25,6 +31,14 @@ $start = Get-Location
 
 try {
   Set-Location $repo
+
+  # Checked before anything else runs, so a typo never costs a deploy.
+  $gsecArgs = @()
+  if ($GsecFirstDirector) {
+    if ($GsecFirstDirector -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') { throw 'GsecFirstDirector must be the email address of an existing account - nothing was deployed.' }
+    if ($GsecFirstDirectorName.Trim().Length -lt 2) { throw 'GsecFirstDirectorName must be the director''s name - nothing was deployed.' }
+    $gsecArgs = @('--build-env', "GSEC_FIRST_DIRECTOR=$GsecFirstDirector", '--build-env', "GSEC_FIRST_DIRECTOR_NAME=$($GsecFirstDirectorName.Trim())")
+  }
 
   $commit = (git rev-parse --short HEAD 2>$null)
   if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "Not a git repository: $repo" }
@@ -73,7 +87,7 @@ try {
   if (Test-Path (Join-Path $mmakfConfig 'auth.json')) { $configArgs = @('--global-config', $mmakfConfig) }
   # The commit travels with the deployment: /api/health reports it as `version`,
   # and the build names its service worker after it.
-  npx vercel deploy --prod --yes --scope edurankai --build-env MMAKF_COMMIT=$commit --env MMAKF_COMMIT=$commit @configArgs
+  npx vercel deploy --prod --yes --scope edurankai --build-env MMAKF_COMMIT=$commit --env MMAKF_COMMIT=$commit @gsecArgs @configArgs
   if ($LASTEXITCODE -ne 0) {
     throw 'vercel deploy failed. If it says "The specified scope does not exist", the CLI is signed in to another account: run  npx vercel login --global-config "$env:USERPROFILE\.vercel-mmakf"  with the account that owns team edurankai, then deploy again.'
   }

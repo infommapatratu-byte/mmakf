@@ -129,7 +129,7 @@ async function userByEmail(db: DB, email: unknown) {
   const e = String(email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new GsecError('bad_email', 'Enter the email address of the person’s account.');
   const [u] = await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(sql`lower(${s.users.email}) = ${e}`).limit(1);
-  if (!u) throw new GsecError('no_account', 'No account uses that email. The person creates an account on karate.net.in first.');
+  if (!u) throw new GsecError('no_account', 'No account uses that email. Use the email the person signs in with on karate.net.in.');
   return u;
 }
 

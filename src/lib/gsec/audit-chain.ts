@@ -59,7 +59,7 @@ export async function bootstrapFirstDirector(
   const email = String(input.email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new GsecError('bad_email', 'Give the email address of the director’s account.');
   const [user] = await run('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
-  if (!user) throw new GsecError('no_account', 'No account uses that email. The person creates an account on karate.net.in first.');
+  if (!user) throw new GsecError('no_account', 'No account uses that email. Use the email of an account that signs in at karate.net.in (accounts are made at www.mmakf.in/register, or by an operator with npm run user:create).');
   const name = String(input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.length < 2) throw new GsecError('name_required', 'Give the director’s name.');
   const userId = Number(user.id);

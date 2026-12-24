@@ -85,3 +85,23 @@ if (run.status !== 0) {
   process.exit(run.status || 1);
 }
 console.log(`${tag} database up to date.`);
+
+// KIN Global Security's first director, named by the owner at deploy time:
+//   .\scripts\deploy.ps1 -GsecFirstDirector <account email> -GsecFirstDirectorName "Full Name"
+// The build is the one place that holds the production database, so the owner
+// names the account without ever handling the connection string. The same
+// script an operator would run does the work (scripts/gsec-bootstrap.ts), and
+// it is refused once any director is in force, so a later deploy carrying the
+// same setting changes nothing. It never stops the build: the code deployed is
+// the same either way, and the outcome is written to the build log.
+const director = (process.env.GSEC_FIRST_DIRECTOR || '').trim();
+if (director) {
+  const name = (process.env.GSEC_FIRST_DIRECTOR_NAME || '').trim();
+  // Node runs the script with its types stripped; older Node 22 needs the flag.
+  const node = process.features?.typescript ? [] : ['--experimental-strip-types'];
+  console.log(`${tag} naming the first KIN Global Security director.`);
+  const b = spawnSync(process.execPath, [...node, 'scripts/gsec-bootstrap.ts', '--email', director, '--name', name, '--operator', `deploy-${String(process.env.MMAKF_COMMIT).slice(0, 12)}`], { stdio: 'inherit', env: process.env });
+  console.log(b.status === 0
+    ? `${tag} first director named.`
+    : `${tag} first director NOT named (the reason is above); the deploy goes on unchanged.`);
+}
