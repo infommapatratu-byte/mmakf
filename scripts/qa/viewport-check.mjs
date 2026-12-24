@@ -1,6 +1,6 @@
 // Key pages at the seven widths of the brief, on the local preview: no sideways
 // scroll, no broken images, no page errors; and the same click, ten times, gives
-// the same result (the menu, the enrol review, the registration drop-down).
+// the same result (the menu, the enrol review, the Registration Centre choice).
 //
 // Run against a local preview or production (read-only):
 //      AUDIT_BASE=https://www.mmakf.in node scripts/qa/viewport-check.mjs
@@ -41,11 +41,11 @@ for (let i = 0; i < 10; i++) {
   await page.locator('#online-batch a[data-enrol]').first().click();
   results.enrol.add(`${await page.locator('#enrol-dialog').evaluate((d) => d.open)}|${page.url().replace(B, '')}`);
   await page.goto(B + '/registration-centre', { waitUntil: 'networkidle' });
-  await page.selectOption('#rc-what', 'compete');
-  await Promise.all([page.waitForURL(/\/enter/), page.click('.rc-go')]);
+  await page.click('#rc-compete summary');
+  await Promise.all([page.waitForURL(/\/enter/), page.click('#rc-compete a[href="/enter"]')]);
   results.register.add(new URL(page.url()).pathname);
 }
 console.log('enrol review, 10 times:', [...results.enrol]);
-console.log('register "Athlete: enter a competition", 10 times:', [...results.register]);
+console.log('Registration Centre "Compete", then "Enter a competition", 10 times:', [...results.register]);
 await browser.close();
 console.log(problems ? `${problems} page/size problems` : 'every page at every size: no sideways scroll, no broken image, no page error');

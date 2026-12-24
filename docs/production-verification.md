@@ -15,16 +15,18 @@ What runs on www.mmakf.in and www.karate.net.in, and what to check after each de
 3. Safe password recovery (issue 12).
 4. Plain-language fixes on the join and portal pages (issue 15, part).
 5. Payments (24 December 2026): "Your payment is being verified. Please do not pay again." on every payment page, and no replacement payment while the first is unresolved (docs/payment-workflows.md, gap 1).
+6. The Registration Centre (24 December 2026, issue 8): six entry points, a search, and the ways back.
 
 **Checks run, local build:**
 
-- full test suite: 6,638 tests, all passed (one live test timed out under load and passed when run again alone);
+- full test suite: 6,653 tests, all passed;
 - typecheck clean;
 - build clean;
 - browser checks on a local preview with a throwaway database:
   - NKL campaign: 94 of 94;
   - registration and recovery: 28 of 28;
-  - payment wording: 20 of 20.
+  - payment wording: 20 of 20;
+  - Registration Centre: 40 of 40.
 
 Deploying needs the owner's explicit word.
 
@@ -47,3 +49,6 @@ Use a private window. Make no real payment.
 | 11 | karate.net.in `/recover` | Email link in Karate India Network's own name |
 | 12 | `/checkout?unpaid=MMAKF-ORD-2026-000001` | "Order MMAKF-ORD-2026-000001: the payment was not finished", with "Your payment is being verified. Please do not pay again.", in view without scrolling |
 | 13 | Optional, with a test account (it leaves an unpaid order, which expires): `/fees`, Pay online, close the window without choosing a way to pay, then Pay online again | First "The payment window was closed. If you paid in your bank or UPI app, your payment is being verified. Please do not pay again. Reference: …"; then the window opens again, because no payment was started |
+| 14 | `/registration-centre` on a phone | A search box, then six entry points (Learn Karate to Work With Us), each opening only its own choices, then "Already started?" with five links. Type "referee": the referee role appears at once |
+| 15 | `/registration-centre?go=club` and `/registration-centre?t=hotel` | Straight to the club affiliation form, and to the hotel form |
+| 16 | `/sponsorship` | The newest league edition's sponsorship page, with its packages |

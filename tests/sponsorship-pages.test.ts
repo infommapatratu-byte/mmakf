@@ -298,6 +298,14 @@ describe('search and answer engines', () => {
     expect(readFileSync('src/pages/sponsorship.astro', 'utf8')).toContain('/sponsorship`');
   });
 
+  it('/sponsorship sends people to the office, not to an empty page, when the latest edition offers no package', () => {
+    const go = readFileSync('src/pages/sponsorship.astro', 'utf8');
+    expect(go).toContain('if (latest && (await publicSponsorship(db(), latest.id)).packages.length > 0) code = latest.code;');
+    expect(go).toContain('`/support?about=sponsorship&subject=${encodeURIComponent(\'Sponsoring an MMAKF event\')}`');
+    const empty = readFileSync('src/pages/national-karate-league/[code]/sponsorship/index.astro', 'utf8');
+    expect(empty).toContain('This edition offers no sponsorship at the moment. <a href={`/support?about=sponsorship&subject=');
+  });
+
   it('the edition page names the confirmed city as the event location, never a proposed one, and lists entry fees as offers', () => {
     const page = readFileSync('src/pages/national-karate-league/[code].astro', 'utf8');
     expect(page).toContain("v?.facts.city.confirmed ? String(v.facts.city.value)");

@@ -132,6 +132,12 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
 
 ## 4. Phase log
 
+- **24 Dec 2026 — Registration Centre, brief section 04 (issue 8).** The drop-down of forty choices
+  became six entry points (Learn Karate, Compete, Teach and Officiate, Join the Network, Partner With
+  Us, Work With Us), each opening only its own choices, with a search and five ways back for people
+  who have started. Every choice opens its form with the choice already made. An independent review
+  confirmed 28 findings; all are fixed.
+
 - **24 Dec 2026 — Payments, brief section 08.** Every page that opens a payment window says "Your
   payment is being verified. Please do not pay again." with the reference, never "Payment received"
   on the window's word (`src/lib/payment-messages.ts`). No replacement payment while the first is

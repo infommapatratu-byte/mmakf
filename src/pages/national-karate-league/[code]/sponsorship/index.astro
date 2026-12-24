@@ -197,7 +197,7 @@ const description = v ? clipText(
         <p class="sp-back"><a href={base}>{editionName}: registration, categories and awards →</a></p>
       </>
     ) : (
-      <p class="sp-nf">This edition offers no sponsorship at the moment. <a href="/national-karate-league">See the National Karate League</a>.</p>
+      <p class="sp-nf">This edition offers no sponsorship at the moment. <a href={`/support?about=sponsorship&subject=${encodeURIComponent('Sponsoring an MMAKF event')}`}>Ask the office about sponsoring</a>, or <a href="/national-karate-league">see the National Karate League</a>.</p>
     )}
   </div>
 </Base>

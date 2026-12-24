@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import {
   WIZARD_STEPS, stepFor, stepsFor, validateSubmission, kindSpecificAnswers,
 } from '../src/db/applications';
-import { REGISTRATION_CATEGORIES, registrationType } from '../src/data/registration-centre';
+import { registrationPath, registrationType } from '../src/data/registration-centre';
 import { audienceBySlug } from '../src/data/audiences';
 
 function files(dir: string, out: string[] = []): string[] {
@@ -146,14 +146,16 @@ describe('each applicant gets the form for their kind of institution', () => {
 });
 
 describe('Register opens the form, not another page', () => {
-  it('the institutions in the Register drop-down open their own application forms', () => {
+  it('the institutions in the Registration Centre open their own application forms', () => {
     expect(registrationType('school')!.href).toBe('/learn/apply?audience=school');
     expect(registrationType('university')!.href).toBe('/learn/apply?audience=university');
     expect(registrationType('company')!.href).toBe('/learn/apply?audience=corporate');
     expect(registrationType('government')!.href).toBe('/learn/apply?audience=government');
     expect(registrationType('ngo')!.href).toBe('/learn/apply?audience=ngo');
     expect(registrationType('globe')!.href).toBe('/learn/apply?audience=university&programme=globe');
-    expect(REGISTRATION_CATEGORIES.find((c) => c.key === 'institutions')!.types.some((t) => t.href.startsWith('/affiliate-register'))).toBe(true);
+    for (const level of ['school', 'college', 'corporate', 'institution']) {
+      expect(registrationPath('network')!.types.some((t) => t.href === `/affiliate-register?level=${level}`), level).toBe(true);
+    }
   });
 
   it('the MMAKF Globe page proposes a Globe collaboration, not a university application', () => {

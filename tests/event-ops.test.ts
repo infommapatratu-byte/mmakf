@@ -16,7 +16,7 @@ import {
   applyAsProvider, decideProvider, requestToServe, decideAssignment, addRoomBlock, availableBlocks, reserveRooms,
   decideReservation, requestTravel, decideTravel, issueAccreditation, accreditDelegations, revokeAccreditation,
   accreditationByToken, checkIn, eventOpsDashboard, myDelegations, myProviders, reportIncident, isEventOpsError,
-  ZONES_BY_CATEGORY, RESTRICTED_ZONES, PROVIDER_KINDS, PROVIDER_KIND_KEYS, upcomingEvents,
+  ZONES_BY_CATEGORY, RESTRICTED_ZONES, PROVIDER_KINDS, PROVIDER_KIND_KEYS, upcomingEvents, isProviderKind, isAccreditationCategory,
 } from '../src/db/event-ops';
 import type { Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
@@ -239,5 +239,30 @@ describe('one dashboard per event', () => {
       expect(PROVIDER_KINDS[k].subtypes.length).toBeGreaterThan(0);
       expect(PROVIDER_KINDS[k].fields.some((f) => f.required)).toBe(true);
     }
+  });
+});
+
+describe('a kind, room type, travel need or zone is one of the list\'s own', () => {
+  // `'constructor' in {}` is true: every object has it. These names must be refused, not stored.
+  const PROTO = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
+  it('refuses the names every object has', async () => {
+    for (const k of PROTO) {
+      expect(isProviderKind(k), k).toBe(false);
+      expect(isAccreditationCategory(k), k).toBe(false);
+    }
+    expect(isProviderKind('hotel')).toBe(true);
+    expect(isAccreditationCategory('athlete')).toBe(true);
+    const h = await applyAsProvider(db, hotelier, HOTEL);
+    await decideProvider(db, ctx(desk), h.id, 'approve', '');
+    const a = await requestToServe(db, hotelier, h.id, CODE, 'Rooms for delegations');
+    await decideAssignment(db, ctx(desk), a.id, 'approve', '');
+    const guest = await issueAccreditation(db, ctx(desk), { eventCode: CODE, category: 'guest', holderName: 'Visitor' });
+    for (const k of PROTO) {
+      expect((await fail(addRoomBlock(db, hotelier, h.id, CODE, { roomType: k, bedsPerRoom: '2', roomsTotal: '1', rateText: 'x' }))).code, k).toBe('bad_input');
+      expect((await fail(requestTravel(db, manager, { eventCode: CODE, delegationId: String(DELEGATION), kind: k }))).code, k).toBe('bad_input');
+      expect((await fail(checkIn(db, ctx(desk), guest.token, k))).code, k).toBe('bad_input');
+    }
+    expect(await db.select().from(ev.hotelRoomBlocks)).toHaveLength(0);
+    expect(await db.select().from(ev.eventTravelRequests)).toHaveLength(0);
   });
 });

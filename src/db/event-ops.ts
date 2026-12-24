@@ -167,7 +167,11 @@ export const PROVIDER_KINDS: Record<ProviderKind, { label: string; summary: stri
   },
 };
 export const PROVIDER_KIND_KEYS = Object.keys(PROVIDER_KINDS) as ProviderKind[];
-export const isProviderKind = (v: unknown): v is ProviderKind => typeof v === 'string' && v in PROVIDER_KINDS;
+// Own keys only: `in` also finds 'constructor', 'toString' and '__proto__' on
+// every object, so /partners/apply?kind=constructor was taken for a kind, and a
+// room type, travel need or zone called 'constructor' would have been stored.
+const ownKey = (list: object, v: unknown): boolean => typeof v === 'string' && Object.prototype.hasOwnProperty.call(list, v);
+export const isProviderKind = (v: unknown): v is ProviderKind => ownKey(PROVIDER_KINDS, v);
 
 export const PROVIDER_STATUS_WORDS: Record<string, string> = {
   applied: 'With the event desk for verification', approved: 'Verified', rejected: 'Not approved', suspended: 'Suspended',
@@ -179,7 +183,7 @@ export const ACCREDITATION_CATEGORIES = {
   medical: 'Medical staff', security: 'Security staff', media: 'Media', guest: 'VIP or authorised guest', staff: 'Event staff',
 } as const;
 export type AccreditationCategory = keyof typeof ACCREDITATION_CATEGORIES;
-export const isAccreditationCategory = (v: unknown): v is AccreditationCategory => typeof v === 'string' && v in ACCREDITATION_CATEGORIES;
+export const isAccreditationCategory = (v: unknown): v is AccreditationCategory => ownKey(ACCREDITATION_CATEGORIES, v);
 
 export const ZONES = {
   spectator: 'Public areas', field_of_play: 'Field of play', warm_up: 'Warm-up area', call_room: 'Call room',
@@ -465,7 +469,7 @@ export async function addRoomBlock(db: DB, principal: Principal, providerId: num
   const e = await eventByCode(db, eventCode);
   if (!(await approvedFor(db, p.id, e.id))) throw new EventOpsError('not_approved', 'Your rooms can be published once the event desk has approved you for this event.');
   const roomType = String(input.roomType ?? '');
-  if (!(roomType in ROOM_TYPES)) throw new EventOpsError('bad_input', 'Choose a room type.');
+  if (!ownKey(ROOM_TYPES, roomType)) throw new EventOpsError('bad_input', 'Choose a room type.');
   const [b] = await db.insert(ev.hotelRoomBlocks).values({
     eventId: e.id, providerId: p.id, roomType,
     bedsPerRoom: whole(input.bedsPerRoom, 'Beds per room', { required: true, min: 1, max: 12 })!,
@@ -598,7 +602,7 @@ export async function requestTravel(db: DB, principal: Principal, input: Record<
   const delegationId = whole(input.delegationId, 'Delegation', { required: !isDesk(principal), min: 1, max: 2_000_000_000 });
   if (delegationId) await delegationFor(db, principal, delegationId, e.id);
   const kind = String(input.kind ?? '');
-  if (!(kind in TRAVEL_KINDS)) throw new EventOpsError('bad_input', 'Choose what is needed.');
+  if (!ownKey(TRAVEL_KINDS, kind)) throw new EventOpsError('bad_input', 'Choose what is needed.');
   const [r] = await db.insert(ev.eventTravelRequests).values({
     ref: await nextRef(db, 'TRV'), eventId: e.id, delegationId, requestedByUserId: principal.userId, kind,
     travelDate: isoDate(input.travelDate, 'Date')!,
@@ -787,7 +791,7 @@ export async function checkIn(db: DB, ctx: AuditContext, token: string, zone: un
   const [a] = await db.select().from(ev.eventAccreditations).where(eq(ev.eventAccreditations.token, String(token ?? ''))).limit(1);
   if (!a) throw new EventOpsError('not_found', 'No such credential.');
   const z = String(zone ?? '');
-  if (!(z in ZONES)) throw new EventOpsError('bad_input', 'Choose the zone being entered.');
+  if (!ownKey(ZONES, z)) throw new EventOpsError('bad_input', 'Choose the zone being entered.');
   const st = standing(a);
   let result: 'admitted' | 'refused' = 'admitted';
   let reason: string | null = null;

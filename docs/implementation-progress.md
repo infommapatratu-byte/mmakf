@@ -75,20 +75,63 @@ Run `node scripts/inventory.ts` again after adding a page, an endpoint or a role
 
 - **No replacement payment while the first is unresolved** (brief section 08: "Never create a replacement payment while the original payment outcome is ambiguous."). `src/db/payment-guard.ts` runs before every new gateway order. It finds the earlier attempts at the same purchase and asks Razorpay about each (`GET /v1/orders/:id/payments`). Money taken or held, a payment begun in the last half hour, or a gateway that cannot be asked: the new payment is refused with the words and the earlier reference. Failed or no payments: it goes ahead. Details in docs/payment-workflows.md, gap 1.
 
+- **Registration Centre** (issue 8, brief section 04: "Replace the enormous dropdown with six clear entry points."). `/registration-centre` now has:
+  - a search box: results as you type, and `?q=` without JavaScript;
+  - the six entry points of the brief, each folding open on its own choices, one at a time;
+  - "Already started?":
+    - sign in or resume a registration;
+    - continue an application;
+    - pay an outstanding fee or invoice;
+    - recover your account;
+    - contact support.
+
+  Every choice opens its form with the choice already made (`?role=`, `?level=`, `?kind=`, `?audience=`), so nobody is asked twice. Dan preparation and instructor development open their programme pages.
+
+  The forty choices of the old drop-down keep their keys:
+  - `?go=` and `?t=` links go straight to their form;
+  - the five old group keys open the nearest entry point.
+
+  New choices: the National Karate League (under Compete), community organisations, and affiliation for a school, college or company, each on its own form. The choices are in `src/data/registration-centre.ts`.
+
+  The search:
+  - understands plurals ("schools"), accents ("sénsei") and possessives ("dojo's");
+  - ignores filler words ("I want to join as a…");
+  - finds the ways back ("forgot password", "invoice", "sign in");
+  - lists exact names first;
+  - shows the best twelve, and says how many more there are.
+
+  Screen readers hear the number of results once typing stops.
+
+  An independent review, three ways and each finding checked by a second reader, confirmed 28 findings. All are fixed. They included:
+  - search gaps;
+  - two wrong links;
+  - styles that did not reach the search results;
+  - a page that jumped when an entry point was opened;
+  - number badges too faint to read.
+
+  The content now starts where the heading starts on a desktop.
+- **Found on the way**:
+  - `/partners/apply?kind=constructor`, and the event desk's room types, travel needs, check-in zones and accreditation categories, took `constructor` for a real choice. The checks used `in`, which also finds what every object has. They now check the list's own keys (`src/db/event-ops.ts`).
+  - `/sponsorship` led to a page saying "This edition offers no sponsorship at the moment" whenever the newest edition had no package published. It now goes to the office instead, and that page links to the office too.
+
 #### Checks
 
+- `tests/registration-centre.test.ts`, rewritten for the six entry points, the search and the ways back. Every link is checked against the site's routes and against the form it opens.
+- `tests/event-ops.test.ts`: `constructor`, `toString`, `__proto__` and `hasOwnProperty` are refused as a kind, room type, travel need or zone.
+- `tests/sponsorship-pages.test.ts`: `/sponsorship` goes to the office when the newest edition offers no package.
 - `tests/payment-guard.test.ts`, 21 tests. These include a fee paid again through `startFeePayment()` against a stand-in for Razorpay's API: refused while Razorpay reports the first payment captured, and allowed once it reports it failed.
 - `tests/payment-messages.test.ts`, 10 tests. Run against the pages before the change, the same checks find all 12 old success messages and all 12 old close messages.
-- Full suite: 6,638 tests in 272 files, all passed. One old test pinned "has been submitted"; it now pins the new words. One live test (`tests/live-error-disclosure.test.ts`) hit its 60-second limit while all four parts of the suite ran at once; run again on its own, all 8 of that file passed in 72 seconds.
+- Full suite: 6,653 tests in 272 files, all passed.
 - Typecheck and build clean.
-- Browser check on the local preview: 20 of 20. A donation order was placed by manual UPI on the throwaway database; nothing was charged.
+- Browser checks on the local preview:
+  - payments: 20 of 20. A donation order was placed by manual UPI on the throwaway database; nothing was charged;
+  - Registration Centre: 40 of 40, on a desktop, a phone and with JavaScript off. The preview's league edition was given two sponsorship packages as test data, priced "on request", so `/sponsorship` could be checked the way it runs live.
 
 ### Next, in order
 
-1. **Registration Centre** (issue 8): six guided entry points instead of the dropdown.
-2. **Karate India Network** direct purchase and customer accounts (issues 9–11).
-3. **NKL sponsorship visibility** (issue 13), then deploy the campaign when the owner says so.
-4. **The recruitment rebuild brief**, starting with the evaluation fix and the résumé.
+1. **Karate India Network** direct purchase and customer accounts (issues 9–11).
+2. **NKL visibility on both sites** (issue 13): athlete and team registration, sponsorship, coach accreditation and the championship, on the first screen.
+3. **The recruitment rebuild brief**, starting with the evaluation fix and the résumé.
 
 ## Working notes
 

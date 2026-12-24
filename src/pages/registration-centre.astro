@@ -1,101 +1,224 @@
 ---
 // /registration-centre — one place to start any registration with MMAKF.
 //
-// Owner, 30 November 2026: "instead of many there should be one register option
-// with roll off; improve this, it is messy". So: ONE drop-down, "I want to
-// register as / for", grouped by the five categories, and ONE Register button.
-// Each choice opens the federation's own workflow for it (src/data/
-// registration-centre.ts). With JavaScript the button goes straight there and
-// the line under the drop-down says what the choice is; without it, the form
-// sends ?go=<key> and this page redirects. ?c=<category> preselects that
-// category's first choice, for links from other pages.
+// Owner's master corrective brief, 23 December 2026, section 04: "Replace the
+// enormous dropdown with six clear entry points ... Each opens relevant choices
+// only. Include search for users who already know the service they need." So:
+// a search box, then the six entry points, each folding open on its own
+// choices only (one open at a time), then "Already started?" for people who
+// have begun. Every choice opens the federation's own workflow for it with the
+// choice already made, so nobody is asked it twice (src/data/
+// registration-centre.ts).
+//
+// Links made for the old drop-down still work: ?go=<key> and ?t=<key> go
+// straight to that choice's form (the choice is already made), and
+// ?c=<entry point> (or one of the five old group keys) opens that entry point
+// and brings it into view. ?q= searches without JavaScript; with it, results
+// appear as you type.
 import Base from '@/layouts/Base.astro';
 import NklInvite from '@/components/NklInvite.astro';
 import PageHero from '@/components/PageHero.astro';
-import { REGISTRATION_CATEGORIES, registrationCategory, registrationType } from '@/data/registration-centre';
+import { REGISTRATION_PATHS, REGISTRATION_HELP, registrationPath, registrationType, searchRegistrations } from '@/data/registration-centre';
 import { canonicalFor, type Surface } from '@/lib/surface';
 
 export const prerender = false;
 
 const surface: Surface = (Astro.locals as any)?.surface ?? 'public';
-const go = registrationType(Astro.url.searchParams.get('go'));
+const params = Astro.url.searchParams;
+const go = registrationType(params.get('go')) ?? registrationType(params.get('t'));
 if (go) return Astro.redirect(go.href, 302);
-const preset = registrationType(Astro.url.searchParams.get('t'))?.key
-  ?? registrationCategory(Astro.url.searchParams.get('c'))?.types[0]?.key
-  ?? '';
-const presetDetail = preset ? registrationType(preset)?.detail ?? '' : '';
+const opened = registrationPath(params.get('c'));
+const q = (params.get('q') ?? '').trim().slice(0, 80);
+const { hits, more } = searchRegistrations(q);
+const count = (n: number) => (n === 0 ? 'Nothing matches' : n === 1 ? '1 match' : `${n} matches`);
 
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebPage',
   name: 'Register with MMAKF',
   url: canonicalFor(surface, '/registration-centre'),
-  description: 'Where to register with MMAKF: members and officials, teams and organisations, events and education, partners and sponsors, institutions and media.',
+  description: 'Where to register with MMAKF: learn karate, compete, teach and officiate, join the network, partner with us, or work with us.',
   isPartOf: { '@type': 'WebSite', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
 };
 ---
 
 <Base
   title="Register with MMAKF — Registration Centre"
-  description="Register with MMAKF in one step: students, athletes, coaches, referees and judges; clubs, academies and associations; courses and events; sponsors, partners and sellers; schools, universities, companies and the press."
+  description="Register with MMAKF: learn karate, compete, teach and officiate, join the network as a member, club or association, partner with us, or work with us."
 >
   <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
 
   <PageHero
     eyebrow="Registration Centre"
     title={`Register with <em class="r">MMAKF</em>.`}
-    lead="Choose what you are registering for, and press Register."
+    lead="Choose where to start, or search for what you need."
   />
   <NklInvite audience="registration" />
 
   <section class="rc-sec">
     <div class="container">
-      <form class="rc-one" method="get" action="/registration-centre" id="rcForm">
-        <label class="rc-label" for="rc-what">I want to register as or for</label>
-        <div class="rc-row">
-          <select class="input rc-select" id="rc-what" name="go" required>
-            <option value="" selected={!preset}>Choose…</option>
-            {REGISTRATION_CATEGORIES.map((c) => (
-              <optgroup label={c.title}>
-                {c.types.map((t) => <option value={t.key} data-href={t.href} data-detail={t.detail} selected={t.key === preset}>{t.label}</option>)}
-              </optgroup>
-            ))}
-          </select>
-          <button class="btn btn-primary rc-go" type="submit">Register</button>
-        </div>
-        <p class="rc-detail" id="rc-detail" aria-live="polite">{presetDetail}</p>
-      </form>
+      <div class="rc-wrap">
+        <form class="rc-search" method="get" action="/registration-centre#rcSearch" role="search" id="rcSearch">
+          <label class="rc-label" for="rc-q">Search</label>
+          <div class="rc-row">
+            <input class="input rc-q" type="search" id="rc-q" name="q" value={q} maxlength="80" autocomplete="off" enterkeyhint="search" placeholder="Referee, hotel, school…" />
+            <button class="btn btn-primary rc-go" type="submit">Search</button>
+          </div>
+          <div class="rc-found" id="rc-found" tabindex="-1">{q && (hits.length
+            ? <ul class="rc-list">{hits.map((t) => <li><a href={t.href}><strong>{t.label}</strong><span>{t.pathTitle} · {t.detail}</span></a></li>)}</ul>
+            : <p class="rc-none">Nothing matches “{q}”. Choose below, or <a href="/support">ask support</a>.</p>)}{q && more > 0 && <p class="rc-more">{more} more: add a word to narrow this.</p>}</div>
+          <p class="sr-only" id="rc-count" role="status">{q ? count(hits.length + more) : ''}</p>
+        </form>
 
-      <p class="rc-track">
-        Already registered? <a href="/my">Sign in to your page</a>. A question? <a href="/support">Talk to MMAKF support</a>.
-      </p>
+        <h2 class="rc-h">Where would you like to start?</h2>
+        <div class="rc-paths">
+          {REGISTRATION_PATHS.map((p, i) => (
+            <details class="rc-path" name="rc-path" id={`rc-${p.key}`} open={opened?.key === p.key}>
+              <summary>
+                <span class="rc-n" aria-hidden="true">{i + 1}</span>
+                <span class="rc-t"><strong>{p.title}</strong><small>{p.summary}</small></span>
+                <span class="rc-sign" aria-hidden="true"></span>
+              </summary>
+              <ul class="rc-list">
+                {p.types.map((t) => (
+                  <li><a href={t.href}><strong>{t.label}</strong><span>{t.detail}</span></a></li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </div>
+
+        <nav class="rc-help" aria-labelledby="rc-help-h">
+          <h2 class="rc-h" id="rc-help-h">Already started?</h2>
+          <ul>
+            {REGISTRATION_HELP.map((h) => <li><a href={h.href}>{h.label}</a></li>)}
+          </ul>
+        </nav>
+      </div>
     </div>
   </section>
 </Base>
 
 <script>
-  const form = document.getElementById('rcForm') as HTMLFormElement | null;
-  const sel = document.getElementById('rc-what') as HTMLSelectElement | null;
-  const detail = document.getElementById('rc-detail') as HTMLElement | null;
-  const show = () => { if (detail && sel) detail.textContent = sel.selectedOptions[0]?.dataset.detail || ''; };
-  sel?.addEventListener('change', show);
-  // Straight to the chosen form: no round trip through this page.
+  import { searchRegistrations } from '@/data/registration-centre';
+
+  const form = document.getElementById('rcSearch') as HTMLFormElement | null;
+  const input = document.getElementById('rc-q') as HTMLInputElement | null;
+  const box = document.getElementById('rc-found') as HTMLElement | null;
+  const status = document.getElementById('rc-count') as HTMLElement | null;
+  const el = (tag: string, cls: string, text?: string) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const count = (n: number) => (n === 0 ? 'Nothing matches' : n === 1 ? '1 match' : `${n} matches`);
+
+  // Screen readers hear the count, once typing pauses, and only when it
+  // changes: not the whole list again on every key.
+  let said = status?.textContent ?? '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const announce = (text: string) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (status && text !== said) { status.textContent = text; said = text; } }, 500);
+  };
+
+  // Results as you type, from the same list and the same rules as ?q=. Built
+  // as text, never as HTML: a query is shown back exactly as typed.
+  const draw = () => {
+    if (!input || !box) return;
+    const q = input.value.trim();
+    box.replaceChildren();
+    if (!q) { announce(''); return; }
+    const { hits, more } = searchRegistrations(q);
+    if (!hits.length) {
+      const p = el('p', 'rc-none', `Nothing matches “${q}”. Choose below, or `);
+      const a = el('a', '', 'ask support') as HTMLAnchorElement;
+      a.href = '/support';
+      p.append(a, '.');
+      box.append(p);
+    } else {
+      const ul = el('ul', 'rc-list');
+      for (const t of hits) {
+        const a = el('a', '') as HTMLAnchorElement;
+        a.href = t.href;
+        a.append(el('strong', '', t.label), el('span', '', `${t.pathTitle} · ${t.detail}`));
+        const li = el('li', '');
+        li.append(a);
+        ul.append(li);
+      }
+      box.append(ul);
+      if (more > 0) box.append(el('p', 'rc-more', `${more} more: add a word to narrow this.`));
+    }
+    announce(count(hits.length + more));
+  };
+  input?.addEventListener('input', draw);
+  // The results are already on screen: no reload. Focus moves to them, which
+  // also closes a phone's keyboard; with nothing found it stays in the box.
   form?.addEventListener('submit', (e) => {
-    const href = sel?.selectedOptions[0]?.dataset.href;
-    if (!href) return;
     e.preventDefault();
-    window.location.assign(href);
+    draw();
+    if (box?.querySelector('a')) box.focus();
   });
+
+  // One entry point open at a time: opening one closes the one above it, and
+  // the page would then jump past the one just opened. Bring it back below the
+  // header (html's scroll-padding-top).
+  const pad = () => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 96;
+  document.querySelectorAll<HTMLDetailsElement>('details.rc-path').forEach((d) => d.addEventListener('toggle', () => {
+    if (d.open && d.getBoundingClientRect().top < pad()) d.scrollIntoView({ block: 'start' });
+  }));
+
+  // A link that names an entry point (?c=) opens it below the first screen:
+  // bring it into view.
+  if (/[?&]c=/.test(location.search)) document.querySelector('details.rc-path[open]')?.scrollIntoView({ block: 'start' });
 </script>
 
 <style>
   .rc-sec { padding-top: 2.5rem; }
-  .rc-one { max-width: 760px; padding: 1.5rem; border-radius: 18px; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); background: var(--card, #fff); box-shadow: 0 2px 12px rgba(26, 23, 19, 0.06); }
-  .rc-label { display: block; margin: 0 0 0.6rem; font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; color: var(--white); }
-  .rc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem; align-items: stretch; }
-  @media (max-width: 560px) { .rc-row { grid-template-columns: 1fr; } }
-  .rc-select { min-height: 54px; font-size: 1.02rem; }
-  .rc-go { min-height: 54px; padding-inline: 2rem; justify-content: center; }
-  .rc-detail { margin: 0.75rem 0 0; min-height: 1.4em; font-size: 0.92rem; color: var(--muted); }
-  .rc-track { margin-top: 1.5rem; font-size: 0.92rem; color: var(--muted); max-width: 760px; }
+  .rc-wrap { max-width: 760px; }
+  .rc-search { margin: 0 0 2.25rem; }
+  .rc-label { display: block; margin: 0 0 0.5rem; font-family: var(--font-display); font-size: 1.05rem; font-weight: 600; color: var(--white); }
+  .rc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.6rem; }
+  .rc-q { min-height: 50px; font-size: 1rem; }
+  .rc-go { min-height: 50px; padding-inline: 1.5rem; justify-content: center; }
+  .rc-h { margin: 0 0 0.9rem; font-family: var(--font-display); font-size: 1.25rem; font-weight: 600; color: var(--white); }
+
+  /* Search results. The script builds them after the page is drawn, so the
+     rules reach into the box with :global(); the server's ?q= results match
+     them too. */
+  .rc-found { border-radius: 12px; }
+  .rc-found > :global(*) { margin-top: 0.75rem; }
+  .rc-found :global(.rc-list) { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
+  .rc-found :global(.rc-list a) { display: grid; gap: 0.1rem; padding: 0.7rem 0.8rem; border-radius: 10px; text-decoration: none; color: inherit; }
+  .rc-found :global(.rc-list a:hover), .rc-found :global(.rc-list a:focus-visible) { background: var(--bg-2); }
+  .rc-found :global(.rc-list strong) { font-weight: 600; color: var(--white); }
+  .rc-found :global(.rc-list span) { font-size: 0.88rem; color: var(--muted); }
+  .rc-found :global(.rc-none), .rc-found :global(.rc-more) { margin: 0.75rem 0 0; font-size: 0.92rem; color: var(--muted); overflow-wrap: anywhere; }
+
+  /* The six entry points. */
+  .rc-paths { display: grid; gap: 0.6rem; }
+  .rc-path { border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 16px; background: var(--card, #fff); box-shadow: 0 2px 12px rgba(26, 23, 19, 0.06); }
+  .rc-path > summary { display: flex; align-items: center; gap: 0.9rem; min-height: 64px; padding: 0.9rem 1.1rem; border-radius: 16px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+  .rc-path > summary::-webkit-details-marker { display: none; }
+  .rc-path > summary:active { background: var(--bg-2); }
+  .rc-path > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .rc-n { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--gold); color: #fff; font-weight: 700; }
+  .rc-t { display: grid; gap: 0.15rem; }
+  .rc-t strong { font-size: 1.05rem; color: var(--white); }
+  .rc-t small { font-size: 0.88rem; color: var(--muted); }
+  .rc-sign { margin-left: auto; padding-left: 0.5rem; font-size: 1.4rem; line-height: 1; color: var(--muted); }
+  .rc-sign::after { content: '+'; }
+  .rc-path[open] .rc-sign::after { content: '\2212'; }
+  .rc-path .rc-list { list-style: none; margin: 0; padding: 0 0.6rem 0.6rem; display: grid; gap: 0.2rem; }
+  .rc-path .rc-list a { display: grid; gap: 0.1rem; padding: 0.7rem 0.8rem; border-radius: 10px; text-decoration: none; color: inherit; }
+  .rc-path .rc-list a:hover, .rc-path .rc-list a:focus-visible { background: var(--bg-2); }
+  .rc-path .rc-list strong { font-weight: 600; color: var(--white); }
+  .rc-path .rc-list span { font-size: 0.88rem; color: var(--muted); }
+
+  /* For people who have started already. */
+  .rc-help { margin-top: 2.5rem; }
+  .rc-help ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 0.5rem; }
+  .rc-help a { display: flex; align-items: center; min-height: 48px; padding: 0.7rem 1rem; border: 1px solid var(--border, rgba(0, 0, 0, 0.12)); border-radius: 12px; text-decoration: none; }
+  .rc-help a:hover, .rc-help a:focus-visible { background: var(--bg-2); }
 </style>

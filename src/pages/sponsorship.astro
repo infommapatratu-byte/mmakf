@@ -2,14 +2,19 @@
 // /sponsorship — "Sponsor an event" in the Registration Centre: the latest
 // public edition of the National Karate League's sponsorship page, where every
 // package has its own page and application form (owner, 3 December 2026).
-// With no edition published, a conversation with the office about sponsorship.
+// With no edition published, or none offering a package yet, a conversation
+// with the office about sponsorship: never a page that says there is nothing.
 import { isConfigured, db } from '@/db';
 import { seriesEditions } from '@/db/nkl';
+import { publicSponsorship } from '@/db/sponsors';
 
 export const prerender = false;
 let code: string | null = null;
 try {
-  if (isConfigured()) code = ((await seriesEditions(db())) as any[])[0]?.code ?? null;
+  if (isConfigured()) {
+    const latest = ((await seriesEditions(db())) as any[])[0];
+    if (latest && (await publicSponsorship(db(), latest.id)).packages.length > 0) code = latest.code;
+  }
 } catch { code = null; }
 return Astro.redirect(code
   ? `/national-karate-league/${encodeURIComponent(code)}/sponsorship`

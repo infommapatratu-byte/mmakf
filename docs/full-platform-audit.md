@@ -41,7 +41,7 @@ Phase 0 of the owner's master corrective brief (23 December 2026). This audit wa
 | Fees | Extra-class rows led to a page naming the ₹500 admission. The charge itself was always right. | Fixed: issue 4 |
 | Recovery | Date of birth, registration code, recovery questions and emailed plain-text passwords were all self-service ways in | Withdrawn: issue 12 |
 | Language | Rule-speak on public pages ("confers nothing", "on this deployment") | Part fixed: issue 15 |
-| Registration Centre | One dropdown of about 40 choices | Open: issue 8 |
+| Registration Centre | One dropdown of about 40 choices | Fixed: issue 8 |
 | Karate India Network | Enquiries but no direct purchase; no customer accounts | Open: issues 9–11 |
 | NKL visibility | League and sponsorship far down the page | Campaign built, not deployed: issue 13 |
 | Recruitment | Evaluation and application problems | Open: issue 14 and the recruitment brief |

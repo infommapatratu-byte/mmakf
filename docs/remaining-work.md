@@ -11,7 +11,6 @@ What is still to do under the owner's two briefs of 23 December 2026: the master
   - outbox ordering for receipt emails;
   - settlement and refund reconciliation.
 - **Issue 2, the rest**: the basket and the intended purchase must also survive a change of device and an emailed link opened elsewhere (needs the server-side basket).
-- **Issue 8**: replace the Registration Centre's dropdown of about 40 choices with six guided entry points.
 
 ## Karate India Network (issues 9–11)
 

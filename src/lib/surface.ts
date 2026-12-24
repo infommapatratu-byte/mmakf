@@ -286,7 +286,7 @@ export const PUBLIC_NAV: NavItem[] = [
     children: [
       { href: '/courses', label: 'Academy — the lifelong journey', note: 'White Belt to Judan, ten schools, courses open now' },
       { href: '/fees', label: 'Fees and payments', note: 'Every approved fee — pay online' },
-      { href: '/registration-centre', label: 'Registration Centre', note: 'Members, teams, events, partners and institutions' },
+      { href: '/registration-centre', label: 'Registration Centre', note: 'Learn, compete, teach, join, partner or work with us' },
       { href: '/register', label: 'Register', note: 'Your account and member record, in one form' },
       { href: '/courses/careers', label: 'Careers in Karate', note: 'Coach, referee, examiner, instructor — with sourced income' },
       { href: '/training/individual', label: 'For individuals' },
