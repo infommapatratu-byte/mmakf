@@ -18,7 +18,7 @@ import { readSubmission } from '@/lib/form-intake';
 import { formatINR } from '@/db/orders';
 import { whatsappConfig, whatsappStatus } from '@/lib/whatsapp';
 import { integrationEnv } from '@/db/integration-settings';
-import { checkMailbox, sendEmailNow, transportStatus, retryConfigFailures, emailPause, pauseText, clearEmailPause, closeResolvedMailTasks, EMAIL_PAUSE_MINUTES } from '@/lib/notifications';
+import { checkMailbox, checkKinMailbox, kinMailStatus, sendEmailNow, transportStatus, retryConfigFailures, emailPause, pauseText, clearEmailPause, closeResolvedMailTasks, EMAIL_PAUSE_MINUTES } from '@/lib/notifications';
 import { contactEmail } from '@/db/sign-in-ids';
 import * as s from '@/db/schema';
 import { and, desc, eq } from 'drizzle-orm';
@@ -50,7 +50,11 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
       if (r.ok) await clearEmailPause(db(), 'config');
       const again = r.ok ? await retryConfigFailures(db(), { verify: async () => r, force: true }) : { requeued: 0 };
       message = r.detail + (again.requeued ? ` ${again.requeued} email${again.requeued === 1 ? '' : 's'} that failed because of the setting will go in the next few minutes.` : '');
-      if (!r.ok) throw Object.assign(new Error(message), { keep: true });
+      // Karate India Network's own mailbox, when it has one, is checked too.
+      const kin = await checkKinMailbox();
+      if (kin) message += ` ${kin.detail}`;
+      // Either mailbox refusing is a failed check.
+      if (!r.ok || (kin && !kin.ok)) throw Object.assign(new Error(message), { keep: true });
     }
     else if (f.get('action') === 'mailbox-test') {
       if (!maySend) throw Object.assign(new Error('Your role cannot send email from the federation mailbox.'), { keep: true });
@@ -65,7 +69,8 @@ if (Astro.request.method === 'POST' && principal && isConfigured()) {
     else throw new Error('Unknown action.');
     ok = true;
   } catch (e: any) {
-    message = e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : String(e?.message ?? 'The change could not be saved.').slice(0, 500);
+    // Words this page wrote itself (keep) are shown whole: both mailboxes' answers run past 500 characters.
+    message = e?.name === 'ForbiddenError' ? 'Your role cannot make that change.' : String(e?.message ?? 'The change could not be saved.').slice(0, e?.keep ? 1000 : 500);
     ok = false;
   }
 }
@@ -77,6 +82,7 @@ if (principal && canAnywhere(principal, 'notification:read') && isConfigured()) 
 const policy = policyTable();
 // The mailbox: its setting, the last email that failed, and who to test-send to.
 const emailTransport = transportStatus().find((t) => t.channel === 'email');
+const kinMail = kinMailStatus();
 let lastEmailFailure: { reason: string; at: Date } | null = null;
 let pause: Awaited<ReturnType<typeof emailPause>> = null;
 let testTo = '';
@@ -104,6 +110,7 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
   <section class="cm-card">
     <h2>The mailbox</h2>
     <p>{emailTransport?.reason}</p>
+    <p class="cm-meta">{kinMail.reason}</p>
     {pause && <p class="cm-warn" role="status">{pauseText(pause)}</p>}
     {lastEmailFailure &&<p class="cm-meta">Last email that failed ({lastEmailFailure.at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}): {lastEmailFailure.reason}</p>}
     <div class="cm-row">
@@ -126,7 +133,7 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
     <h2>Email today</h2>
     {report ? (
       <dl class="cm-dl">
-        <dt>Sent since midnight (IST)</dt><dd>{report.email.sentToday}</dd>
+        <dt>Sent from the federation mailbox since midnight (IST)</dt><dd>{report.email.sentToday}</dd>
         <dt>Daily quota</dt><dd>{report.email.limit ?? 'Not set (EMAIL_DAILY_QUOTA): nothing is held back'}</dd>
         {report.email.limit != null && <><dt>Kept for formal mail</dt><dd>{report.email.reserve}</dd><dt>Left today</dt><dd>{report.email.remaining}</dd></>}
         <dt>Waiting: formal</dt><dd>{report.email.queuedHigh}</dd>
@@ -155,7 +162,7 @@ const CLS: Record<string, string> = { routine: 'Routine', formal: 'Formal', acco
     <h2>The last fourteen days</h2>
     {report && report.days.length ? (
       <div class="cm-wrap"><table class="cm-t">
-        <thead><tr><th scope="col">Day</th><th scope="col">WhatsApp sent / delivered / read</th><th scope="col">Failed / not sent</th><th scope="col">Dry runs</th><th scope="col">By kind</th><th scope="col">WhatsApp cost</th><th scope="col">Email sent / failed / waiting</th></tr></thead>
+        <thead><tr><th scope="col">Day</th><th scope="col">WhatsApp sent / delivered / read</th><th scope="col">Failed / not sent</th><th scope="col">Dry runs</th><th scope="col">By kind</th><th scope="col">WhatsApp cost</th><th scope="col">Email sent / failed / waiting (both mailboxes)</th></tr></thead>
         <tbody>
           {report.days.map((d) => (
             <tr>

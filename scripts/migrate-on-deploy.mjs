@@ -16,8 +16,14 @@
 //     password.
 //   · A failure fails the build. The deploy then does not happen and the
 //     current live version keeps running.
-//   · MMAKF_SKIP_MIGRATIONS=1 in the build environment skips it, for an
-//     emergency redeploy of old code.
+//   · MMAKF_SKIP_MIGRATIONS=1 in the build environment applies nothing, for an
+//     emergency redeploy while the database cannot be reached. It still reads
+//     which migrations are applied, and stops the build if this commit needs
+//     one the database lacks (review, 24 December 2026): a variable left set
+//     must never let new code go live against an old schema.
+//   · Only a build scripts/deploy.ps1 started (it passes MMAKF_COMMIT) applies
+//     migrations. Any other production build changes nothing in the database,
+//     and stops if a migration is pending (below).
 import { spawnSync } from 'node:child_process';
 
 const tag = '[migrate-on-deploy]';
@@ -27,13 +33,49 @@ if (env !== 'production') {
   console.log(`${tag} skipped: not a production build (VERCEL_ENV=${env ?? 'unset'}).`);
   process.exit(0);
 }
+const pendingCheck = () => spawnSync(process.execPath, ['scripts/migrate.mjs', '--fail-if-pending'], { stdio: 'inherit', env: process.env });
+
 if (process.env.MMAKF_SKIP_MIGRATIONS === '1') {
-  console.log(`${tag} skipped: MMAKF_SKIP_MIGRATIONS=1.`);
+  const check = pendingCheck();
+  if (check.status === 3) {
+    console.error(`${tag} MMAKF_SKIP_MIGRATIONS=1, but this commit needs database migrations that are not applied. Nothing was applied and the build is stopped; the live version is unchanged. Remove MMAKF_SKIP_MIGRATIONS and deploy with scripts/deploy.ps1.`);
+    process.exit(1);
+  }
+  console.log(check.status === 0
+    ? `${tag} skipped: MMAKF_SKIP_MIGRATIONS=1, and no migration is pending.`
+    : `${tag} skipped: MMAKF_SKIP_MIGRATIONS=1. Which migrations are applied could not be read (exit ${check.status ?? 'signal'}); deploying without that check, as the variable asks.`);
   process.exit(0);
 }
 if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
   console.error(`${tag} production build without DATABASE_URL: refusing to deploy code onto a database it cannot check.`);
   process.exit(1);
+}
+
+// ONLY scripts/deploy.ps1 MIGRATES (review, 24 December 2026). deploy.ps1 runs
+// the migration safety check (scripts/security/migration-check.mjs) and the
+// release checks before it uploads, and passes MMAKF_COMMIT to this build. A
+// build Vercel starts from a push through its Git connection has passed
+// neither when it builds: Vercel's Deployment Checks hold back only its
+// promotion to the domains, not this build, so a destructive migration would
+// reach the live database before the checks refused it. Such a build leaves
+// the database as it is: with nothing pending it goes on; with a migration
+// pending it stops, the live version keeps running, and the release goes
+// through scripts/deploy.ps1. (A redeploy from Vercel's dashboard takes this
+// path unless Vercel keeps the original deployment's build variables; whether
+// it does is not recorded. If it does, it rebuilds source deploy.ps1 already
+// checked, whose migrations are applied.)
+if (!process.env.MMAKF_COMMIT) {
+  const check = pendingCheck();
+  if (check.status === 0) {
+    console.log(`${tag} not started by scripts/deploy.ps1, and no migration is pending: the database is left as it is.`);
+    process.exit(0);
+  }
+  if (check.status === 3) {
+    console.error(`${tag} this commit adds database migrations, and this build was not started by scripts/deploy.ps1, which checks them first. Nothing was applied and the build is stopped; the live version is unchanged. Deploy it with scripts/deploy.ps1.`);
+    process.exit(1);
+  }
+  console.error(`${tag} could not read which migrations are applied (exit ${check.status ?? 'signal'}). The build is stopped; the live version is unchanged.`);
+  process.exit(check.status || 1);
 }
 
 console.log(`${tag} applying pending migrations to the production database.`);

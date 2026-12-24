@@ -233,7 +233,7 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
                       <a class="btn btn-primary btn-sm" href={f.action.href}>Enrol and pay</a>
                     )}
                     {f.action.kind === 'link' && (
-                      <a class="text-gold fee-link" href={f.action.href}>{f.action.label} →</a>
+                      <a class="text-gold fee-link link-cta" href={f.action.href}>{f.action.label} →</a>
                     )}
                     {(f.kind === 'training' || f.kind === 'course') && factsOf.has(f.code) && (
                       <a class="fee-details" href={factsOf.get(f.code)!.href}>{isExtraClassFee(f.code) ? 'Part of the course →' : 'Course details →'}</a>
@@ -587,7 +587,7 @@ const perClass = (f: PublicFee) => (isExtraClassFee(f.code) ? planOfExtra(f.code
   .fee-act { width: 230px; }
   .fee-act-in { display: grid; gap: 8px; justify-items: stretch; }
   .fee-act .btn { width: 100%; min-height: 44px; white-space: normal; text-align: center; }
-  .fee-link { font-size: .88rem; }
+  .fee-link { font-size: .88rem; justify-content: center; }
   .fee-details { font-size: .84rem; font-weight: 600; color: var(--red); text-align: center; padding: 4px 0; }
   .fee-faq { margin: 8px 0 32px; padding: 0; }
   .fee-q { border-top: 1px solid var(--border); padding: 12px 0; }

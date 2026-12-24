@@ -65,7 +65,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync, existsSync, utimesSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -150,8 +150,9 @@ function breakIfStale(): void {
   }
 }
 
-async function acquire(label: string): Promise<void> {
-  const until = Date.now() + ACQUIRE_TIMEOUT_MS;
+async function acquire(label: string, deadline = Infinity): Promise<void> {
+  const started = Date.now();
+  const until = Math.min(started + ACQUIRE_TIMEOUT_MS, deadline);
   for (;;) {
     try {
       // Atomic. Creates, or throws EEXIST. There is no check-then-act window.
@@ -163,7 +164,7 @@ async function acquire(label: string): Promise<void> {
         let owner = 'unknown';
         try { owner = readFileSync(OWNER_FILE, 'utf8'); } catch { /* gone between the check and here */ }
         throw new Error(
-          `Waited ${Math.round(ACQUIRE_TIMEOUT_MS / 1000)}s for the astro dev lock and never got it. ` +
+          `Waited ${Math.round((Date.now() - started) / 1000)}s for the astro dev lock and never got it. ` +
           `Current owner: ${owner}. If no test run is in progress, delete ${LOCK_DIR}.`
         );
       }
@@ -236,6 +237,14 @@ export interface StartOptions {
   env?: Record<string, string>;
   /** How long to wait for the server to answer. */
   readyTimeoutMs?: number;
+  /** How long its first compile of the probe path may take before the suite fails (default 4 minutes). */
+  warmTimeoutMs?: number;
+  /**
+   * The whole start-up (waiting for the lock, boot, first compile) gives up after this long (default
+   * 9 minutes), stopping the server and freeing the lock: under the callers' 600 s beforeAll, so their
+   * hook never times out first and leaves a server nobody stops.
+   */
+  deadlineMs?: number;
 }
 
 /**
@@ -254,7 +263,8 @@ export interface StartOptions {
  *     whole window never letting one finish.
  */
 export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
-  await acquire(opts.label);
+  const deadline = Date.now() + (opts.deadlineMs ?? 540_000);
+  await acquire(opts.label, deadline);
 
   let proc: ChildProcess | null = null;
   let log = '';
@@ -274,14 +284,12 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
    * So the lock is held until the process has genuinely exited. Bounded, because
    * a child that refuses to die must not wedge every later suite — after the
    * grace period it is escalated and the lock released regardless, which is the
-   * lesser of the two failures.
+   * lesser of the two failures. A child killed by a signal has exitCode null
+   * and signalCode set: that is exited too.
    */
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
-    const child = proc;
+  const kill = async (child: ChildProcess | null): Promise<void> => {
     try {
-      if (child && child.exitCode === null) {
+      if (child && child.exitCode === null && child.signalCode === null) {
         const exited = new Promise<void>((resolve) => {
           const done = () => resolve();
           child.once('exit', done);
@@ -289,7 +297,7 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
         });
         child.kill();
         await Promise.race([exited, sleep(8_000)]);
-        if (child.exitCode === null) {
+        if (child.exitCode === null && child.signalCode === null) {
           // Still alive after the grace period. SIGKILL on POSIX; on Windows
           // node's kill() is already terminal, so this is belt and braces.
           try { child.kill('SIGKILL'); } catch { /* platform may refuse */ }
@@ -297,13 +305,15 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
         }
       }
     } catch { /* already gone */ }
+  };
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    await kill(proc);
     release();
   };
 
   try {
-    const port = await freePort();
-    const base = `http://127.0.0.1:${port}`;
-
     // The CLI entry is read from astro's own package.json: Astro 6 moved it
     // from astro.js to bin/astro.mjs, and a hard-coded path broke every live suite.
     const astroBin = (() => {
@@ -311,23 +321,6 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
       const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.astro;
       return `node_modules/astro/${String(bin ?? 'astro.js').replace(/^\.\//, '')}`;
     })();
-    proc = spawn(
-      process.execPath,
-      [astroBin, 'dev', '--port', String(port), '--host', '127.0.0.1'],
-      {
-        cwd: process.cwd(),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        // Without vitest's own variables. The child is a real dev server, not a
-        // test: Astro 7 sees VITEST=true and runs its dev server in test mode,
-        // where every page answers 404 (found 29 November 2026).
-        env: {
-          ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^VITEST/.test(k))),
-          ...(opts.env ?? {}),
-        },
-      }
-    );
-    proc.stdout?.on('data', (d) => (log += d));
-    proc.stderr?.on('data', (d) => (log += d));
 
     /**
      * ANSI CODES ARE WHY THIS STRIPS BEFORE MATCHING, and the bug it caused was
@@ -347,53 +340,146 @@ export async function startAstroDev(opts: StartOptions): Promise<DevServer> {
      * whether the escape codes appear at all depends on how the run was piped.
      * The same tree passed and failed on alternate runs.
      */
-    const strip = (s: string) => s.replace(/\[[0-9;]*m/g, '');
+    const strip = (s: string) => s.replace(/\[[0-9;]*m/g, '');
     const READY_LINE = /ready in\s+\d+/i;
-    const until = Date.now() + (opts.readyTimeoutMs ?? 120_000);
     const probe = opts.probePath ?? '/';
+    // The lock is refreshed while the server boots and warms, so a suite waiting for it does not take a
+    // long first compile for a dead owner (breakIfStale() measures from the owner file's mtime).
+    const heartbeat = () => { try { const t = new Date(); utimesSync(OWNER_FILE, t, t); } catch { /* not ours any more */ } };
 
-    for (;;) {
-      if (proc.exitCode !== null) {
-        throw new Error(`astro dev exited with ${proc.exitCode} before serving:\n${log.slice(-3000)}`);
+    /**
+     * THE APP THAT NEVER COMES (24 December 2026). astro dev listens first and
+     * builds its app in the background. On a machine running the whole suite in
+     * four parts, Vite re-optimised its dependencies at start ("vite config has
+     * changed") and the app's first module fetch hit Vite's own 60 s limit:
+     *
+     *   Failed to create the dev server app: transport invoke timed out after 60000ms
+     *
+     * That server never answers a request again, so waiting longer cannot help.
+     * It is stopped and started once more (the optimised dependencies are on
+     * disk by then); a second failure fails the suite with this log.
+     */
+    const APP_FAILED = /Failed to create the (dev|prerender) server app[^\n]*/;
+
+    for (let start = 1; ; start++) {
+      const port = await freePort();
+      const base = `http://127.0.0.1:${port}`;
+      const child = spawn(
+        process.execPath,
+        [astroBin, 'dev', '--port', String(port), '--host', '127.0.0.1'],
+        {
+          cwd: process.cwd(),
+          stdio: ['ignore', 'pipe', 'pipe'],
+          // Without vitest's own variables. The child is a real dev server, not a
+          // test: Astro 7 sees VITEST=true and runs its dev server in test mode,
+          // where every page answers 404 (found 29 November 2026).
+          env: {
+            ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^VITEST/.test(k))),
+            ...(opts.env ?? {}),
+          },
+        }
+      );
+      proc = child;
+      const from = log.length; // this start's part of the log
+      child.stdout?.on('data', (d) => (log += d));
+      child.stderr?.on('data', (d) => (log += d));
+      const own = () => strip(log.slice(from));
+      const exited = () => child.exitCode !== null || child.signalCode !== null;
+      const how = () => child.exitCode ?? child.signalCode;
+      const appFailed = () => APP_FAILED.test(own());
+
+      const until = Math.min(Date.now() + (opts.readyTimeoutMs ?? 120_000), deadline);
+      for (;;) {
+        if (exited()) {
+          throw new Error(`astro dev exited with ${how()} before serving:\n${log.slice(-3000)}`);
+        }
+        heartbeat();
+        if (READY_LINE.test(own())) break;
+        try {
+          const r = await fetch(base + probe, { signal: AbortSignal.timeout(Math.max(1_000, Math.min(30_000, until - Date.now()))) });
+          if (r.status) { await r.text(); break; }
+        } catch { /* not listening yet */ }
+        if (Date.now() > until) {
+          throw new Error(`astro dev never came up on ${base}:\n${log.slice(-3000)}`);
+        }
+        await sleep(400);
       }
-      if (READY_LINE.test(strip(log))) break;
-      try {
-        const r = await fetch(base + probe, { signal: AbortSignal.timeout(30_000) });
-        if (r.status) { await r.text(); break; }
-      } catch { /* not listening yet */ }
-      if (Date.now() > until) {
-        throw new Error(`astro dev never came up on ${base}:\n${log.slice(-3000)}`);
+
+      // ── WARM THE FIRST COMPILE ────────────────────────────────────────────
+      //
+      // "Listening" is not "able to answer". Astro dev compiles a route and its
+      // whole import graph on first request, and this project's graph is large:
+      // the shotokan library, the kata canon, every db module a page touches.
+      //
+      // The old readiness probe fetched a page and therefore paid that cost
+      // before any test ran — accidentally, but usefully. Trusting the ready LINE
+      // instead made boot detection reliable and handed the cold compile to the
+      // first TEST, which fetches with a 40s budget and duly timed out on
+      // /training/individual and /training/estimate: two routes with nothing
+      // wrong with them, failing because they happened to be first in the list.
+      //
+      // So the warm-up is explicit now rather than a side effect. Any STATUS
+      // counts: a probe path that legitimately errors — /live during a database
+      // outage is one, and is the thing that suite measures — must not stop the
+      // suite that is about to assert exactly that.
+      //
+      // It waits until the server ANSWERS, not for one fixed try (24 December
+      // 2026). With the whole suite running in four parts beside other work on
+      // the machine, the first compile of /live outlasted a single 90 s try; the
+      // rest of the compile then landed in the first test, which timed out at
+      // 60 s measuring the machine's load rather than the page (alone, the same
+      // request answers in 45 ms). Each try joins the compile already under way.
+      // If the server never answers, the suite fails here, saying so, instead of
+      // in whichever test happens to be first.
+      const warmStart = Date.now();
+      const warmUntil = Math.min(warmStart + (opts.warmTimeoutMs ?? 240_000), deadline);
+      let answered = false;
+      for (let tries = 1; !appFailed(); tries++) {
+        heartbeat();
+        try {
+          await answerOrGiveUp(base + probe, Math.max(1_000, Math.min(90_000, warmUntil - Date.now())), appFailed);
+          const took = Math.round((Date.now() - warmStart) / 1000);
+          if (tries > 1 || took > 30) console.warn(`[astro-dev] ${opts.label}: the first compile of ${probe} took ${took} s (${tries} tries); the machine is busy.`);
+          answered = true;
+          break;
+        } catch {
+          if (exited()) throw new Error(`astro dev exited with ${how()} during its first compile:\n${log.slice(-3000)}`);
+          if (appFailed()) break;
+          if (Date.now() >= warmUntil) {
+            throw new Error(`astro dev never answered ${probe} in ${Math.round((Date.now() - warmStart) / 1000)} s, ${tries} tries: its first compile did not finish.\n${log.slice(-3000)}`);
+          }
+          await sleep(500);
+        }
       }
-      await sleep(400);
+      if (answered) {
+        // The suite's own time starts now: STALE_AFTER_MS counts from here.
+        heartbeat();
+        return { base, log: () => log, stop };
+      }
+      const why = (own().match(APP_FAILED) ?? ['Failed to create the dev server app'])[0].slice(0, 300);
+      if (start >= 2) throw new Error(`astro dev could not create its app, twice (${why}):\n${log.slice(-3000)}`);
+      console.warn(`[astro-dev] ${opts.label}: ${why}. That server would never answer; starting astro dev once more.`);
+      await kill(child);
     }
-
-    // ── WARM THE FIRST COMPILE ────────────────────────────────────────────
-    //
-    // "Listening" is not "able to answer". Astro dev compiles a route and its
-    // whole import graph on first request, and this project's graph is large:
-    // the shotokan library, the kata canon, every db module a page touches.
-    //
-    // The old readiness probe fetched a page and therefore paid that cost
-    // before any test ran — accidentally, but usefully. Trusting the ready LINE
-    // instead made boot detection reliable and handed the cold compile to the
-    // first TEST, which fetches with a 40s budget and duly timed out on
-    // /training/individual and /training/estimate: two routes with nothing
-    // wrong with them, failing because they happened to be first in the list.
-    //
-    // So the warm-up is explicit now rather than a side effect. Failure here is
-    // IGNORED: a probe path that legitimately errors — /live during a database
-    // outage is one, and is the thing that suite measures — must not stop the
-    // suite that is about to assert exactly that.
-    try {
-      await fetch(base + probe, { signal: AbortSignal.timeout(90_000) }).then((r) => r.text());
-    } catch { /* the tests will report it far better than this line could */ }
-
-    return { base, log: () => log, stop };
   } catch (err) {
     // The lock must not survive a boot failure, or the next suite waits eight
     // minutes for a server that was never going to start. Awaited for the same
     // reason the callers await it: a half-dead child still holds the data store.
     await stop();
     throw err;
+  }
+}
+
+/** Fetches `url` and reads the answer; gives up after `ms`, or as soon as `giveUp()` turns true. */
+async function answerOrGiveUp(url: string, ms: number, giveUp: () => boolean): Promise<void> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  const watch = setInterval(() => { if (giveUp()) ac.abort(); }, 500);
+  try {
+    const r = await fetch(url, { signal: ac.signal });
+    await r.text();
+  } finally {
+    clearTimeout(timer);
+    clearInterval(watch);
   }
 }

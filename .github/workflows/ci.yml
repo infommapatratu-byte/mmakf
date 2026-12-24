@@ -12,17 +12,26 @@ name: CI/CD
 #   1. checks    typecheck, the whole test suite, a production build
 #   2. security  dependency audit, secret scan, migration safety, SBOM
 #                (also weekly: new advisories appear without any code change)
-#   3. deploy    only after 1 and 2 pass, only for a push to main, and only once
-#                the repository has the secret VERCEL_TOKEN and the variables
-#                VERCEL_ORG_ID and VERCEL_PROJECT_ID (Settings > Secrets and
-#                variables > Actions; the two ids are in .vercel/project.json on
-#                the computer that deploys today). Without them the job says so
-#                and stops; scripts/deploy.ps1 remains the way to deploy.
+#   3. production  only after 1 and 2 pass, only for a push to main: waits for
+#                www.mmakf.in and www.karate.net.in to report this commit, and
+#                FAILS if they do not within 30 minutes.
 #
-# The deploy is the same as deploy.ps1's: the exact commit is uploaded, the
-# production build on Vercel applies database migrations itself
-# (scripts/migrate-on-deploy.mjs), and the job fails unless
-# https://www.mmakf.in/api/health then reports this commit.
+# THIS WORKFLOW DEPLOYS NOTHING (24 December 2026). Vercel deploys: its Git
+# connection builds every push to main and, with the project's Deployment
+# Checks set to "checks" and "security", puts the build on the domains only
+# after both pass. Until that connection exists (it needs the owner of the
+# GitHub account; docs/production-verification.md, "Deployment path"),
+# scripts/deploy.ps1 deploys, and stays the fallback afterwards. One deployer,
+# so nothing is deployed twice, and no Vercel token is kept in GitHub.
+#
+# Before this, the job deployed with a token and, when the repository had none,
+# skipped itself and showed green: "passed" while nothing was live. Now green
+# means both sites run this commit, whoever deployed it, and red means they
+# do not. Database migrations are applied only by a production build that
+# scripts/deploy.ps1 started, after its own migration check: Deployment Checks
+# hold back only a build's promotion, not the build, so a build Vercel starts
+# from a push never migrates, and stops if a migration is pending
+# (scripts/migrate-on-deploy.mjs).
 on:
   push:
     branches: [main]
@@ -34,13 +43,16 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+# Concurrency is per job (review, 24 December 2026): the production job waits up
+# to 30 minutes for the sites, and a workflow-wide group made every later push's
+# checks wait behind it. Checks and security queue per branch; a newer push's
+# production wait replaces an older one, whose commit will never be live.
 jobs:
   checks:
     if: github.event_name != 'schedule'
+    concurrency:
+      group: checks-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -65,6 +77,9 @@ jobs:
         run: npm run build
 
   security:
+    concurrency:
+      group: security-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -95,47 +110,34 @@ jobs:
           name: sbom
           path: sbom.cdx.json
 
-  deploy:
+  production:
+    name: production runs this commit
     needs: [checks, security]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     concurrency:
-      group: deploy-production
-      cancel-in-progress: false
-    env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      group: production-live-check
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
-      - name: Ready to deploy?
-        id: ready
+      - name: Wait until both sites report this commit
+        env:
+          FULL: ${{ github.sha }}
         run: |
-          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
-            echo "go=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=no" >> "$GITHUB_OUTPUT"
-            echo "::notice::Not deployed: the repository has no VERCEL_TOKEN secret, or no VERCEL_ORG_ID / VERCEL_PROJECT_ID variable. Deploy with scripts/deploy.ps1, or add them (see the top of this file)."
-          fi
-      - uses: actions/checkout@v5
-        if: steps.ready.outputs.go == 'yes'
-      - uses: actions/setup-node@v5
-        if: steps.ready.outputs.go == 'yes'
-        with:
-          node-version: 22
-      - name: Deploy this commit to production
-        if: steps.ready.outputs.go == 'yes'
-        run: |
-          COMMIT=$(git rev-parse --short HEAD)
-          echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"
-          npx -y vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" --build-env MMAKF_COMMIT=$COMMIT --env MMAKF_COMMIT=$COMMIT
-      - name: The live site reports this commit
-        if: steps.ready.outputs.go == 'yes'
-        run: |
-          for i in $(seq 1 24); do
-            LIVE=$(curl -fsS --max-time 15 https://www.mmakf.in/api/health | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{console.log("")}})') || LIVE=""
-            if [ "$LIVE" = "$COMMIT" ]; then echo "Verified: www.mmakf.in reports $COMMIT."; exit 0; fi
-            sleep 5
+          # /api/health reports the deployed commit: deploy.ps1's short hash, or
+          # Vercel's full one. Either is a prefix of this commit's full hash.
+          version() { curl -fsS --max-time 15 "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{console.log("")}})' || echo ""; }
+          deadline=$(( $(date +%s) + 30 * 60 ))
+          for url in https://www.mmakf.in/api/health https://www.karate.net.in/api/health; do
+            while :; do
+              LIVE=$(version "$url")
+              if [ ${#LIVE} -ge 7 ] && [ "${FULL#"$LIVE"}" != "$FULL" ]; then echo "Verified: $url reports $LIVE."; break; fi
+              if [ "$(date +%s)" -gt "$deadline" ]; then
+                echo "::error::$url reports '${LIVE:-nothing}', not ${FULL:0:7}. This commit is NOT live. Deploy it with scripts/deploy.ps1, or check the Vercel deployment and its Deployment Checks (scripts/rollback.ps1 rolls back)."
+                echo "### Not live: $url reports \`${LIVE:-nothing}\`, not \`${FULL:0:7}\`" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              fi
+              sleep 20
+            done
           done
-          echo "::error::www.mmakf.in reports '$LIVE', not $COMMIT. Check the deployment (scripts/rollback.ps1 rolls back)."
-          exit 1
+          echo "### Live: www.mmakf.in and www.karate.net.in run \`${FULL:0:7}\`" >> "$GITHUB_STEP_SUMMARY"

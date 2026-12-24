@@ -74,12 +74,55 @@
    the words around it by colour alone: the site's gold and its body grey are
    almost the same lightness, so a link in a paragraph was invisible to anyone
    who cannot tell the two hues apart. Text links are underlined; buttons,
-   which are visibly buttons, are not. */
-p a:not(.btn):not([class*="btn-"]),
-dd a:not(.btn):not([class*="btn-"]),
+   which are visibly buttons, are not.
+   The underline is a fine line a little lighter than the words, and full
+   strength on hover (owner, 24 December 2026: "a lot of messy designs ... the
+   underlines"). A link that stands on its own, such as "Apply and pay →",
+   carries .link-cta and is drawn as an action instead; a list of links is
+   drawn as chips (.chip-links). */
+p a:not(.btn):not([class*="btn-"]):not(.link-cta),
+dd a:not(.btn):not([class*="btn-"]):not(.link-cta),
 figcaption a:not(.btn),
-a.text-gold:not(.btn) {
+a.text-gold:not(.btn):not(.link-cta) {
   text-decoration-line: underline !important;
-  text-underline-offset: 0.18em;
-  text-decoration-thickness: from-font;
+  text-underline-offset: 0.24em;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
 }
+p a:not(.btn):not([class*="btn-"]):not(.link-cta):hover,
+dd a:not(.btn):not([class*="btn-"]):not(.link-cta):hover,
+a.text-gold:not(.btn):not(.link-cta):hover {
+  text-decoration-color: currentColor;
+}
+
+/* A link that stands on its own line: bold, with its arrow, no line under it
+   until it is pointed at. Never used inside a sentence. */
+a.link-cta {
+  text-decoration: none !important;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+}
+a.link-cta:hover, a.link-cta:focus-visible { text-decoration: underline !important; text-underline-offset: 0.24em; text-decoration-thickness: 1px; }
+
+/* A list of links (the roles a course opens, the programmes a fee covers):
+   chips, not a comma-separated line of underlined words. */
+.chip-links { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-links li { margin: 0; }
+.chip-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border, #d8d2c6);
+  border-radius: 999px;
+  background: var(--card, #fff);
+  color: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none !important;
+}
+.chip-links a:hover, .chip-links a:focus-visible { border-color: currentColor; }

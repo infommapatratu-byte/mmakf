@@ -672,35 +672,53 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
             </div>
           </div>
 
-          <div style="margin-top:22px">
-            <a class="btn btn-gold" href="/my/passport">Open my athlete passport</a>
-            <a class="btn btn-ghost" href="/my/courses" style="margin-left:10px">My courses</a>
-            <a class="btn btn-ghost" href="/my/notifications" style="margin-left:10px">My notifications</a>
-            {/*
-              SHOWN UNCONDITIONALLY, not gated on the buyer having ordered
-              something. Gating it would need a query on every load of this page
-              to hide a link that costs nothing — and a buyer looking for an
-              order they are not sure they placed is exactly the person who
-              needs to find the page.
-            */}
-            <a class="btn btn-ghost" href="/my/orders" style="margin-left:10px">My orders</a>
-            <a class="btn btn-ghost" href="/belt-record" style="margin-left:10px">Add my belts &amp; certificates</a>
-            {teaches && <a class="btn btn-gold" href="/my/teaching" style="margin-left:10px">My teaching</a>}
-            <a class="btn btn-ghost" href="/knowledge/write" style="margin-left:10px">Write an article</a>
-            <a class="btn btn-ghost" href="/app" style="margin-left:10px">Install the app</a>
-            <a class="btn btn-ghost" href="/my/devices" style="margin-left:10px">Notification settings</a>
-            <a class="btn btn-ghost" href="/my/support" style="margin-left:10px">Support chat</a>
-            <a class="btn btn-ghost" href="/my/event-travel" style="margin-left:10px">Delegation travel</a>
-            <a class="btn btn-ghost" href="/my/partner" style="margin-left:10px">My provider page</a>
-            <a class="btn btn-ghost" href="/my/consultations" style="margin-left:10px">My consultations</a>
-            <a class="btn btn-ghost" href="/my/specialist" style="margin-left:10px">My specialist page</a>
-            {(dependants > 0 || pendingClaims > 0) && (
-              <a class="btn btn-ghost" href="/my/family" style="margin-left:10px">
-                {dependants > 0 ? `My family (${dependants})` : 'My family — claim pending'}
-              </a>
-            )}
-            <a class="btn btn-ghost" href="/live" style="margin-left:10px">Live classroom</a>
-          </div>
+          {/* Everything in the account, in three short lists rather than a row of
+              seventeen buttons (owner, 24 December 2026: "a lot of messy
+              designs"), with the password page among them ("there is no
+              reset link in the user account"). */}
+          <nav class="my-links" aria-label="Your account">
+            <div>
+              <h2 class="my-links-h">Your record</h2>
+              <ul>
+                <li><a href="/my/passport">Athlete passport</a></li>
+                <li><a href="/my/courses">My courses</a></li>
+                {/*
+                  SHOWN UNCONDITIONALLY, not gated on the buyer having ordered
+                  something. Gating it would need a query on every load of this page
+                  to hide a link that costs nothing — and a buyer looking for an
+                  order they are not sure they placed is exactly the person who
+                  needs to find the page.
+                */}
+                <li><a href="/my/orders">My orders and receipts</a></li>
+                <li><a href="/belt-record">Add my belts &amp; certificates</a></li>
+                {(dependants > 0 || pendingClaims > 0) && (
+                  <li><a href="/my/family">{dependants > 0 ? `My family (${dependants})` : 'My family — claim pending'}</a></li>
+                )}
+              </ul>
+            </div>
+            <div>
+              <h2 class="my-links-h">Account and help</h2>
+              <ul>
+                <li><a href="/my/security">Password and security</a></li>
+                <li><a href="/my/notifications">My notifications</a></li>
+                <li><a href="/my/devices">Notification settings</a></li>
+                <li><a href="/my/support">Support chat</a></li>
+                <li><a href="/app">Install the app</a></li>
+              </ul>
+            </div>
+            <div>
+              <h2 class="my-links-h">More</h2>
+              <ul>
+                {teaches && <li><a href="/my/teaching">My teaching</a></li>}
+                <li><a href="/live">Live classroom</a></li>
+                <li><a href="/my/event-travel">Delegation travel</a></li>
+                <li><a href="/knowledge/write">Write an article</a></li>
+                <li><a href="/my/partner">My provider page</a></li>
+                <li><a href="/my/consultations">My consultations</a></li>
+                <li><a href="/my/specialist">My specialist page</a></li>
+              </ul>
+            </div>
+          </nav>
 
           {/* Everything else this account reaches — staff area, operations,
               client portal, shop — from the same list as the masthead menu. */}
@@ -1083,6 +1101,14 @@ const otherCourses = courses.filter((c) => c.enrolment.status !== 'active');
 </script>
 
 <style>
+  .my-links { margin-top: 26px; display: grid; gap: 18px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); align-items: start; }
+  .my-links-h { font-family: var(--font-display); font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .my-links ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+  .my-links li + li { border-top: 1px solid var(--border); }
+  .my-links a { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; padding: 11px 16px; color: inherit; font-weight: 600; text-decoration: none; }
+  .my-links a::after { content: '›'; color: var(--gold); font-size: 1.25rem; line-height: 1; }
+  .my-links a:hover, .my-links a:focus-visible { background: var(--card-2); }
+  .my-links a:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
   .fd { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 18px 20px; margin: 0 0 28px; }
   .fd-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
   .fd-title { font-family: var(--font-display); font-size: 1.3rem; margin: 0; color: var(--white); }

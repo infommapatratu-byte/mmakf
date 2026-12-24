@@ -92,7 +92,16 @@ describe('the gates are wired', () => {
     expect(sec).toContain('needs: [checks, security]');
     expect(sec).toMatch(/if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
     expect(sec).toContain('https://www.mmakf.in/api/health');
+    expect(sec).toContain('https://www.karate.net.in/api/health');
     expect(sec).not.toMatch(/VERCEL_TOKEN: [^\n]*[A-Za-z0-9]{20}/);
+    // 24 December 2026: the workflow deploys nothing (Vercel's Git connection
+    // or scripts/deploy.ps1 does), so nothing is deployed twice and no token is
+    // kept in GitHub; and its last job fails, rather than passing green, when
+    // the sites do not run the pushed commit.
+    expect(sec).not.toMatch(/vercel(@latest)? deploy/);
+    expect(sec).not.toContain('secrets.VERCEL_TOKEN');
+    expect(sec).toContain('This commit is NOT live.');
+    expect(sec).not.toContain('Not deployed: the repository has no VERCEL_TOKEN');
     expect(existsSync('.github/workflows/security.yml')).toBe(false);
     expect(readFileSync('.github/workflows/codeql.yml', 'utf8')).toContain('github/codeql-action/analyze');
   });

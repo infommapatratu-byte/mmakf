@@ -6,7 +6,7 @@ The fifteen live issues in the owner's master corrective brief (23 December 2026
 - **Partly fixed**: the reported failure no longer happens, but part of what the brief asks for is still open (see docs/remaining-work.md).
 - **Open**: not started.
 
-Nothing below is live until it is deployed. Production runs commit 32b506d (see docs/production-verification.md).
+Production runs commit af1b0ad, deployed 24 December 2026 (see docs/production-verification.md). Everything marked fixed in the table up to issue 15 is in it; the rows below dated 24 December 2026, second batch, are not deployed yet.
 
 | # | Issue | Status | Root cause | What changed | Tests |
 |---|---|---|---|---|---|
@@ -36,3 +36,16 @@ Nothing below is live until it is deployed. Production runs commit 32b506d (see 
 | Payment windows | When money may have left the account, the pages do not say "Your payment is being verified. Please do not pay again." | Fixed 24 December 2026: the words on all twelve pages (`src/lib/payment-messages.ts`), and no replacement payment while the first is unresolved (`src/db/payment-guard.ts`) |
 | `/partners/apply?kind=constructor`, and the event desk's room types, travel needs, check-in zones and accreditation categories | `constructor`, `toString` and `__proto__` were taken for a real choice: the checks used `in`, which also finds what every object has | Fixed 24 December 2026: only the list's own keys count (`src/db/event-ops.ts`) |
 | `/sponsorship` when the newest edition has no package published | It led to a page saying "This edition offers no sponsorship at the moment" | Fixed 24 December 2026: it goes to the office instead, and that page also links to the office |
+
+## Reported 24 December 2026 (second batch, not deployed yet)
+
+| Where | Defect | Root cause | Status |
+|---|---|---|---|
+| karate.net.in `/recover` | The owner asked for a reset link three times (00:46–00:47 UTC); none arrived | Not yet known. The send answers the same whether or not anything was sent, and logged nothing, so the reason could not be read: an unknown sign-in, no email on the account, the hourly limit of 3, or the mailbox refusing | Logged now: each send writes one `recover.email` line with the outcome and no address, and every failed direct email writes `email.direct_failed`. Next attempt after the deploy shows the reason in the Vercel log |
+| Karate India Network email | Sent from the federation mailbox; the owner wants connect@karate.net.in | One sender for both sites (`EMAIL_FROM`) | Fixed in code: KIN email goes from its own mailbox once KIN_SMTP_USER, KIN_SMTP_PASS and KIN_EMAIL_FROM are set in Vercel (owner action). If it refuses, the federation mailbox carries the email and the refusal is logged |
+| `/my` | No way to change the password or reach the reset link from the member's own account | `/my/security` had two-step sign-in and devices only; the change-password form lived on `/admin/password` | Fixed: "Password and security" on `/my/security` and karate.net.in `/security`, linked from `/my` and the account menu |
+| Both sites | "A lot of messy designs, the underlines" | Every link in a paragraph was underlined at the font's full weight, including lists of programmes run together with commas, and every link on karate.net.in, headings included | Fixed: fine underline in sentences only; chips for lists; actions for "→" links; headings and menus plain until pointed at |
+| `/my` | Seventeen buttons in one row | Grew one button at a time | Fixed: three short lists |
+| `tests/live-error-disclosure.test.ts` | Took 30 s for one request alone and passed 60 s under load | Two faults in the test set-up, none in the site. The suite's own database connection held the one connection the test database served, so the page's connections were dropped: it measured a refused connection, not the missing table it is about. With that fixed, the test database itself broke the wire protocol after an error (PGlite answers ReadyForQuery twice), so a page's next query hung | Fixed: the test database serves several clients when asked and keeps the protocol's error rule (`scripts/pg-testserver.mjs`). The suite asserts the page met the missing table. 9 tests in 37 s, 33 ms for the request that took 30 s |
+| Vercel | The project deployed from Sid0190guw/MMAKF, a stale copy from May 2026 | Connected to the wrong repository when the project was made | Disconnected. Connecting infommapatratu-byte/mmakf needs that account's owner to install Vercel's GitHub app (docs/production-verification.md, "Deployment path") |
+| CI/CD | The deploy job passed green when it had deployed nothing | It skipped itself when the repository had no Vercel token | Fixed: the job deploys nothing and fails unless both domains report the pushed commit |

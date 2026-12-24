@@ -127,6 +127,20 @@ Run `node scripts/inventory.ts` again after adding a page, an endpoint or a role
   - payments: 20 of 20. A donation order was placed by manual UPI on the throwaway database; nothing was charged;
   - Registration Centre: 40 of 40, on a desktop, a phone and with JavaScript off. The preview's league edition was given two sponsorship packages as test data, priced "on request", so `/sponsorship` could be checked the way it runs live.
 
+### Done, 24 December 2026 (second batch, not deployed yet)
+
+The owner's message of 24 December 2026: the KIN sign-in details, a reset link that never arrived, KIN mail from connect@karate.net.in, no reset link in the MMAKF account, and "messy designs, the underlines".
+
+- **KIN sign-in details.** None are held here, and none will be written down: the owner's super-administrator account signs in at karate.net.in/sign-in with its own password, and a reset link restores it once mail works.
+- **Why a reset email did not go** (`src/db/account-recovery.ts`): one log line per send, `recover.email`, with the site, link or code, and the outcome: `sent`, `no-usable-account`, `no-email-on-account`, `hourly-limit` or `mail-not-sent` with the mailbox's reason. Never the address or what was typed. Every failed direct email: `email.direct_failed` (`src/lib/notifications.ts`).
+- **KIN's own sender**: `kinSmtpConfig()` from KIN_SMTP_USER, KIN_SMTP_PASS, KIN_EMAIL_FROM (and KIN_SMTP_HOST / KIN_SMTP_PORT when its server differs). Reset links, reset codes and "password changed" notices asked on karate.net.in go from it. Its refusals do not pause the federation mailbox; the federation mailbox carries the email instead, and the refusal is logged. `/admin/communications` shows KIN's mailbox and "Check the mailbox" checks it too.
+- **Password and security** (`src/components/PasswordChange.astro`, `src/lib/session-page.ts`): change the password with the current one, or "Email me a reset link". A plain form that works without JavaScript, limited like sign-in (5 a minute), and this device stays signed in while every other is signed out. On `/my/security` and karate.net.in `/security`; linked from `/my` and the account menu.
+- **Links** (`src/styles/a11y.css`, `src/styles/kin.css`): sentences keep a fine underline; `.chip-links` / `.k-chips` for lists; `.link-cta` for "Apply and pay →"; karate.net.in headings and menus plain until pointed at. `/my`'s buttons became three lists.
+- **Priority 0, the 60-second test**: see docs/defect-register.md, "Reported 24 December 2026". The causes were in the test set-up, not the site: test isolation (one database connection shared with the page), the test database's protocol handling (a second ReadyForQuery after an error), and the dev server's first compile, which outlasted the single 90 s warm-up under load and landed in the first test. The first two were fixed at the cause, and the page's request now takes milliseconds; for the third, the warm-up now waits for that compile (at most 4 minutes, inside a 9-minute start-up deadline) instead of passing it to the first test. No test was skipped and no test's own time limit was raised.
+- **Vercel**: the stale repository was disconnected; the CI deploy job became a check that both domains run the pushed commit (docs/production-verification.md, "Deployment path").
+
+Tests added: `tests/kin-mailbox.test.ts` (two loopback mail servers), `tests/pg-testserver.test.ts`, `tests/link-styles.test.ts`, and in `tests/sign-in-and-recovery.test.ts` the reset log and the password form, including its limit.
+
 ### Next, in order
 
 1. **Karate India Network** direct purchase and customer accounts (issues 9–11).

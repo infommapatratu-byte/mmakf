@@ -223,7 +223,7 @@ const faqLd = faqGraph(faqs);
                   )}
                 </div>
                 {st.stage.opens.length > 0 && (
-                  <p class="ac-opens"><span>Opens</span> {st.stage.opens.map(pathwayBySlug).filter(Boolean).map((p, i) => <>{i > 0 && ' · '}<a href={`/courses/careers/${p!.slug}`}>{p!.title}</a></>)}</p>
+                  <div class="ac-opens"><span>Opens</span><ul class="chip-links">{st.stage.opens.map(pathwayBySlug).filter(Boolean).map((p) => <li><a href={`/courses/careers/${p!.slug}`}>{p!.title}</a></li>)}</ul></div>
                 )}
               </div>
             </li>
@@ -390,7 +390,7 @@ const faqLd = faqGraph(faqs);
   .ac-fees b { white-space: nowrap; color: var(--white); font-size: .95rem; }
   .ac-opens { margin: 14px 0 0; font-size: .86rem; line-height: 1.7; }
   .ac-opens > span:first-child { font-weight: 700; color: var(--white); margin-right: 4px; }
-  .ac-opens a { color: var(--gold-3); }
+  .ac-opens .chip-links { margin-top: 6px; }
 
   /* The schools: a carousel, with arrows and View all once JavaScript runs. */
   .ac-railhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 22px; }

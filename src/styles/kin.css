@@ -46,8 +46,19 @@ body.kin {
   background: var(--k-paper);
 }
 .kin img { max-width: 100%; height: auto; display: block; }
-.kin a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.kin a:hover { text-decoration-color: var(--k-amber); }
+/* Links (owner, 24 December 2026: "a lot of messy designs ... the
+   underlines"): underlined only inside running text, where colour alone would
+   not tell a link from the words around it (WCAG 1.4.1), and there as a fine
+   line. A heading, a menu, a card or a list of programmes is visibly a link by
+   its place: no line until it is pointed at. */
+.kin a { color: inherit; text-decoration: none; }
+.kin :where(p, li, dd, td, figcaption, blockquote) a:where(:not(.k-btn)) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); }
+.kin :where(p, li, dd, td, figcaption, blockquote) a:where(:not(.k-btn)):hover { text-decoration-color: var(--k-amber); }
+.kin :where(h1, h2, h3, h4) a { text-decoration: none; }
+/* A link alone on its line ("All programmes →") is an action, not a word in a sentence. */
+.kin a.k-more { font-weight: 700; text-decoration: none; }
+.kin a.k-more:hover, .kin a.k-more:focus-visible { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; text-decoration-color: var(--k-amber); }
+.kin :where(h2, h3, h4) a:hover, .kin :where(h2, h3, h4) a:focus-visible { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; text-decoration-color: var(--k-amber); }
 .kin :focus-visible { outline: 3px solid var(--k-focus); outline-offset: 2px; }
 .kin h1, .kin h2, .kin h3 { font-family: var(--k-serif); font-weight: 600; line-height: 1.12; letter-spacing: -0.01em; margin: 0 0 0.5em; color: inherit; }
 .kin h1 { font-size: clamp(2.2rem, 5.6vw, 4rem); }
@@ -323,6 +334,13 @@ textarea.k-input { min-height: 120px; resize: vertical; }
 .k-fees li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 32px; align-items: center; padding: 18px 0; margin: 0; border-bottom: 1px solid var(--k-line); }
 .k-fees h3 { margin: 0; font-family: var(--k-sans); font-size: 1.05rem; line-height: 1.35; letter-spacing: 0; }
 .k-fees-for { margin: 4px 0 0 !important; font-size: 0.9rem; color: var(--k-muted); }
+.k-fees h3 a::after { content: "→"; margin-left: 8px; color: var(--k-muted); transition: margin-left .15s ease; }
+.k-fees h3 a:hover::after { margin-left: 12px; color: var(--k-ink); }
+/* The programmes a fee covers: chips, not a comma-separated line of underlined names. */
+.k-chips { list-style: none; margin: 10px 0 0 !important; padding: 0 !important; display: flex; flex-wrap: wrap; gap: 8px; }
+.k-chips li { display: block; margin: 0; padding: 0; border: 0; }
+.k-chips a { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 12px; border: 1px solid var(--k-line); border-radius: 999px; background: var(--k-white); color: var(--k-text); font-size: 0.86rem; font-weight: 600; line-height: 1.3; text-decoration: none !important; }
+.k-chips a:hover, .k-chips a:focus-visible { border-color: var(--k-ink); }
 .k-fees-price { margin: 0 !important; font-family: var(--k-serif); font-size: 1.3rem; font-weight: 700; color: var(--k-ink); text-align: right; }
 .k-fees-price .k-btn { font-family: var(--k-sans); }
 @media (max-width: 640px) {

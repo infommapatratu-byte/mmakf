@@ -16,6 +16,9 @@ import { accountCandidates, createAccountsFor } from '../src/db/account-candidat
 import { linkTo } from '../src/lib/surface';
 import { sendResetCode, resetWithCode, safeNextPath, CODE_TRIES, SENDS_PER_HOUR, sendResetLink, resetLinkWorks, resetWithLink, LINK_HOURS } from '../src/db/account-recovery';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
+import { handleSessionPost, PASSWORD_NOTICES } from '../src/lib/session-page';
+import { identify } from '../src/lib/session';
+import { hashPassword } from '../src/lib/password';
 
 process.env.DATABASE_URL = 'postgresql://sign-in-test/pglite';
 let db: any;
@@ -552,5 +555,138 @@ describe('getting back into an account', () => {
     // The API takes the link without a sign-in name, before it asks for one.
     const api = readFileSync('src/pages/api/auth/recover.ts', 'utf8');
     expect(api.indexOf("action === 'reset-with-link'")).toBeLessThan(api.indexOf('const signIn ='));
+  });
+});
+
+// Owner, 24 December 2026: "when I tried to send reset link it didn't come".
+// The page answers the same either way (nobody learns whether an account
+// exists), so the reason is written to the server log, for the office only:
+// never the address, never what was typed.
+describe('why a reset email did or did not go, in the server log', () => {
+  const lines = (spy: any) => spy.mock.calls.map((c: any[]) => String(c[0])).filter((l: string) => l.includes('recover.email'));
+
+  it('names the reason for each answer, and never the address or what was typed', async () => {
+    mailbox();
+    const info = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await sendResetLink(db, 'nobody.at.all@example.com', new Date(), 'kin')).toBe('not-sent');
+      const noMail = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Asha Rao', phone: '9876500411' });
+      expect(await sendResetLink(db, signInOf(noMail))).toBe('not-sent');
+      const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Bina Das', email: 'bina.das.log@example.com' });
+      expect(await sendResetLink(db, signInOf(r))).toBe('sent');
+      for (let i = 1; i < SENDS_PER_HOUR; i++) await sendResetLink(db, signInOf(r));
+      expect(await sendResetLink(db, signInOf(r))).toBe('not-sent');
+      const all = [...lines(warn), ...lines(info)].join('\n');
+      expect(lines(warn).join('\n')).toMatch(/"kind":"link","site":"kin","outcome":"no-usable-account"/);
+      expect(lines(warn).join('\n')).toMatch(/"outcome":"no-email-on-account"/);
+      expect(lines(warn).join('\n')).toMatch(/"outcome":"hourly-limit"/);
+      expect(lines(info).join('\n')).toMatch(/"site":"mmakf","outcome":"sent"/);
+      expect(all).not.toMatch(/nobody\.at\.all|bina\.das|9876500411/);
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('a mailbox that refuses: logged as not sent, with the reason and no address', async () => {
+    process.env.EMAIL_FROM = 'office@mmakf.in';
+    process.env.EMAIL_PROVIDER_URL = 'https://mail.example.test/send';
+    globalThis.fetch = vi.fn(async () => new Response('rejected for carla.log@example.com', { status: 550 })) as any;
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Carla Pinto', email: 'carla.log@example.com' });
+      expect(await sendResetCode(db, signInOf(r))).toBe('not-sent');
+      const out = lines(warn).join('\n');
+      expect(out).toMatch(/"kind":"code","site":"mmakf","outcome":"mail-not-sent"/);
+      expect(out).not.toContain('carla.log@example.com');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+// Owner, 24 December 2026: "there is no reset link in the mmakf user account".
+// /my/security (and karate.net.in/security) now carry a password form and the
+// reset link; the form is a plain POST handled by src/lib/session-page.ts.
+describe('changing the password from the account\'s own page', () => {
+  let userId: number;
+  let identity: any;
+  const post = (fields: Record<string, string>, ip: string) => {
+    const body = new URLSearchParams({ act: 'change-password', ...fields });
+    const request = new Request('https://www.mmakf.in/my/security', {
+      method: 'POST', body, headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip },
+    });
+    return handleSessionPost({ request } as any, identity, '/my/security');
+  };
+  const code = (res: Response | null) => new URL(String(res?.headers.get('location')), 'https://www.mmakf.in').searchParams.get('pw');
+
+  beforeAll(async () => {
+    const r = await createAccount(db, ctx, { typeKey: 'member', fullName: 'Deepa Nair', email: 'deepa.pw@example.com' });
+    userId = r.userId;
+    await db.update(s.users).set({ passwordHash: await hashPassword('the old passphrase 2026'), mustChangePassword: 'no' } as any).where(eq(s.users.id, userId));
+    const [u] = await db.select().from(s.users).where(eq(s.users.id, userId));
+    identity = { via: 'user', userId, sid: null, principal: await resolvePrincipal(db, userId, u.sessionEpoch ?? 0) };
+  });
+
+  it('refuses each mistake with its own short code, and changes nothing', async () => {
+    expect(code(await post({ currentPassword: 'the old passphrase 2026', newPassword: 'a new passphrase 2027', confirm: 'a new passphrase 2028' }, '10.0.0.1'))).toBe('mismatch');
+    expect(code(await post({ currentPassword: 'not the password at all', newPassword: 'a new passphrase 2027', confirm: 'a new passphrase 2027' }, '10.0.0.2'))).toBe('wrong');
+    expect(code(await post({ currentPassword: 'the old passphrase 2026', newPassword: 'short', confirm: 'short' }, '10.0.0.3'))).toBe('short');
+    expect(code(await post({ currentPassword: 'the old passphrase 2026', newPassword: 'the old passphrase 2026', confirm: 'the old passphrase 2026' }, '10.0.0.4'))).toBe('same');
+    expect(code(await post({ currentPassword: '', newPassword: '', confirm: '' }, '10.0.0.5'))).toBe('missing');
+    expect((await signIn(db, 'deepa.pw@example.com', 'the old passphrase 2026')).ok).toBe(true);
+    // Every code the page can be sent has its sentence, and none names an institution: both sites use it.
+    for (const c of ['done', 'wrong', 'mismatch', 'short', 'long', 'blank', 'same', 'missing', 'busy', 'failed']) {
+      expect(PASSWORD_NOTICES[c]?.text, c).toBeTruthy();
+      expect(PASSWORD_NOTICES[c].text).not.toMatch(/MMAKF|Karate India/);
+    }
+  });
+
+  it('changes it, keeps this device signed in, and the old password stops working', async () => {
+    const res = await post({ currentPassword: 'the old passphrase 2026', newPassword: 'a new passphrase 2027', confirm: 'a new passphrase 2027' }, '10.0.0.6');
+    expect(res?.status).toBe(303);
+    expect(res?.headers.get('location')).toBe('/my/security?pw=done#password');
+    expect(res?.headers.get('set-cookie')).toMatch(/mmakf_user=/);
+    // The new cookie works: it carries the epoch changePassword() wrote (no second read that could fail after the change).
+    const who = await identify(String(res?.headers.get('set-cookie')).split(';')[0]);
+    expect(who?.via).toBe('user');
+    expect(who?.principal?.userId).toBe(userId);
+    expect(readFileSync('src/lib/session-page.ts', 'utf8')).toContain('({ epoch } = await changePassword(');
+    expect((await signIn(db, 'deepa.pw@example.com', 'a new passphrase 2027')).ok).toBe(true);
+    expect((await signIn(db, 'deepa.pw@example.com', 'the old passphrase 2026')).ok).toBe(false);
+  });
+
+  it('is limited like sign-in: the sixth try in a minute from one place is refused', async () => {
+    const codes: Array<string | null> = [];
+    // rateLimit() counts in fixed one-minute windows: the clock is held inside one, or a run that
+    // crosses a whole minute would start counting again and the sixth try would pass.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+    try {
+      for (let i = 0; i < 6; i++) codes.push(code(await post({ currentPassword: 'wrong guess number ' + i, newPassword: 'a newer passphrase 2028', confirm: 'a newer passphrase 2028' }, '10.0.9.9')));
+    } finally {
+      clock.mockRestore();
+    }
+    expect(codes.slice(0, 5)).toEqual(['wrong', 'wrong', 'wrong', 'wrong', 'wrong']);
+    expect(codes[5]).toBe('busy');
+  });
+
+  it('both security pages carry the form and the reset link; the member page and the account menu link to it', () => {
+    const my = readFileSync('src/pages/my/security.astro', 'utf8');
+    expect(my).toContain('<PasswordChange recoverHref="/account/recover?next=%2Fmy%2Fsecurity"');
+    expect(my).toContain('<h1>Password and security</h1>');
+    // The site-wide `section { padding: 108px 0 }` left 200 px gaps between the page's three blocks.
+    expect(my).toContain('.mfa-page > :global(section) { padding: 0; border-top: 0; }');
+    // An action, as a11y.css draws it: the 1.4.1 rule's :not(.link-cta) outranks a page rule for a plain link.
+    expect(my).toContain('<p class="mfa-back"><a class="link-cta" href="/my">← Your MMAKF page</a></p>');
+    const kin = readFileSync('src/pages/kin/security.astro', 'utf8');
+    expect(kin).toContain('<PasswordChange recoverHref="/recover"');
+    const form = readFileSync('src/components/PasswordChange.astro', 'utf8');
+    expect(form).toContain('name="act" value="change-password"');
+    expect(form).toContain('href={recoverHref}>Email me a reset link</a>');
+    expect(form).toContain('method="post"');
+    expect(form.replace(/^\/\/.*$/gm, '')).not.toMatch(/MMAKF|Karate India|mmakf\.in|karate\.net\.in/);
+    expect(readFileSync('src/pages/my/index.astro', 'utf8')).toContain('<a href="/my/security">Password and security</a>');
+    expect(readFileSync('src/lib/account-areas.ts', 'utf8')).toContain("href: '/my/security', label: 'Password and security'");
   });
 });

@@ -56,7 +56,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
   // ── A real Postgres with an EMPTY schema ────────────────────────────────
-  dbServer = spawn(process.execPath, ['scripts/pg-testserver.mjs', String(DB_PORT)], {
+  // Several clients at once: this suite's own connection stays open, and the
+  // page must reach the empty database, not have its connection dropped
+  // (the server serves one client at a time unless told otherwise).
+  dbServer = spawn(process.execPath, ['scripts/pg-testserver.mjs', String(DB_PORT), '8'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const dbUp = await new Promise<boolean>((resolve) => {
@@ -196,6 +199,23 @@ describe('/live during a database outage does not 500 on a signed-in member', ()
     expect(body, 'the raw driver message reached a signed-in member').not.toContain(rawFailure);
     expect(body).not.toContain('Failed query');
     expect(body).not.toContain('live_classes');
+  });
+});
+
+describe('the page met the outage this suite is about', () => {
+  // The requests above prove what the page SAYS. This proves what it MET: the
+  // missing table, read over a working connection, and not a connection the
+  // database refused. Served one client at a time, a connection held open by
+  // this suite turned every query the page made into a dropped connection,
+  // and the tests above still passed while measuring the wrong failure
+  // (24 December 2026: 30 s for the signed-in request alone, past the 60 s
+  // limit when the whole suite ran at once).
+  it('the page itself met the missing table, over a connection the database accepted', async () => {
+    await fetch(`${base}/live`, { headers: { cookie: userCookie() } });
+    const log = server!.log();
+    expect(log, 'the page logged no database failure at all').toMatch(/\[live\]/);
+    expect(log, 'the page never reached the empty database').toMatch(/relation "live_classes" does not exist/);
+    expect(log, 'the database refused the page\'s connection').not.toMatch(/Too many connections|CONNECTION_CLOSED|CONNECT_TIMEOUT|ECONNRESET/);
   });
 });
 

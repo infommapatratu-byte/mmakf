@@ -198,6 +198,37 @@ export function smtpConfig(): { host: string; port: number; secure: boolean; use
   return { host, port, secure, user, pass };
 }
 
+/**
+ * Karate India Network's own mailbox (owner, 24 December 2026: "mail should go
+ * by connect@karate.net.in for KIN"). With Titan or GoDaddy mail the sender must
+ * be the mailbox that signs in, so KIN needs its own: KIN_SMTP_USER and
+ * KIN_SMTP_PASS in Vercel, KIN_EMAIL_FROM for the name it is sent in, and
+ * KIN_SMTP_HOST / KIN_SMTP_PORT only when that mailbox is on another server.
+ * Not set, KIN's email goes from the federation mailbox, as before.
+ */
+export function kinSmtpConfig(): { host: string; port: number; secure: boolean; user: string; pass: string; from: string } | null {
+  const user = (process.env.KIN_SMTP_USER || '').trim();
+  const pass = process.env.KIN_SMTP_PASS || '';
+  const host = (process.env.KIN_SMTP_HOST || process.env.SMTP_HOST || '').trim();
+  if (!host || !user || !pass) return null;
+  const port = Number(process.env.KIN_SMTP_PORT || process.env.SMTP_PORT || 465) || 465;
+  const secureVar = process.env.KIN_SMTP_SECURE ?? process.env.SMTP_SECURE;
+  const secure = secureVar ? secureVar === 'true' : port === 465;
+  const from = (process.env.KIN_EMAIL_FROM || '').trim() || `Karate India Network <${user}>`;
+  return { host, port, secure, user, pass, from };
+}
+
+/** Karate India Network's mailbox, as /admin/communications shows it: the address, never the password. */
+export function kinMailStatus(): { configured: boolean; reason: string } {
+  const kin = kinSmtpConfig();
+  return kin
+    ? { configured: true, reason: `Password links, codes and "password changed" notices asked for on karate.net.in go from Karate India Network's own mailbox, ${kin.user}, via ${kin.host}. Its other email still goes from the federation mailbox.` }
+    : { configured: false, reason: "Karate India Network has no mailbox of its own yet, so its email goes from the federation mailbox. To send it from connect@karate.net.in, add KIN_SMTP_USER, KIN_SMTP_PASS and KIN_EMAIL_FROM in Vercel's Production settings." };
+}
+
+/** Which institution an email is sent for: each in its own name, from its own mailbox when it has one. */
+export type MailBrand = 'mmakf' | 'kin';
+
 function emailConfigured(): boolean {
   return Boolean(process.env.EMAIL_FROM && (process.env.EMAIL_PROVIDER_URL || smtpConfig()));
 }
@@ -317,11 +348,19 @@ export function emailQuota(env: Record<string, string | undefined> = process.env
   return { limit, reserve };
 }
 
-/** Emails handed to the provider since midnight in India. */
+/**
+ * A direct email that went from Karate India Network's own mailbox (kinSmtpConfig()). It is recorded so
+ * the email is accounted for, but it says nothing about the federation mailbox: it is not in that
+ * mailbox's daily count, and it does not close the office's task about that mailbox.
+ */
+const KIN_DIRECT = 'direct-kin';
+const notKinDirect = () => sql`${s.notifications.template} is distinct from ${KIN_DIRECT}`;
+
+/** Emails handed to the federation mailbox's provider since midnight in India. */
 export async function emailsSentToday(db: DB, now: Date = new Date()): Promise<number> {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(s.notifications)
-    .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent'),
+    .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent'), notKinDirect(),
       sql`${s.notifications.sentAt} >= (${day}::date::timestamp AT TIME ZONE 'Asia/Kolkata')`));
   return Number(row?.n ?? 0);
 }
@@ -695,13 +734,27 @@ export interface DirectEmailOptions {
    * which is how it finds out the mailbox works again. Needs `db`.
    */
   ignorePause?: boolean;
+  /** Karate India Network's email goes from its own mailbox when it has one (kinSmtpConfig()). */
+  brand?: MailBrand;
 }
 
 export async function sendEmailNow(to: string, subject: string, text: string, opts: DirectEmailOptions = {}): Promise<{ sent: boolean; reason: string | null }> {
   const address = String(to ?? '').trim();
   if (!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(address)) return { sent: false, reason: 'That email address cannot be used.' };
-  if (!emailConfigured()) return { sent: false, reason: 'The federation mailbox is not connected yet (SMTP_PASS is not set), so it was not emailed.' };
   const priority = opts.priority ?? 'normal';
+  const kin = opts.brand === 'kin' ? kinSmtpConfig() : null;
+  if (kin) {
+    // Karate India Network's own mailbox: its own limits, so the federation
+    // mailbox's pause and quota do not hold it back.
+    const viaKin = await sendDirect(address, subject, text, kin);
+    if (viaKin.sent) {
+      await recordDirect(opts.db, opts.label, priority, KIN_DIRECT);
+      return viaKin;
+    }
+    // It refused: logged for the office, then the federation mailbox carries it.
+    log.warn('email.kin_mailbox_failed', { label: opts.label ?? 'Direct email', reason: withoutAddresses(viaKin.reason) });
+  }
+  if (!emailConfigured()) return { sent: false, reason: 'The federation mailbox is not connected yet (SMTP_PASS is not set), so it was not emailed.' };
   let paused: EmailPause | null = null;
   if (opts.db) {
     // The mailbox refused a little while ago: this is not tried either, so a
@@ -717,6 +770,7 @@ export async function sendEmailNow(to: string, subject: string, text: string, op
     }
   }
   const sent = await sendDirect(address, subject, text);
+  if (!sent.sent) log.warn('email.direct_failed', { label: opts.label ?? 'Direct email', brand: opts.brand ?? 'mmakf', reason: withoutAddresses(sent.reason) });
   if (!sent.sent && opts.db && sent.reason) {
     // The mailbox itself refused: email pauses, and the office is told.
     const kind = isLimitRefusal(sent.reason) ? 'limit' : isConfigFailure(sent.reason) ? 'config' : null;
@@ -725,23 +779,36 @@ export async function sendEmailNow(to: string, subject: string, text: string, op
   if (sent.sent && opts.db) {
     // It went, so the mailbox works: any pause ends.
     if (paused) await clearEmailPause(opts.db);
-    try {
-      await opts.db.insert(s.notifications).values({
-        channel: 'email', title: (opts.label ?? 'Direct email').slice(0, 200),
-        body: 'Sent directly by MMAKF. The text and the address are not kept.',
-        template: 'direct', priority, status: 'sent', sentAt: new Date(),
-      });
-    } catch (err: any) {
-      // The email went; only its place in the day's count is missing.
-      log.warn('notifications.direct_record_failed', { detail: String(err?.message ?? err).slice(0, 200) });
-    }
+    await recordDirect(opts.db, opts.label, priority);
   }
   return sent;
 }
 
-async function sendDirect(address: string, subject: string, text: string): Promise<{ sent: boolean; reason: string | null }> {
+/** A mailbox's refusal, fit for the server log: any email address in it is left out, and it is kept short. */
+export function withoutAddresses(reason: unknown): string {
+  return String(reason ?? '').replace(/[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[^\s<>()"',;:@]+/g, '<address>').slice(0, 300);
+}
+
+/** A sent direct email's place in the day's count: a plain label, never the text or the address. */
+async function recordDirect(db: DB | undefined, label: string | undefined, priority: 'high' | 'normal' | 'low', template: 'direct' | typeof KIN_DIRECT = 'direct'): Promise<void> {
+  if (!db) return;
   try {
-    if (smtpConfig()) {
+    await db.insert(s.notifications).values({
+      channel: 'email', title: (label ?? 'Direct email').slice(0, 200),
+      body: 'Sent directly. The text and the address are not kept.',
+      template, priority, status: 'sent', sentAt: new Date(),
+    });
+  } catch (err: any) {
+    // The email went; only its place in the day's count is missing.
+    log.warn('notifications.direct_record_failed', { detail: String(err?.message ?? err).slice(0, 200) });
+  }
+}
+
+async function sendDirect(address: string, subject: string, text: string, own?: ReturnType<typeof kinSmtpConfig>): Promise<{ sent: boolean; reason: string | null }> {
+  try {
+    if (own) {
+      await sendViaSmtp(address, { title: subject, body: text, linkUrl: null }, own);
+    } else if (smtpConfig()) {
       await sendViaSmtp(address, { title: subject, body: text, linkUrl: null });
     } else {
       const res = await fetch(process.env.EMAIL_PROVIDER_URL!, {
@@ -825,6 +892,19 @@ export async function checkMailbox(): Promise<{ ok: boolean; detail: string }> {
   }
 }
 
+/** "Check the mailbox" for Karate India Network's own mailbox: signs in and sends nothing. Null when it has none. */
+export async function checkKinMailbox(): Promise<{ ok: boolean; detail: string } | null> {
+  const cfg = kinSmtpConfig();
+  if (!cfg) return null;
+  try {
+    const nodemailer: any = await import('nodemailer');
+    await smtpTransport(cfg, nodemailer).verify();
+    return { ok: true, detail: `Karate India Network: signed in to ${cfg.user} at ${cfg.host}:${cfg.port}.` };
+  } catch (err: any) {
+    return { ok: false, detail: `Karate India Network's mailbox (${cfg.user}): ${explainSmtpError(err).text.replace(/SMTP_(USER|PASS|HOST|PORT)/g, 'KIN_SMTP_$1')}` };
+  }
+}
+
 /** Whether a stored failure reason is a mailbox-setting problem (which a corrected setting cures). */
 export const isConfigFailure = (reason: unknown) => /mailbox refused the sign-in|could not be reached|refused the sender|Invalid login|authentication failed|ECONNREFUSED|ETIMEDOUT/i.test(String(reason ?? ''));
 
@@ -863,8 +943,8 @@ export async function retryConfigFailures(db: DB, opts: { days?: number; verify?
  * plain message. A rejection throws, explained (explainSmtpError()), so
  * deliverQueued() records the reason.
  */
-async function sendViaSmtp(to: string, notification: any): Promise<void> {
-  const cfg = smtpConfig()!;
+async function sendViaSmtp(to: string, notification: any, own?: ReturnType<typeof kinSmtpConfig>): Promise<void> {
+  const cfg = own ?? smtpConfig()!;
   const nodemailer: any = await import('nodemailer');
   const transport = smtpTransport(cfg, nodemailer);
   const link = notification.linkUrl ? `
@@ -872,7 +952,7 @@ async function sendViaSmtp(to: string, notification: any): Promise<void> {
 Open: https://www.mmakf.in${notification.linkUrl}` : '';
   try {
     await transport.sendMail({
-      from: process.env.EMAIL_FROM,
+      from: own ? own.from : process.env.EMAIL_FROM,
       to,
       subject: String(notification.title ?? ''),
       text: `${notification.body ?? ''}${link}`,
@@ -1007,8 +1087,9 @@ export async function closeResolvedMailTasks(db: DB): Promise<{ closed: number }
         .where(and(inArray(s.notifications.id, ids), eq(s.notifications.status, 'sent')));
       for (const r of rows) sentAt.set(r.id, r.at ? new Date(r.at) : new Date());
     }
+    // The federation mailbox's own sends only: one from KIN's mailbox proves nothing about it.
     const [last] = await db.select({ at: sql<string | Date | null>`max(${s.notifications.sentAt})` }).from(s.notifications)
-      .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent')));
+      .where(and(eq(s.notifications.channel, 'email'), eq(s.notifications.status, 'sent'), notKinDirect()));
     const lastEmail = last?.at ? new Date(last.at) : null;
     const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     const { completeTask, cancelTask } = await import('@/db/tasks');

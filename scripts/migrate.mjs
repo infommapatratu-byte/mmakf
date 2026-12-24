@@ -3,6 +3,7 @@
 //
 //   node scripts/migrate.mjs            apply pending migrations
 //   node scripts/migrate.mjs --status   list applied / pending, change nothing
+//   node scripts/migrate.mjs --fail-if-pending   as --status, and exits 3 when any is pending
 //
 // Migrations are forward-only SQL files in drizzle/, applied in filename order.
 // Each is recorded in _mmakf_migrations with a checksum, so:
@@ -39,7 +40,9 @@ if (!url) {
   process.exit(1);
 }
 
-const statusOnly = process.argv.includes('--status');
+// --fail-if-pending: a production build that may not migrate asks whether it would have to.
+const failIfPending = process.argv.includes('--fail-if-pending');
+const statusOnly = process.argv.includes('--status') || failIfPending;
 
 // Migrations run from an operator's machine, not a serverless function, so a
 // small pool is fine. prepare:false keeps this working through a transaction
@@ -232,6 +235,7 @@ try {
   }
 
   if (!stopped) {
+    if (failIfPending && pending) exitCode = 3;
     console.log(
       statusOnly
         ? (pending ? `\n${pending} migration(s) pending.` : '\nUp to date.')

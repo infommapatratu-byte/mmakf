@@ -57,6 +57,15 @@ federation system live.
 | `MMAKF_UPI_ID` | Manual-UPI fallback |
 | `PAYMENT_PROVIDER` | Pins a provider; otherwise the first configured one wins |
 
+### Email
+
+| Variable | Purpose |
+|---|---|
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM` | The federation mailbox (admin@mmakf.in). Receipts, reset links and notices |
+| `EMAIL_DAILY_QUOTA` | Stops short of the mail provider's daily limit; formal mail keeps a reserve |
+| `KIN_SMTP_USER` / `KIN_SMTP_PASS` / `KIN_EMAIL_FROM` | Karate India Network's own mailbox (connect@karate.net.in). Its reset links and notices go from it. Unset: they go from the federation mailbox |
+| `KIN_SMTP_HOST` / `KIN_SMTP_PORT` | Only when KIN's mailbox is on another server than the federation's |
+
 ### YouTube live classes
 
 | Variable | Purpose |
@@ -245,27 +254,22 @@ invisible.
 
 ## 4. Releasing
 
-1. Work on a branch. `main` deploys on push.
-2. Before merging:
-   ```bash
-   npm test                  # 1103 tests
-   npx tsc --noEmit
-   npm run build
-   npm run db:verify
-   npm run links:check
-   ```
-3. Merge to `main`.
-4. **Verify against production, not against intent:**
-   ```bash
-   curl https://www.mmakf.in/api/health   # confirm the commit SHA is yours
-   ```
-   Then smoke-test the routes the change touched.
+**One automatic path (24 December 2026; docs/production-verification.md, "Deployment path"):**
+
+1. Push to `main` on infommapatratu-byte/mmakf. Any other branch or pull request gets a Vercel preview, with no production variables and no migrations.
+2. GitHub Actions, workflow CI/CD: `checks` (typecheck, the whole test suite, a production build) and `security` (audit, secret scan, migration safety, SBOM).
+3. Vercel builds the push and, through the project's Deployment Checks, puts it on www.mmakf.in and www.karate.net.in only once `checks` and `security` pass. The checks hold back the promotion, not the build: such a build never changes the database, and stops if a migration is pending (with `MMAKF_SKIP_MIGRATIONS=1` set as well). A release with a migration goes through `scripts/deploy.ps1`.
+4. The workflow's last job, `production runs this commit`, waits for both domains to report the commit at `/api/health`, and fails if they do not. It deploys nothing.
+
+Until the owner of infommapatratu-byte installs Vercel's GitHub app (steps in docs/production-verification.md), the project has no Git connection and step 3 is `.\scripts\deploy.ps1`, run once `checks` and `security` have passed. It stays the controlled fallback afterwards: it runs the secret scan and the migration check, uploads exactly the committed tree, and only its production build applies migrations. It then waits about a minute for www.mmakf.in to report the commit and prints a WARNING if it does not; it does not fail on that, and it does not look at www.karate.net.in, so check both.
+
+**Verify against production, not against intent:** `curl https://www.mmakf.in/api/health` and `curl https://www.karate.net.in/api/health` report your commit; then smoke-test the routes the change touched.
 
 **Never claim a production success without checking production.**
 
 ### Migrations in a release
 
-A migration is applied by an operator, **not by the deploy**. Order matters:
+A migration is applied by the production build that `scripts/deploy.ps1` starts (`scripts/migrate-on-deploy.mjs`), after deploy.ps1's migration check (`scripts/security/migration-check.mjs`); a build Vercel starts from a push never applies one (see "Migrations run themselves on a deploy.ps1 production deploy" below). Order matters:
 
 - **Additive** (new table or nullable column): migrate first, then deploy.
 - **Destructive** (drop or rename): deploy code that tolerates both shapes, migrate, then deploy the
@@ -322,21 +326,21 @@ applied history is how environments silently diverge.
 | Gap | Consequence |
 |---|---|
 | **No staging environment** | Preview deployments share production Redis. A destructive CMS write from a preview would hit live content |
-| **No CI** | Tests run locally by convention. Nothing enforces them before a merge |
+| **No Git connection on Vercel yet** | Production is deployed with `scripts/deploy.ps1` until the owner installs Vercel's GitHub app on infommapatratu-byte (docs/production-verification.md) |
 | **No error tracking** | Failures reach the Vercel function log and nowhere else. `src/lib/observability.ts` emits structured JSON ready for an aggregator; none is configured |
 | **No uptime monitoring** | `/api/health` is built to be polled and nothing polls it |
 | **Backups are manual** | See `BACKUP-RESTORE.md` |
 
-## Migrations run themselves on a production deploy (since 11 November 2026)
+## Migrations run themselves on a deploy.ps1 production deploy (since 11 November 2026; gated 24 December 2026)
 
 `npm run build` runs `scripts/migrate-on-deploy.mjs` first (the `prebuild`
-script). On a production build on Vercel (`VERCEL_ENV=production`) it applies
-any pending migrations with `scripts/migrate.mjs`, using the project's own
-`DATABASE_URL`, which Vercel gives to builds but never back to the CLI.
-Preview and local builds skip it. A failed migration fails the build, so the
-deploy stops and the live version keeps running. Only the database host is
-printed. For an emergency redeploy of older code, set the build environment
-variable `MMAKF_SKIP_MIGRATIONS=1`.
+script), using the project's own `DATABASE_URL`, which Vercel gives to builds
+but never back to the CLI. Only the database host is printed. What it does:
 
-So a release is now one command: `.\scripts\deploy.ps1`. Running
+- **Preview and local builds** (`VERCEL_ENV` is not `production`): nothing.
+- **A production build started by `scripts/deploy.ps1`** (it passes `MMAKF_COMMIT`, after its own migration check, `scripts/security/migration-check.mjs`): applies any pending migrations with `scripts/migrate.mjs`. A failed migration fails the build, so the deploy stops and the live version keeps running.
+- **Any other production build** (a push through Vercel's Git connection; a dashboard redeploy, unless Vercel keeps the original deployment's build variables, which is not recorded): reads the ledger with `scripts/migrate.mjs --fail-if-pending` and applies nothing. Nothing pending: the build goes on. A migration pending, or the ledger unreadable: the build stops, the live version keeps running, and the release goes through `scripts/deploy.ps1`.
+- **`MMAKF_SKIP_MIGRATIONS=1`**: applies nothing, for an emergency deploy while the database cannot be reached. It still reads the ledger and stops the build if the commit needs a migration the database lacks, so a variable left set can never put new code on an old schema. Set it for that one deployment only, never as a project variable: `npx vercel deploy --prod --build-env MMAKF_SKIP_MIGRATIONS=1`.
+
+So a release is one command: `.\scripts\deploy.ps1`. Running
 `npm run db:migrate` by hand is no longer needed (it still works).

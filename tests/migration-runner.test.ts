@@ -102,6 +102,19 @@ describe('--status inspects the database without writing to it', () => {
       for (const m of REAL_MIGRATIONS) expect(status.out).toContain(`PENDING  ${m}`);
       expect(status.out).toContain(`${REAL_MIGRATIONS.length} migration(s) pending`);
 
+      // --fail-if-pending says so in its exit code.
+      expect((await run([MIGRATE, '--fail-if-pending'], { DATABASE_URL: url, DATABASE_SCHEMA: '' })).code).toBe(3);
+      // A production build Vercel started by itself (no MMAKF_COMMIT from scripts/deploy.ps1) has not
+      // passed the migration safety check: it stops, and applies nothing (asserted below: still empty).
+      const gitBuild = await run([resolve('scripts/migrate-on-deploy.mjs')], { VERCEL_ENV: 'production', DATABASE_URL: url, DATABASE_SCHEMA: '', MMAKF_COMMIT: '', MMAKF_SKIP_MIGRATIONS: '' });
+      expect(gitBuild.code).toBe(1);
+      expect(gitBuild.out).toContain('Deploy it with scripts/deploy.ps1.');
+      // MMAKF_SKIP_MIGRATIONS=1, even on a deploy.ps1 build, never puts code that needs a migration
+      // on a database without it (review, 24 December 2026): a variable left set is caught here.
+      const skipped = await run([resolve('scripts/migrate-on-deploy.mjs')], { VERCEL_ENV: 'production', DATABASE_URL: url, DATABASE_SCHEMA: '', MMAKF_COMMIT: 'abc1234', MMAKF_SKIP_MIGRATIONS: '1' });
+      expect(skipped.code).toBe(1);
+      expect(skipped.out).toContain('MMAKF_SKIP_MIGRATIONS=1, but this commit needs database migrations that are not applied.');
+
       // The whole point: an inspection leaves nothing behind. Not one table, not
       // the runner's own bookkeeping ledger.
       expect(await tableNames(sql)).toEqual([]);
@@ -120,6 +133,19 @@ describe('--status inspects the database without writing to it', () => {
       expect(status.out).toContain('Up to date.');
       for (const m of REAL_MIGRATIONS) expect(status.out).toMatch(new RegExp(`ok\\s+${m}`));
       expect(status.out).not.toContain('PENDING');
+
+      expect((await run([MIGRATE, '--fail-if-pending'], { DATABASE_URL: url, DATABASE_SCHEMA: '' })).code).toBe(0);
+      // With nothing pending, a build Vercel started by itself goes on, changing nothing.
+      const gitBuild = await run([resolve('scripts/migrate-on-deploy.mjs')], { VERCEL_ENV: 'production', DATABASE_URL: url, DATABASE_SCHEMA: '', MMAKF_COMMIT: '', MMAKF_SKIP_MIGRATIONS: '' });
+      expect(gitBuild.code).toBe(0);
+      expect(gitBuild.out).toContain('no migration is pending: the database is left as it is.');
+      // The skip still works for what it is for: nothing pending, or a database that cannot be reached.
+      const skipped = await run([resolve('scripts/migrate-on-deploy.mjs')], { VERCEL_ENV: 'production', DATABASE_URL: url, DATABASE_SCHEMA: '', MMAKF_COMMIT: 'abc1234', MMAKF_SKIP_MIGRATIONS: '1' });
+      expect(skipped.code).toBe(0);
+      expect(skipped.out).toContain('skipped: MMAKF_SKIP_MIGRATIONS=1, and no migration is pending.');
+      const down = await run([resolve('scripts/migrate-on-deploy.mjs')], { VERCEL_ENV: 'production', DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none', DATABASE_SCHEMA: '', MMAKF_COMMIT: 'abc1234', MMAKF_SKIP_MIGRATIONS: '1' });
+      expect(down.code).toBe(0);
+      expect(down.out).toContain('could not be read');
 
       // The ledger exists because the APPLY created it, and reading it did not
       // change what it holds.

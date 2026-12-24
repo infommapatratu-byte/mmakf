@@ -262,6 +262,8 @@ export async function createUser(db: DB, input: NewUser): Promise<{ id: number; 
  * Every other session for the user is invalidated: a password change is what
  * someone does after a suspected compromise, and it would be useless if the
  * attacker's existing session kept working.
+ *
+ * Returns the new session epoch, for the cookie of the device that made the change.
  */
 export async function changePassword(
   db: DB,
@@ -269,7 +271,7 @@ export async function changePassword(
   userId: number,
   currentPassword: string,
   newPassword: string
-): Promise<void> {
+): Promise<{ epoch: number }> {
   const row = (await db.select().from(s.users).where(eq(s.users.id, userId)).limit(1))[0];
   if (!row) throw new Error('Unknown user');
 
@@ -283,22 +285,30 @@ export async function changePassword(
     throw new Error('New password must be different from the current one');
   }
 
-  await db
-    .update(s.users)
-    .set({
-      passwordHash: await hashPassword(newPassword),
-      mustChangePassword: 'no',
-      sessionEpoch: sql`${s.users.sessionEpoch} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(eq(s.users.id, userId));
+  // Hashed before the transaction, which then stays short.
+  const passwordHash = await hashPassword(newPassword);
+  // The change and its audit line together, or neither: an error after the change can then never be
+  // reported as "the password could not be changed" over a password that did change.
+  return db.transaction(async (tx: any) => {
+    const [u] = await tx
+      .update(s.users)
+      .set({
+        passwordHash,
+        mustChangePassword: 'no',
+        sessionEpoch: sql`${s.users.sessionEpoch} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(s.users.id, userId))
+      .returning({ epoch: s.users.sessionEpoch });
 
-  // The password itself never enters the audit record — only that it changed.
-  await writeAudit(db, ctx, {
-    entityType: 'user',
-    entityId: userId,
-    action: 'update',
-    newValue: { passwordChanged: true, sessionsRevoked: true },
+    // The password itself never enters the audit record — only that it changed.
+    await writeAudit(tx, ctx, {
+      entityType: 'user',
+      entityId: userId,
+      action: 'update',
+      newValue: { passwordChanged: true, sessionsRevoked: true },
+    });
+    return { epoch: Number(u?.epoch ?? 0) };
   });
 }
 

@@ -27,7 +27,7 @@ describe('what an account is offered', () => {
   it('a plain member sees their own areas and no work areas', () => {
     const groups = accountAreas(base);
     expect(groups.map((g) => g.id)).toEqual(['yours']);
-    expect(hrefs(base)).toEqual(expect.arrayContaining(['/my', '/my/courses', '/my/passport', '/my/orders', '/portal/applications']));
+    expect(hrefs(base)).toEqual(expect.arrayContaining(['/my', '/my/courses', '/my/passport', '/my/orders', '/portal/applications', '/my/security']));
   });
 
   it('an account with no member record is sent to finish it, and offered nothing that needs one', () => {

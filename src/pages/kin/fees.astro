@@ -57,7 +57,7 @@ const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity
               <li>
                 <div>
                   <h3>{r.label}</h3>
-                  {r.programmes.length > 0 && <p class="k-fees-for">{r.programmes.map((p, i) => <>{i > 0 && ', '}<a href={programmePath(p)}>{p.title}</a></>)}</p>}
+                  {r.programmes.length > 0 && <ul class="k-chips" aria-label={`Programmes at ${r.price}`}>{r.programmes.map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}</ul>}
                 </div>
                 <p class="k-fees-price">{r.price}</p>
               </li>

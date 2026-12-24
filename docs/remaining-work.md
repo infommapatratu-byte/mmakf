@@ -27,10 +27,15 @@ What is still to do under the owner's two briefs of 23 December 2026: the master
 - Confirm that every privileged administrator role requires two-step sign-in.
 - Owner decision: delete the unused recovery-question answers kept in `security_answers`?
 
+## Deployment (master continuation brief, priority 1)
+
+- Owner of the GitHub account infommapatratu-byte: install Vercel's GitHub app for the mmakf repository; then connect it to the Vercel project and add Deployment Checks `checks` and `security` (docs/production-verification.md, "Deployment path").
+
 ## SMTP and communications (brief section 10)
 
 - Confirm delivery from admin@mmakf.in in production (needs the owner: a real inbox test).
-- Domain-specific sender settings (KIN's own sender).
+- KIN's own sender: built (24 December 2026). Needs KIN_SMTP_USER, KIN_SMTP_PASS and KIN_EMAIL_FROM in Vercel (owner).
+- Find out why the owner's reset links of 24 December did not arrive: read the `recover.email` log line after the next attempt.
 - Bounce tracking and a delivery-failure dashboard.
 - SPF, DKIM and DMARC check, where authorised.
 
@@ -66,7 +71,7 @@ Not started. In brief:
 
 - **Deploy**: nothing in this round is live until the owner says so.
 - **Payment gateway**: live Razorpay keys and the webhook secret, when the owner chooses to go live.
-- **GitHub**: `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as secrets, so the pipeline can deploy.
+- **GitHub**: install Vercel's GitHub app on infommapatratu-byte for the mmakf repository, so Vercel deploys from it (docs/production-verification.md, "Deployment path"). No Vercel token goes into GitHub.
 - **Vercel** two-step sign-in on the owner's account.
 - **Email**: send one test message to an outside inbox and confirm it arrives. Clean up the old Titan MX records. Optionally rotate the admin@mmakf.in password.
 - **Legal**: approve the /privacy and /terms texts.

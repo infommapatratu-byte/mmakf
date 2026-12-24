@@ -64,6 +64,8 @@ export function accountAreas(f: ViewerFacts): AreaGroup[] {
       yours.push({ href: '/my', label: 'Finish your member record', what: 'Link your member ID, or create your record — one step.' });
     }
     yours.push({ href: '/portal/applications', label: 'Apply for a role', what: 'Coach, referee, judge or examiner.' });
+    // Every account has a password to change, or to reset by email (owner, 24 December 2026).
+    yours.push({ href: '/my/security', label: 'Password and security', what: 'Change your password, or email yourself a reset link.' });
   }
 
   const work: AreaLink[] = [];

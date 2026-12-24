@@ -34,7 +34,8 @@ import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import * as s from './schema';
 import { hashPassword, equalizeTiming, passwordProblem } from '@/lib/password';
-import { sendEmailNow } from '@/lib/notifications';
+import { sendEmailNow, withoutAddresses } from '@/lib/notifications';
+import { log } from '@/lib/observability';
 import { writeAudit } from './federation';
 import { contactEmail, userBySignIn } from './sign-in-ids';
 import { holdsMfaRole } from './mfa-accounts';
@@ -102,7 +103,7 @@ async function afterReset(db: DB, user: any, via: string, site: RecoverySite) {
     if (to) {
       await sendEmailNow(to, mail.subject,
         `The password of ${mail.of} was changed just now, with ${via === 'emailed_link' ? 'a reset link sent to this email' : 'a one-time code'}. Every device that was signed in has been signed out.\n\nIf you did this, there is nothing more to do.\n\nIf you did not, get back in at ${mail.page} and tell the office: ${mail.office}.\n\n${mail.signature}`,
-        { db, priority: 'high', label: 'Password changed notice' });
+        { db, priority: 'high', label: 'Password changed notice', brand: site });
     }
   } catch { /* the reset stands */ }
   if (await privileged(db, user.id)) {
@@ -123,6 +124,19 @@ async function usable(db: DB, signIn: unknown, now: Date) {
 }
 
 export type SendResult = 'sent' | 'not-sent';
+
+/**
+ * Why a reset email did or did not go, in the server log only: the page answers
+ * the same either way, so that nobody learns from it whether an account exists,
+ * but the office can see why a person's link never came (owner, 24 December
+ * 2026: "when I tried to send reset link it didn't come"). Neither the address
+ * nor what was typed is logged.
+ */
+function outcome(kind: 'link' | 'code', site: RecoverySite, why: string, reason?: unknown): SendResult {
+  const line = { kind, site, outcome: why, ...(reason ? { reason: withoutAddresses(reason) } : {}) };
+  if (why === 'sent') log.info('recover.email', line); else log.warn('recover.email', line);
+  return why === 'sent' ? 'sent' : 'not-sent';
+}
 
 /** The site a code was asked for on: each institution writes in its own name, and sends the person back to its own page. */
 export type RecoverySite = 'mmakf' | 'kin';
@@ -150,9 +164,10 @@ const linkPurpose = (epoch: unknown) => `${LINK_PURPOSE}:${Number(epoch ?? 0)}`;
 /** 1. Email a reset link that works for a day and once. Answers the same whether or not the account exists. */
 export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf', next: unknown = ''): Promise<SendResult> {
   const user = await usable(db, signIn, now);
-  if (!user) return 'not-sent';
+  if (!user) return outcome('link', site, 'no-usable-account');
   const to = await contactEmail(db, user);
-  if (!to || (await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
+  if (!to) return outcome('link', site, 'no-email-on-account');
+  if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return outcome('link', site, 'hourly-limit');
   const token = crypto.randomBytes(32).toString('base64url');
   await db.insert(s.authCodes).values({ userId: user.id, purpose: linkPurpose(user.sessionEpoch), codeHash: linkHash(token), expiresAt: new Date(now.getTime() + LINK_HOURS * 3_600_000) });
   const mail = LINK_MAIL[site];
@@ -162,8 +177,8 @@ export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Dat
   const back = safeNextPath(next);
   const r = await sendEmailNow(to, mail.subject,
     `To choose a new password for ${mail.of}, open this link:\n\n${mail.page}?link=${token}${back ? `&next=${encodeURIComponent(back)}` : ''}\n\nIt works for ${LINK_HOURS} hours, and only once.\n\nYou sign in with: ${signInWith}\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
-    { db, priority: 'high', label: 'Password reset link' }).catch(() => ({ sent: false }));
-  return (r as any).sent ? 'sent' : 'not-sent';
+    { db, priority: 'high', label: 'Password reset link', brand: site }).catch((err: any) => ({ sent: false, reason: String(err?.message ?? err) }));
+  return (r as any).sent ? outcome('link', site, 'sent') : outcome('link', site, 'mail-not-sent', (r as any).reason);
 }
 
 /** The waiting link and its account, or null when it is unknown, used, out of date, or the account changed since. */
@@ -205,16 +220,17 @@ export async function resetWithLink(db: DB, token: unknown, newPassword: string,
 /** 1b. Email a six-digit code (the older way; the pages now send a link). Answers the same whether or not the account exists. */
 export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
   const user = await usable(db, signIn, now);
-  if (!user) return 'not-sent';
+  if (!user) return outcome('code', site, 'no-usable-account');
   const to = await contactEmail(db, user);
-  if (!to || (await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return 'not-sent';
+  if (!to) return outcome('code', site, 'no-email-on-account');
+  if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return outcome('code', site, 'hourly-limit');
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
   await db.insert(s.authCodes).values({ userId: user.id, purpose: 'password_reset', codeHash: codeHash(user.id, code), expiresAt: new Date(now.getTime() + CODE_MINUTES * 60_000) });
   const mail = RESET_MAIL[site];
   const r = await sendEmailNow(to, mail.subject,
     `Your code to reset ${mail.of} is ${code}.\n\nIt works for ${CODE_MINUTES} minutes. Enter it at ${mail.page} with a new password.\n\nIf you did not ask for this, ignore this email: your password has not changed.\n\n${mail.signature}`,
-    { db, priority: 'high', label: 'Password reset code' }).catch(() => ({ sent: false }));
-  return (r as any).sent ? 'sent' : 'not-sent';
+    { db, priority: 'high', label: 'Password reset code', brand: site }).catch((err: any) => ({ sent: false, reason: String(err?.message ?? err) }));
+  return (r as any).sent ? outcome('code', site, 'sent') : outcome('code', site, 'mail-not-sent', (r as any).reason);
 }
 
 /** The WhatsApp template that carries a reset code (src/db/whatsapp-templates.ts). */

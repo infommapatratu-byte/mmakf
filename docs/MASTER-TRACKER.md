@@ -132,6 +132,12 @@ The meeting notes "MMAKF Website – UI/UX & Product Audit" (14 points) and the 
 
 ## 4. Phase log
 
+- **24 Dec 2026 — Mail, the member's password, links, and the deploy path.** Karate India Network's
+  email can go from connect@karate.net.in (its own Vercel settings, still to be added). Each reset
+  email now logs why it did or did not go. "Password and security" on both sites. Finer underlines,
+  chips for lists of links. The stale Vercel Git connection (Sid0190guw/MMAKF) was removed; CI now
+  checks that both domains run the pushed commit instead of deploying. Not deployed yet.
+
 - **24 Dec 2026 — Registration Centre, brief section 04 (issue 8).** The drop-down of forty choices
   became six entry points (Learn Karate, Compete, Teach and Officiate, Join the Network, Partner With
   Us, Work With Us), each opening only its own choices, with a search and five ways back for people
