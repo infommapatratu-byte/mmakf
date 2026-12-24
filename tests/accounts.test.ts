@@ -214,7 +214,9 @@ describe('the office creates and manages accounts', () => {
     await expect(createAccount(db, ctx, { fullName: 'Desk Person', typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
     await expect(createAccount(db, ctx, { email: 'desk@karate.net.in.example.com', typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
     const made = await createAccount(db, ctx, { email: 'Meera.Iyer@Karate.Net.In', typeKey: 'kin_admin', fullName: 'Meera Iyer' });
-    expect(made).toMatchObject({ email: 'meera.iyer@karate.net.in', signInId: null, role: 'KIN_ADMIN' });
+    expect(made).toMatchObject({ email: 'meera.iyer@karate.net.in', signInId: null, role: 'KIN_ADMIN', federationId: null, fullName: 'Meera Iyer' });
+    // KIN's people are not put on the federation's register: the name only greets them.
+    expect(await db.select().from(s.persons).where(eq(s.persons.fullName, 'Meera Iyer'))).toHaveLength(0);
     // An existing account: the role is refused without the address, given with it.
     const own = (await createUser(db, { email: 'someone@example.com', password: 'correct horse battery staple 8' } as any)).id;
     await expect(addRole(db, ctx, { userId: own, typeKey: 'kin_staff' })).rejects.toMatchObject({ code: 'kin_email' });
@@ -222,6 +224,33 @@ describe('the office creates and manages accounts', () => {
     await expect(addRole(db, ctx, { userId: kin, typeKey: 'kin_staff' })).resolves.toBeTruthy();
     // Other roles are unchanged: any email will do.
     await expect(addRole(db, ctx, { userId: own, typeKey: 'support', scopeType: 'national' })).resolves.toBeTruthy();
+    // A new password for a KIN account holding another role too goes in KIN's words.
+    await addRole(db, ctx, { userId: kin, typeKey: 'support', scopeType: 'national' });
+    expect((await resetPassword(db, ctx, kin)).role).toBe('KIN_STAFF');
+  });
+
+  it('a KIN employee account: KIN address only, no role, no register entry, made only by whoever may give KIN roles', async () => {
+    const ctx = await ctxOf(superId);
+    await expect(createAccount(db, ctx, { email: 'analyst@example.com', typeKey: 'kin_employee' })).rejects.toMatchObject({ code: 'kin_email' });
+    const made = await createAccount(db, ctx, { email: 'Anil.Kapoor@karate.net.in', typeKey: 'kin_employee', fullName: 'Anil Kapoor' });
+    expect(made).toMatchObject({ email: 'anil.kapoor@karate.net.in', role: null, bindingId: null, federationId: null, signInId: null });
+    expect(await db.select().from(s.roleBindings).where(eq(s.roleBindings.userId, made.userId))).toHaveLength(0);
+    expect(await db.select().from(s.persons).where(eq(s.persons.fullName, 'Anil Kapoor'))).toHaveLength(0);
+    // Not linked to a member record either.
+    await expect(createAccount(db, ctx, { email: 'b.rao@karate.net.in', typeKey: 'kin_employee', memberId: 'MMAKF-MEM-2026-000001' })).rejects.toMatchObject({ code: 'kin_member' });
+    // And a learner's account cannot take a KIN address: with no role, it would read as a KIN employee's.
+    await expect(createAccount(db, ctx, { email: 'c.rao@karate.net.in', typeKey: 'member', fullName: 'Chitra Rao' })).rejects.toMatchObject({ code: 'kin_email' });
+    expect(await db.select().from(s.persons).where(eq(s.persons.fullName, 'Chitra Rao'))).toHaveLength(0);
+    // A federation administrator may make accounts, but not KIN's: that is for whoever may give KIN roles.
+    const [fa] = await listAccounts(db, { q: 'admin2@example.com' });
+    await expect(createAccount(db, await ctxOf(fa.id), { email: 'other@karate.net.in', typeKey: 'kin_employee' })).rejects.toMatchObject({ code: 'cannot_grant' });
+    expect((await db.select().from(s.users).where(eq(s.users.email, 'other@karate.net.in'))).length).toBe(0);
+    const page = readFileSync('src/pages/admin/accounts.astro', 'utf8');
+    expect(page).toContain('const offerable = ACCOUNT_TYPES.filter((t) => (t.role ? mayConfer(t.role) : !t.authority || mayConfer(t.authority)));');
+    // The form drops the member ID and date of birth for a KIN kind, and says why the name is asked.
+    expect(page).toContain("data-kin={isKinType(t) ? '1' : undefined}");
+    expect(page).toContain("memberId: kin() ? '' : f.get('memberId')");
+    expect(page).toContain('(for their sign-in message)');
   });
 
   it('KIN staff get their sign-in details in KIN’s words, from KIN’s mailbox', async () => {
@@ -233,7 +262,14 @@ describe('the office creates and manages accounts', () => {
     expect(m.text).toContain('Sign in with your email: meera.iyer@karate.net.in');
     expect(m.text).toContain('Temporary password: Abc234-Def567-Ghj892');
     expect(m.text).not.toMatch(/MMAKF|mmakf/);
+    // A KIN employee with no role yet starts at their password and two-step sign-in page.
+    const e = credentialMessage({ fullName: 'Anil Kapoor', email: 'anil.kapoor@karate.net.in', password: 'x', role: null });
+    expect(e.subject).toBe('Your Karate India Network account');
+    expect(e.text).toContain('Sign in at https://www.karate.net.in/security');
+    expect(e.text).not.toMatch(/MMAKF|mmakf/);
+    // Anyone else keeps the federation's words.
+    expect(credentialMessage({ email: 'asha@example.com', password: 'x', role: null }).subject).toBe('Your MMAKF account');
     const api = readFileSync('src/pages/api/admin/accounts.ts', 'utf8');
-    expect(api).toContain("brand: isKinStaffRole(r.role) ? 'kin' : 'mmakf'");
+    expect(api).toContain("brand: isKinAccount(r.role, r.email) ? 'kin' : 'mmakf'");
   });
 });

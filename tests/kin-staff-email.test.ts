@@ -5,7 +5,8 @@
 // tests/accounts.test.ts and tests/gsec-foundation.test.ts.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { isKinStaffEmail, isKinStaffRole, kinStaffDomains, kinStaffAddress, KIN_STAFF_EMAIL_DOMAIN } from '../src/lib/kin-staff-email';
+import { isKinAccount, isKinStaffEmail, isKinStaffRole, kinStaffDomains, kinStaffAddress, KIN_STAFF_EMAIL_DOMAIN } from '../src/lib/kin-staff-email';
+import { directorOutcome, describeOutcome } from '../scripts/gsec-director-outcome.mjs';
 
 const read = (f: string) => readFileSync(f, 'utf8');
 
@@ -38,16 +39,58 @@ describe('the rule', () => {
     for (const r of ['SUPER_ADMIN', 'FEDERATION_ADMIN', 'INSTRUCTOR', 'GSEC_DIRECTOR', '', null]) expect(isKinStaffRole(r), String(r)).toBe(false);
   });
 
+  it('an account is KIN’s when it holds a KIN role, or holds none and has a KIN address', () => {
+    expect(isKinAccount('KIN_ADMIN', 'anyone@example.com', {})).toBe(true);
+    expect(isKinAccount(null, 'anil@karate.net.in', {})).toBe(true);
+    expect(isKinAccount(null, 'asha@example.com', {})).toBe(false);
+    // An MMAKF role keeps the federation's words, whatever the address.
+    expect(isKinAccount('INSTRUCTOR', 'anil@karate.net.in', {})).toBe(false);
+  });
+
   it('loads with Node’s type stripping alone: no imports, so the owner-run scripts can use it', () => {
     const t = read('src/lib/kin-staff-email.ts');
     expect(t).not.toMatch(/^\s*import\s/m);
   });
 });
 
+describe('naming the first director at deploy time says whether it worked', () => {
+  // As the Vercel CLI prints a build log: a timestamp, then the line.
+  const log = (...lines: string[]) => ['2026-12-24T15:54:48.944Z  > node scripts/migrate-on-deploy.mjs', '2026-12-24T15:54:50.000Z  Refused: not this one (outside the step)', ...lines.map((l) => `2026-12-24T15:54:55.472Z  ${l}`), '2026-12-24T15:54:56.821Z  [build] directory: dist'].join('\n');
+  const step = '[migrate-on-deploy] naming the first KIN Global Security director.';
+
+  it('a refusal, with its reason', () => {
+    const o = directorOutcome(log(step, 'Refused: No account uses that email yet.', '[migrate-on-deploy] first director NOT named (the reason is above); the deploy goes on unchanged.'));
+    expect(o).toEqual({ ran: true, named: false, account: null, reason: 'No account uses that email yet.' });
+    expect(describeOutcome(o)).toContain('NOT named.\n  Why: No account uses that email yet.');
+  });
+
+  it('a director named, with the account and what to do next', () => {
+    const o = directorOutcome(log(step, 'First director enrolled.', '  Account   connect@karate.net.in', '  Staff     #1', '[migrate-on-deploy] first director named.'));
+    expect(o).toEqual({ ran: true, named: true, account: 'connect@karate.net.in', reason: null });
+    const text = describeOutcome(o);
+    expect(text).toContain('first director named (connect@karate.net.in)');
+    expect(text).toContain('https://www.karate.net.in/security');
+  });
+
+  it('no director step, or no log at all, is never reported as success', () => {
+    expect(directorOutcome(log())).toEqual({ ran: false, named: false, account: null, reason: null });
+    expect(describeOutcome(directorOutcome(''), { readable: false })).toContain('could not be read');
+    expect(describeOutcome(directorOutcome(log()))).toContain('did not run the director step');
+  });
+
+  it('deploy.ps1 asks only once the live site runs the new build', () => {
+    const ps = read('scripts/deploy.ps1');
+    const ask = ps.indexOf("if ($live -eq $commit) { node (Join-Path $repo 'scripts\\gsec-director-outcome.mjs') 'www.mmakf.in' @configArgs }");
+    expect(ask).toBeGreaterThan(ps.indexOf('Verified: www.mmakf.in reports'));
+  });
+});
+
 describe('every door', () => {
   it('the office’s account screens: creating a KIN account or giving a KIN role', () => {
     const a = read('src/db/accounts.ts');
-    expect(a).toContain("if (type.role && isKinStaffRole(type.role) && !isKinStaffEmail(email))");
+    expect(a).toContain("export const isKinType = (t: { key: string; role: Role | null }): boolean => t.key === 'kin_employee' || isKinStaffRole(t.role);");
+    expect(a).toContain('const kinType = isKinType(type);');
+    expect(a).toContain('if (kinType && !isKinStaffEmail(email))');
     expect(a).toContain('if (isKinStaffRole(type.role) && !isKinStaffEmail(user.email))');
   });
 

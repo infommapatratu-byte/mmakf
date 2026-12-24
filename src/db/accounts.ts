@@ -34,7 +34,7 @@ import { allocateSignInId, contactEmail, signInTaken, staffDepartment } from '@/
 import { writeAudit, createPerson, type AuditContext } from '@/db/federation';
 import { hashPassword } from '@/lib/password';
 import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
-import { isKinStaffEmail, isKinStaffRole, kinStaffAddress } from '@/lib/kin-staff-email';
+import { isKinAccount, isKinStaffEmail, isKinStaffRole, kinStaffAddress } from '@/lib/kin-staff-email';
 
 type DB = any;
 
@@ -43,8 +43,12 @@ export class AccountError extends Error {
 }
 export const isAccountError = (e: unknown): e is AccountError => e instanceof AccountError;
 
-/** Every account type the office can create, grouped as people think of them. */
-export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; role: Role | null; scope: ScopeType[]; hint: string }> = [
+/**
+ * Every account type the office can create, grouped as people think of them.
+ * `authority`, on a type with no role: only someone who may give that role
+ * (nationally) makes this kind of account.
+ */
+export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; role: Role | null; scope: ScopeType[]; hint: string; authority?: Role }> = [
   { group: 'Students and members', key: 'member', label: 'Student / learner / athlete / parent', role: null, scope: [], hint: 'A learner\'s own account: courses, fees, receipts, belt record, certificates, family. No office access.' },
   { group: 'Teaching and officiating', key: 'instructor', label: 'Instructor / coach', role: 'INSTRUCTOR', scope: ['dojo', 'district', 'state', 'national'], hint: 'Their club\'s members, classes, registers and gradings.' },
   { group: 'Teaching and officiating', key: 'examiner', label: 'Examiner', role: 'EXAMINER', scope: ['state', 'national', 'district'], hint: 'Grading panels and scoring.' },
@@ -76,6 +80,7 @@ export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; r
   { group: 'National leadership', key: 'technical_director', label: 'Technical Director', role: 'TECHNICAL_DIRECTOR', scope: ['national'], hint: 'Technical standards, gradings.' },
   { group: 'National leadership', key: 'federation_admin', label: 'Federation administrator', role: 'FEDERATION_ADMIN', scope: ['national'], hint: 'Runs the federation\'s operations.' },
   { group: 'National leadership', key: 'super_admin', label: 'Super administrator (all access)', role: 'SUPER_ADMIN', scope: ['national'], hint: 'Everything, including conferring every role. Only a super administrator can create this.' },
+  { group: 'Karate India Network', key: 'kin_employee', label: 'KIN employee (no desk access)', role: null, scope: [], authority: 'KIN_STAFF', hint: `A Karate India Network employee's account with no role: it opens nothing until the security director adds it to KIN Global Security or a KIN role is given. Needs their own ${kinStaffAddress()} email. Only a super administrator can create this.` },
   { group: 'Karate India Network', key: 'kin_admin', label: 'KIN administrator', role: 'KIN_ADMIN', scope: ['national'], hint: `Runs the Karate India Network desk at karate.net.in/admin. Needs their own ${kinStaffAddress()} email. Only a super administrator can create this.` },
   { group: 'Karate India Network', key: 'kin_staff', label: 'KIN staff (read-only)', role: 'KIN_STAFF', scope: ['national'], hint: `Reads the Karate India Network desk; changes nothing. Needs their own ${kinStaffAddress()} email. Only a super administrator can create this.` },
   { group: 'Client institutions', key: 'institution_admin', label: 'Institution administrator', role: 'INSTITUTION_ADMIN', scope: ['institution'], hint: 'A school, college or company: its programmes and invoices.' },
@@ -85,6 +90,9 @@ export const ACCOUNT_TYPES: Array<{ group: string; key: string; label: string; r
 export const ROLE_LABEL: Record<string, string> = Object.fromEntries(
   ACCOUNT_TYPES.filter((t) => t.role).map((t) => [t.role as string, t.label]),
 );
+
+/** A kind of account that is Karate India Network's: its employees and desk staff (src/lib/kin-staff-email.ts). */
+export const isKinType = (t: { key: string; role: Role | null }): boolean => t.key === 'kin_employee' || isKinStaffRole(t.role);
 
 /** A strong one-time password: 18 characters from an unambiguous alphabet. */
 export function oneTimePassword(): string {
@@ -135,6 +143,13 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
   if (type.role && !canGrantRole(ctx.principal, type.role, scope!)) {
     throw new AccountError('cannot_grant', `Your account cannot create a ${type.label.toLowerCase()} there — the role would exceed your own authority or your area.`);
   }
+  if (!type.role && type.authority && !canGrantRole(ctx.principal, type.authority, { scopeType: 'national', scopeId: null })) {
+    throw new AccountError('cannot_grant', `Your account cannot create this kind of account (${type.label}).`);
+  }
+  const kinType = isKinType(type);
+  if (kinType && String(input.memberId ?? '').trim()) {
+    throw new AccountError('kin_member', 'Karate India Network accounts have no member record: leave the member ID empty.');
+  }
 
   let personId: number | null = null;
   let personName: string | null = null;
@@ -152,15 +167,22 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
 
   // Karate India Network staff use their own name@karate.net.in address (owner,
   // 24 December 2026; src/lib/kin-staff-email.ts): the account is made with it.
-  if (type.role && isKinStaffRole(type.role) && !isKinStaffEmail(email)) {
+  if (kinType && !isKinStaffEmail(email)) {
     throw new AccountError('kin_email', `Karate India Network staff use their own ${kinStaffAddress()} address: enter it as the email.`);
+  }
+  // And that address is only theirs: an account with no role on it is read as
+  // a KIN employee's (its sign-in details come from KIN, in KIN's words).
+  if (!kinType && !type.role && isKinStaffEmail(email)) {
+    throw new AccountError('kin_email', `A ${kinStaffAddress()} address is for Karate India Network's people: choose KIN employee as the kind of account.`);
   }
 
   if (email && await signInTaken(db, email)) {
     throw new AccountError('email_taken', 'An account with that email already exists. Open it below to add a role instead.');
   }
 
-  // A new person: their member record is made here, placed where the role applies.
+  // A new person: their member record is made here, placed where the role
+  // applies. Not for Karate India Network's accounts: KIN's people are not on
+  // the federation's register, so the name only greets them in the message.
   const fullName = String(input.fullName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   const phone = String(input.phone ?? '').replace(/[^\d+]/g, '').slice(0, 16) || null;
   const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dob ?? '')) ? String(input.dob) : null;
@@ -169,7 +191,7 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
   // no name, the account has no member record, as before.
   if (!personId && !fullName && !email) throw new AccountError('name_required', 'Enter the person\'s full name, their member ID, or their email.');
   let federationId: string | null = null;
-  if (!personId && fullName) {
+  if (!personId && fullName && !kinType) {
     if (fullName.length < 2) throw new AccountError('bad_name', 'Enter the person\'s full name.');
     const place = scope && scope.scopeId != null
       ? (scope.scopeType === 'dojo' ? { dojoId: Number(scope.scopeId) } : scope.scopeType === 'district' ? { districtUnitId: Number(scope.scopeId) } : scope.scopeType === 'state' ? { stateUnitId: Number(scope.scopeId) } : {})
@@ -210,16 +232,18 @@ export async function createAccount(db: DB, ctx: AuditContext, input: CreateAcco
 export function credentialMessage(input: {
   fullName?: string | null; email?: string | null; signInId?: string | null; password: string; federationId?: string | null; role?: string | null;
 }): { subject: string; text: string } {
-  if (input.role && isKinStaffRole(input.role)) {
-    // Karate India Network staff: KIN's own wording and addresses, no MMAKF ID
-    // (src/lib/kin-staff-email.ts); sent from KIN's mailbox by the caller.
+  if (isKinAccount(input.role, input.email)) {
+    // Karate India Network's accounts: KIN's own wording and addresses, no MMAKF
+    // ID (src/lib/kin-staff-email.ts); sent from KIN's mailbox by the caller. A
+    // desk role signs in to the desk; an employee with no role yet, to their
+    // password and two-step sign-in page.
     return {
       subject: 'Your Karate India Network account',
       text: [
         `Namaste${input.fullName ? ` ${input.fullName}` : ''},`,
         '',
-        `Your Karate India Network account is ready${ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
-        'Sign in at https://www.karate.net.in/sign-in',
+        `Your Karate India Network account is ready${input.role && ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
+        input.role ? 'Sign in at https://www.karate.net.in/sign-in' : 'Sign in at https://www.karate.net.in/security',
         ...(input.email ? [`Sign in with your email: ${input.email}`] : []),
         `Temporary password: ${input.password}`,
         'You will choose your own password when you first sign in. Forgotten it later? https://www.karate.net.in/recover',
@@ -344,7 +368,8 @@ export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
     // Their own email (never the sign-in ID, which is not a mailbox).
     email: await contactEmail(db, target), signInId: (target.username as string | null) ?? null,
     fullName: person?.fullName ?? null, phone: person?.phone ?? null, federationId: person?.federationId ?? null,
-    role: (roles[0]?.role as string) ?? null,
+    // A KIN role first: a KIN account's new password goes in KIN's words.
+    role: ((roles.find((r: any) => isKinStaffRole(r.role)) ?? roles[0])?.role as string) ?? null,
   };
 }
 

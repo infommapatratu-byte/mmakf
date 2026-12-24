@@ -39,6 +39,15 @@ export function isKinStaffEmail(email: unknown, env: Env = envOf()): boolean {
   return kinStaffDomains(env).includes(e.slice(at + 1));
 }
 
+/**
+ * Whether an account is Karate India Network's rather than MMAKF's, for the
+ * words and the mailbox of its sign-in details: it holds a KIN role, or it
+ * holds no role and its email is on KIN's domain (a KIN employee's account).
+ */
+export function isKinAccount(role: unknown, email: unknown, env: Env = envOf()): boolean {
+  return isKinStaffRole(role) || (!role && isKinStaffEmail(email, env));
+}
+
 /** How the rule reads to a person: "name@karate.net.in" (or each domain named, joined by "or"). */
 export function kinStaffAddress(env: Env = envOf()): string {
   return kinStaffDomains(env).map((d) => `name@${d}`).join(' or ');

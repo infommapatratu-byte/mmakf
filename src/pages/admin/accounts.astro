@@ -8,8 +8,9 @@
 import AdminShell from '@/components/AdminShell.astro';
 import { isConfigured, db } from '@/db';
 import { identify } from '@/lib/session';
-import { canAnywhere, canGrantRole } from '@/lib/rbac';
-import { ACCOUNT_TYPES, ROLE_LABEL, listAccounts, scopeNames, testAccountSigns } from '@/db/accounts';
+import { canAnywhere, canGrantRole, type Role } from '@/lib/rbac';
+import { ACCOUNT_TYPES, ROLE_LABEL, isKinType, listAccounts, scopeNames, testAccountSigns } from '@/db/accounts';
+import { kinStaffDomains } from '@/lib/kin-staff-email';
 import { CANDIDATE_KINDS, accountCandidates, type CandidateKind, type Candidate } from '@/db/account-candidates';
 
 export const prerender = false;
@@ -47,8 +48,9 @@ const label = (kind: string, id: number | null) => {
 };
 // Only offer what this account may actually confer.
 const p = identity?.principal ?? null;
-const offerable = ACCOUNT_TYPES.filter((t) => !t.role
-  || (!!p && p.bindings.some((b) => canGrantRole(p, t.role!, { scopeType: b.scopeType, scopeId: b.scopeId ?? null }))));
+// A kind with no role but an `authority` (a KIN employee) goes to whoever may give that role.
+const mayConfer = (role: Role) => !!p && p.bindings.some((b) => canGrantRole(p, role, { scopeType: b.scopeType, scopeId: b.scopeId ?? null }));
+const offerable = ACCOUNT_TYPES.filter((t) => (t.role ? mayConfer(t.role) : !t.authority || mayConfer(t.authority)));
 const groups = [...new Set(offerable.map((t) => t.group))];
 const fmt = (d: unknown) => (d ? new Date(String(d)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'never');
 const scopeOptions = JSON.stringify(names);
@@ -68,20 +70,20 @@ const scopeOptions = JSON.stringify(names);
       <form id="acc-new" class="acc-form" data-scopes={scopeOptions} novalidate>
         <p class="acc-hint">Staff, officials, instructors and coaches sign in with a name on their department's address, made from their name: <strong>riya.das@coach.mmakf.in</strong>, <strong>amit.roy@finance.mmakf.in</strong>. Learners, parents and applicants have no MMAKF address: they sign in with their own email, their member number or their phone. An email, where there is one, also gets receipts and password codes.</p>
         <div class="acc-grid">
-          <label>Their email <span class="acc-opt">(optional)</span><input name="email" type="email" placeholder="name@example.com" autocomplete="off" /></label>
-          <label>Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
+          <label>Their email <span class="acc-opt acc-not-kin">(optional)</span><input name="email" type="email" placeholder="name@example.com" data-kin-placeholder={`name@${kinStaffDomains()[0]}`} autocomplete="off" /></label>
+          <label class="acc-not-kin">Member ID (optional)<input name="memberId" placeholder="MMAKF-MEM-2026-000123 — links their member record" autocomplete="off" /></label>
         </div>
         <div class="acc-grid">
-          <label>Full name <span class="acc-opt">(someone new: their member record is made too)</span><input name="fullName" maxlength="120" autocomplete="off" placeholder="Rahul Kumar" /></label>
+          <label>Full name <span class="acc-opt acc-not-kin">(someone new: their member record is made too)</span><span class="acc-opt acc-kin-only">(for their sign-in message)</span><input name="fullName" maxlength="120" autocomplete="off" placeholder="Rahul Kumar" /></label>
           <label>Mobile, for WhatsApp<input name="phone" type="tel" inputmode="tel" maxlength="16" autocomplete="off" placeholder="98765 43210" /></label>
-          <label>Date of birth <span class="acc-opt">(optional)</span><input name="dob" type="date" /></label>
+          <label class="acc-not-kin">Date of birth <span class="acc-opt">(optional)</span><input name="dob" type="date" /></label>
         </div>
         <div class="acc-grid">
           <label>Kind of account
             <select name="typeKey" id="acc-type">
               {groups.map((g) => (
                 <optgroup label={g}>
-                  {offerable.filter((t) => t.group === g).map((t) => <option value={t.key} data-scope={t.scope.join(',')} data-hint={t.hint}>{t.label}</option>)}
+                  {offerable.filter((t) => t.group === g).map((t) => <option value={t.key} data-scope={t.scope.join(',')} data-hint={t.hint} data-kin={isKinType(t) ? '1' : undefined}>{t.label}</option>)}
                 </optgroup>
               ))}
             </select>
@@ -99,7 +101,7 @@ const scopeOptions = JSON.stringify(names);
           <label>One person per line: full name, email (if any), mobile
             <textarea name="bulk" rows="6" placeholder={'Rahul Kumar, rahul@example.com, 98765 43210\nPriya Singh, 91234 56789'}></textarea>
           </label>
-          <p class="acc-hint">Everyone gets the kind of account chosen above, and their own member record. Up to 50 at a time.</p>
+          <p class="acc-hint">Everyone gets the kind of account chosen above<span class="acc-not-kin">, and their own member record</span>. Up to 50 at a time.</p>
         </details>
         <label class="acc-check"><input type="checkbox" name="sendEmail" checked /> Email their sign-in details to them now</label>
         <button type="submit" class="btn btn-primary">Create and send</button>
@@ -293,6 +295,18 @@ const scopeOptions = JSON.stringify(names);
   if (form) {
     wire(form.querySelector('#acc-type')!, form.querySelector('#acc-scope')!, form.querySelector('#acc-place')!,
       document.getElementById('acc-place-wrap'), document.getElementById('acc-scope-wrap'), document.getElementById('acc-hint'));
+    // A Karate India Network kind: no member record, so no member ID or date of birth.
+    const typeSel = form.querySelector('#acc-type') as HTMLSelectElement;
+    const kin = () => !!typeSel.selectedOptions[0]?.dataset.kin;
+    const emailIn = form.querySelector('input[name=email]') as HTMLInputElement;
+    const syncKin = () => {
+      form.toggleAttribute('data-kin', kin());
+      emailIn.placeholder = kin() ? emailIn.dataset.kinPlaceholder || '' : 'name@example.com';
+    };
+    typeSel.addEventListener('change', syncKin);
+    syncKin();
+    // After a reset the first kind is chosen again: its hint, place and fields with it.
+    form.addEventListener('reset', () => setTimeout(() => typeSel.dispatchEvent(new Event('change'))));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = new FormData(form);
@@ -307,7 +321,7 @@ const scopeOptions = JSON.stringify(names);
         return;
       }
       if (!String(f.get('fullName') ?? '').trim() && !String(f.get('memberId') ?? '').trim() && !String(f.get('email') ?? '').includes('@')) { say('Enter their full name, their member ID or their email, or add several people at once below.', false); return; }
-      const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: f.get('memberId'), fullName: f.get('fullName'), phone: f.get('phone'), dob: f.get('dob'), ...common });
+      const { ok, body } = await post({ action: 'create', email: f.get('email'), memberId: kin() ? '' : f.get('memberId'), fullName: f.get('fullName'), phone: f.get('phone'), dob: kin() ? '' : f.get('dob'), ...common });
       if (!ok) { say(body?.error ?? 'The account could not be created.', false); return; }
       showResults([{ ok: true, ...body }], 'Account created. The temporary password is shown only now; it must be changed at the first sign-in.');
       form.reset();
@@ -411,6 +425,7 @@ const scopeOptions = JSON.stringify(names);
   .acc-form { display: grid; gap: 12px; }
   .acc-form label { display: grid; gap: 5px; font-size: .85rem; font-weight: 600; }
   .acc-form label[hidden] { display: none; }
+  .acc-form[data-kin] .acc-not-kin, .acc-form:not([data-kin]) .acc-kin-only { display: none; }
   .acc-form input, .acc-form select, .acc-search input, .acc-search select, .acc-inline select { font: inherit; font-weight: 400; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg, #fff); min-height: 40px; }
   .acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
   .acc-hint { font-size: .85rem; color: var(--muted); margin: 0; }

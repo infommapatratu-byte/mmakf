@@ -59,9 +59,9 @@ export async function bootstrapFirstDirector(
   if (Number(dirs?.n ?? 0) > 0) throw new GsecError('already_bootstrapped', 'A director is already in force; directors are now made inside the security administration.');
   const email = String(input.email ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new GsecError('bad_email', 'Give the email address of the director’s account.');
-  if (!isKinStaffEmail(email)) throw new GsecError('not_kin_email', `The director’s account must use a ${kinStaffAddress()} address. Make that account at www.mmakf.in/register, then name it.`);
+  if (!isKinStaffEmail(email)) throw new GsecError('not_kin_email', `The director’s account must use a ${kinStaffAddress()} address.`);
   const [user] = await run('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
-  if (!user) throw new GsecError('no_account', 'No account uses that email. Use the email of an account that signs in at karate.net.in (accounts are made at www.mmakf.in/register, or by an operator with npm run user:create).');
+  if (!user) throw new GsecError('no_account', 'No account uses that email yet. Make it first: a super administrator, at www.mmakf.in/admin/accounts, creates a KIN employee (or KIN administrator) account for that address. Then name the director again.');
   const name = String(input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.length < 2) throw new GsecError('name_required', 'Give the director’s name.');
   const userId = Number(user.id);

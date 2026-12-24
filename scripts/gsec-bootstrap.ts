@@ -9,8 +9,10 @@
 // operator holds (load it with scripts/db-session.ps1), so possessing this
 // script grants nothing.
 //
-// The account must already exist (created on karate.net.in) and must set up
-// two-step sign-in before the administration opens to it. The enrolment is the
+// The account must already exist, on the person's own name@karate.net.in
+// (a super administrator makes it at www.mmakf.in/admin/accounts, as a KIN
+// employee or KIN administrator account), and must set up two-step sign-in
+// before the administration opens to it. The enrolment is the
 // first row of the security audit, labelled with the operator's name. Refused
 // once any director is in force: after that, directors are made inside
 // /security/admin/people, by another director, with a fresh code.
@@ -53,7 +55,8 @@ First director enrolled.
   Staff     #${r.staffId}
   Role      #${r.bindingId} (director)
 The administration opens at https://www.karate.net.in/security/admin once the
-account has two-step sign-in (set it up at https://www.karate.net.in/security).
+account has two-step sign-in: set it up at https://www.karate.net.in/security,
+then sign in again.
 Recorded as the first row of the security audit, by operator:${operator}.
 `);
 } catch (err: any) {

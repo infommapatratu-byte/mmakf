@@ -20,8 +20,10 @@
 # KIN Global Security's first director is named once, by the owner, with:
 #   .\scripts\deploy.ps1 -GsecFirstDirector <name@karate.net.in> -GsecFirstDirectorName "Full Name"
 # The production build, which holds the database, enrols that existing account
-# (scripts/migrate-on-deploy.mjs runs scripts/gsec-bootstrap.ts). Refused once
-# any director is in force; after that, directors are made in /security/admin.
+# (scripts/migrate-on-deploy.mjs runs scripts/gsec-bootstrap.ts), and this
+# script then reads that build's log and says whether it worked
+# (scripts/gsec-director-outcome.mjs). Refused once any director is in force;
+# after that, directors are made in /security/admin.
 
 param([switch]$SkipIndexNow, [string]$GsecFirstDirector = '', [string]$GsecFirstDirectorName = '')
 
@@ -109,6 +111,15 @@ try {
     Set-Content -Path (Join-Path $repo '.vercel\last-deployed-commit') -Value $commit -Encoding ascii
   }
   else { Write-Host "WARNING: www.mmakf.in reports '$live', not $commit. Check the deployment before relying on it." }
+
+  # The director is named inside Vercel's build, whose log is not shown here:
+  # read it and say whether it worked. Only once the live site runs this build,
+  # so the log read is this deploy's.
+  if ($GsecFirstDirector) {
+    Write-Host ''
+    if ($live -eq $commit) { node (Join-Path $repo 'scripts\gsec-director-outcome.mjs') 'www.mmakf.in' @configArgs }
+    else { Write-Host 'KIN Global Security: not known whether the director was named, because the live site does not run this build yet. Run  node scripts\gsec-director-outcome.mjs  once it does.' }
+  }
 
   if (-not $SkipIndexNow) {
     Write-Host ''
