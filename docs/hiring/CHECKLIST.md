@@ -47,7 +47,7 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
   - closing needs a logged reason;
   - time, volume, shortlists and offers never close a post.
 - [x] Sync across careers pages, the desk, JobPosting markup and the sitemap. Paused, held and closed posts are removed from distribution. Real dates only.
-- [ ] Tests (boundaries, concurrent offers, close and reopen, migration on seeded data), build, deploy, live check.
+- [x] Tests (boundaries, concurrent offers, close and reopen, migration on seeded data), build, deploy, live check. Deployed 25 Dec 2026 (6e3318e): 0149-0152 applied in production.
 
 ### R2: pay and accountability
 - [ ] Pay components: fixed, variable range including zero, commission, benefits, target, attainable maximum.
@@ -107,4 +107,7 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
 
 | | Roles | Seats | Published | Blocked |
 |---|---|---|---|---|
-| Before R1 | | | | |
+| Before R1 | not recorded | not recorded | not recorded | not recorded |
+| After R1 (25 Dec 2026) | 1,627 live posts; 141 internship listings | 1,70,335 openings on live posts; 1,128 listing seats (8 each) | 1,627 posts, unchanged (H-2). Of them 44 internships: 7 paid (71 openings), 37 unpaid (764 openings) | 141 listings (1,128 seats): submitted for approval, waiting for a named supervisor at the publication gate |
+
+How the After R1 row was counted: posts and openings from www.mmakf.in/careers and its pay and level filters, read on 25 Dec 2026 after the deploy. Listings and their seats are what 0151 creates on a database with an active super administrator, as production has (0109-0124 made the live posts the same way); the deploy's build applied it. Listings are not public, so they cannot be counted from the live site: confirm the 141 on the hiring desk.
