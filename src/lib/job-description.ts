@@ -41,8 +41,11 @@ export const DEPARTMENT_ABOUT: Record<string, string> = {
 
 /** What each level means for the person who holds it. */
 export const LEVEL_SCOPE: Record<string, string> = {
-  internship: 'An internship is a learning post: you work on real tasks, guided by the person the post reports to.',
-  entry: 'An entry-level post: you carry out defined work, with guidance from your team.',
+  internship: 'An internship is a learning post: you work on real tasks with a named supervisor, who meets you every week and reviews your learning goals with you.',
+  assistant: 'An assistant post: you carry out defined work, with guidance from your team. No experience is required.',
+  associate: 'An associate post: you carry out a defined area of work on your own, with at least two years of relevant experience behind you.',
+  // A post saved before the level was renamed (owner, 25 December 2026) reads as Assistant.
+  entry: 'An assistant post: you carry out defined work, with guidance from your team. No experience is required.',
   executive: 'An executive post: you own a defined area of work, deliver it to the agreed standard and report on it.',
   specialist: 'A specialist post: you bring expertise the team relies on and answer for the quality of that work.',
   team_lead: 'A team-lead post: you organise a team’s daily work, keep its standard and are the first person it turns to.',
@@ -68,7 +71,7 @@ export const EMPLOYMENT_ABOUT: Record<string, string> = {
   fixed_term: 'A fixed-term post: the term is set out in the offer letter.',
   contract: 'A contract: the scope, term and pay are set out in the offer letter.',
   consultant: 'A consultancy: the scope, term and any fee are set out in a written agreement.',
-  intern: 'An internship: its length and any stipend are set out in the offer letter.',
+  intern: 'An internship: its length, its weekly hours and whether it is paid are stated on this page, and set out again in the offer letter.',
   apprentice: 'An apprenticeship: you learn on the job, on the terms set out in the offer letter.',
   volunteer: 'Voluntary: it is not paid employment.',
   secondment: 'A secondment: you stay employed by your own organisation and work with MMAKF for an agreed period.',
@@ -94,11 +97,14 @@ export function roleContext(v: {
   workArrangement?: string | null;
   employmentType?: string | null;
 }): RoleContext {
+  // An internship's page sets out its length, hours, pay and terms in full, so
+  // the sentences on its level and type would only say them again.
+  const internship = v.level === 'internship';
   return {
     team: (v.departmentCode && DEPARTMENT_ABOUT[v.departmentCode]) || null,
-    level: (v.level && LEVEL_SCOPE[v.level]) || null,
+    level: (!internship && v.level && LEVEL_SCOPE[v.level]) || null,
     work: [
-      v.employmentType ? EMPLOYMENT_ABOUT[v.employmentType] : undefined,
+      v.employmentType && !internship ? EMPLOYMENT_ABOUT[v.employmentType] : undefined,
       v.workArrangement ? ARRANGEMENT_ABOUT[v.workArrangement] : undefined,
     ].filter((x): x is string => Boolean(x)),
   };

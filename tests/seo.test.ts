@@ -234,11 +234,18 @@ describe('the XML is well formed even when a URL is not', () => {
   });
 
   it('carries no lastmod, changefreq or priority', () => {
-    // Nothing in this system records when a page's content last changed. A
-    // lastmod of "today", regenerated on every request, is a measurement nobody
-    // took — and this project does not state measurements it did not take.
+    // Most pages have no recorded change date. A lastmod of "today",
+    // regenerated on every request, is a measurement nobody took — and this
+    // project does not state measurements it did not take.
     const xml = renderSitemap(['/', '/about'], SITE_ORIGIN);
     expect(xml).not.toMatch(/lastmod|changefreq|priority/);
+  });
+
+  it('dates a page only with the change the system recorded for it', () => {
+    // A vacancy's updated_at is such a date (src/pages/sitemap.xml.ts); anything that is not a date is dropped.
+    const xml = renderSitemap(['/careers/a', '/about'], SITE_ORIGIN, new Map([['/careers/a', '2026-12-20'], ['/about', 'today']]));
+    expect(xml).toContain('<loc>https://www.mmakf.in/careers/a</loc><lastmod>2026-12-20</lastmod>');
+    expect(xml.match(/<lastmod>/g)!.length).toBe(1);
   });
 
   it('de-duplicates, because two <loc> for one page is a crawl budget bug', () => {

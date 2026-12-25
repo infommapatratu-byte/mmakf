@@ -36,7 +36,8 @@ import * as w from './workforce.schema';
 import { certificateClaims } from './claims.schema';
 import type { AuditContext } from './federation';
 import { canAnywhere, isSuperAdmin, type Principal } from '@/lib/rbac';
-import { actOnVacancies, approveSalary, approvePayScales, salaryFigure, money, LEVELS, BULK_LIMIT } from './recruitment';
+import { actOnVacancies, approveSalary, approvePayScales, salaryFigure, money, LEVELS, BULK_LIMIT, levelLabel, payText } from './recruitment';
+import { publicationCheck } from './hiring-lifecycle';
 import { decideLeave, decideClaim, approveWork } from './workforce';
 import { feeRegister, approveFee } from './fee-register';
 import { formatMinor } from '@/lib/inr';
@@ -129,23 +130,41 @@ function sources(): Source[] {
       count: (db) => n(db.select({ n: COUNT }).from(w.vacancies).where(PENDING_VAC)),
       items: async (db, _p, limit, link) => (await db.select().from(w.vacancies).where(PENDING_VAC).orderBy(asc(w.vacancies.submittedAt), asc(w.vacancies.id)).limit(limit)).map((v: any) => ({
         id: v.id, title: v.title, at: iso(v.submittedAt),
-        detail: `${Number(v.openings).toLocaleString('en-IN')} ${v.openings === 1 ? 'opening' : 'openings'} · ${place(v)} · ${LEVELS[v.level as keyof typeof LEVELS] ?? ''}${v.proposalNote ? ' · drafted as a proposal' : ''}`,
+        detail: `${Number(v.openings).toLocaleString('en-IN')} ${v.openings === 1 ? 'seat' : 'seats'} · ${place(v)} · ${levelLabel(v.level)}${v.payKind === 'unpaid' ? ' · unpaid' : ''}${v.proposalNote ? ' · drafted as a proposal' : ''}`,
         href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(PENDING_VAC).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
       approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids.map(Number), 'approve')).moved, failed: [] }),
     },
     {
+      // Publication is gated (owner, 25 December 2026): a post goes out only when
+      // its work, supervisor, budget and compliance are confirmed. Each item says
+      // what it still needs; "Publish all" publishes the ready ones only.
       key: 'publish', group: 'Recruitment', label: 'Approved vacancies to publish', icon: 'megaphone', path: '/admin/hiring?view=vacancies&status=approved',
-      visible: (p) => canAnywhere(p, 'hiring:read'), canApprove: (p) => canAnywhere(p, 'hiring:decide'), approveLabel: 'Publish',
+      visible: (p) => canAnywhere(p, 'hiring:read'), canApprove: (p) => canAnywhere(p, 'hiring:decide'), approveLabel: 'Publish the ready ones',
       count: (db) => n(db.select({ n: COUNT }).from(w.vacancies).where(TO_PUBLISH)),
-      items: async (db, _p, limit, link) => (await db.select().from(w.vacancies).where(TO_PUBLISH).orderBy(asc(w.vacancies.approvedAt), asc(w.vacancies.id)).limit(limit)).map((v: any) => ({
-        id: v.id, title: v.title, at: iso(v.approvedAt),
-        detail: `${Number(v.openings).toLocaleString('en-IN')} openings · ${place(v)} · pay ${v.salaryStatus === 'approved' ? 'approved' : 'to be confirmed'}`,
-        href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
-      })),
-      ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(TO_PUBLISH).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
-      approve: async (db, ctx, ids) => ({ approved: (await actOnVacancies(db, ctx, ids.map(Number), 'publish')).moved, failed: [] }),
+      items: async (db, _p, limit, link) => {
+        const rows: any[] = await db.select().from(w.vacancies).where(TO_PUBLISH).orderBy(asc(w.vacancies.approvedAt), asc(w.vacancies.id)).limit(limit);
+        const check = await publicationCheck(db, rows.map((v) => v.id));
+        return rows.map((v: any) => {
+          const c = check.get(v.id);
+          const needs = c?.ready ? 'ready to publish' : `needs ${c?.needs.length ?? 0} ${c?.needs.length === 1 ? 'thing' : 'things'} first: ${(c?.needs ?? []).slice(0, 2).join(' ')}`;
+          return {
+            id: v.id, title: v.title, at: iso(v.approvedAt),
+            detail: `${Number(v.openings).toLocaleString('en-IN')} ${v.openings === 1 ? 'seat' : 'seats'} · ${place(v)} · ${payText(v) === 'Unpaid' ? 'unpaid' : `pay ${v.salaryStatus === 'approved' ? 'approved' : 'to be confirmed'}`} · ${needs}`,
+            href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
+          };
+        });
+      },
+      ids: async (db, _p, limit) => {
+        const rows: any[] = await db.select({ id: w.vacancies.id }).from(w.vacancies).where(TO_PUBLISH).orderBy(asc(w.vacancies.id)).limit(2000);
+        const check = await publicationCheck(db, rows.map((r) => r.id));
+        return rows.map((r) => r.id).filter((id) => check.get(id)?.ready).slice(0, limit);
+      },
+      approve: async (db, ctx, ids) => {
+        const r = await actOnVacancies(db, ctx, ids.map(Number), 'publish');
+        return { approved: r.moved, failed: r.blocked.map((b) => `${b.reference}: ${b.needs[0] ?? 'not ready'}`) };
+      },
     },
     {
       key: 'salaries', group: 'Recruitment', label: 'Salaries to approve', icon: 'coins', path: '/admin/hiring?view=vacancies',
@@ -164,7 +183,7 @@ function sources(): Source[] {
       readFirst: 'Pay scales are the Chief Executive\'s to approve.',
       count: (db) => n(db.select({ n: COUNT }).from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.status, 'proposed'))),
       items: async (db, _p, limit, link) => (await db.select().from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.status, 'proposed')).orderBy(asc(w.recruitmentPayScales.id)).limit(limit)).map((x: any) => ({
-        id: x.id, title: `${LEVELS[x.level as keyof typeof LEVELS] ?? x.level}${x.departmentCode ? ` · ${x.departmentCode}` : ''}`, at: iso(x.updatedAt),
+        id: x.id, title: `${levelLabel(x.level) || x.level}${x.departmentCode ? ` · ${x.departmentCode}` : ''}`, at: iso(x.updatedAt),
         detail: `${money(Number(x.minMinor), x.currency)}${x.maxMinor != null ? ` – ${money(Number(x.maxMinor), x.currency)}` : ' and above'} a ${x.period} · ${x.appliesTo === 'all' ? 'every post at this level' : 'international posts'}`,
         href: link('/admin/hiring?view=pay'),
       })),
@@ -509,6 +528,13 @@ export async function approvalCounts(db: DB, principal: Principal): Promise<{ re
         continue;
       }
       const c = await src.count(db, principal);
+      // A post still missing a confirmation is not a plain yes either (the publication gate).
+      if (src.key === 'publish' && src.canApprove?.(principal) && src.ids && c) {
+        const yes = (await src.ids(db, principal, BULK_LIMIT)).length;
+        ready += yes;
+        look += Math.max(0, c - yes);
+        continue;
+      }
       if (src.approve && src.canApprove?.(principal)) ready += c;
       else look += c;
     } catch { /* a section that cannot be read is left out of the banner */ }

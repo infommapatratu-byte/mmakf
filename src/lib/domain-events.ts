@@ -1453,6 +1453,16 @@ export const EVENT_TYPES = {
     means: 'MMAKF advertised a post. Names nobody; carries the reference and the title.',
   },
   /**
+   * The same advert stopping or starting again (Hiring.md, 25 December 2026:
+   * "remove closed posts from distribution"): paused, resumed, held, released,
+   * closed, filled or reopened. Every copy of the advert — an app's list, a
+   * job board, a dashboard — follows the reference to its new state.
+   */
+  VACANCY_DISTRIBUTION_CHANGED: {
+    floor: 'official', publicFields: [],
+    means: 'A post stopped or restarted taking applications. Names nobody; carries the reference and the new state.',
+  },
+  /**
    * A change to one applicant's own application, or a message to them from the
    * recruiting team (src/db/applicant-desk.ts, 28 November 2026). 'confidential':
    * it concerns a named private individual, and only their own account is told —

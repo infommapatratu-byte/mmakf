@@ -26,8 +26,10 @@ if (isConfigured()) {
   try {
     states = (await db().select({
       name: s.stateUnits.name,
-      districts: sql<number>`(select count(*)::int from district_units d where d.state_unit_id = ${s.stateUnits.id})`,
-      clubs: sql<number>`(select count(*)::int from dojos j where j.state_unit_id = ${s.stateUnits.id} and j.status in ('active', 'provisional'))`,
+      // The outer column written out: in a one-table select Drizzle leaves an
+      // interpolated column unqualified, so "id" bound to the subquery's table and every count read 0.
+      districts: sql<number>`(select count(*)::int from district_units d where d.state_unit_id = state_units.id)`,
+      clubs: sql<number>`(select count(*)::int from dojos j where j.state_unit_id = state_units.id and j.status in ('active', 'provisional'))`,
     }).from(s.stateUnits).orderBy(asc(s.stateUnits.name)).limit(60)) as any[];
   } catch { states = []; }
 }

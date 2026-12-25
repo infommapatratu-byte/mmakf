@@ -57,9 +57,19 @@ import { canAnywhere, isSuperAdmin, ForbiddenError } from '@/lib/rbac';
 import type { AuditContext } from '@/db/federation';
 import { moveApplication, makeOffer, acceptOffer, declineOffer, scheduleInterview, isWorkforceError } from '@/db/workforce';
 import {
+  isHiringError, readinessFor, confirmReadiness, withdrawReadiness, confirmInBulk, setPostTerms, nameListingSupervisor,
+  pauseVacancy, resumeVacancy, holdVacancy, releaseHold, resizeVacancy, setWaitlisted, markJoined,
+  seatPanel, listingsBoard, liveGaps, seatTotals, defaultOfferExpiry, OFFER_DAYS,
+} from '@/db/hiring-lifecycle';
+import {
+  ASPECT_LABEL, ASPECT_MEANS, READINESS_ASPECTS, RECRUITING_LABEL, PAY_KIND_LABEL, INTERNSHIP,
+  recruitingState, seatLine,
+} from '@/lib/hiring/policy';
+import { DEPARTMENT_MAP, coverageGaps, SEATS_PER_INTERNSHIP } from '@/data/hiring/role-map';
+import {
   ACTIONS, STATUS_FILTERS, STAGES, STAGE_ORDER, FIXED_STAGES, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS,
   DEPARTMENT_CATALOGUE, COLUMNS, BULK_LIMIT, IMPORT_BATCH,
-  statusLabel, salaryText, salaryFigure, actionsFor, formValuesOf, defaultStages, applicationPath,
+  statusLabel, salaryText, salaryFigure, payText, levelLabel, actionsFor, formValuesOf, defaultStages, applicationPath, NEEDS_REASON, PAY_KINDS,
   createCatalogueVacancy, updateDraftVacancy, actOnVacancies, approveSalary, setStages,
   deskVacancies, deskVacancy, deskApplicants, hiringDashboard, hiringFunnel, deskDepartments, addDepartment,
   listImports, importDetail, importRow, correctRow, cancelImport, moveStage, markOfferStage,
@@ -102,7 +112,7 @@ const link = (params: Record<string, string | number | null | undefined>) => {
 
 // ?v= is the address the old desk used for one vacancy; it still works.
 const legacyV = intParam('v');
-const VIEWS = ['overview', 'applications', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals', 'thread'] as const;
+const VIEWS = ['overview', 'applications', 'vacancies', 'vacancy', 'new', 'upload', 'import', 'departments', 'pay', 'proposals', 'thread', 'roles'] as const;
 type View = (typeof VIEWS)[number];
 const askedView = legacyV ? 'vacancy' : (qs.get('view') ?? 'overview');
 const view: View = (VIEWS as readonly string[]).includes(askedView) ? askedView as View : 'overview';
@@ -129,10 +139,23 @@ const DONE: Record<string, string> = {
   corrected: 'The row is corrected and will be imported with the others.',
   department: 'The department is added.',
   cancelled: 'The import is cancelled. Nothing from it was imported.',
+  confirmed: 'Confirmed, and recorded against your name.',
+  unconfirmed: 'The confirmation is withdrawn. The post cannot be published again until it is confirmed.',
+  terms: 'The terms are saved. Any confirmation they touched has to be given again.',
+  'terms-same': 'Nothing had changed, so nothing was saved.',
+  paused: 'The post is paused: it is off the careers page and takes no applications until it is resumed.',
+  resumed: 'The post is taking applications again.',
+  held: 'The post is on a compliance hold: it is off the careers page and takes no applications until its terms are put right and the hold is released.',
+  released: 'The hold is released.',
+  resized: 'The number of seats is changed.',
+  waitlisted: 'The applicant is on the waitlist. They are next when a seat comes back.',
+  unwaitlisted: 'The applicant is off the waitlist.',
+  joined: 'Recorded as joined: the seat is taken, and the post is marked filled once every seat has joined.',
 };
 const ACTED: Record<string, string> = {
   submit: 'submitted for approval', review: 'taken under review', approve: 'approved', return: 'returned to draft',
   publish: 'published on the careers page', unpublish: 'taken off the careers page', close: 'closed', fill: 'marked filled', cancel: 'cancelled',
+  reopen: 'reopened, approved and not yet published',
 };
 
 // Which permission each act needs. 'act' takes the permission of its action.
@@ -143,7 +166,15 @@ const NEEDS: Record<string, 'hiring:write' | 'hiring:decide'> = {
   'scale-save': 'hiring:decide', 'scale-remove': 'hiring:decide', 'scale-apply': 'hiring:decide', 'scale-approve': 'hiring:decide',
   message: 'hiring:write',
   salary: 'hiring:decide', offer: 'hiring:decide', accept: 'hiring:decide', decline: 'hiring:decide', department: 'hiring:decide',
+  // The publication gate, distribution and seats (owner's specification, 25 December 2026).
+  terms: 'hiring:write', 'supervisor-dept': 'hiring:write',
+  confirm: 'hiring:decide', unconfirm: 'hiring:decide', 'confirm-bulk': 'hiring:decide',
+  pause: 'hiring:decide', resume: 'hiring:decide', hold: 'hiring:decide', release: 'hiring:decide', resize: 'hiring:decide',
+  waitlist: 'hiring:decide', unwaitlist: 'hiring:decide', joined: 'hiring:decide',
 };
+/** The terms form's fields, as setPostTerms() reads them. */
+const TERM_FIELDS = ['schedule', 'acceptance_criteria', 'learning_goals', 'supervisor_name', 'hours_per_week', 'training_hours_per_week',
+  'duration_min_months', 'duration_max_months', 'pay_kind', 'cohort_label', 'cohort_starts_on'] as const;
 
 let error: string | null = null;
 /** What was typed into a vacancy form that was refused, so it is not lost. */
@@ -199,8 +230,8 @@ if (Astro.request.method === 'POST') {
       } else if (act === 'act') {
         const ids = form.getAll('ids').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
         const action = get('action') as Action;
-        const r = await actOnVacancies(db(), ctx, ids, action, get('note') || null);
-        return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped) }), 303);
+        const r: any = await actOnVacancies(db(), ctx, ids, action, get('note') || null);
+        return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped), blocked: String(r.blocked?.length ?? 0) }), 303);
       } else if (act === 'salary') {
         await approveSalary(db(), ctx, num('vacancyId')!);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'salary' }), 303);
@@ -236,6 +267,7 @@ if (Astro.request.method === 'POST') {
         await makeOffer(db(), ctx, {
           applicationId: num('applicationId')!, employmentType: get('employmentType') || 'permanent',
           proposedStartOn: get('proposedStartOn'), expiresOn: get('expiresOn') || null, payBandCode: get('payBandCode') || null,
+          cohortLabel: get('cohortLabel') || null, replacementForEmploymentId: num('replacementFor') || null,
         });
         await markOfferStage(db(), num('applicationId')!, 'offer');
         // THE OFFER LETTER is the one thing recruitment emails. Sent from the
@@ -245,14 +277,14 @@ if (Astro.request.method === 'POST') {
           const w = await import('@/db/workforce.schema');
           const [a] = await db().select({
             email: w.jobApplications.applicantEmail, name: w.jobApplications.applicantName, reference: w.jobApplications.reference,
-            title: w.vacancies.title, location: w.vacancies.location, salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor,
+            title: w.vacancies.title, location: w.vacancies.location, payKind: w.vacancies.payKind, salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor,
             salaryMaxMinor: w.vacancies.salaryMaxMinor, salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
           }).from(w.jobApplications).innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
             .where(eq(w.jobApplications.id, num('applicationId')!)).limit(1);
           if (a) {
             const letter = offerLetterEmail({
               applicantName: a.name, reference: a.reference, title: a.title, employmentType: get('employmentType') || 'permanent',
-              proposedStartOn: get('proposedStartOn'), expiresOn: get('expiresOn') || null, location: a.location, pay: salaryText(a),
+              proposedStartOn: get('proposedStartOn'), expiresOn: get('expiresOn') || defaultOfferExpiry(), location: a.location, pay: payText(a),
             });
             await sendEmailNow(a.email, letter.subject, letter.text, { db: db(), priority: 'high', label: 'Offer letter' }).catch(() => null);
           }
@@ -321,13 +353,51 @@ if (Astro.request.method === 'POST') {
       } else if (act === 'scale-apply') {
         const r = await applyScalesToOpenPosts(db(), ctx);
         return Astro.redirect(link({ view: 'pay', done: 'scale-applied', moved: r.updated }), 303);
+      } else if (act === 'confirm') {
+        await confirmReadiness(db(), ctx, num('vacancyId')!, get('aspect'), get('note') || null);
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'confirmed' }) + '#ready', 303);
+      } else if (act === 'unconfirm') {
+        await withdrawReadiness(db(), ctx, num('vacancyId')!, get('aspect'), get('note'));
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'unconfirmed' }) + '#ready', 303);
+      } else if (act === 'confirm-bulk') {
+        const r = await confirmInBulk(db(), ctx, form.getAll('ids').map(Number), form.getAll('aspects').map(String));
+        return Astro.redirect(withDone(back, 'confirmed-bulk', { moved: String(r.confirmed), refusedN: String(r.refused.length) }), 303);
+      } else if (act === 'terms') {
+        const raw: Record<string, string> = {};
+        for (const k of TERM_FIELDS) if (form.has(k)) raw[k] = String(form.get(k) ?? '');
+        const r: any = await setPostTerms(db(), ctx, num('vacancyId')!, raw);
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: r.changed.length ? 'terms' : 'terms-same' }) + '#terms', 303);
+      } else if (act === 'supervisor-dept') {
+        const r = await nameListingSupervisor(db(), ctx, get('departmentCode'), get('supervisorName'));
+        return Astro.redirect(withDone(back, 'supervisor', { moved: String(r.named) }), 303);
+      } else if (act === 'pause') {
+        await pauseVacancy(db(), ctx, num('vacancyId')!, get('note'));
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'paused' }) + '#seats', 303);
+      } else if (act === 'resume') {
+        await resumeVacancy(db(), ctx, num('vacancyId')!);
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'resumed' }) + '#seats', 303);
+      } else if (act === 'hold') {
+        await holdVacancy(db(), ctx, num('vacancyId')!, get('note'));
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'held' }) + '#seats', 303);
+      } else if (act === 'release') {
+        await releaseHold(db(), ctx, num('vacancyId')!);
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'released' }) + '#seats', 303);
+      } else if (act === 'resize') {
+        await resizeVacancy(db(), ctx, num('vacancyId')!, get('openings'), get('note'));
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'resized' }) + '#seats', 303);
+      } else if (act === 'waitlist' || act === 'unwaitlist') {
+        await setWaitlisted(db(), ctx, num('applicationId')!, act === 'waitlist');
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: act === 'waitlist' ? 'waitlisted' : 'unwaitlisted' }) + '#seats', 303);
+      } else if (act === 'joined') {
+        await markJoined(db(), ctx, num('offerId')!);
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'joined' }) + '#seats', 303);
       }
     } catch (err: any) {
       if (err instanceof ForbiddenError) {
         Astro.response.status = 403;
         error = 'Your account does not hold the authority this act requires. Nothing was changed.';
-      } else if (isRecruitmentError(err) || isWorkforceError(err)) {
-        Astro.response.status = 400;
+      } else if (isRecruitmentError(err) || isWorkforceError(err) || isHiringError(err)) {
+        Astro.response.status = isWorkforceError(err) && err.code === 'seats_full' ? 409 : 400;
         error = err.message;
       } else {
         console.error('[admin/hiring] act failed', err);
@@ -351,9 +421,17 @@ if (done === 'scale-applied') doneMessage = `${movedN} posts with no pay now car
 if (done === 'acted') {
   const moved = Number(qs.get('moved') ?? 0);
   const skipped = Number(qs.get('skipped') ?? 0);
+  const blocked = Number(qs.get('blocked') ?? 0);
   const did = ACTED[qs.get('did') ?? ''] ?? 'changed';
-  doneMessage = `${moved} ${moved === 1 ? 'vacancy' : 'vacancies'} ${did}.${skipped ? ` ${skipped} could not be, because of where they stand in the workflow.` : ''}`;
+  doneMessage = `${moved} ${moved === 1 ? 'vacancy' : 'vacancies'} ${did}.`
+    + (blocked ? ` ${blocked} ${blocked === 1 ? 'was' : 'were'} not published: ${blocked === 1 ? 'it still needs' : 'each still needs'} its checks confirmed — open the post to see what is missing.` : '')
+    + (skipped - blocked > 0 ? ` ${skipped - blocked} could not be, because of where they stand in the workflow.` : '');
 }
+if (done === 'confirmed-bulk') {
+  const refusedN = Number(qs.get('refusedN') ?? 0);
+  doneMessage = `${movedN} ${movedN === 1 ? 'check' : 'checks'} confirmed.${refusedN ? ` ${refusedN} could not be: the post is still missing what the check needs — open it to see what.` : ''}`;
+}
+if (done === 'supervisor') doneMessage = `The supervisor is named on ${movedN} internship ${movedN === 1 ? 'listing' : 'listings'}. Supervision still has to be confirmed by an approver.`;
 
 let readFailed = false;
 let dash: any = null;
@@ -371,17 +449,26 @@ let unread = new Map<number, number>();
 // Every application across every post, and the newest few for the overview (owner, 29 November 2026).
 let apps: any = null;
 let latest: any[] = [];
+// The publication gate's checklist, the seats and the internship listings (25 December 2026).
+let ready: any = null;
+let seatInfo: any = null;
+let totals: any = null;
+let gaps: any = null;
+let board: any[] = [];
 const appFilter = (qs.get('show') ?? 'open') in APPLICATION_FILTERS ? (qs.get('show') ?? 'open') : 'open';
 
 if (configured && mayRead) {
   try {
     if (view === 'overview') dash = await hiringDashboard(db(), principal!);
     if (view === 'overview') latest = await latestApplications(db(), principal!, 8);
+    if (view === 'overview') [totals, gaps] = await Promise.all([seatTotals(db(), principal!), liveGaps(db(), principal!)]);
+    if (view === 'roles') board = await listingsBoard(db(), principal!);
     if (view === 'applications') apps = await deskApplications(db(), principal!, { status: appFilter, q: search, page });
     if (view === 'vacancies') list = await deskVacancies(db(), principal!, { status: statusFilter, q: search, importId: importFilter ?? undefined, page });
     if (view === 'vacancy' && id) {
       vacancy = await deskVacancy(db(), principal!, id);
       if (vacancy) {
+        [ready, seatInfo] = await Promise.all([readinessFor(db(), principal!, id), seatPanel(db(), principal!, id)]);
         [applicants, history, depts] = await Promise.all([
           deskApplicants(db(), principal!, id),
           db().select({ at: s.auditEvents.at, actorLabel: s.auditEvents.actorLabel, action: s.auditEvents.action, newValue: s.auditEvents.newValue, reason: s.auditEvents.reason })
@@ -427,10 +514,43 @@ const TABS = [
   ...(mayWrite ? [{ label: 'New vacancy', href: link({ view: 'new' }), on: view === 'new' }] : []),
   ...(mayWrite ? [{ label: 'Upload a spreadsheet', href: link({ view: 'upload' }), on: view === 'upload' || view === 'import' }] : []),
   ...(mayWrite ? [{ label: 'Proposals', href: link({ view: 'proposals' }), on: view === 'proposals' }] : []),
+  { label: 'Roles and internships', href: link({ view: 'roles' }), on: view === 'roles' },
   { label: 'Pay scales', href: link({ view: 'pay' }), on: view === 'pay' },
   { label: 'Departments', href: link({ view: 'departments' }), on: view === 'departments' },
 ];
 const MODES: Record<string, string> = { in_person: 'In person', video: 'Video call', telephone: 'Telephone' };
+const ENDED_STATES = ['closed', 'filled', 'withdrawn'];
+/** Where a post stands, in the words the desk uses everywhere. */
+const standing = (v: any, seats?: any) => RECRUITING_LABEL[recruitingState(v, seats)];
+const offerById = (offerId: number) => [...(seatInfo?.offers ?? []), ...(seatInfo?.leavers ?? [])].find((o: any) => o.id === offerId) ?? null;
+// Who left a seat on this post that no offer has yet been made to fill.
+const openLeavers = (seatInfo?.leavers ?? []).filter((l: any) => !l.replaced);
+// The roles view: the role map, and each department's internship listings beside it.
+const boardByDept = new Map<string, any[]>();
+for (const b of board) boardByDept.set(b.departmentCode ?? '', [...(boardByDept.get(b.departmentCode ?? '') ?? []), b]);
+const mapRoles = DEPARTMENT_MAP.reduce((n, d) => n + d.roles.length, 0);
+const mapInternRoles = DEPARTMENT_MAP.filter((d) => d.org === 'mmakf').reduce((n, d) => n + d.roles.filter((r) => r.intern).length, 0);
+// Where each listing stands, once: on the careers page (open, published, neither
+// paused nor held), off it for a while, ended, ready to publish, or still lacking something.
+const boardStanding = (b: any) => b.status === 'open' && b.published && !b.pausedAt && !b.holdReason ? 'live'
+  : ENDED_STATES.includes(b.status) ? 'ended' : b.published ? 'off' : b.ready ? 'waiting' : 'needs';
+const boardCount = (k: string) => board.filter((b) => boardStanding(b) === k).length;
+const historyText = (e: any) => {
+  const nv = (e.newValue as any) ?? {};
+  if (nv.action) return ACTED[nv.action] ?? nv.action;
+  if (nv.salaryApproved) return 'approved the salary';
+  if (nv.confirmed) return `confirmed: ${ASPECT_LABEL[nv.confirmed as keyof typeof ASPECT_LABEL] ?? nv.confirmed}`;
+  if (nv.withdrawn) return `withdrew the confirmation: ${ASPECT_LABEL[nv.withdrawn as keyof typeof ASPECT_LABEL] ?? nv.withdrawn}`;
+  if (nv.paused === true) return 'paused it';
+  if (nv.paused === false) return 'resumed it';
+  if (nv.held === true) return 'put it on a compliance hold';
+  if (nv.held === false) return 'released the hold';
+  if (nv.reopened) return 'reopened it';
+  if (nv.mergedInto) return `closed it into ${nv.mergedInto}`;
+  if (nv.openings != null) return `changed the seats to ${Number(nv.openings).toLocaleString('en-IN')}`;
+  if (nv.status === 'filled') return 'marked it filled: every seat joined';
+  return e.action;
+};
 const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', withdrawn: 'Withdrawn by the candidate', declined: 'Declined the offer' };
 ---
 
@@ -487,7 +607,15 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.openApplications)}</span><span class="hi-tile-l">Applications in progress, of {nf(dash.applications)}</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.offers)}</span><span class="hi-tile-l">Offers awaiting an answer</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.accepted)}</span><span class="hi-tile-l">Offers accepted</span></div>
-        <div class="hi-tile"><span class="hi-tile-n">{nf(dash.stillToFill)}</span><span class="hi-tile-l">Approved openings still to fill</span></div>
+        {totals ? (
+          <>
+            <div class="hi-tile"><span class="hi-tile-n">{nf(totals.joined)}</span><span class="hi-tile-l">Seats joined: people who have started</span></div>
+            <div class="hi-tile"><span class="hi-tile-n">{nf(totals.reserved)}</span><span class="hi-tile-l">Seats reserved by an offer not yet joined</span></div>
+            <div class="hi-tile"><span class="hi-tile-n">{nf(totals.available)}</span><span class="hi-tile-l">Seats available on approved posts, of {nf(totals.total)}</span></div>
+          </>
+        ) : (
+          <div class="hi-tile"><span class="hi-tile-n">{nf(dash.stillToFill)}</span><span class="hi-tile-l">Approved openings still to fill</span></div>
+        )}
         <div class="hi-tile"><span class="hi-tile-n">{nf(dash.appliedThisWeek)}</span><span class="hi-tile-l">Applications in the last 7 days ({nf(dash.appliedThisMonth)} in 30)</span></div>
         <div class="hi-tile"><span class="hi-tile-n">{dash.medianDaysToHire == null ? '—' : nf(dash.medianDaysToHire)}</span><span class="hi-tile-l">{dash.medianDaysToHire == null ? 'Days to hire: no hire yet' : 'Days from application to accepted offer (median)'}</span></div>
       </div>
@@ -528,12 +656,31 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           )}
         </section>
         <section class="hi-panel">
-          <h2>Closing in the next two weeks</h2>
-          {dash.closing.length === 0 ? <p class="hi-muted">Nothing published closes in the next two weeks.</p> : (
+          <h2>First reviews due in the next two weeks</h2>
+          {dash.closing.length === 0 ? <p class="hi-muted">No published post has a first review of applications due in the next two weeks. A review date never closes a post.</p> : (
             <ul class="hi-bars">{dash.closing.map((c: any) => <li><a href={link({ view: 'vacancy', id: c.id })}>{c.title}</a><strong>{c.closesOn}</strong></li>)}</ul>
           )}
         </section>
       </div>
+
+      {gaps && gaps.live > 0 && (gaps.unconfirmed + gaps.noSchedule + gaps.noCriteria + gaps.noSupervisor + gaps.paused + gaps.held) > 0 && (
+        <section class="hi-panel">
+          <h2>Live posts: what they still lack</h2>
+          <p class="hi-muted">
+            These {nf(gaps.live)} posts were on the careers page before every post had to be confirmed first. They keep taking
+            applications (owner's decision, 25 December 2026); each one's page on this desk lists what to complete. No new post is
+            published until its work, supervision, budget and compliance are confirmed.
+          </p>
+          <ul class="hi-bars">
+            {gaps.unconfirmed > 0 && <li><a href={link({ view: 'vacancies', status: 'published' })}>No check confirmed yet</a><strong>{nf(gaps.unconfirmed)}</strong></li>}
+            {gaps.noSchedule > 0 && <li><span>No weekly schedule or hours</span><strong>{nf(gaps.noSchedule)}</strong></li>}
+            {gaps.noCriteria > 0 && <li><span>No acceptance criteria</span><strong>{nf(gaps.noCriteria)}</strong></li>}
+            {gaps.noSupervisor > 0 && <li><span>No supervisor named</span><strong>{nf(gaps.noSupervisor)}</strong></li>}
+            {gaps.paused > 0 && <li><a href={link({ view: 'vacancies', status: 'paused' })}>Paused</a><strong>{nf(gaps.paused)}</strong></li>}
+            {gaps.held > 0 && <li><a href={link({ view: 'vacancies', status: 'paused' })}>On compliance hold</a><strong>{nf(gaps.held)}</strong></li>}
+          </ul>
+        </section>
+      )}
 
       {dash.imports.length > 0 && (
         <section class="hi-panel">
@@ -617,7 +764,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                 <option value="">Choose…</option>
                 {bulkActions.map((a) => <option value={a}>{ACTIONS[a].label}</option>)}
               </select>
-              <label class="input-label" for="b-note">Reason (needed to return or cancel)</label>
+              <label class="input-label" for="b-note">Reason (needed to return, close, mark filled, reopen or cancel)</label>
               <input class="input" id="b-note" name="note" maxlength="300" />
               <button class="btn btn-primary" type="submit">Apply</button>
               <span class="hi-muted">At most {BULK_LIMIT} at a time. Each vacancy moves only if the workflow allows it from where it stands.</span>
@@ -629,8 +776,8 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                 <tr>
                   {bulkActions.length > 0 && <th scope="col"><input type="checkbox" data-select-all aria-label="Tick every vacancy on this page" /></th>}
                   <th scope="col">Post</th><th scope="col">Reference</th><th scope="col">Place</th>
-                  <th scope="col">Openings</th><th scope="col">Status</th><th scope="col">Salary</th>
-                  <th scope="col">Applied</th><th scope="col">Closes</th>
+                  <th scope="col">Seats</th><th scope="col">Status</th><th scope="col">Pay</th>
+                  <th scope="col">Applied</th><th scope="col">First review</th>
                 </tr>
               </thead>
               <tbody>
@@ -645,7 +792,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                     <td>{place(v) || <span class="hi-unset">—</span>}</td>
                     <td>{nf(v.openings)}</td>
                     <td><span class={`hi-st hi-st-${v.status}${v.published ? ' hi-st-pub' : ''}`}>{statusLabel(v)}</span></td>
-                    <td>{v.salaryStatus === 'approved' ? 'Approved' : v.salaryStatus === 'proposed' ? 'Proposed' : <span class="hi-unset">To be confirmed</span>}</td>
+                    <td>{v.payKind === 'unpaid' ? 'Unpaid' : v.salaryStatus === 'approved' ? 'Approved' : v.salaryStatus === 'proposed' ? 'Proposed' : <span class="hi-unset">To be confirmed</span>}</td>
                     <td>{nf(v.applications)}</td>
                     <td>{v.closesOn ?? <span class="hi-unset">—</span>}</td>
                   </tr>
@@ -672,19 +819,26 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           <h2>{vacancy.title}</h2>
           <p>
             <span class="hi-ref">{vacancy.reference}</span>
-            <span class={`hi-st hi-st-${vacancy.status}${vacancy.published ? ' hi-st-pub' : ''}`}>{statusLabel(vacancy)}</span>
-            {vacancy.published && vacancy.slug && <a href={`https://www.mmakf.in/careers/${vacancy.slug}`}>See it on the careers page</a>}
+            <span class={`hi-st hi-st-${vacancy.status}${vacancy.published ? ' hi-st-pub' : ''}`}>{standing(vacancy, seatInfo?.seats)}</span>
+            {vacancy.published && vacancy.slug && !vacancy.pausedAt && !vacancy.holdReason && vacancy.org !== 'kin' && <a href={`https://www.mmakf.in/careers/${vacancy.slug}`}>See it on the careers page</a>}
           </p>
         </header>
+        {vacancy.holdReason && <p class="hi-gate" role="note"><strong>On compliance hold:</strong> {vacancy.holdReason}</p>}
+        {vacancy.pausedAt && <p class="hi-gate" role="note"><strong>Paused</strong> {dateIn(vacancy.pausedAt)}{vacancy.pauseReason && <>: {vacancy.pauseReason}</>}</p>}
+        {ENDED_STATES.includes(vacancy.status) && vacancy.closedReason && <p class="hi-gate" role="note"><strong>{vacancy.status === 'filled' ? 'Filled' : vacancy.status === 'withdrawn' ? 'Cancelled' : 'Closed'}</strong>{vacancy.closedAt && <> {dateIn(vacancy.closedAt)}</>}: {vacancy.closedReason}{vacancy.mergedIntoVacancyId && <> · <a href={link({ view: 'vacancy', id: vacancy.mergedIntoVacancyId })}>the listing it joined</a></>}</p>}
 
         <dl class="hi-facts">
           <div><dt>Department</dt><dd>{vacancy.departmentName ?? '—'}</dd></div>
-          <div><dt>Level</dt><dd>{LEVELS[vacancy.level as keyof typeof LEVELS] ?? '—'}</dd></div>
+          <div><dt>Level</dt><dd>{levelLabel(vacancy.level) || '—'}</dd></div>
           <div><dt>Employment</dt><dd>{EMPLOYMENT_TYPES[vacancy.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? vacancy.employmentType}</dd></div>
-          <div><dt>Openings</dt><dd>{nf(vacancy.openings)}</dd></div>
+          <div><dt>Seats</dt><dd>{seatInfo ? seatLine(seatInfo.seats) : nf(vacancy.openings)}</dd></div>
+          <div><dt>Pay</dt><dd>{PAY_KIND_LABEL[vacancy.payKind] ?? 'Paid'}</dd></div>
+          {(vacancy.durationMinMonths || vacancy.hoursPerWeek) && <div><dt>Length and hours</dt><dd>{[vacancy.durationMinMonths && (vacancy.durationMaxMonths && vacancy.durationMaxMonths !== vacancy.durationMinMonths ? `${vacancy.durationMinMonths}–${vacancy.durationMaxMonths} months` : `${vacancy.durationMinMonths} months`), vacancy.hoursPerWeek && `${vacancy.hoursPerWeek} h a week${vacancy.trainingHoursPerWeek ? `, ${vacancy.trainingHoursPerWeek} of them training` : ''}`].filter(Boolean).join(' · ')}</dd></div>}
+          {vacancy.policyListing && <div><dt>Internship listing</dt><dd>{vacancy.specialisationCode} · {SEATS_PER_INTERNSHIP} seats a listing</dd></div>}
+          <div><dt>Supervisor</dt><dd>{vacancy.supervisorName ?? <span class="hi-unset">Not named</span>}</dd></div>
           <div><dt>Place</dt><dd>{place(vacancy) || '—'} · {WORK_ARRANGEMENTS[vacancy.workArrangement as keyof typeof WORK_ARRANGEMENTS] ?? ''}{vacancy.international ? ' · International' : ''}</dd></div>
           <div><dt>Reports to</dt><dd>{vacancy.reportsTo ?? '—'}</dd></div>
-          <div><dt>Applications</dt><dd>{vacancy.opensOn ? `open ${vacancy.opensOn}` : 'open on publication'}{vacancy.closesOn ? `, close ${vacancy.closesOn}` : ''}</dd></div>
+          <div><dt>Applications</dt><dd>{vacancy.opensOn ? `open ${vacancy.opensOn}` : 'open on publication'}, until every seat joins{vacancy.closesOn ? ` · first review ${vacancy.closesOn}` : ''}</dd></div>
           <div><dt>Hiring authorization</dt><dd>{vacancy.authorizationRef ?? <span class="hi-unset">None recorded</span>}</dd></div>
           <div><dt>Eligibility</dt><dd>Age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.minExperienceYears ? ` · ${vacancy.minExperienceYears}+ years` : ''}{vacancy.requiredGrade ? ` · ${vacancy.requiredGrade} or above` : ''}</dd></div>
           <div><dt>Drafted by</dt><dd>{vacancy.createdBy ?? '—'}{vacancy.importId && <> · <a href={link({ view: 'import', id: vacancy.importId })}>from a spreadsheet upload</a></>}</dd></div>
@@ -695,7 +849,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           <h3>Salary</h3>
           <p>
             Entered: <strong>{salaryFigure(vacancy)}</strong>.
-            The public sees: <strong>{salaryText(vacancy)}</strong>.
+            The public sees: <strong>{payText(vacancy)}</strong>.
             {vacancy.salaryStatus === 'approved' && vacancy.salaryApprovedBy && <> Approved by {vacancy.salaryApprovedBy}, {dateIn(vacancy.salaryApprovedAt)}.</>}
           </p>
           {mayDecide && vacancy.salaryStatus !== 'approved' && (vacancy.salaryMinMinor != null || vacancy.salaryMaxMinor != null) && !['closed', 'filled', 'withdrawn'].includes(vacancy.status) && (
@@ -705,7 +859,9 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
               <button class="btn btn-sm btn-primary" type="submit">Approve this salary</button>
             </form>
           )}
-          {vacancy.salaryMinMinor == null && vacancy.salaryMaxMinor == null && <p class="hi-muted">No figure has been entered, so the careers page will say “To be confirmed”.</p>}
+          {vacancy.payKind === 'unpaid'
+            ? <p class="hi-muted">Unpaid: the careers page says so on the post's card and at the top of its page, and an applicant confirms it in a separate box before applying.</p>
+            : vacancy.salaryMinMinor == null && vacancy.salaryMaxMinor == null && <p class="hi-muted">No figure has been entered, so the careers page will say “To be confirmed”.</p>}
         </section>
 
         {actionsFor(vacancy, principal).length > 0 && (
@@ -718,14 +874,264 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                   <input type="hidden" name="action" value={a} />
                   <input type="hidden" name="ids" value={String(vacancy.id)} />
                   <input type="hidden" name="back" value={link({ view: 'vacancy', id: vacancy.id })} />
-                  {(a === 'return' || a === 'cancel') && (
-                    <input class="input input-sm" name="note" required maxlength="300" placeholder="Reason" aria-label={`Reason to ${ACTIONS[a].label.toLowerCase()}`} />
+                  {NEEDS_REASON.includes(a) && (
+                    <input class="input input-sm" name="note" required maxlength="300" placeholder="Reason (recorded)" aria-label={`Reason to ${ACTIONS[a].label.toLowerCase()}`} />
                   )}
                   <button class={`btn btn-sm${a === 'approve' || a === 'publish' ? ' btn-primary' : ''}`} type="submit">{ACTIONS[a].label}</button>
                 </form>
               ))}
             </div>
-            {vacancy.status === 'open' && !vacancy.published && <p class="hi-muted">Approved. It is not on the careers page until it is published.</p>}
+            {vacancy.status === 'open' && !vacancy.published && <p class="hi-muted">Approved. It is not on the careers page until it is published{ready && !ready.ready ? ', and it can be published only once every check below is confirmed' : ''}.</p>}
+            {vacancy.status === 'open' && <p class="hi-muted">No date, number of applications or shortlist closes a post: it recruits until every seat has joined, or until an approver closes it with a reason.</p>}
+          </section>
+        )}
+
+        {ready && !ENDED_STATES.includes(vacancy.status) && (
+          <section class="hi-panel" id="ready" aria-labelledby="hi-ready-h">
+            <h3 id="hi-ready-h">Ready to publish? {ready.ready ? <span class="hi-yes">Yes</span> : <span class="hi-no">Not yet</span>}</h3>
+            <p class="hi-muted">
+              A post reaches the careers page only once an approver has confirmed each of these four, against their own name.
+              Changing a term the check covers withdraws its confirmation, so a confirmation is always of what the post says now.
+            </p>
+            <ul class="hi-cks" role="list">
+              {ready.aspects.map((a: any) => {
+                const blockers = a.needs.filter((n: string) => !/: confirm it\.$/.test(n));
+                return (
+                  <li class:list={['hi-ck', { ok: a.confirmed }]}>
+                    <div class="hi-ck-h">
+                      <span class="hi-ck-mark" aria-hidden="true">{a.confirmed ? '✓' : blockers.length ? '!' : '○'}</span>
+                      <strong>{a.label}</strong>
+                      <span class="hi-muted">{a.confirmed ? `Confirmed by ${a.by ?? 'an approver'}${a.at ? `, ${dateIn(a.at)}` : ''}` : blockers.length ? 'Missing something' : 'Ready to confirm'}</span>
+                    </div>
+                    <p class="hi-ck-means">{ASPECT_MEANS[a.aspect as keyof typeof ASPECT_MEANS]}</p>
+                    {blockers.length > 0 && <ul class="hi-ck-needs">{blockers.map((n: string) => <li>{n}</li>)}</ul>}
+                    {mayDecide && !a.confirmed && blockers.length === 0 && (
+                      <form method="post" action={HERE} class="hi-inline">
+                        <input type="hidden" name="act" value="confirm" />
+                        <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                        <input type="hidden" name="aspect" value={a.aspect} />
+                        <input class="input input-sm" name="note" maxlength="300" placeholder="Note (optional)" aria-label={`Note on confirming ${a.label}`} />
+                        <button class="btn btn-sm btn-primary" type="submit">Confirm {a.label.toLowerCase()}</button>
+                      </form>
+                    )}
+                    {mayDecide && a.confirmed && (
+                      <details class="hi-undo">
+                        <summary>Withdraw this confirmation</summary>
+                        <form method="post" action={HERE} class="hi-inline">
+                          <input type="hidden" name="act" value="unconfirm" />
+                          <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                          <input type="hidden" name="aspect" value={a.aspect} />
+                          <input class="input input-sm" name="note" required maxlength="300" placeholder="Why (recorded)" aria-label={`Why the confirmation of ${a.label} is withdrawn`} />
+                          <button class="btn btn-sm" type="submit">Withdraw</button>
+                        </form>
+                      </details>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {ready.compliance.length > 0 && (
+              <div class="hi-gate" role="note">
+                <strong>Terms that do not comply</strong>
+                <ul>{ready.compliance.map((c: any) => <li>{c.text}</li>)}</ul>
+                {vacancy.published && !vacancy.holdReason && <p>The post is live with these terms. Put it on a compliance hold below until they are corrected.</p>}
+              </div>
+            )}
+            {!mayDecide && !ready.ready && <p class="hi-muted">Confirming needs hiring:decide. Anything missing can be completed under "Terms" below.</p>}
+          </section>
+        )}
+
+        {mayWrite && !ENDED_STATES.includes(vacancy.status) && (
+          <details class="hi-panel" id="terms" open={!!ready && !ready.ready && ready.aspects.some((a: any) => a.needs.some((n: string) => !/: confirm it\.$/.test(n)))}>
+            <summary><strong>Terms: schedule, supervision, learning and length</strong></summary>
+            <form method="post" action={HERE} class="hi-vform">
+              <input type="hidden" name="act" value="terms" />
+              <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+              <div class="hi-terms">
+                <div class="hi-terms-f hi-terms-wide">
+                  <label class="input-label" for="t-schedule">Weekly schedule</label>
+                  <textarea class="input" id="t-schedule" name="schedule" rows="2" maxlength="1000">{vacancy.schedule ?? ''}</textarea>
+                  <p class="hi-muted">When the work is done, in a sentence: the days and hours, or how the slots are agreed.</p>
+                </div>
+                <div class="hi-terms-f hi-terms-wide">
+                  <label class="input-label" for="t-criteria">Acceptance criteria</label>
+                  <textarea class="input" id="t-criteria" name="acceptance_criteria" rows="3" maxlength="2000">{vacancy.acceptanceCriteria ?? ''}</textarea>
+                  <p class="hi-muted">How good work is judged in this post.</p>
+                </div>
+                {(vacancy.level === 'internship' || vacancy.learningGoals) && (
+                  <div class="hi-terms-f hi-terms-wide">
+                    <label class="input-label" for="t-goals">Learning goals</label>
+                    <textarea class="input" id="t-goals" name="learning_goals" rows="4" maxlength="3000">{vacancy.learningGoals ?? ''}</textarea>
+                    <p class="hi-muted">One per line: what the intern learns, practises and shows.</p>
+                  </div>
+                )}
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-sup">Supervisor's name</label>
+                  <input class="input" id="t-sup" name="supervisor_name" maxlength="160" value={vacancy.supervisorName ?? ''} />
+                  <p class="hi-muted">The person, not the post: they meet the intern every week.</p>
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-pay">Paid or unpaid</label>
+                  <select class="input" id="t-pay" name="pay_kind">
+                    {Object.entries(PAY_KINDS).map(([k, l]) => <option value={k} selected={(vacancy.payKind ?? 'paid') === k}>{l}</option>)}
+                  </select>
+                  <p class="hi-muted">Only an internship or a volunteer post can be unpaid, and never once people have applied on paid terms.</p>
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-hours">Hours a week</label>
+                  <input class="input" id="t-hours" name="hours_per_week" inputmode="numeric" maxlength="3" value={vacancy.hoursPerWeek ?? ''} />
+                  {vacancy.level === 'internship' && <p class="hi-muted">An internship is exactly {INTERNSHIP.hoursPerWeek}, training included.</p>}
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-train">Of which training</label>
+                  <input class="input" id="t-train" name="training_hours_per_week" inputmode="numeric" maxlength="3" value={vacancy.trainingHoursPerWeek ?? ''} />
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-dmin">Shortest length (months)</label>
+                  <input class="input" id="t-dmin" name="duration_min_months" inputmode="numeric" maxlength="3" value={vacancy.durationMinMonths ?? ''} />
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-dmax">Longest length (months)</label>
+                  <input class="input" id="t-dmax" name="duration_max_months" inputmode="numeric" maxlength="3" value={vacancy.durationMaxMonths ?? ''} />
+                  {vacancy.level === 'internship' && <p class="hi-muted">An internship lasts {INTERNSHIP.minMonths} to {INTERNSHIP.maxMonths} months.</p>}
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-cohort">Cohort (optional)</label>
+                  <input class="input" id="t-cohort" name="cohort_label" maxlength="80" value={vacancy.cohortLabel ?? ''} placeholder="For example: April 2027 cohort" />
+                </div>
+                <div class="hi-terms-f">
+                  <label class="input-label" for="t-cstart">Cohort starts (optional)</label>
+                  <input class="input" id="t-cstart" name="cohort_starts_on" type="date" value={vacancy.cohortStartsOn ?? ''} />
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit">Save the terms</button>
+            </form>
+          </details>
+        )}
+
+        {seatInfo && (
+          <section class="hi-panel" id="seats" aria-labelledby="hi-seats-h">
+            <h3 id="hi-seats-h">Seats</h3>
+            <dl class="hi-seats">
+              <div><dt>Total</dt><dd>{nf(seatInfo.seats.total)}</dd></div>
+              <div><dt>Joined</dt><dd>{nf(seatInfo.seats.joined)}</dd></div>
+              <div><dt>Reserved by an offer</dt><dd>{nf(seatInfo.seats.reserved)}</dd></div>
+              <div><dt>Available</dt><dd>{nf(seatInfo.seats.available)}</dd></div>
+            </dl>
+            <p class="hi-muted">
+              An issued offer holds a seat until it is accepted, declined or lapses ({nf(OFFER_DAYS)} days unless another date is set); a seat is joined when the person starts.
+              No more offers can be issued than there are seats: the next candidate waits on the waitlist.
+            </p>
+
+            {seatInfo.offers.length > 0 && (
+              <>
+                <h4>Offers holding seats</h4>
+                <ul class="hi-list hi-offers">
+                  {seatInfo.offers.map((o: any) => (
+                    <li>
+                      <strong>{o.applicantName}</strong> <span class="hi-ref">{o.reference}</span>
+                      <span class="hi-muted">
+                        {o.status === 'issued' ? `Issued · answer by ${o.expiresOn ?? 'no date set'}` : o.employmentStatus && ['active', 'on_leave', 'suspended', 'notice'].includes(o.employmentStatus) ? 'Joined' : 'Accepted · not started yet'}
+                        {o.proposedStartOn && ` · start ${o.proposedStartOn}`}{o.cohortLabel && ` · ${o.cohortLabel}`}{o.replaces && ` · replaces ${o.replaces}`}
+                      </span>
+                      {mayDecide && o.status === 'accepted' && o.employmentId && !['active', 'on_leave', 'suspended', 'notice', 'ended'].includes(o.employmentStatus ?? '') && (
+                        <form method="post" action={HERE} class="hi-inline">
+                          <input type="hidden" name="act" value="joined" />
+                          <input type="hidden" name="offerId" value={String(o.id)} />
+                          <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                          <button class="btn btn-sm btn-primary" type="submit">Record that they started</button>
+                        </form>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {seatInfo.leavers.length > 0 && (
+              <>
+                <h4>Left a seat</h4>
+                <ul class="hi-list">
+                  {seatInfo.leavers.map((l: any) => (
+                    <li>
+                      <strong>{l.applicantName}</strong> <span class="hi-ref">{l.reference}</span>
+                      <span class="hi-muted">{l.endedOn ? `last day ${l.endedOn}` : 'left'} · {l.replaced ? 'a replacement offer is made' : 'no replacement yet: name them when making the next offer'}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {seatInfo.waitlist.length > 0 && (
+              <>
+                <h4>Waitlist, first come first</h4>
+                <ol class="hi-list">
+                  {seatInfo.waitlist.map((wl: any) => (
+                    <li>
+                      <strong>{wl.applicantName}</strong> <span class="hi-ref">{wl.reference}</span> <span class="hi-muted">since {dateIn(wl.waitlistedAt)}</span>
+                      {mayDecide && (
+                        <form method="post" action={HERE} class="hi-inline">
+                          <input type="hidden" name="act" value="unwaitlist" />
+                          <input type="hidden" name="applicationId" value={String(wl.id)} />
+                          <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                          <button class="btn btn-sm" type="submit">Take off the waitlist</button>
+                        </form>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+
+            {mayDecide && vacancy.status !== 'withdrawn' && (
+              <div class="hi-seat-acts">
+                <form method="post" action={HERE} class="hi-seat-form">
+                  <input type="hidden" name="act" value="resize" />
+                  <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                  <h4><label for="s-openings">Number of seats</label></h4>
+                  <input class="input input-sm" id="s-openings" name="openings" inputmode="numeric" maxlength="7" required value={String(vacancy.openings)} />
+                  <input class="input input-sm" name="note" required maxlength="300" placeholder="Why (recorded)" aria-label="Why the number of seats changes" />
+                  <button class="btn btn-sm" type="submit">Change the seats</button>
+                  <span class="hi-muted">Never fewer than the seats joined or held by an offer.{vacancy.status === 'filled' && ' Adding a seat puts the post back on the careers page.'}</span>
+                </form>
+                {vacancy.status === 'open' && (vacancy.pausedAt ? (
+                  <form method="post" action={HERE} class="hi-seat-form">
+                    <input type="hidden" name="act" value="resume" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <h4>Applications paused</h4>
+                    {vacancy.pauseReason && <span class="hi-muted">{vacancy.pauseReason}</span>}
+                    <button class="btn btn-sm btn-primary" type="submit">Resume: take applications again</button>
+                  </form>
+                ) : (
+                  <form method="post" action={HERE} class="hi-seat-form">
+                    <input type="hidden" name="act" value="pause" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <h4><label for="s-pause">Pause applications</label></h4>
+                    <input class="input input-sm" id="s-pause" name="note" required maxlength="300" placeholder="Why (recorded)" />
+                    <button class="btn btn-sm" type="submit">Pause</button>
+                    <span class="hi-muted">Off the careers page until resumed; people who applied stay in selection.</span>
+                  </form>
+                ))}
+                {vacancy.holdReason ? (
+                  <form method="post" action={HERE} class="hi-seat-form">
+                    <input type="hidden" name="act" value="release" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <h4>On compliance hold</h4>
+                    <button class="btn btn-sm btn-primary" type="submit" disabled={ready?.compliance?.length > 0}>Release the hold</button>
+                    {ready?.compliance?.length > 0 && <span class="hi-muted">Correct the terms above first.</span>}
+                  </form>
+                ) : !ENDED_STATES.includes(vacancy.status) && (
+                  <form method="post" action={HERE} class="hi-seat-form">
+                    <input type="hidden" name="act" value="hold" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <h4><label for="s-hold">Compliance hold</label></h4>
+                    <input class="input input-sm" id="s-hold" name="note" required maxlength="300" placeholder="What does not comply (recorded)" />
+                    <button class="btn btn-sm" type="submit">Put on hold</button>
+                    <span class="hi-muted">Off the careers page, and no offer made, until the terms comply.</span>
+                  </form>
+                )}
+              </div>
+            )}
           </section>
         )}
 
@@ -833,6 +1239,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       <strong>{a.applicantName}</strong>
                       <span class="hi-ref">{a.reference}</span>
                       <span class={`hi-st hi-st-${a.status}`}>{closed ? (CLOSED_LABEL[a.status] ?? a.status) : (STAGES[a.stage as Stage] ?? a.stage)}</span>
+                      {a.waitlistedAt && !closed && <span class="hi-st hi-st-wait">Waitlisted</span>}
                       <a class="hi-msg" href={link({ view: 'thread', id: a.id })}>Messages{unread.get(a.id) ? <strong> · {unread.get(a.id)} new</strong> : ''}</a>
                     </div>
                     {a.fitScore != null && (
@@ -848,12 +1255,25 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       {a.currentEmployer && <> · {a.currentEmployer}</>}
                       {a.yearsExperience != null && <> · {a.yearsExperience} years</>}
                     </div>
-                    {(a.education || a.experienceSummary || a.coverNote) && (
+                    {(a.education || a.experienceSummary || a.coverNote || a.termsSnapshot) && (
                       <details class="hi-cand-more">
-                        <summary>What they wrote</summary>
+                        <summary>What they wrote, and the terms they applied on</summary>
                         {a.education && <><h4>Education</h4><p class="hi-pre">{a.education}</p></>}
                         {a.experienceSummary && <><h4>Experience</h4><p class="hi-pre">{a.experienceSummary}</p></>}
                         {a.coverNote && <><h4>Why they are applying</h4><p class="hi-pre">{a.coverNote}</p></>}
+                        {a.termsSnapshot?.proposedSchedule && <><h4>Weekly hours they proposed</h4><p class="hi-pre">{a.termsSnapshot.proposedSchedule}</p></>}
+                        {a.termsSnapshot && (
+                          <>
+                            <h4>The post's terms when they applied</h4>
+                            <p class="hi-muted">
+                              {levelLabel(a.termsSnapshot.level) || '—'} · {payText(a.termsSnapshot)}
+                              {a.termsSnapshot.hoursPerWeek && ` · ${a.termsSnapshot.hoursPerWeek} h a week`}
+                              {a.termsSnapshot.durationMinMonths && ` · ${a.termsSnapshot.durationMinMonths}${a.termsSnapshot.durationMaxMonths && a.termsSnapshot.durationMaxMonths !== a.termsSnapshot.durationMinMonths ? `–${a.termsSnapshot.durationMaxMonths}` : ''} months`}
+                              {' '}· recorded {dateIn(a.termsSnapshot.capturedAt)}
+                            </p>
+                            {a.termsSnapshot.acknowledgements && Object.entries(a.termsSnapshot.acknowledgements).map(([k, v]) => <p class="hi-muted">Confirmed “{k}”: {String(v)}</p>)}
+                          </>
+                        )}
                       </details>
                     )}
                     {a.interviews.length > 0 && (
@@ -904,10 +1324,22 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                         <select class="input input-sm" name="employmentType" aria-label="Employment type">
                           {Object.entries(EMPLOYMENT_TYPES).map(([k, l]) => <option value={k} selected={k === vacancy.employmentType}>{l}</option>)}
                         </select>
-                        <input class="input input-sm" type="date" name="proposedStartOn" required aria-label="Proposed start" />
-                        <input class="input input-sm" type="date" name="expiresOn" aria-label="Offer expires" />
-                        <input class="input input-sm" name="payBandCode" placeholder="Pay band" maxlength="40" aria-label="Pay band" />
-                        <button class="btn btn-sm btn-primary" type="submit">Issue offer</button>
+                        <input class="input input-sm" type="date" name="proposedStartOn" required aria-label="Proposed start" value={vacancy.cohortStartsOn ?? undefined} />
+                        <input class="input input-sm" type="date" name="expiresOn" aria-label="Answer by (the seat is released if there is no answer)" value={defaultOfferExpiry()} />
+                        {vacancy.payKind !== 'unpaid' && <input class="input input-sm" name="payBandCode" placeholder="Pay band" maxlength="40" aria-label="Pay band" />}
+                        {(vacancy.cohortLabel || vacancy.level === 'internship') && <input class="input input-sm" name="cohortLabel" maxlength="80" placeholder="Cohort" value={vacancy.cohortLabel ?? ''} aria-label="Cohort" />}
+                        {openLeavers.length > 0 && (
+                          <select class="input input-sm" name="replacementFor" aria-label="Whose seat this offer fills">
+                            <option value="">A new seat</option>
+                            {openLeavers.map((l: any) => <option value={String(l.employmentId)}>Replaces {l.applicantName}{l.endedOn ? `, left ${l.endedOn}` : ''}</option>)}
+                          </select>
+                        )}
+                        <button class="btn btn-sm btn-primary" type="submit" disabled={(seatInfo && seatInfo.seats.available === 0) || !!vacancy.holdReason || vacancy.status !== 'open'}>Issue offer</button>
+                        {vacancy.holdReason
+                          ? <span class="hi-muted">The post is on a compliance hold: no offer is made on its terms until the hold is released.</span>
+                          : vacancy.status !== 'open'
+                            ? <span class="hi-muted">The post is not recruiting: reopen it to make an offer.</span>
+                            : seatInfo && seatInfo.seats.available === 0 && <span class="hi-muted">Every seat is joined or held by an offer.</span>}
                       </form>
                     )}
 
@@ -930,9 +1362,36 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                         </form>
                       </div>
                     )}
-                    {a.offer && a.offer.status === 'accepted' && (
-                      <p class="hi-hired">Accepted. A person record and employment #{a.offer.employmentId} were created — see <a href={h('/admin/hr')}>Human resources</a>.</p>
+                    {mayDecide && !closed && !a.offer && a.status !== 'accepted' && seatInfo && seatInfo.seats.available === 0 && (
+                      <form method="post" action={HERE} class="hi-cand-acts">
+                        <input type="hidden" name="act" value={a.waitlistedAt ? 'unwaitlist' : 'waitlist'} />
+                        <input type="hidden" name="applicationId" value={String(a.id)} />
+                        <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                        <button class="btn btn-sm" type="submit">{a.waitlistedAt ? 'Take off the waitlist' : 'Put on the waitlist for the next seat'}</button>
+                      </form>
                     )}
+                    {a.offer && a.offer.status === 'accepted' && (() => {
+                      const o = offerById(a.offer.id);
+                      const started = o && ['active', 'on_leave', 'suspended', 'notice'].includes(o.employmentStatus ?? '');
+                      const left = o?.employmentStatus === 'ended';
+                      return (
+                        <div class="hi-cand-acts">
+                          <p class="hi-hired">
+                            {left
+                              ? <>Accepted, and has since left{o.endedOn ? ` (last day ${o.endedOn})` : ''}: the seat is free again. Employment #{a.offer.employmentId} is kept in <a href={h('/admin/hr')}>Human resources</a>.</>
+                              : <>Accepted{started ? ' and started' : ''}. A person record and employment #{a.offer.employmentId} were created — see <a href={h('/admin/hr')}>Human resources</a>.{!started && ' The seat counts as joined once they start.'}</>}
+                          </p>
+                          {mayDecide && !started && !left && a.offer.employmentId && (
+                            <form method="post" action={HERE}>
+                              <input type="hidden" name="act" value="joined" />
+                              <input type="hidden" name="offerId" value={String(a.offer.id)} />
+                              <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                              <button class="btn btn-sm btn-primary" type="submit">Record that they started</button>
+                            </form>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </li>
                 );
               })}
@@ -952,7 +1411,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
               {history.map((e: any) => (
                 <li>
                   <span class="hi-muted">{dateIn(e.at)}</span> · {e.actorLabel ?? 'system'} ·
-                  {' '}{(e.newValue as any)?.action ? (ACTED[(e.newValue as any).action] ?? (e.newValue as any).action) : (e.newValue as any)?.salaryApproved ? 'approved the salary' : e.action}
+                  {' '}{historyText(e)}
                   {e.reason && <> — “{e.reason}”</>}
                 </li>
               ))}
@@ -961,6 +1420,110 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         )}
       </>
     )
+  ) : view === 'roles' ? (
+    <>
+      <section class="hi-panel">
+        <h2>Roles and internships</h2>
+        <p>
+          <strong>{nf(DEPARTMENT_MAP.length)}</strong> departments · <strong>{nf(mapRoles)}</strong> distinct roles ·
+          {' '}<strong>{nf(mapInternRoles)}</strong> MMAKF roles take interns, one listing of {SEATS_PER_INTERNSHIP} seats each
+          ({nf(mapInternRoles * SEATS_PER_INTERNSHIP)} seats).
+        </p>
+        <p>
+          On the desk: <strong>{nf(board.length)}</strong> internship {board.length === 1 ? 'listing' : 'listings'} ·
+          {' '}<strong>{nf(boardCount('live'))}</strong> on the careers page · <strong>{nf(boardCount('waiting'))}</strong> ready to publish ·
+          {' '}<strong>{nf(boardCount('needs'))}</strong> still need something{boardCount('off') > 0 && <> · <strong>{nf(boardCount('off'))}</strong> paused or held</>}{boardCount('ended') > 0 && <> · <strong>{nf(boardCount('ended'))}</strong> filled or closed</>}.
+        </p>
+        <p class="hi-muted">
+          A listing is published only once an approver confirms its work, supervision, budget and compliance. When a listing is
+          published, the older internship posts of its specialisation that nobody applied to are closed into it, with the reason
+          recorded; a post with applicants stays open on its own terms. Publish the ready ones from
+          {' '}<a href={link({ view: 'vacancies', status: 'listings' })}>the listings</a> or the <a href={h('/admin/approval-centre')}>Approval centre</a>.
+        </p>
+        {coverageGaps().length > 0 && (
+          <div class="hi-gate" role="note">
+            <strong>Coverage gaps</strong>
+            <ul>{coverageGaps().map((g) => <li>{g}</li>)}</ul>
+          </div>
+        )}
+      </section>
+
+      {mayDecide && board.length > 0 && (
+        <form method="post" action={HERE} id="hi-bulk-confirm" class="hi-panel hi-bulk-confirm" data-no-upgrade>
+          <input type="hidden" name="act" value="confirm-bulk" />
+          <input type="hidden" name="back" value={currentUrl} />
+          <h3>Confirm in bulk</h3>
+          <p class="hi-muted">Tick the listings below, then the checks you have made for all of them. Each is checked as if alone: a listing still missing what a check needs is left unconfirmed and counted.</p>
+          <fieldset class="hi-aspects">
+            <legend>Checks to confirm</legend>
+            {READINESS_ASPECTS.map((a) => <label><input type="checkbox" name="aspects" value={a} /> {ASPECT_LABEL[a]}</label>)}
+          </fieldset>
+          <button class="btn btn-primary" type="submit">Confirm the ticked checks</button>
+        </form>
+      )}
+
+      {DEPARTMENT_MAP.map((d) => {
+        const rows = boardByDept.get(d.code) ?? [];
+        const noSupervisor = rows.filter((r) => !r.supervisorName && !['closed', 'filled', 'withdrawn'].includes(r.status)).length;
+        return (
+          <details class="hi-panel hi-dept-map">
+            <summary>
+              <strong>{d.name}</strong>
+              <span class="hi-muted"> · {d.roles.length} {d.roles.length === 1 ? 'role' : 'roles'}{rows.length > 0 && ` · ${rows.length} ${rows.length === 1 ? 'listing' : 'listings'}, ${rows.filter((r) => boardStanding(r) === 'live').length} on the careers page, ${rows.filter((r) => boardStanding(r) === 'waiting').length} ready to publish`}{d.org === 'kin' && ' · Karate India Network'}</span>
+            </summary>
+            <dl class="hi-facts">
+              <div><dt>Answers for it</dt><dd>{d.owner}</dd></div>
+              <div><dt>Supervises interns</dt><dd>{d.supervisor}</dd></div>
+              <div><dt>Works with</dt><dd>{d.collaborators.join(', ') || '—'}</dd></div>
+              <div><dt>Tools</dt><dd>{d.tools.join(', ') || '—'}</dd></div>
+            </dl>
+            <div class="hi-scroll">
+              <table class="hi-table">
+                <thead><tr><th scope="col">Role</th><th scope="col">Area</th><th scope="col">Interns</th><th scope="col">Assessed on</th><th scope="col">Needs</th></tr></thead>
+                <tbody>
+                  {d.roles.map((r) => (
+                    <tr>
+                      <th scope="row">{r.name}{r.emerging && <span class="hi-dept">Emerging</span>}</th>
+                      <td>{r.subdomain}</td>
+                      <td>{r.intern ? `${SEATS_PER_INTERNSHIP} seats` : <span class="hi-unset">No</span>}</td>
+                      <td>{r.assessment}</td>
+                      <td>{(r.licences ?? []).join('; ') || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rows.length > 0 && (
+              <>
+                <h4>Internship listings</h4>
+                <ul class="hi-list">
+                  {rows.map((r) => (
+                    <li class="hi-listing">
+                      {mayDecide && <input type="checkbox" name="ids" value={String(r.id)} form="hi-bulk-confirm" aria-label={`Tick ${r.title}`} />}
+                      <a href={link({ view: 'vacancy', id: r.id })}>{r.title}</a>
+                      <span class="hi-ref">{r.reference}</span>
+                      <span class={`hi-st hi-st-${r.status}${r.published ? ' hi-st-pub' : ''}`}>{standing(r, r.seats)}</span>
+                      <span class="hi-muted">{seatLine(r.seats)}</span>
+                      {r.ready ? <span class="hi-yes">Ready</span> : <span class="hi-muted">Needs: {r.needs.map((n: string) => n.replace(/: confirm it\.$/, ' confirmed')).join(' · ')}</span>}
+                    </li>
+                  ))}
+                </ul>
+                {mayWrite && noSupervisor > 0 && (
+                  <form method="post" action={HERE} class="hi-inline">
+                    <input type="hidden" name="act" value="supervisor-dept" />
+                    <input type="hidden" name="departmentCode" value={d.code} />
+                    <input type="hidden" name="back" value={currentUrl} />
+                    <label class="input-label" for={`sup-${d.code}`}>Supervisor for the {noSupervisor} {noSupervisor === 1 ? 'listing' : 'listings'} with none ({d.supervisor})</label>
+                    <input class="input input-sm" id={`sup-${d.code}`} name="supervisorName" required minlength="3" maxlength="160" placeholder="Their full name" />
+                    <button class="btn btn-sm" type="submit">Name them</button>
+                  </form>
+                )}
+              </>
+            )}
+          </details>
+        );
+      })}
+    </>
   ) : view === 'new' ? (
     !mayWrite ? (
       <p class="hi-gate">Drafting a vacancy needs hiring:write, which this account does not hold.</p>
@@ -1150,8 +1713,8 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                 <tbody>
                   {scales.map((x: any) => (
                     <tr>
-                      {isSuperAdmin(principal) && <td>{x.status === 'proposed' && <input type="checkbox" name="scaleIds" value={String(x.id)} checked aria-label={`Approve the ${LEVELS[x.level as keyof typeof LEVELS]} scale`} />}</td>}
-                      <th scope="row">{LEVELS[x.level as keyof typeof LEVELS] ?? x.level}</th>
+                      {isSuperAdmin(principal) && <td>{x.status === 'proposed' && <input type="checkbox" name="scaleIds" value={String(x.id)} checked aria-label={`Approve the ${levelLabel(x.level) || x.level} scale`} />}</td>}
+                      <th scope="row">{levelLabel(x.level) || x.level}</th>
                       <td>{x.appliesTo === 'all' ? 'Every post' : 'International posts'}{x.departmentCode ? ` · ${depts.find((d: any) => d.code === x.departmentCode)?.name ?? DEPARTMENT_CATALOGUE.find((d) => d.code === x.departmentCode)?.name ?? x.departmentCode}` : ''}</td>
                       <td>{money(Number(x.minMinor), x.currency)}{x.maxMinor != null ? ` – ${money(Number(x.maxMinor), x.currency)}` : ' and above'} a {x.period}</td>
                       <td>{x.status === 'approved' ? 'Approved' : 'Proposed'}</td>
@@ -1478,6 +2041,8 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
     border-left: 3px solid var(--c-accent, #b8860b);
     background: var(--c-surface-2, #fafafa); font-size: 0.9rem; max-width: 75ch;
   }
+  .hi-gate ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
+  .hi-gate li + li { margin-top: 0.2rem; }
   .hi-muted { color: var(--c-muted, #595959); font-size: 0.88rem; }
 
   .hi-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 0.75rem; margin-bottom: 1.25rem; }
@@ -1602,4 +2167,45 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .input-sm { font-size: 0.78rem; padding: 0.2rem 0.4rem; max-width: 12rem; }
   .btn-sm { font-size: 0.78rem; padding: 0.2rem 0.6rem; }
+
+  /* ── The publication gate, the terms and the seats (25 December 2026) ── */
+  .hi-yes, .hi-no { display: inline-block; margin-left: 0.4rem; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; vertical-align: middle; }
+  .hi-yes { background: #e7f3eb; color: var(--c-ok, #1b6b3a); }
+  .hi-no { background: #fbf1df; color: #6b5213; }
+  .hi-cks { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.55rem; }
+  .hi-ck { padding: 0.65rem 0.8rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); }
+  .hi-ck.ok { border-color: #b9dcc4; background: #f6fbf7; }
+  .hi-ck-h { display: flex; flex-wrap: wrap; gap: 0.2rem 0.6rem; align-items: baseline; }
+  .hi-ck-mark { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; border: 1px solid currentColor; font-size: 0.8rem; font-weight: 700; }
+  .hi-ck.ok .hi-ck-mark { color: var(--c-ok, #1b6b3a); }
+  .hi-ck-means { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--c-muted, #595959); max-width: 75ch; }
+  .hi-ck-needs { margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
+  .hi-ck .hi-inline { margin: 0.5rem 0 0; }
+  .hi-undo { margin-top: 0.4rem; font-size: 0.85rem; }
+  .hi-undo summary { cursor: pointer; color: var(--c-muted, #595959); min-height: 2rem; display: flex; align-items: center; }
+  #terms > summary { cursor: pointer; min-height: 2.25rem; display: flex; align-items: center; }
+  .hi-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.2rem 1rem; margin-bottom: 0.75rem; }
+  .hi-terms-wide { grid-column: 1 / -1; }
+  .hi-terms-f .input, .hi-terms-f textarea, .hi-terms-f select { width: 100%; }
+  .hi-terms-f .hi-muted { margin: 0.15rem 0 0; font-size: 0.78rem; }
+  .hi-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0.5rem; margin: 0 0 0.6rem; }
+  .hi-seats div { padding: 0.55rem 0.7rem; border: 1px solid var(--c-border, #e5e5e5); border-radius: var(--radius, 6px); }
+  .hi-seats dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--c-muted, #595959); }
+  .hi-seats dd { margin: 0.1rem 0 0; font-size: 1.3rem; font-weight: 700; }
+  .hi-offers li, .hi-listing { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; align-items: center; font-size: 0.88rem; }
+  .hi-offers .hi-inline, .hi-seat-acts .hi-inline { margin: 0; align-items: center; }
+  .hi-seat-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; margin-top: 0.9rem; padding-top: 0.75rem; border-top: 1px solid var(--c-border, #eee); }
+  .hi-seat-form { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0.75rem; border: 1px solid var(--c-border, #eee); border-radius: 8px; }
+  .hi-seat-form h4 { margin: 0; font-size: 0.88rem; }
+  .hi-seat-form .btn { align-self: flex-start; }
+  .hi-seat-form .input { width: 100%; max-width: none; }
+  .hi-seat-form .hi-muted { font-size: 0.8rem; }
+  .hi-st-wait { color: #6b5213; font-weight: 600; }
+  .hi-aspects { border: 0; padding: 0; margin: 0 0 0.6rem; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+  .hi-aspects legend { font-size: 0.82rem; font-weight: 600; margin-bottom: 0.3rem; }
+  .hi-aspects label { display: flex; gap: 0.35rem; align-items: center; min-height: 2.25rem; }
+  .hi-dept-map > summary { cursor: pointer; min-height: 2.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+  .hi-dept-map[open] > summary { margin-bottom: 0.6rem; }
+  .hi-listing { padding: 0.45rem 0; border-bottom: 1px solid var(--c-border, #eee); }
+  .hi-listing input[type="checkbox"] { width: 1.1rem; height: 1.1rem; }
 </style>

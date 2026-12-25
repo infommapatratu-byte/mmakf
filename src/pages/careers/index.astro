@@ -14,13 +14,15 @@
 // WHAT IT CAN AND CANNOT SHOW
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// `careersSearch()` (src/db/recruitment.ts) takes no principal. It returns
-// published, open vacancies that have not passed their closing date, twenty to
-// a page, through a fixed column list that carries no internal id and no pay
-// figure nobody has approved — pay is the sentence "To be confirmed" until an
-// approver approves it. A CHECK constraint in migration 0058 refuses to mark
-// anything but an approved (`open`) vacancy published, so a draft or a
-// cancelled post cannot reach this page even by a direct UPDATE.
+// `careersSearch()` (src/db/recruitment.ts) takes no principal. It returns the
+// posts in distribution — open, published, not paused and not on hold — twenty
+// to a page, through a fixed column list that carries no internal id and no pay
+// figure nobody has approved: pay is "To be confirmed" until an approver
+// approves it, and an unpaid internship says "Unpaid" on its card. A date never
+// takes a post off: it recruits until its seats are filled or an approver
+// closes it. A CHECK constraint in migration 0058 refuses to mark anything but
+// an approved (`open`) vacancy published, so a draft or a cancelled post cannot
+// reach this page even by a direct UPDATE.
 //
 // The search reads short columns only (title, place, department), and every
 // filter offers only what is actually advertised, so the page costs a few
@@ -43,23 +45,31 @@ export const prerender = false;
 import Base from '@/layouts/Base.astro';
 import PageHero from '@/components/PageHero.astro';
 import { isConfigured, db } from '@/db';
-import { careersSearch, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, CAREERS_SORTS } from '@/db/recruitment';
+import { careersSearch, LEVELS, levelKey, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, CAREERS_SORTS, PAY_KINDS } from '@/db/recruitment';
 
 const configured = isConfigured();
 const qs = Astro.url.searchParams;
+// The first sort is the default, so its link drops the parameter and every
+// default view has one address.
+const DEFAULT_SORT = Object.keys(CAREERS_SORTS)[0];
+const askedSort = qs.get('sort') ?? '';
+const askedLevel = levelKey(qs.get('level'));
+const askedPay = qs.get('pay') ?? '';
 const filters = {
   q: (qs.get('q') ?? '').slice(0, 80),
   dept: (qs.get('dept') ?? '').slice(0, 30),
   state: (qs.get('state') ?? '').slice(0, 80),
-  level: qs.get('level') ?? '',
+  // An old link that says level=entry reads as Assistant, the level's name now.
+  level: askedLevel ?? '',
   type: qs.get('type') ?? '',
   arrangement: qs.get('arrangement') ?? '',
   international: qs.get('international') === 'yes' ? 'yes' : '',
-  sort: (qs.get('sort') ?? '') in CAREERS_SORTS && qs.get('sort') !== 'closing' ? String(qs.get('sort')) : '',
+  pay: askedPay in PAY_KINDS ? askedPay : '',
+  sort: askedSort in CAREERS_SORTS && askedSort !== DEFAULT_SORT ? askedSort : '',
   page: qs.get('page') ?? '1',
 };
-const filtered = Boolean(filters.q || filters.dept || filters.state || filters.level || filters.type || filters.arrangement || filters.international);
-const moreCount = [filters.dept, filters.type, filters.arrangement, filters.international].filter(Boolean).length;
+const filtered = Boolean(filters.q || filters.dept || filters.state || filters.level || filters.type || filters.arrangement || filters.international || filters.pay);
+const moreCount = [filters.dept, filters.type, filters.arrangement, filters.international, filters.pay].filter(Boolean).length;
 
 let result: Awaited<ReturnType<typeof careersSearch>> | null = null;
 let failed = false;
@@ -90,8 +100,18 @@ const where = (v: any) => {
   return [at, abroad].filter(Boolean).join(', ') || v.location || '';
 };
 const SHORT_LEVEL: Record<string, string> = {
-  internship: 'Internships', entry: 'Entry and associate', executive: 'Executive', specialist: 'Specialist', team_lead: 'Team lead',
-  manager: 'Manager', director: 'Director', vp: 'Vice president', c_suite: 'C-suite', consultant: 'Consultant', volunteer: 'Volunteer',
+  internship: 'Internships', assistant: 'Assistant', associate: 'Associate', executive: 'Executive', specialist: 'Specialist',
+  team_lead: 'Team lead', manager: 'Manager', director: 'Director', vp: 'Vice president', c_suite: 'C-suite',
+  consultant: 'Consultant', volunteer: 'Volunteer',
+};
+const PAY_FILTER: Record<string, string> = { paid: 'Paid posts', unpaid: 'Unpaid internships', milestone: 'Paid by milestone' };
+/** The card's seat line: what is left to take, never a count nobody can act on. */
+const seatsText = (v: any) => {
+  const total = Number(v.openings ?? 0);
+  const left = Number(v.seatsAvailable ?? total);
+  if (left >= total) return { strong: nf(total), rest: total === 1 ? 'seat' : 'seats' };
+  if (left > 0) return { strong: nf(left), rest: `of ${nf(total)} seats left` };
+  return { strong: 'Waitlist', rest: `every seat has an offer out; apply to be next` };
 };
 const label = (map: Record<string, string>, k: string) => map[k] ?? k;
 const deptName = (code: string) => result?.depts.find((d: any) => d.code === code.toUpperCase())?.name ?? code;
@@ -104,10 +124,11 @@ const active = [
   filters.type && { text: label(EMPLOYMENT_TYPES as any, filters.type), href: linkWith({ type: '' }) },
   filters.arrangement && { text: label(WORK_ARRANGEMENTS as any, filters.arrangement), href: linkWith({ arrangement: '' }) },
   filters.international && { text: 'International', href: linkWith({ international: '' }) },
+  filters.pay && { text: label(PAY_FILTER, filters.pay), href: linkWith({ pay: '' }) },
 ].filter(Boolean) as Array<{ text: string; href: string }>;
 const WEEK = 7 * 86_400_000;
 const isNew = (v: any) => v.publishedAt && Date.now() - new Date(v.publishedAt).getTime() < WEEK;
-const sortNow = filters.sort || 'closing';
+const sortNow = filters.sort || DEFAULT_SORT;
 // Search engines see every variant as /careers (the canonical drops the query);
 // the description carries today's numbers, read in the same query as the page.
 const metaDescription = result && result.total > 0
@@ -146,8 +167,8 @@ const metaDescription = result && result.total > 0
         <p>
           The federation advertises here when it recruits. Nothing is held on
           file between advertisements, so there is no general application to
-          make — a post appears on this page when it opens, with its own closing
-          date and its own form.
+          make — a post appears on this page when it opens, with its own form,
+          and stays until its seats are filled.
         </p>
         <p>
           If you teach, there is also the <a href="/learn/coaches">coaching
@@ -206,6 +227,14 @@ const metaDescription = result && result.total > 0
                   {Object.entries(WORK_ARRANGEMENTS).map(([k, l]) => <option value={k} selected={filters.arrangement === k}>{l}</option>)}
                 </select>
               </div>
+              <div class="c-f">
+                <label class="input-label" for="c-pay">Pay</label>
+                <select class="input" id="c-pay" name="pay">
+                  <option value="">Paid and unpaid</option>
+                  <option value="paid" selected={filters.pay === 'paid'}>Paid posts</option>
+                  {result.unpaid > 0 && <option value="unpaid" selected={filters.pay === 'unpaid'}>Unpaid internships ({nf(result.unpaid)})</option>}
+                </select>
+              </div>
               <label class="c-check"><input type="checkbox" name="international" value="yes" checked={filters.international === 'yes'} /> International posts only</label>
               <div class="c-go">
                 <button class="btn btn-primary" type="submit">Show posts</button>
@@ -243,7 +272,7 @@ const metaDescription = result && result.total > 0
             <p class="c-sort">
               <span class="c-sort-l">Sort:</span>
               {Object.entries(CAREERS_SORTS).map(([k, l]) => (
-                <a href={linkWith({ sort: k === 'closing' ? '' : k })} rel="nofollow" class:list={{ on: sortNow === k }} aria-current={sortNow === k ? 'true' : undefined}>{l}</a>
+                <a href={linkWith({ sort: k === DEFAULT_SORT ? '' : k })} rel="nofollow" class:list={{ on: sortNow === k }} aria-current={sortNow === k ? 'true' : undefined}>{l}</a>
               ))}
             </p>
           )}
@@ -266,17 +295,20 @@ const metaDescription = result && result.total > 0
                   {where(v)}
                 </p>
               )}
-              <p class="c-pay">{v.salary}</p>
+              {v.payKind === 'unpaid'
+                ? <p class="c-pay c-unpaid">{v.level === 'internship' ? 'Unpaid internship' : 'Unpaid'} <span>· no stipend</span></p>
+                : <p class="c-pay">{v.salary}</p>}
               <p class="c-tags">
                 {v.level && LEVELS[v.level as keyof typeof LEVELS] && <span>{label(SHORT_LEVEL, v.level)}</span>}
                 <span>{EMPLOYMENT_TYPES[v.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? v.employmentType}</span>
+                {v.length && <span>{v.length}</span>}
+                {v.hoursPerWeek && <span>{v.hoursPerWeek} h a week</span>}
                 {v.workArrangement && v.workArrangement !== 'on_site' && <span>{WORK_ARRANGEMENTS[v.workArrangement as keyof typeof WORK_ARRANGEMENTS] ?? v.workArrangement}</span>}
                 {v.international && <span>International</span>}
               </p>
               {v.summary && <p class="c-sum">{v.summary}</p>}
               <div class="c-card-foot">
-                <span class="c-open"><strong>{nf(v.openings)}</strong> {v.openings === 1 ? 'opening' : 'openings'}{v.departmentName && <span class="c-dept"> · {v.departmentName}</span>}</span>
-                {v.closesOn && <span class="c-closes">Closes {v.closesOn}</span>}
+                <span class="c-open"><strong>{seatsText(v).strong}</strong> {seatsText(v).rest}{v.departmentName && <span class="c-dept"> · {v.departmentName}</span>}</span>
                 <a class="btn btn-primary c-apply" href={`/careers/${v.slug}#apply`} aria-label={`Apply: ${v.title}${where(v) ? `, ${where(v)}` : ''}`}>Apply</a>
               </div>
             </li>
@@ -295,8 +327,8 @@ const metaDescription = result && result.total > 0
 
     <aside class="c-track">
       <h2>Already applied?</h2>
-      <p>Follow your application with the private link you were given, or the reference and access code in it.</p>
-      <a class="btn" href="/careers/application">Follow your application</a>
+      <p>Your application is on your applications page: sign in with the account you applied with.</p>
+      <a class="btn" href="/my/applications">My applications</a>
     </aside>
 
     <div class="c-standing">
@@ -309,12 +341,27 @@ const metaDescription = result && result.total > 0
           who took them. Pay is shown once it has been approved; until then the
           post says “To be confirmed”.
         </dd>
-        <dt>You apply against the post, not to a database</dt>
+        <dt>A post stays open until its seats are filled</dt>
         <dd>
-          Applying gives you a reference and a private link to follow your
-          application, see any interview arranged, or withdraw it. It does not
-          create a membership record or enter you in the federation's register
-          of people.
+          No date, no number of applications and no shortlist closes a post. It
+          takes applications until everyone it needs has joined, or until the
+          federation closes it and records why. A seat held by an offer comes
+          back if the offer is declined or lapses.
+        </dd>
+        <dt>Internships</dt>
+        <dd>
+          Three to six months, 40 hours a week with training included, a named
+          supervisor and a completion record. No experience is needed and no
+          fee is ever asked. An unpaid internship says so on its card and at
+          the top of its page.
+        </dd>
+        <dt>You apply to one post, with an MMAKF account</dt>
+        <dd>
+          Your applications page shows where your application stands, any
+          interview arranged and your messages with the recruiting team, and
+          lets you withdraw it. Applying does not make you a member or enter
+          you in the federation's register of people: that happens only if you
+          accept an offer.
         </dd>
         <dt>What happens to your application</dt>
         <dd>
@@ -428,6 +475,9 @@ const metaDescription = result && result.total > 0
   }
   .c-where { margin: 0; display: flex; align-items: center; gap: 0.3rem; font-size: 0.88rem; color: var(--off-white, #4c463c); }
   .c-pay { margin: 0; font-weight: 700; font-size: 0.98rem; }
+  /* Unpaid is said up front, in words, never left for the reader to infer. */
+  .c-unpaid { color: var(--gold-3, #6b5213); }
+  .c-unpaid span { font-weight: 500; color: var(--off-white, #4c463c); }
   .c-tags { margin: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .c-tags span {
     font-size: 0.75rem; padding: 0.2rem 0.55rem; border-radius: var(--radius-pill, 999px);
@@ -442,7 +492,7 @@ const metaDescription = result && result.total > 0
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; font-size: 0.85rem;
   }
   .c-open { color: var(--white, #1a1713); }
-  .c-dept, .c-closes { color: var(--muted, #706a5f); }
+  .c-dept { color: var(--muted, #706a5f); }
   .c-apply { position: relative; z-index: 1; margin-left: auto; min-height: 2.5rem; padding-inline: 1.25rem; }
 
   .c-pages { display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-top: var(--space-6, 1.5rem); }

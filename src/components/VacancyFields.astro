@@ -4,8 +4,8 @@
 // import row and an uploaded sheet alike. Used to create a vacancy, correct a
 // draft and correct a refused row.
 import {
-  COLUMNS, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, PERIOD_WORDS, DEPARTMENT_CATALOGUE,
-  INDIAN_STATES, pick, parseDate, findDepartment, type DepartmentRef,
+  COLUMNS, LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, PERIOD_WORDS, DEPARTMENT_CATALOGUE, PAY_KINDS,
+  INDIAN_STATES, pick, parseDate, findDepartment, levelKey, type DepartmentRef,
 } from '@/db/recruitment';
 
 interface Props {
@@ -23,10 +23,13 @@ const deptOptions = [
 ];
 const SELECTS: Record<string, Record<string, string>> = {
   level: LEVELS, employment_type: EMPLOYMENT_TYPES, work_arrangement: WORK_ARRANGEMENTS, salary_period: PERIOD_WORDS,
+  pay_kind: PAY_KINDS,
 };
 const selected = (k: string) => {
   const opts = SELECTS[k];
-  return opts ? (pick(val(k), opts) as string | null) : null;
+  if (!opts) return null;
+  // A level saved under its old name ("entry") is chosen under its new one (Assistant).
+  return (pick(val(k), opts) as string | null) ?? (k === 'level' ? levelKey(val(k)) : null);
 };
 const countryValue = val('country') || 'India';
 ---
@@ -53,10 +56,11 @@ const countryValue = val('country') || 'India';
         <div class="vf-f">
           <label class="input-label" for={id}>{label}</label>
           <select class="input" id={id} name={c.key} required={c.required}>
-            <option value="">{c.required ? 'Choose…' : 'None'}</option>
+            <option value="">{c.required ? 'Choose…' : c.key === 'pay_kind' ? 'By level: an internship unpaid, any other post paid' : 'None'}</option>
             {Object.entries(SELECTS[c.key]).map(([k, l]) => <option value={k} selected={pickedKey === k}>{l}</option>)}
           </select>
           {val(c.key) && !pickedKey && <p class="vf-was">The sheet said “{val(c.key)}”.</p>}
+          {c.key === 'pay_kind' && <p class="vf-hint">{c.help}</p>}
         </div>
       );
     }

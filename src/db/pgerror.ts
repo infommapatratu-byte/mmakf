@@ -23,3 +23,15 @@ export function isForeignKeyViolation(err: any): boolean {
   }
   return false;
 }
+
+/**
+ * Whether a trigger or function refused with RAISE EXCEPTION '<marker>: …',
+ * at any depth of the cause chain. Drizzle's own message is the failed query,
+ * so the marker is looked for at the start of each message, never inside one.
+ */
+export function raisedBy(err: any, marker: string): boolean {
+  for (let e = err, depth = 0; e && depth < 5; e = e.cause, depth++) {
+    if (String(e.message ?? '').startsWith(`${marker}:`)) return true;
+  }
+  return false;
+}

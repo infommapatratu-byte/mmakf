@@ -215,8 +215,9 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
     + 'content about an offering, names no learner, and is exactly what a person searching for '
     + 'a karate or self-defence course should find.',
   '/careers/[slug]':
-    'Expanded from publicVacancies() in src/db/workforce.ts, and ONLY through the same two '
-    + 'conditions the page itself resolves through (careerVacancy() in src/db/recruitment.ts) — published = true AND status = \'open\'. That '
+    'Expanded from careerSitemap() in src/db/recruitment.ts, and ONLY through the condition the page itself '
+    + 'resolves through (careerVacancy(), both reading distributedWhere()): published, open, MMAKF\'s own, not paused '
+    + 'and not on a compliance hold. That '
     + 'reuse is the safety property, on the identical reasoning to /shop/product/[ref]: one '
     + 'predicate decides both, so a draft, withdrawn, filled or closed post cannot be advertised '
     + 'into a page that then tells the reader it is not open. Expanding is the right answer here '
@@ -224,7 +225,7 @@ export const DYNAMIC_ROUTE_POLICY: Record<string, string> = {
     + 'about any person, and somebody searching for coaching work at a national federation is '
     + 'exactly the reader this route exists for. The risk a job board carries is the stale listing, '
     + 'and the status filter is what answers it: a post closes and leaves the sitemap in the same '
-    + 'query that stops it rendering. Capped at 200 by publicVacancies() itself.',
+    + 'query that stops it rendering. Each is dated by the post\'s own last change, never by the day the sitemap was read.',
   '/my/calendar/[secret].ics':
     'NOT expanded, and it also sits inside /my, which is a PRIVATE prefix — so this entry is belt '
     + 'and braces. The dynamic segment is a BEARER SECRET: expanding it would publish the very '
@@ -378,7 +379,12 @@ export function xmlEscape(s: string): string {
  * gate; this is the last thing standing between a mistake upstream and a
  * published admin URL.
  */
-export function renderSitemap(paths: string[], origin: string = SITE_ORIGIN): string {
+/**
+ * `lastmod`, by path, only for pages whose change the system records (a
+ * vacancy's updated_at). Nothing else is dated: a "today" regenerated on every
+ * request is freshness nobody measured.
+ */
+export function renderSitemap(paths: string[], origin: string = SITE_ORIGIN, lastmod?: ReadonlyMap<string, string>): string {
   const base = origin.replace(/\/$/, '');
   const seen = new Set<string>();
   for (const p of paths) {
@@ -392,7 +398,10 @@ export function renderSitemap(paths: string[], origin: string = SITE_ORIGIN): st
   if (sorted.length > 50_000) console.warn(`[sitemap] ${sorted.length} public URLs qualify; this file advertises the first 50,000. Split the sitemap before publishing more.`);
   const locs = sorted
     .slice(0, 50_000)
-    .map((p) => `  <url><loc>${xmlEscape(base + p)}</loc></url>`)
+    .map((p) => {
+      const d = lastmod?.get(p);
+      return `  <url><loc>${xmlEscape(base + p)}</loc>${d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `<lastmod>${d}</lastmod>` : ''}</url>`;
+    })
     .join('\n');
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n' +

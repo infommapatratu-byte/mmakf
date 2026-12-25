@@ -354,6 +354,38 @@ export const vacancies = pgTable('vacancies', {
   minExperienceYears: integer('min_experience_years'),
   requiredGrade: text('required_grade'),
   proposalNote: text('proposal_note'),
+  // ── 0149: seats, the publication gate, holds and internship terms (src/lib/hiring/policy.ts) ──
+  /** Which product hires: 'mmakf' | 'kin'. */
+  org: text('org').notNull().default('mmakf'),
+  /** 'paid' | 'unpaid' | 'milestone'. */
+  payKind: text('pay_kind').notNull().default('paid'),
+  /** The role-map specialisation (src/data/hiring/role-map.ts). */
+  specialisationCode: text('specialisation_code'),
+  /** The one 8-seat internship listing of its specialisation. */
+  policyListing: boolean('policy_listing').notNull().default(false),
+  durationMinMonths: integer('duration_min_months'),
+  durationMaxMonths: integer('duration_max_months'),
+  hoursPerWeek: integer('hours_per_week'),
+  trainingHoursPerWeek: integer('training_hours_per_week'),
+  schedule: text('schedule'),
+  acceptanceCriteria: text('acceptance_criteria'),
+  learningGoals: text('learning_goals'),
+  supervisorName: text('supervisor_name'),
+  supervisorUserId: integer('supervisor_user_id'),
+  pausedAt: timestamp('paused_at', { withTimezone: true }),
+  pauseReason: text('pause_reason'),
+  /** Set while the post is on compliance hold: off distribution, taking no applications. */
+  holdReason: text('hold_reason'),
+  heldAt: timestamp('held_at', { withTimezone: true }),
+  closedReason: text('closed_reason'),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  closedByUserId: integer('closed_by_user_id'),
+  /** An authorised person closed it: automatic reopening never undoes that. */
+  closedManually: boolean('closed_manually').notNull().default(false),
+  mergedIntoVacancyId: integer('merged_into_vacancy_id'),
+  cohortLabel: text('cohort_label'),
+  cohortStartsOn: date('cohort_starts_on'),
+  payComponents: jsonb('pay_components'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -394,6 +426,11 @@ export const jobApplications = pgTable('job_applications', {
   fitScore: integer('fit_score'),
   fitNotes: jsonb('fit_notes'),
   meetsRequirements: boolean('meets_requirements'),
+  // ── 0149 ──
+  /** Selected, waiting for a seat: every seat is joined or held by an offer. */
+  waitlistedAt: timestamp('waitlisted_at', { withTimezone: true }),
+  /** What the post said when they applied: pay kind, level, floor, hours. */
+  termsSnapshot: jsonb('terms_snapshot'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -494,6 +531,12 @@ export const jobOffers = pgTable('job_offers', {
   /** Set when acceptance creates the employment — the join that closes the loop
    *  from vacancy to employee. */
   employmentId: integer('employment_id').references(() => employments.id),
+  // ── 0149: the seat this offer holds (a trigger refuses one too many) ──
+  vacancyId: integer('vacancy_id').references(() => vacancies.id),
+  cohortLabel: text('cohort_label'),
+  replacementForEmploymentId: integer('replacement_for_employment_id'),
+  releasedAt: timestamp('released_at', { withTimezone: true }),
+  releaseReason: text('release_reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -559,3 +602,24 @@ export const vacancyImportRows = pgTable('vacancy_import_rows', {
   vacancyId: integer('vacancy_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * 0149: the four confirmations a post needs before it is published (work,
+ * supervision, budget, compliance — src/lib/hiring/policy.ts). Append-only:
+ * the latest row for an aspect is its state, so a withdrawn confirmation is a
+ * row too, and the history says who confirmed what and when.
+ */
+export const vacancyReadiness = pgTable('vacancy_readiness', {
+  id: serial('id').primaryKey(),
+  vacancyId: integer('vacancy_id').notNull().references(() => vacancies.id),
+  /** 'work' | 'supervision' | 'budget' | 'compliance' */
+  aspect: text('aspect').notNull(),
+  /** 'confirmed' | 'withdrawn' */
+  state: text('state').notNull(),
+  note: text('note'),
+  actorUserId: integer('actor_user_id'),
+  actorLabel: text('actor_label').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  vacIdx: index('vacancy_readiness_vacancy_idx').on(t.vacancyId, t.aspect, t.id),
+}));

@@ -32,7 +32,7 @@
 // that a second click waits behind. Every list is paged. No cron.
 
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import * as s from './schema';
 import * as w from './workforce.schema';
 import { departments } from './team.schema';
@@ -43,6 +43,8 @@ import { reference } from '@/lib/refs';
 import { formatMinor } from '@/lib/inr';
 import { excelSerialToIso, toCsv } from '@/lib/spreadsheet';
 import { describeDeciders } from './deciders';
+import { INTERNSHIP, experienceFloorMonths, internshipProblems, PREFERRED_MONTHS, UNPAID_NOTICE } from '@/lib/hiring/policy';
+import { publicationCheck, mergeOnPublish, seatCounts } from './hiring-lifecycle';
 
 type DB = any;
 
@@ -58,9 +60,17 @@ export const isRecruitmentError = (e: unknown): e is RecruitmentError => e insta
 
 // ─── Catalogues ─────────────────────────────────────────────────────────────
 
+/**
+ * The levels, intern to C-suite (owner's specification of 25 December 2026):
+ * structured, never read from a title. Assistant has no experience minimum
+ * (18 months preferred); Associate and every level above it needs at least
+ * 24 months of relevant experience (src/lib/hiring/policy.ts). "Entry" is
+ * retired (decision H-3): a sheet or link that still says it means Assistant.
+ */
 export const LEVELS = {
   internship: 'Internship or trainee',
-  entry: 'Entry level or associate',
+  assistant: 'Assistant',
+  associate: 'Associate',
   executive: 'Executive (junior or senior)',
   specialist: 'Specialist or professional',
   team_lead: 'Team leader or supervisor',
@@ -72,6 +82,19 @@ export const LEVELS = {
   volunteer: 'Volunteer or event workforce',
 } as const;
 export type Level = keyof typeof LEVELS;
+/** Retired level names and what they mean now. */
+export const LEGACY_LEVELS: Record<string, Level> = { entry: 'assistant', 'entry level': 'assistant', 'entry level or associate': 'assistant' };
+/** A level as stored, read the current way ("entry" is Assistant). */
+export function levelKey(v: unknown): Level | null {
+  const k = String(v ?? '').trim();
+  if (k in LEVELS) return k as Level;
+  return LEGACY_LEVELS[k.toLowerCase()] ?? null;
+}
+/** The level's name for a reader. */
+export const levelLabel = (v: unknown): string => {
+  const k = levelKey(v);
+  return k ? LEVELS[k] : '';
+};
 
 export const EMPLOYMENT_TYPES = {
   permanent: 'Permanent', fixed_term: 'Fixed term', contract: 'Contract', consultant: 'Consultant',
@@ -216,6 +239,13 @@ export const FIXED_STAGES: Stage[] = ['received', 'final', 'offer', 'acceptance'
 const TAIL: Stage[] = ['final', 'offer', 'acceptance', 'onboarding'];
 /** The stages a new vacancy starts with, by level (and for teaching and officiating, by department). HR can change them. */
 export function defaultStages(level: string | null, departmentCode?: string | null): Stage[] {
+  // An intern is not tested on a licensed act; one working near children is background-checked
+  // (the same list scripts/hiring/internship-listings.mjs gives the 8-seat listings).
+  if (level === 'internship') {
+    return departmentCode === 'SECURITY' || departmentCode === 'INSTRUCTION' || departmentCode === 'OFFICIALS'
+      ? ['received', 'screening', 'documents', 'hr', 'background', ...TAIL]
+      : ['received', 'screening', 'documents', 'hr', ...TAIL];
+  }
   if (departmentCode === 'SECURITY') {
     // A practical test, and a background check before anyone guards people or children.
     return ['received', 'screening', 'documents', 'practical', 'technical', 'background', 'hr', ...TAIL];
@@ -225,8 +255,8 @@ export function defaultStages(level: string | null, departmentCode?: string | nu
     return ['received', 'screening', 'documents', 'practical', 'technical', 'background', ...TAIL];
   }
   switch (level) {
-    case 'internship': case 'volunteer': return ['received', 'screening', 'documents', 'hr', ...TAIL];
-    case 'entry': case 'executive': return ['received', 'screening', 'documents', 'written', 'hr', ...TAIL];
+    case 'volunteer': return ['received', 'screening', 'documents', 'hr', ...TAIL];
+    case 'entry': case 'assistant': case 'associate': case 'executive': return ['received', 'screening', 'documents', 'written', 'hr', ...TAIL];
     case 'manager': case 'director':
       return ['received', 'screening', 'documents', 'written', 'domain', 'group', 'technical', 'hr', 'leadership', 'background', ...TAIL];
     case 'vp': case 'c_suite': return [...STAGE_ORDER];
@@ -244,15 +274,20 @@ const STATUS_OF_STAGE: Record<Stage, string> = {
 
 const STATUS_LABEL: Record<string, string> = { draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', closed: 'Closed', filled: 'Filled', withdrawn: 'Cancelled' };
 /** What the office and the public call each state of a vacancy. */
-export function statusLabel(v: { status: string; published?: boolean | null }): string {
-  if (v.status === 'open') return v.published ? 'Published' : 'Approved';
+export function statusLabel(v: { status: string; published?: boolean | null; pausedAt?: unknown; holdReason?: string | null }): string {
+  if (v.status === 'open') {
+    if (v.holdReason) return 'On compliance hold';
+    if (v.pausedAt) return 'Paused';
+    return v.published ? 'Published' : 'Approved';
+  }
   return STATUS_LABEL[v.status] ?? v.status;
 }
 
 /** The desk's status filter. */
 export const STATUS_FILTERS = {
   all: 'All', pending: 'Awaiting approval', draft: 'Draft', submitted: 'Submitted', under_review: 'Under review', approved: 'Approved, not published',
-  published: 'Published', closed: 'Closed', filled: 'Filled', cancelled: 'Cancelled',
+  published: 'Published', paused: 'Paused or on hold', closed: 'Closed', filled: 'Filled', cancelled: 'Cancelled',
+  listings: 'Internship listings (8 seats)',
 } as const;
 
 const ENDED = ['withdrawn', 'closed', 'filled'] as const;
@@ -376,13 +411,27 @@ export const COLUMNS: Column[] = [
   { key: 'salary_max', label: 'Salary to', required: false, help: 'Optional; at least the "from" figure.' },
   { key: 'salary_period', label: 'Salary period', required: false, help: 'month; year; hour; session; engagement' },
   { key: 'opens_on', label: 'Applications open', required: false, help: 'A date, for example 2026-12-01.' },
-  { key: 'closes_on', label: 'Applications close', required: false, help: 'A date on or after the opening date.' },
+  { key: 'closes_on', label: 'First review of applications', required: false, help: 'A date for the first shortlist. The post stays open after it, until every seat has joined or an approver closes it.' },
   { key: 'authorization_ref', label: 'Hiring authorization reference', required: false, help: 'The resolution or approval this hiring rests on.' },
   { key: 'min_age', label: 'Minimum age', required: false, help: 'Blank means 18. Never below 18 for a security post (Private Security Agencies (Regulation) Act, 2005); 16 is possible only for an internship or volunteer post.' },
   { key: 'max_age', label: 'Maximum age', required: false, help: 'Optional.' },
-  { key: 'min_experience', label: 'Minimum years of experience', required: false, help: 'Applicants with less are flagged, not refused.' },
+  { key: 'min_experience', label: 'Minimum years of experience', required: false, help: 'Associate and above: at least 2 (24 months); blank means 2. Assistant and internship: none. Applicants with less are flagged for review, never refused by the system.' },
   { key: 'required_grade', label: 'Required karate grade', required: false, help: 'For example 1st Dan. Applicants below it are flagged.' },
+  // 0149: what the publication gate reads (src/lib/hiring/policy.ts).
+  { key: 'pay_kind', label: 'Paid or unpaid', required: false, help: 'Paid; Unpaid; Paid by milestone. Internships are unpaid unless stated; only an internship or a volunteer post can be unpaid.' },
+  { key: 'duration_months', label: 'Length in months', required: false, help: 'For an internship: 3 to 6, for example "3 to 6" (the default). Optional for other posts.' },
+  { key: 'hours_per_week', label: 'Hours a week', required: false, help: 'An internship is exactly 40, training included (the default).' },
+  { key: 'training_hours', label: 'Training hours a week', required: false, help: 'Part of the weekly hours, not on top of them. Optional.' },
+  { key: 'schedule', label: 'Weekly schedule', required: false, help: 'When the work happens, for example "Monday to Friday, 9.30 to 6". Needed before publication.', long: true },
+  { key: 'acceptance_criteria', label: 'How good work is judged', required: false, help: 'What the work is measured against. Needed before publication.', long: true },
+  { key: 'learning_goals', label: 'Learning goals', required: false, help: 'For an internship: what the intern learns, and the task that shows it. Needed before an unpaid internship is published.', long: true },
+  { key: 'supervisor', label: 'Supervisor', required: false, help: 'The named person who supervises whoever takes the post. Needed before publication.' },
 ];
+
+/** Headings older sheets used, and the column each now means. */
+export const COLUMN_ALIASES: Record<string, string> = { 'applications close': 'closes_on' };
+
+export const PAY_KINDS = { paid: 'Paid', unpaid: 'Unpaid', milestone: 'Paid by milestone' } as const;
 export const headerLabel = (c: Column) => `${c.label}${c.required ? ' *' : ''}`;
 
 /** The blank template: the headings only, so nothing in it can be imported by mistake. */
@@ -434,7 +483,8 @@ export function mapHeader(header: string[]): { index: Record<string, number>; un
   const unknown: string[] = [];
   header.forEach((h, i) => {
     const k = key(String(h).replace(/\*/g, ''));
-    const col = COLUMNS.find((c) => key(c.key) === k || key(c.label) === k);
+    const alias = COLUMN_ALIASES[k];
+    const col = COLUMNS.find((c) => key(c.key) === k || key(c.label) === k || c.key === alias);
     if (col && index[col.key] == null) index[col.key] = i;
     else if (k) unknown.push(String(h).slice(0, 60));
   });
@@ -453,6 +503,10 @@ export interface VacancyFields {
   reportsTo: string; salaryCurrency: string; salaryMinMinor: number | null; salaryMaxMinor: number | null; salaryPeriod: string | null;
   opensOn: string | null; closesOn: string | null; authorizationRef: string | null;
   minAge: number; maxAge: number | null; minExperienceYears: number | null; requiredGrade: string | null;
+  /** 0149: paid, unpaid or by milestone; the internship's length and hours; what the gate reads. */
+  payKind: string; durationMinMonths: number | null; durationMaxMonths: number | null;
+  hoursPerWeek: number | null; trainingHoursPerWeek: number | null;
+  schedule: string | null; acceptanceCriteria: string | null; learningGoals: string | null; supervisorName: string | null;
   /** True when the pay came from an approved pay scale rather than from the sheet. */
   salaryFromScale?: boolean;
   /** Who approved that scale, and when — the salary's approval, since the scale is the approval. */
@@ -484,7 +538,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   if (!clean(raw.department)) errors.push('Department is required.');
   else if (!dept) errors.push(`Department "${clean(raw.department, 80)}" is not on the desk. Add it under Recruitment → Departments, or use one of the listed departments.`);
   else if (dept.active === false) errors.push(`Department "${dept.name}" is switched off on the desk.`);
-  const level = pick(raw.level, LEVELS);
+  const level = pick(raw.level, LEVELS) ?? LEGACY_LEVELS[key(raw.level)] ?? null;
   if (!clean(raw.level)) errors.push('Employment level is required.');
   else if (!level) errors.push(`Employment level "${clean(raw.level, 60)}" is not one of: ${Object.values(LEVELS).join('; ')}.`);
   const type = pick(raw.employment_type, EMPLOYMENT_TYPES);
@@ -512,7 +566,8 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   const description = need('description', 'Job description', 8000, true);
   const responsibilities = need('responsibilities', 'Responsibilities', 8000, true);
   const qualifications = need('qualifications', 'Required qualifications', 8000, true);
-  const experience = need('experience', 'Required experience', 2000, true);
+  // An internship asks for no experience, so a blank says so rather than being refused.
+  const experience = level === 'internship' && !cleanText(raw.experience, 2000) ? 'No experience needed.' : need('experience', 'Required experience', 2000, true);
   const reportsTo = need('reports_to', 'Reports to', 160);
   const currency = (clean(raw.salary_currency, 3) || (inIndia ? 'INR' : '')).toUpperCase();
   const minMinor = majorToMinor(raw.salary_min);
@@ -551,7 +606,46 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   }
   const maxAge = intOf(raw.max_age, 'Maximum age', 16, 80);
   if (maxAge != null && maxAge < minAge) errors.push('The maximum age cannot be below the minimum age.');
-  const minExperienceYears = intOf(raw.min_experience, 'Minimum years of experience', 0, 50);
+  // THE EXPERIENCE FLOOR (owner, 25 December 2026): Associate and above need at
+  // least 24 months, so a blank means 2 years and less is refused; an Assistant
+  // post and an internship ask for none.
+  let minExperienceYears = intOf(raw.min_experience, 'Minimum years of experience', 0, 50);
+  const floorYears = experienceFloorMonths(level) / 12;
+  if (level === 'assistant' && minExperienceYears) {
+    errors.push(`An Assistant post has no experience minimum: ${PREFERRED_MONTHS.assistant} months is preferred, not required. Leave it blank, or choose Associate, which needs 2 years.`);
+  } else if (level === 'internship' && minExperienceYears) {
+    errors.push('An internship cannot ask for experience. Leave the minimum blank.');
+  } else if (floorYears && minExperienceYears == null) {
+    minExperienceYears = floorYears;
+  } else if (floorYears && minExperienceYears != null && minExperienceYears < floorYears) {
+    errors.push(`${LEVELS[level as Level]} posts need at least ${floorYears} years (${floorYears * 12} months) of relevant experience; this one asks for ${minExperienceYears}. Raise it, or choose Assistant.`);
+  }
+  // Paid or unpaid, and an internship's terms (src/lib/hiring/policy.ts).
+  const payKindText = clean(raw.pay_kind, 30);
+  const payKind = payKindText ? pick(payKindText, PAY_KINDS) : (level === 'internship' ? 'unpaid' : 'paid');
+  if (!payKind) errors.push('Paid or unpaid must be Paid, Unpaid or Paid by milestone.');
+  else if (payKind === 'unpaid' && level !== 'internship' && level !== 'volunteer') errors.push('Only an internship or a volunteer post can be unpaid. A job is paid.');
+  else if (payKind === 'unpaid' && !inIndia) errors.push(`An unpaid ${level === 'internship' ? 'internship' : 'post'} outside India waits until that country's law is confirmed to allow one. Make it paid.`);
+  const durationText = clean(raw.duration_months, 20);
+  let durationMinMonths: number | null = null;
+  let durationMaxMonths: number | null = null;
+  if (durationText) {
+    const m = /^(\d{1,2})(?:\s*(?:to|-|–|—)\s*(\d{1,2}))?$/i.exec(durationText.replace(/\s*months?$/i, ''));
+    if (!m) errors.push(`Length in months must be a number or a range such as "3 to 6" (it says "${durationText}").`);
+    else { durationMinMonths = Number(m[1]); durationMaxMonths = Number(m[2] ?? m[1]); }
+  } else if (level === 'internship') {
+    durationMinMonths = INTERNSHIP.minMonths;
+    durationMaxMonths = INTERNSHIP.maxMonths;
+  }
+  if (durationMinMonths != null && durationMaxMonths != null && durationMinMonths > durationMaxMonths) errors.push('The shortest length cannot be longer than the longest.');
+  if (level === 'internship' && durationMinMonths != null && (durationMinMonths < INTERNSHIP.minMonths || (durationMaxMonths ?? 0) > INTERNSHIP.maxMonths)) {
+    errors.push(`An internship lasts ${INTERNSHIP.minMonths} to ${INTERNSHIP.maxMonths} months.`);
+  }
+  const hoursPerWeek = intOf(raw.hours_per_week, 'Hours a week', 1, 60) ?? (level === 'internship' ? INTERNSHIP.hoursPerWeek : null);
+  if (level === 'internship' && hoursPerWeek !== INTERNSHIP.hoursPerWeek) errors.push(`An internship is exactly ${INTERNSHIP.hoursPerWeek} hours a week, training included.`);
+  const trainingHoursPerWeek = intOf(raw.training_hours, 'Training hours a week', 0, 59);
+  if (trainingHoursPerWeek != null && hoursPerWeek != null && trainingHoursPerWeek >= hoursPerWeek) errors.push('Training is part of the weekly hours, so it must be fewer than them.');
+  if (level === 'internship' && type && type !== 'intern' && type !== 'apprentice') errors.push('An internship is engaged as an internship (or an apprenticeship), not as a job.');
   let requiredGrade: string | null = null;
   if (clean(raw.required_grade)) {
     const g = parseGrade(raw.required_grade);
@@ -576,7 +670,17 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   let payHi = hi;
   let payCurrency = currency || 'INR';
   let payPeriod: string | null = period ? String(period) : null;
-  if (dept && level) {
+  if (payKind === 'unpaid' && anySalary) errors.push('An unpaid post has no pay: leave the salary blank, or make it paid.');
+  // No fee, no deposit, no promise of a job in an internship's wording.
+  if (level === 'internship') {
+    const words = internshipProblems({
+      level, title, description, responsibilities, qualifications, experience, skills: cleanText(raw.skills, 4000),
+      schedule: cleanText(raw.schedule, 1000), learningGoals: cleanText(raw.learning_goals, 3000),
+    });
+    // The wording is refused as it is typed; length and hours are checked above, the rest at publication.
+    for (const p of words) if (p.code === 'fees' || p.code === 'guarantee' || p.code === 'experience') errors.push(p.text);
+  }
+  if (dept && level && payKind !== 'unpaid') {
     const scale = scaleFor({ level: String(level), departmentCode: dept.code, international }, scales);
     if (scale) {
       if (!anySalary) {
@@ -607,6 +711,9 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
       salaryPeriod: payPeriod, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
       authorizationRef: clean(raw.authorization_ref, 160) || null,
       minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale, scaleApprovedBy, scaleApprovedAt,
+      payKind: String(payKind), durationMinMonths, durationMaxMonths, hoursPerWeek, trainingHoursPerWeek,
+      schedule: cleanText(raw.schedule, 1000) || null, acceptanceCriteria: cleanText(raw.acceptance_criteria, 2000) || null,
+      learningGoals: cleanText(raw.learning_goals, 3000) || null, supervisorName: clean(raw.supervisor, 160) || null,
     },
   };
 }
@@ -614,7 +721,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
 /** A vacancy as the form's values, to correct a draft. */
 export function formValuesOf(v: any, departmentName?: string | null): Record<string, string> {
   return {
-    title: v.title ?? '', department: departmentName ?? '', level: LEVELS[v.level as Level] ?? v.level ?? '',
+    title: v.title ?? '', department: departmentName ?? '', level: levelLabel(v.level) || (v.level ?? ''),
     employment_type: EMPLOYMENT_TYPES[v.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? v.employmentType ?? '',
     openings: String(v.openings ?? ''), country: v.country ?? 'India', state: v.state ?? '', city: v.city ?? '',
     work_arrangement: WORK_ARRANGEMENTS[v.workArrangement as keyof typeof WORK_ARRANGEMENTS] ?? '',
@@ -624,6 +731,10 @@ export function formValuesOf(v: any, departmentName?: string | null): Record<str
     salary_period: v.salaryPeriod ?? '', opens_on: v.opensOn ?? '', closes_on: v.closesOn ?? '', authorization_ref: v.authorizationRef ?? '',
     min_age: v.minAge != null ? String(v.minAge) : '', max_age: v.maxAge != null ? String(v.maxAge) : '',
     min_experience: v.minExperienceYears != null ? String(v.minExperienceYears) : '', required_grade: v.requiredGrade ?? '',
+    pay_kind: PAY_KINDS[v.payKind as keyof typeof PAY_KINDS] ?? '',
+    duration_months: v.durationMinMonths != null ? (v.durationMaxMonths != null && v.durationMaxMonths !== v.durationMinMonths ? `${v.durationMinMonths} to ${v.durationMaxMonths}` : String(v.durationMinMonths)) : '',
+    hours_per_week: v.hoursPerWeek != null ? String(v.hoursPerWeek) : '', training_hours: v.trainingHoursPerWeek != null ? String(v.trainingHoursPerWeek) : '',
+    schedule: v.schedule ?? '', acceptance_criteria: v.acceptanceCriteria ?? '', learning_goals: v.learningGoals ?? '', supervisor: v.supervisorName ?? '',
   };
 }
 
@@ -644,7 +755,9 @@ export interface PayScale {
 
 /** The approved scale that covers a post: one for its department first, then one for its level. */
 export function scaleFor(post: { level: string; departmentCode: string; international: boolean }, scales: PayScale[]): PayScale | null {
-  const approved = scales.filter((x) => x.status === 'approved' && x.level === post.level);
+  // A scale saved under a retired level name ("entry") covers the level it became (Assistant).
+  const want = levelKey(post.level) ?? post.level;
+  const approved = scales.filter((x) => x.status === 'approved' && (levelKey(x.level) ?? x.level) === want);
   const pick = (dept: boolean, appliesTo: string) => approved.find((x) => (dept ? x.departmentCode === post.departmentCode : !x.departmentCode) && x.appliesTo === appliesTo);
   // An international post is paid on the international scale (the owner's "global
   // best") before any scale written for posts in India; a post in India never is.
@@ -815,6 +928,15 @@ function fieldColumns(f: VacancyFields) {
     opensOn: f.opensOn,
     closesOn: f.closesOn,
     dedupeKey: dedupeKey(f),
+    payKind: f.payKind,
+    durationMinMonths: f.durationMinMonths,
+    durationMaxMonths: f.durationMaxMonths,
+    hoursPerWeek: f.hoursPerWeek,
+    trainingHoursPerWeek: f.trainingHoursPerWeek,
+    schedule: f.schedule,
+    acceptanceCriteria: f.acceptanceCriteria,
+    learningGoals: f.learningGoals,
+    supervisorName: f.supervisorName,
   };
 }
 
@@ -889,6 +1011,16 @@ export async function updateDraftVacancy(db: DB, ctx: AuditContext, vacancyId: n
   const set: Record<string, unknown> = { ...fieldColumns(fields), departmentId: ids.get(fields.departmentCode)!, updatedAt: new Date() };
   if (salaryChanged || fields.salaryFromScale) Object.assign(set, salaryApproval(fields));
   const [row] = await db.update(w.vacancies).set(set).where(eq(w.vacancies.id, vacancyId)).returning();
+  // A confirmation is of what the post said when it was given: a corrected draft is confirmed again.
+  const confirmed: any[] = await db.selectDistinctOn([w.vacancyReadiness.aspect], { aspect: w.vacancyReadiness.aspect, state: w.vacancyReadiness.state })
+    .from(w.vacancyReadiness).where(eq(w.vacancyReadiness.vacancyId, vacancyId)).orderBy(w.vacancyReadiness.aspect, desc(w.vacancyReadiness.id));
+  const undo = confirmed.filter((c) => c.state === 'confirmed');
+  if (undo.length) {
+    await db.insert(w.vacancyReadiness).values(undo.map((c) => ({
+      vacancyId, aspect: c.aspect, state: 'withdrawn', note: 'The draft was corrected: confirm again.',
+      actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label,
+    })));
+  }
   await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { title: v.title, openings: v.openings }, newValue: { title: row.title, openings: row.openings, salaryReset: salaryChanged } });
   return row;
 }
@@ -1196,9 +1328,16 @@ export const ACTIONS = {
   close: { from: ['open'], to: 'closed', needs: 'hiring:decide', label: 'Close' },
   fill: { from: ['open'], to: 'filled', needs: 'hiring:decide', label: 'Mark filled' },
   cancel: { from: ['draft', 'submitted', 'under_review', 'open'], to: 'withdrawn', needs: 'hiring:decide', label: 'Cancel' },
+  reopen: { from: ['closed', 'filled'], to: 'open', needs: 'hiring:decide', label: 'Reopen' },
 } as const;
 export type Action = keyof typeof ACTIONS;
 export const BULK_LIMIT = 200;
+/**
+ * The acts that need a reason on record. A post recruits until its headcount
+ * joins or an authorised person closes it with a logged reason (owner,
+ * 25 December 2026); returning and cancelling were already explained.
+ */
+export const NEEDS_REASON: Action[] = ['return', 'cancel', 'close', 'fill', 'reopen'];
 
 /** Which actions a vacancy in this state offers to this principal. */
 export function actionsFor(v: { status: string; published?: boolean | null }, principal: Principal | null | undefined): Action[] {
@@ -1227,16 +1366,52 @@ export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], a
   if (!list.length) throw new RecruitmentError('none', 'Choose at least one vacancy.');
   if (list.length > BULK_LIMIT) throw new RecruitmentError('too_many', `At most ${BULK_LIMIT} vacancies at a time.`);
   const reason = clean(note, 300);
-  if ((action === 'return' || action === 'cancel') && !reason) throw new RecruitmentError('note', 'Say why: the person who drafted it reads the reason.');
+  if (NEEDS_REASON.includes(action) && !reason) {
+    throw new RecruitmentError('note', action === 'return' || action === 'cancel'
+      ? 'Say why: the person who drafted it reads the reason.'
+      : 'Say why: a post is closed, filled or reopened only with a reason on record.');
+  }
   const now = new Date();
   const set: Record<string, unknown> = { status: a.to, updatedAt: now };
   const where: any[] = [inArray(w.vacancies.id, list), inArray(w.vacancies.status, a.from as any)];
+  // What was on the careers page before this act, so the feeds can be told it left.
+  const wasLive: any[] = ['close', 'fill', 'cancel', 'return', 'unpublish'].includes(action)
+    ? await db.select({ id: w.vacancies.id }).from(w.vacancies).where(and(inArray(w.vacancies.id, list), eq(w.vacancies.published, true)))
+    : [];
+  // THE PUBLICATION GATE (owner, 25 December 2026): only a post whose work,
+  // supervisor, budget and compliance are confirmed is published. The others
+  // are left where they are, with what each still needs.
+  const blocked: Array<{ id: number; reference: string; needs: string[] }> = [];
+  if (action === 'publish') {
+    const candidates: any[] = await db.select({ id: w.vacancies.id, reference: w.vacancies.reference }).from(w.vacancies)
+      .where(and(inArray(w.vacancies.id, list), eq(w.vacancies.status, 'open'), eq(w.vacancies.published, false)));
+    const check = await publicationCheck(db, candidates.map((c) => c.id));
+    const ready = candidates.filter((c) => check.get(c.id)?.ready).map((c) => c.id);
+    for (const c of candidates) if (!check.get(c.id)?.ready) blocked.push({ id: c.id, reference: c.reference, needs: check.get(c.id)?.needs ?? [] });
+    where[0] = inArray(w.vacancies.id, ready.length ? ready : [0]);
+  }
   if (action === 'submit') set.submittedAt = now;
   if (action === 'approve') { set.approvedByUserId = ctx.principal.userId ?? null; set.approvedAt = now; }
   if (action === 'publish') { delete set.status; set.published = true; set.publishedAt = now; where.push(eq(w.vacancies.published, false), sql`${w.vacancies.slug} is not null`); }
   if (action === 'unpublish') { delete set.status; set.published = false; where.push(eq(w.vacancies.published, true)); }
   if (['close', 'fill', 'cancel', 'return'].includes(action)) set.published = false;
   if (action === 'return') { set.approvedByUserId = null; set.approvedAt = null; }
+  if (action === 'close' || action === 'fill' || action === 'cancel') {
+    Object.assign(set, { closedReason: reason, closedAt: now, closedByUserId: ctx.principal.userId ?? null, closedManually: true });
+  }
+  if (action === 'reopen') {
+    // A post whose every seat has joined has nothing to recruit for: add seats first.
+    const closedOnes: any[] = await db.select({ id: w.vacancies.id, reference: w.vacancies.reference, openings: w.vacancies.openings }).from(w.vacancies)
+      .where(and(inArray(w.vacancies.id, list), inArray(w.vacancies.status, ['closed', 'filled'] as any)));
+    const seats = await seatCounts(db, closedOnes.map((c) => c.id));
+    const full = closedOnes.filter((c) => (seats.get(c.id)?.joined ?? 0) >= Number(c.openings ?? 0));
+    for (const c of full) blocked.push({ id: c.id, reference: c.reference, needs: ['Every seat has joined. Add seats to the post first, then reopen it.'] });
+    if (full.length) where.push(notInArray(w.vacancies.id, full.map((c) => c.id)));
+    Object.assign(set, { published: false, closedReason: null, closedAt: null, closedByUserId: null, closedManually: false, mergedIntoVacancyId: null });
+    // A specialisation has one live internship listing at a time.
+    where.push(sql`not (${w.vacancies.policyListing} and exists (select 1 from vacancies x where x.policy_listing
+      and x.specialisation_code = ${w.vacancies.specialisationCode} and x.id <> ${w.vacancies.id} and x.status not in ('withdrawn', 'closed', 'filled')))`);
+  }
   const moved: any[] = await db.update(w.vacancies).set(set).where(and(...where))
     .returning({ id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title });
   if (moved.length) {
@@ -1254,9 +1429,21 @@ export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], a
         payload: { reference: v.reference, title: v.title }, classification: 'official' as any,
         actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label, occurredAt: now, publishedAt: now,
       })));
+      // An 8-seat internship listing takes in the older posts of its specialisation nobody applied to (H-1).
+      await mergeOnPublish(db, ctx, moved.map((v) => v.id));
+    }
+    // The advert left the careers page: every copy of it is told (Hiring.md: "remove closed posts from distribution").
+    const left = new Set(wasLive.map((x) => x.id));
+    const gone = moved.filter((v) => left.has(v.id));
+    if (gone.length) {
+      await db.insert(s.domainEvents).values(gone.map((v) => ({
+        eventType: 'VACANCY_DISTRIBUTION_CHANGED', entityType: 'vacancy', entityId: String(v.id),
+        payload: { reference: v.reference, state: action === 'unpublish' || action === 'return' ? 'unpublished' : a.to }, classification: 'official' as any,
+        actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label, occurredAt: now, publishedAt: now,
+      })));
     }
   }
-  return { moved: moved.length, skipped: list.length - moved.length };
+  return { moved: moved.length, skipped: list.length - moved.length, blocked };
 }
 
 /** Approve a vacancy's salary — a separate act from approving the vacancy. */
@@ -1292,6 +1479,8 @@ export async function deskVacancies(db: DB, principal: Principal, opts: { status
   else if (opts.status === 'approved') conds.push(eq(w.vacancies.status, 'open'), eq(w.vacancies.published, false));
   else if (opts.status === 'cancelled') conds.push(eq(w.vacancies.status, 'withdrawn'));
   else if (opts.status === 'pending') conds.push(inArray(w.vacancies.status, ['submitted', 'under_review'] as any));
+  else if (opts.status === 'paused') conds.push(eq(w.vacancies.status, 'open'), or(isNotNull(w.vacancies.pausedAt), isNotNull(w.vacancies.holdReason)));
+  else if (opts.status === 'listings') conds.push(eq(w.vacancies.policyListing, true));
   else if (opts.status && opts.status in STATUS_FILTERS && opts.status !== 'all') conds.push(eq(w.vacancies.status, opts.status as any));
   if (opts.importId) conds.push(eq(w.vacancies.importId, opts.importId));
   const q = clean(opts.q, 80);
@@ -1304,6 +1493,7 @@ export async function deskVacancies(db: DB, principal: Principal, opts: { status
     state: w.vacancies.state, city: w.vacancies.city, country: w.vacancies.country, salaryStatus: w.vacancies.salaryStatus,
     salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor, salaryCurrency: w.vacancies.salaryCurrency,
     salaryPeriod: w.vacancies.salaryPeriod, departmentName: departments.name,
+    pausedAt: w.vacancies.pausedAt, holdReason: w.vacancies.holdReason, payKind: w.vacancies.payKind, policyListing: w.vacancies.policyListing,
     applications: sql<number>`(select count(*)::int from job_applications ja where ja.vacancy_id = ${w.vacancies.id})`,
   }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId));
   const rows = await (where ? base.where(where) : base).orderBy(desc(w.vacancies.id)).limit(DESK_PAGE).offset((page - 1) * DESK_PAGE);
@@ -1387,6 +1577,7 @@ export async function deskApplicants(db: DB, principal: Principal, vacancyId: nu
     status: w.jobApplications.status, stage: w.jobApplications.stage, createdAt: w.jobApplications.createdAt,
     dateOfBirth: w.jobApplications.dateOfBirth, karateGrade: w.jobApplications.karateGrade,
     fitScore: w.jobApplications.fitScore, fitNotes: w.jobApplications.fitNotes, meetsRequirements: w.jobApplications.meetsRequirements,
+    waitlistedAt: w.jobApplications.waitlistedAt, termsSnapshot: w.jobApplications.termsSnapshot,
   }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId))
     .orderBy(sql`${w.jobApplications.fitScore} desc nulls last`, desc(w.jobApplications.id)).limit(500);
   const ids = apps.map((a) => a.id);
@@ -1454,75 +1645,130 @@ export async function hiringDashboard(db: DB, principal: Principal) {
 }
 
 // ─── The public careers portal ──────────────────────────────────────────────
+//
+// What is DISTRIBUTED (src/lib/hiring/policy.ts isDistributed): an MMAKF post
+// that is approved, published, not paused and not on hold. The careers list,
+// each job page, the sitemap and the job markup read this one condition, so a
+// post leaves all of them in the same moment. A date never takes a post off:
+// it recruits until its headcount joins or an approver closes it (owner,
+// 25 December 2026). Karate India Network's posts are hired on the same desk
+// and are never shown here.
 
-export interface CareersFilters { q?: string; dept?: string; state?: string; level?: string; type?: string; arrangement?: string; international?: string; sort?: string; page?: number | string }
+export interface CareersFilters { q?: string; dept?: string; state?: string; level?: string; type?: string; arrangement?: string; international?: string; pay?: string; sort?: string; page?: number | string }
 export const CAREERS_PAGE = 20;
 /** How the careers page can order its results; the first is the default. */
-export const CAREERS_SORTS = { closing: 'Closing soonest', newest: 'Newest first', openings: 'Most openings' } as const;
+export const CAREERS_SORTS = { newest: 'Newest first', openings: 'Most seats', title: 'A to Z' } as const;
 
-function publicWhere(f: CareersFilters, today: string) {
-  const conds: any[] = [eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true), or(isNull(w.vacancies.closesOn), gte(w.vacancies.closesOn, today))];
+/** The one condition every public reader of a post shares. */
+export function distributedWhere() {
+  return and(eq(w.vacancies.status, 'open'), eq(w.vacancies.published, true), eq(w.vacancies.org, 'mmakf'),
+    isNull(w.vacancies.pausedAt), isNull(w.vacancies.holdReason));
+}
+
+function publicWhere(f: CareersFilters) {
+  const conds: any[] = [distributedWhere()];
   const q = clean(f.q, 80);
   // Short columns only: a search must not read every description of 100,000 posts.
   if (q) conds.push(or(sql`${w.vacancies.title} ilike ${likeAny(q)}`, sql`${w.vacancies.city} ilike ${likeAny(q)}`, sql`${w.vacancies.state} ilike ${likeAny(q)}`, sql`${departments.name} ilike ${likeAny(q)}`));
   if (f.dept) conds.push(eq(departments.code, clean(f.dept, 30).toUpperCase()));
   if (f.state) conds.push(eq(w.vacancies.state, clean(f.state, 80)));
-  if (f.level && f.level in LEVELS) conds.push(eq(w.vacancies.level, f.level));
+  const level = levelKey(f.level);
+  if (level) conds.push(level === 'assistant' ? inArray(w.vacancies.level, ['assistant', 'entry']) : eq(w.vacancies.level, level));
   if (f.type && f.type in EMPLOYMENT_TYPES) conds.push(eq(w.vacancies.employmentType, f.type as any));
   if (f.arrangement && f.arrangement in WORK_ARRANGEMENTS) conds.push(eq(w.vacancies.workArrangement, f.arrangement));
   if (f.international === 'yes') conds.push(eq(w.vacancies.international, true));
+  // "Paid" means any post that pays, by the month or by the milestone.
+  if (f.pay === 'paid') conds.push(inArray(w.vacancies.payKind, ['paid', 'milestone']));
+  else if (f.pay && f.pay in PAY_KINDS) conds.push(eq(w.vacancies.payKind, f.pay));
   return and(...conds);
 }
 
 const PUBLIC_COLUMNS = {
+  id: w.vacancies.id,
   reference: w.vacancies.reference, title: w.vacancies.title, slug: w.vacancies.slug, summary: w.vacancies.summary,
-  openings: w.vacancies.openings, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, level: w.vacancies.level,
+  openings: w.vacancies.openings, opensOn: w.vacancies.opensOn, level: w.vacancies.level,
   employmentType: w.vacancies.employmentType, location: w.vacancies.location, state: w.vacancies.state, city: w.vacancies.city,
   country: w.vacancies.country, workArrangement: w.vacancies.workArrangement, international: w.vacancies.international,
   salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
-  salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+  salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod, payKind: w.vacancies.payKind,
+  durationMinMonths: w.vacancies.durationMinMonths, durationMaxMonths: w.vacancies.durationMaxMonths, hoursPerWeek: w.vacancies.hoursPerWeek,
   departmentName: departments.name, departmentCode: departments.code, publishedAt: w.vacancies.publishedAt,
 };
 
-/** A public row: the pay as the public may see it, and never the raw figures. */
-function publicRow(r: any) {
-  const { salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod, ...rest } = r;
-  return { ...rest, salary: salaryText({ salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod }) };
+/** What the public reads for pay: unpaid said as such, otherwise only an approved figure. */
+export function payText(v: { payKind?: string | null; salaryStatus?: string | null; salaryMinMinor?: number | null; salaryMaxMinor?: number | null; salaryCurrency?: string | null; salaryPeriod?: string | null }): string {
+  if (v.payKind === 'unpaid') return 'Unpaid';
+  return salaryText(v);
 }
 
-/** The careers page's search: published, open, not past their closing date; twenty to a page. */
-export async function careersSearch(db: DB, f: CareersFilters = {}, now: Date = new Date()) {
-  const today = istToday(now);
-  const where = publicWhere(f, today);
+/** An internship's length, as a reader needs it: "3 to 6 months". */
+export function lengthText(v: { durationMinMonths?: number | null; durationMaxMonths?: number | null }): string | null {
+  const lo = v.durationMinMonths;
+  const hi = v.durationMaxMonths;
+  if (lo == null && hi == null) return null;
+  if (lo != null && hi != null && lo !== hi) return `${lo} to ${hi} months`;
+  const n = lo ?? hi!;
+  return `${n} ${n === 1 ? 'month' : 'months'}`;
+}
+
+/** A public row: the pay as the public may see it, never the raw figures, and the internal id kept back. */
+function publicRow(r: any, seats?: { joined: number; reserved: number }) {
+  const { id: _id, salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod, ...rest } = r;
+  const c = seats ?? { joined: 0, reserved: 0 };
+  const total = Math.max(0, Number(r.openings ?? 0));
+  return {
+    ...rest,
+    level: levelKey(r.level) ?? r.level,
+    salary: payText({ payKind: r.payKind, salaryStatus, salaryMinMinor, salaryMaxMinor, salaryCurrency, salaryPeriod }),
+    seatsJoined: c.joined,
+    seatsReserved: c.reserved,
+    seatsAvailable: Math.max(0, total - c.joined - c.reserved),
+    length: lengthText(r),
+  };
+}
+
+/** The careers page's search: every distributed post, twenty to a page. */
+export async function careersSearch(db: DB, f: CareersFilters = {}, _now: Date = new Date()) {
+  const where = publicWhere(f);
   const page = Math.max(1, Math.min(5000, Math.trunc(Number(f.page) || 1)));
-  const order = f.sort === 'newest' ? [sql`${w.vacancies.publishedAt} desc nulls last`, desc(w.vacancies.id)]
-    : f.sort === 'openings' ? [desc(w.vacancies.openings), asc(w.vacancies.title), asc(w.vacancies.id)]
-    : [sql`${w.vacancies.closesOn} asc nulls last`, asc(w.vacancies.title), asc(w.vacancies.id)];
-  const rows = await db.select(PUBLIC_COLUMNS).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
+  const order = f.sort === 'openings' ? [desc(w.vacancies.openings), asc(w.vacancies.title), asc(w.vacancies.id)]
+    : f.sort === 'title' ? [asc(w.vacancies.title), asc(w.vacancies.id)]
+    : [sql`${w.vacancies.publishedAt} desc nulls last`, desc(w.vacancies.id)];
+  const rows: any[] = await db.select(PUBLIC_COLUMNS).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
     .where(where).orderBy(...order).limit(CAREERS_PAGE).offset((page - 1) * CAREERS_PAGE);
+  const seats = await seatCounts(db, rows.map((r) => r.id));
   const [{ n, openings }] = await db.select({ n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
     .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(where);
   // The filters offer only what is actually advertised.
-  const all = publicWhere({}, today);
+  const all = publicWhere({});
   const depts = await db.select({ code: departments.code, name: departments.name, n: sql<number>`count(*)::int` })
     .from(w.vacancies).innerJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(all)
     .groupBy(departments.code, departments.name).orderBy(asc(departments.name));
   const states = await db.select({ state: w.vacancies.state, n: sql<number>`count(*)::int` })
     .from(w.vacancies).where(and(all, sql`${w.vacancies.state} is not null`)).groupBy(w.vacancies.state).orderBy(asc(w.vacancies.state));
-  const levels = await db.select({ level: w.vacancies.level, n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
+  const levelRows: any[] = await db.select({ level: w.vacancies.level, n: sql<number>`count(*)::int`, openings: sql<number>`coalesce(sum(${w.vacancies.openings}), 0)::int` })
     .from(w.vacancies).where(and(all, sql`${w.vacancies.level} is not null`)).groupBy(w.vacancies.level);
+  const byLevel = new Map<string, { level: string; n: number; openings: number }>();
+  for (const l of levelRows) {
+    const k = levelKey(l.level);
+    if (!k) continue;
+    const had = byLevel.get(k) ?? { level: k, n: 0, openings: 0 };
+    byLevel.set(k, { level: k, n: had.n + Number(l.n), openings: had.openings + Number(l.openings) });
+  }
+  const [unpaid] = await db.select({ n: sql<number>`count(*)::int` }).from(w.vacancies).where(and(all, eq(w.vacancies.payKind, 'unpaid')));
   return {
-    rows: (rows as any[]).map(publicRow), total: Number(n), openings: Number(openings), page,
+    rows: rows.map((r) => publicRow(r, seats.get(r.id))), total: Number(n), openings: Number(openings), page,
     pages: Math.max(1, Math.ceil(Number(n) / CAREERS_PAGE)), depts: depts as any[], states: states as any[],
     // In the catalogue's order, intern to C-suite, so the quick filters read as a ladder.
-    levels: (levels as any[]).filter((l) => l.level in LEVELS).sort((a, b) => Object.keys(LEVELS).indexOf(a.level) - Object.keys(LEVELS).indexOf(b.level)),
+    levels: [...byLevel.values()].sort((a, b) => Object.keys(LEVELS).indexOf(a.level) - Object.keys(LEVELS).indexOf(b.level)),
+    unpaid: Number(unpaid?.n ?? 0),
   };
 }
 
 /**
- * One advertised vacancy with everything the job page shows. The same two
- * conditions as publicVacancy() and the sitemap — published and open — so a
- * post leaves the sitemap in the query that stops its page rendering.
+ * One advertised vacancy with everything the job page shows. The same
+ * condition as the list and the sitemap (distributedWhere), so a post leaves
+ * the sitemap in the query that stops its page rendering.
  */
 export async function careerVacancy(db: DB, slug: string) {
   const [r] = await db.select({
@@ -1531,36 +1777,47 @@ export async function careerVacancy(db: DB, slug: string) {
     qualifications: w.vacancies.qualifications, experience: w.vacancies.experience, skills: w.vacancies.skills, reportsTo: w.vacancies.reportsTo,
     stages: w.vacancies.stages, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge,
     minExperienceYears: w.vacancies.minExperienceYears, requiredGrade: w.vacancies.requiredGrade,
+    trainingHoursPerWeek: w.vacancies.trainingHoursPerWeek, schedule: w.vacancies.schedule,
+    acceptanceCriteria: w.vacancies.acceptanceCriteria, learningGoals: w.vacancies.learningGoals,
+    cohortLabel: w.vacancies.cohortLabel, cohortStartsOn: w.vacancies.cohortStartsOn, updatedAt: w.vacancies.updatedAt,
   }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
-    .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), eq(w.vacancies.published, true), eq(w.vacancies.status, 'open'))).limit(1);
+    .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), distributedWhere())).limit(1);
   if (!r) return null;
+  const seats = await seatCounts(db, [r.id]);
   // The approved pay as figures, for the page's JobPosting markup (Google for
-  // Jobs): the same pay the page states in words, and nothing while unapproved.
-  const schemaPay = r.salaryStatus === 'approved' && r.salaryMinMinor != null && r.salaryCurrency && r.salaryPeriod
+  // Jobs): the same pay the page states in words, and nothing while unapproved
+  // or when the post is unpaid.
+  const schemaPay = r.payKind !== 'unpaid' && r.salaryStatus === 'approved' && r.salaryMinMinor != null && r.salaryCurrency && r.salaryPeriod
     ? { currency: String(r.salaryCurrency), min: Number(r.salaryMinMinor) / 100, max: Number(r.salaryMaxMinor ?? r.salaryMinMinor) / 100, period: String(r.salaryPeriod) }
     : null;
-  return { ...publicRow(r), schemaPay };
+  return { ...publicRow(r, seats.get(r.id)), schemaPay };
 }
 
 /**
- * Every advertised post's address, for the sitemap: the same two conditions
- * careerVacancy() renders a page on (published and open), with no cap — the
- * shared list stopped at 200, so most posts never reached the sitemap. One
- * short column, so the read stays cheap however many posts there are, and the
- * sitemap itself is cached at the edge for a day.
+ * Every advertised post's address, for the sitemap: the same condition the
+ * job page renders on, with no cap — the shared list stopped at 200, so most
+ * posts never reached the sitemap. One short column, so the read stays cheap
+ * however many posts there are, and the sitemap itself is cached at the edge
+ * for a day. Its date is when the post last changed, never the day the
+ * sitemap was read.
  */
 export async function careerSlugs(db: DB): Promise<string[]> {
-  const rows = await db.select({ slug: w.vacancies.slug }).from(w.vacancies)
-    .where(and(eq(w.vacancies.published, true), eq(w.vacancies.status, 'open')))
+  return (await careerSitemap(db)).map((x) => x.slug);
+}
+export async function careerSitemap(db: DB): Promise<Array<{ slug: string; lastmod: string | null }>> {
+  const rows = await db.select({ slug: w.vacancies.slug, updatedAt: w.vacancies.updatedAt }).from(w.vacancies)
+    .where(distributedWhere())
     .orderBy(asc(w.vacancies.id)).limit(45_000);
-  return (rows as any[]).map((x) => x.slug).filter(Boolean);
+  return (rows as any[]).filter((x) => x.slug).map((x) => ({ slug: x.slug, lastmod: x.updatedAt ? new Date(x.updatedAt).toISOString().slice(0, 10) : null }));
 }
 
-/** Whether the job page takes applications today, and if not, why. */
-export function applicationWindow(v: { opensOn?: string | null; closesOn?: string | null }, now: Date = new Date()): { open: boolean; reason: string | null } {
+/**
+ * Whether the job page takes applications today, and if not, why. A post not
+ * yet open says when it opens; nothing else on the calendar stops it.
+ */
+export function applicationWindow(v: { opensOn?: string | null }, now: Date = new Date()): { open: boolean; reason: string | null } {
   const today = istToday(now);
   if (v.opensOn && v.opensOn > today) return { open: false, reason: `Applications open on ${v.opensOn}.` };
-  if (v.closesOn && v.closesOn < today) return { open: false, reason: `Applications closed on ${v.closesOn}.` };
   return { open: true, reason: null };
 }
 
@@ -1585,7 +1842,7 @@ export const PROPOSAL_NOTE = 'Proposal drafted by Claude on the owner\'s instruc
 const SEC_EXP = 'service in the armed forces, the central armed police forces, the state police or a licensed security agency';
 export const SECURITY_PROPOSAL: Array<Record<string, string>> = [
   {
-    title: 'Security Officer — Events and Venues', level: LEVELS.entry, employment_type: 'Contract', openings: '100', work_arrangement: WORK_ARRANGEMENTS.field,
+    title: 'Security Officer — Events and Venues', level: LEVELS.assistant, employment_type: 'Contract', openings: '100', work_arrangement: WORK_ARRANGEMENTS.field,
     min_age: '18', min_experience: '0', reports_to: 'Security Supervisor',
     description: 'Keep athletes, officials, children and spectators safe at MMAKF championships, gradings, camps and seminars across India: access control, crowd management, accreditation checks and first response.',
     responsibilities: 'Control entry and accreditation at venues; manage crowds and queues; patrol the venue and report hazards; give first aid and call the emergency services; follow the federation\'s safeguarding rules around children; write incident reports.',

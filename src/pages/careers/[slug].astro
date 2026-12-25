@@ -35,8 +35,14 @@
 // arranged, and can withdraw. The link is shown on screen; it is emailed too
 // when the federation mailbox is connected, and the page says which happened.
 //
-// PAY is shown only once approved (src/db/recruitment.ts salaryText); until
-// then the post says "To be confirmed".
+// PAY is shown only once approved (src/db/recruitment.ts payText); until
+// then the post says "To be confirmed". An unpaid internship says so before
+// anything else on the page, and takes an application only with a separate,
+// unticked box confirming it (src/lib/hiring/policy.ts ACKNOWLEDGEMENTS).
+//
+// NO DATE CLOSES A POST. The page shows the seats still free; the post leaves
+// this page, the list, the sitemap and the job markup together when its seats
+// are filled, or when it is paused, put on hold or closed by an approver.
 
 export const prerender = false;
 
@@ -49,9 +55,12 @@ import { rateLimit } from '@/lib/ratelimit';
 import { identify } from '@/lib/session';
 import { applyForVacancy, isWorkforceError } from '@/db/workforce';
 import {
-  careerVacancy, applicationWindow, completeApplication,
-  LEVELS, EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, STAGE_NEXT, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
+  careerVacancy, applicationWindow, completeApplication, levelLabel,
+  EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, STAGE_NEXT, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
+import {
+  INTERNSHIP_TERMS, UNPAID_NOTICE, ACKNOWLEDGEMENTS, acknowledgement, WHAT_COUNTS, PREFERRED_MONTHS, seatSummary, seatLine,
+} from '@/lib/hiring/policy';
 import { registerAccount, isOnboardingError } from '@/db/onboarding';
 import { turnOnApplicationNotices } from '@/db/applicant-desk';
 import { roleContext, HOW_APPLYING_WORKS } from '@/lib/job-description';
@@ -118,7 +127,11 @@ if (Astro.request.method === 'POST') {
     coverNote: get('coverNote'),
     dateOfBirth: get('dateOfBirth'),
     karateGrade: get('karateGrade'),
+    proposedSchedule: get('proposedSchedule'),
   };
+  // Ticked by the applicant or not at all: the box is never pre-ticked, and a
+  // refused submission shows it unticked again.
+  const ackUnpaid = get('ackUnpaid') === 'yes';
 
   // Spam control. An advertised post on a public page with no login is the one
   // form on this site anybody at all can reach.
@@ -184,6 +197,9 @@ if (Astro.request.method === 'POST') {
         coverNote: sent.coverNote || null,
         dateOfBirth: sent.dateOfBirth || null,
         karateGrade: sent.karateGrade || null,
+        // The version says which sentence was ticked: the internship's or the volunteer post's.
+        acknowledgements: ackUnpaid ? { unpaid: acknowledgement(vacancy.level === 'internship' ? 'unpaid' : 'unpaid_volunteer') } : null,
+        proposedSchedule: sent.proposedSchedule || null,
       });
       await completeApplication(db(), applied.reference, {
         userId,
@@ -216,15 +232,34 @@ const where = (v: any) => {
   const at = [v.city, v.state, v.country].filter(Boolean).join(', ');
   return at || v.location || '';
 };
-/** Responsibilities as HR wrote them: one per line, or separated by semicolons. */
 // The team, the level and the terms of work around the post's own text (src/lib/job-description.ts).
 const context = vacancy ? roleContext(vacancy) : null;
+/** Responsibilities as HR wrote them: one per line, or separated by semicolons. */
 const items = (text: string | null | undefined) => String(text ?? '').split(/\n|;\s*/).map((x) => x.trim()).filter(Boolean);
 const stages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES && st !== 'acceptance' && st !== 'onboarding') as Stage[]) : [];
 /** Every stage, offer to joining included, for the tracker on the receipt. */
 const trackStages = vacancy ? (((vacancy.stages as string[] | null) ?? defaultStages(vacancy.level, vacancy.departmentCode)).filter((st) => st in STAGES) as Stage[]) : [];
 const requiredRank = vacancy?.requiredGrade ? (KARATE_GRADES.find((g) => g.label === vacancy.requiredGrade)?.rank ?? null) : null;
-const STEP_NAMES = ['About you', 'Eligibility', 'Experience', 'Review'];
+const isInternship = vacancy?.level === 'internship';
+// An internship asks for no experience: its third step is the applicant's background, and their weekly hours.
+const STEP_NAMES = ['About you', 'Eligibility', isInternship ? 'Background' : 'Experience', 'Review'];
+const isUnpaid = vacancy?.payKind === 'unpaid';
+const seats = vacancy ? seatSummary(vacancy.openings, vacancy.seatsJoined, vacancy.seatsReserved) : null;
+/** Lines of a field HR wrote one per line. */
+const lines = (text: string | null | undefined) => String(text ?? '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
+// What the experience floor means for this level, said once (src/lib/hiring/policy.ts).
+const experienceNote = !vacancy || isInternship || vacancy.level === 'volunteer' ? null
+  : vacancy.level === 'assistant' ? `No minimum: ${PREFERRED_MONTHS.assistant} months of relevant experience is preferred, not required. ${WHAT_COUNTS}`
+  : WHAT_COUNTS;
+const eligibilityText = vacancy ? [
+  `Age ${vacancy.minAge ?? 18}${vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}`,
+  vacancy.minExperienceYears ? `${vacancy.minExperienceYears}+ years' experience` : (isInternship || vacancy.level === 'assistant' ? 'no experience needed' : ''),
+  vacancy.requiredGrade ? `${vacancy.requiredGrade} or above` : '',
+].filter(Boolean).join(', ') : '';
+// The terms the facts above do not already state (length, experience), and the
+// hours only when the post has no schedule of its own: each said once.
+const shownTerms = INTERNSHIP_TERMS.filter((t) => t.key !== 'length' && t.key !== 'experience' && !(t.key === 'hours' && vacancy?.schedule));
+const cohortText = vacancy ? [vacancy.cohortLabel, vacancy.cohortStartsOn ? `starts ${vacancy.cohortStartsOn}` : ''].filter(Boolean).join(', ') : '';
 
 // ── Search: a title and description of its own for every post ──
 // Each district's post would otherwise share its state's title.
@@ -239,13 +274,16 @@ const pageTitle = vacancy
   ? firstFitting([`${titled} — Careers — MMAKF`, `${titled} — MMAKF`, titled, `${vacancy.title} — MMAKF`, vacancy.title])
   : 'Post not found — Careers — MMAKF';
 const pageDescription = vacancy
-  ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. Pay: ${vacancy.salary}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'opening' : 'openings'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
+  ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. ${vacancy.payKind === 'unpaid' ? 'Unpaid internship' : `Pay: ${vacancy.salary}`}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'seat' : 'seats'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
   : 'A post advertised by the Modern Martial Arts Karate-Do Federation of India.';
 
 // ── Google for Jobs: JobPosting markup, only while the post takes applications ──
 // Built from the row already read for the page, so it costs no query. Pay only
-// once approved (schemaPay is null otherwise). `<` is escaped so text from the
-// desk can never close the script element.
+// once approved and never for an unpaid post (schemaPay is null then). No
+// validThrough: no date closes a post, and the markup leaves with the page the
+// moment the post stops being distributed. datePosted is the day it was
+// published, never the day it was read. `<` is escaped so text from the desk
+// can never close the script element.
 const SCHEMA_EMPLOYMENT: Record<string, string> = { permanent: 'FULL_TIME', fixed_term: 'TEMPORARY', contract: 'CONTRACTOR', consultant: 'CONTRACTOR', intern: 'INTERN', apprentice: 'INTERN', volunteer: 'VOLUNTEER', secondment: 'OTHER' };
 const SCHEMA_UNIT: Record<string, string> = { hour: 'HOUR', month: 'MONTH', year: 'YEAR' };
 const COUNTRY_CODE: Record<string, string> = {
@@ -263,14 +301,15 @@ const jobPosting = vacancy && intake.open ? (() => {
     '@type': 'JobPosting',
     title: v.title,
     description: [
+      v.payKind === 'unpaid' ? `<p><strong>${escHtml(UNPAID_NOTICE)}</strong></p>` : '',
       ...String(v.description ?? '').split(/\n\n+/).filter(Boolean).map((p: string) => `<p>${escHtml(p)}</p>`),
       items(v.responsibilities).length ? `<p><strong>Responsibilities</strong></p><ul>${items(v.responsibilities).map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>` : '',
       quals ? `<p><strong>Required qualifications</strong></p><p>${escHtml(String(quals))}</p>` : '',
       v.experience ? `<p><strong>Required experience</strong></p><p>${escHtml(String(v.experience))}</p>` : '',
+      v.learningGoals ? `<p><strong>What you learn</strong></p><ul>${lines(v.learningGoals).map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>` : '',
     ].filter(Boolean).join(''),
     identifier: { '@type': 'PropertyValue', name: 'MMAKF', value: v.reference },
     datePosted: v.publishedAt ? new Date(v.publishedAt).toISOString().slice(0, 10) : undefined,
-    validThrough: v.closesOn ? `${v.closesOn}T23:59:59+05:30` : undefined,
     employmentType: SCHEMA_EMPLOYMENT[v.employmentType] ?? 'OTHER',
     hiringOrganization: { '@type': 'Organization', name: 'Modern Martial Arts Karate-Do Federation of India', sameAs: SITE_ORIGIN, logo: CREST_ABSOLUTE },
     directApply: true,
@@ -287,6 +326,7 @@ const jobPosting = vacancy && intake.open ? (() => {
     posting.baseSalary = { '@type': 'MonetaryAmount', currency: v.schemaPay.currency, value: { '@type': 'QuantitativeValue', minValue: v.schemaPay.min, maxValue: v.schemaPay.max, unitText: SCHEMA_UNIT[v.schemaPay.period] } };
   }
   if (v.minExperienceYears) posting.experienceRequirements = { '@type': 'OccupationalExperienceRequirements', monthsOfExperience: v.minExperienceYears * 12 };
+  else if (v.level === 'internship' || v.level === 'assistant') posting.experienceRequirements = 'no requirements';
   return JSON.stringify(posting).replace(/</g, '\\u003c');
 })() : null;
 ---
@@ -321,7 +361,7 @@ const jobPosting = vacancy && intake.open ? (() => {
     </>
   ) : !vacancy ? (
     <>
-      <PageHero eyebrow="MMAKF" title="That post is not open." lead="It may have closed, or the address may be wrong." />
+      <PageHero eyebrow="MMAKF" title="That post is not taking applications." lead="It may be paused, filled or closed, or the address may be wrong." />
       <section class="container v-wrap">
         <p>The federation's current vacancies are on <a href="/careers">the careers page</a>.</p>
       </section>
@@ -338,16 +378,26 @@ const jobPosting = vacancy && intake.open ? (() => {
       <section class="container v-wrap">
         <div class="v-grid">
           <article class="v-body">
+            {isUnpaid && (
+              <p class="v-unpaid" role="note">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2v6Zm0-8h-2V7h2v2Z" /></svg>
+                {isInternship
+                  ? <span><strong>Unpaid internship.</strong> {UNPAID_NOTICE.replace(/^Unpaid internship:\s*/, '').replace(/^./, (c) => c.toUpperCase())}</span>
+                  : <span><strong>Unpaid.</strong> This is voluntary work: there is no pay or stipend.</span>}
+              </p>
+            )}
             <dl class="v-facts">
               <div><dt>Where</dt><dd>{where(vacancy) || '—'}{vacancy.workArrangement && vacancy.workArrangement !== 'on_site' && ` · ${WORK_ARRANGEMENTS[vacancy.workArrangement as keyof typeof WORK_ARRANGEMENTS]}`}{vacancy.international ? ' · International' : ''}</dd></div>
               <div><dt>Type</dt><dd>{EMPLOYMENT_TYPES[vacancy.employmentType as keyof typeof EMPLOYMENT_TYPES] ?? vacancy.employmentType}</dd></div>
-              {vacancy.level && LEVELS[vacancy.level as keyof typeof LEVELS] && <div><dt>Level</dt><dd>{LEVELS[vacancy.level as keyof typeof LEVELS]}</dd></div>}
-              <div><dt>Openings</dt><dd>{Number(vacancy.openings).toLocaleString('en-IN')}</dd></div>
-              <div><dt>Pay</dt><dd>{vacancy.salary}</dd></div>
+              {levelLabel(vacancy.level) && <div><dt>Level</dt><dd>{levelLabel(vacancy.level)}</dd></div>}
+              {seats && <div><dt>Seats</dt><dd>{seatLine(seats)}</dd></div>}
+              <div><dt>Pay</dt><dd>{isUnpaid ? 'Unpaid: no stipend' : vacancy.salary}</dd></div>
+              {vacancy.length && <div><dt>Length</dt><dd>{vacancy.length}</dd></div>}
+              {vacancy.hoursPerWeek && <div><dt>Hours</dt><dd>{vacancy.hoursPerWeek} a week{vacancy.trainingHoursPerWeek ? `, ${vacancy.trainingHoursPerWeek} of them training` : isInternship ? ', training included' : ''}</dd></div>}
+              {cohortText && <div><dt>Cohort</dt><dd>{cohortText}</dd></div>}
               {vacancy.reportsTo && <div><dt>Reports to</dt><dd>{vacancy.reportsTo}</dd></div>}
-              <div><dt>Eligibility</dt><dd>Age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.minExperienceYears ? `, ${vacancy.minExperienceYears}+ years' experience` : ''}{vacancy.requiredGrade ? `, ${vacancy.requiredGrade} or above` : ''}</dd></div>
+              <div><dt>Eligibility</dt><dd>{eligibilityText}</dd></div>
               {vacancy.opensOn && <div><dt>Applications open</dt><dd><time datetime={vacancy.opensOn}>{vacancy.opensOn}</time></dd></div>}
-              {vacancy.closesOn && <div><dt>Closes</dt><dd><time datetime={vacancy.closesOn}>{vacancy.closesOn}</time></dd></div>}
               <div><dt>Reference</dt><dd class="v-ref">{vacancy.reference}</dd></div>
             </dl>
 
@@ -355,7 +405,7 @@ const jobPosting = vacancy && intake.open ? (() => {
               <ShareButton title={`${vacancy.title}${vacancy.state ? `, ${vacancy.state}` : ''} — MMAKF`} text="A post at the Modern Martial Arts Karate-Do Federation of India." path={`/careers/${vacancy.slug}`} label="Share this post" />
             </div>
 
-            {vacancy.description && (
+            {vacancy.description && vacancy.description.trim() !== String(vacancy.summary ?? '').trim() && (
               <section class="v-prose">
                 <h2>The post</h2>
                 {vacancy.description.split(/\n\n+/).map((p: string) => <p>{p}</p>)}
@@ -373,10 +423,37 @@ const jobPosting = vacancy && intake.open ? (() => {
                 {String(vacancy.qualifications ?? vacancy.requirements).split(/\n\n+/).map((p: string) => <p>{p}</p>)}
               </section>
             )}
-            {vacancy.experience && (
+            {vacancy.experience && !(isInternship && /^no experience/i.test(vacancy.experience.trim())) && (
               <section class="v-prose">
                 <h2>Required experience</h2>
                 <p>{vacancy.experience}</p>
+                {experienceNote && <p class="v-small">{experienceNote}</p>}
+              </section>
+            )}
+            {lines(vacancy.learningGoals).length > 0 && (
+              <section class="v-prose">
+                <h2>What you learn</h2>
+                <ul>{lines(vacancy.learningGoals).map((x) => <li>{x}</li>)}</ul>
+              </section>
+            )}
+            {vacancy.acceptanceCriteria && (
+              <section class="v-prose">
+                <h2>How your work is judged</h2>
+                {lines(vacancy.acceptanceCriteria).map((x) => <p>{x}</p>)}
+              </section>
+            )}
+            {vacancy.schedule && (
+              <section class="v-prose">
+                <h2>When you work</h2>
+                {lines(vacancy.schedule).map((x) => <p>{x}</p>)}
+              </section>
+            )}
+            {isInternship && (
+              <section class="v-prose">
+                <h2>The internship’s terms</h2>
+                <dl class="v-terms">
+                  {shownTerms.map((t) => <div><dt>{t.label}</dt><dd>{t.text}</dd></div>)}
+                </dl>
               </section>
             )}
             {vacancy.skills && (
@@ -387,10 +464,9 @@ const jobPosting = vacancy && intake.open ? (() => {
             )}
             {context && (context.team || context.level) && (
               <section class="v-prose">
-                <h2>The team and the level</h2>
+                <h2>{context.team && context.level ? 'The team and the level' : context.team ? 'The team' : 'The level'}</h2>
                 {context.team && <p>{context.team}</p>}
                 {context.level && <p>{context.level}</p>}
-                {vacancy.reportsTo && <p>The post reports to the {vacancy.reportsTo.replace(/^the\s+/i, '')}.</p>}
               </section>
             )}
             {context && context.work.length > 0 && (
@@ -450,7 +526,7 @@ const jobPosting = vacancy && intake.open ? (() => {
             ) : (
               <>
                 <h2 class="v-apply-h">Apply for this post</h2>
-                <p class="v-apply-sub">Four short steps. No account and no CV needed.</p>
+                <p class="v-apply-sub">{viewerEmail ? 'Four short steps. No CV needed.' : 'Four short steps. No CV needed: your MMAKF account is made as you apply.'}</p>
                 {error && <p class="v-err" role="alert">{error}</p>}
 
 <NoScriptNotice what="your job application" />
@@ -504,7 +580,7 @@ const jobPosting = vacancy && intake.open ? (() => {
 
                   <fieldset class="v-step" data-step="1" tabindex="-1">
                     <legend>2. Eligibility</legend>
-                    <p class="v-elig-ask">This post: age {vacancy.minAge ?? 18}{vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}{vacancy.requiredGrade ? `; ${vacancy.requiredGrade} or above` : ''}{vacancy.minExperienceYears ? `; ${vacancy.minExperienceYears}+ years' experience` : ''}.</p>
+                    <p class="v-elig-ask">This post: {eligibilityText.replace(/^Age/, 'age')}.</p>
                     <label class="input-label" for="ap-dob">Date of birth{vacancy.minAge != null || vacancy.maxAge != null ? '' : ' (optional)'}</label>
                     <input class="input" id="ap-dob" name="dateOfBirth" type="date" autocomplete="bday" required={vacancy.minAge != null || vacancy.maxAge != null} value={sent.dateOfBirth ?? ''} />
                     <p class="v-hint">Used only to check the post's age requirement.</p>
@@ -515,26 +591,38 @@ const jobPosting = vacancy && intake.open ? (() => {
                       {KARATE_GRADES.slice().reverse().map((g) => <option value={g.label} data-rank={g.rank} selected={sent.karateGrade === g.label}>{g.label}</option>)}
                     </select>
 
-                    <label class="input-label" for="ap-yrs">Years of relevant experience (optional)</label>
-                    <input class="input" id="ap-yrs" name="yearsExperience" type="number" inputmode="numeric" min="0" max="80" step="1" value={sent.yearsExperience ?? ''} />
+                    {!isInternship && (
+                      <>
+                        <label class="input-label" for="ap-yrs">Years of relevant experience (optional)</label>
+                        <input class="input" id="ap-yrs" name="yearsExperience" type="number" inputmode="numeric" min="0" max="80" step="1" value={sent.yearsExperience ?? ''} />
+                      </>
+                    )}
 
                     <p class="v-elig" data-elig role="status" aria-live="polite" hidden></p>
-                    <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><button class="btn btn-primary" type="button" data-next>Next: experience</button></div>
+                    <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><button class="btn btn-primary" type="button" data-next>Next: {STEP_NAMES[2].toLowerCase()}</button></div>
                   </fieldset>
 
                   <fieldset class="v-step" data-step="2" tabindex="-1">
-                    <legend>3. Experience</legend>
+                    <legend>3. {STEP_NAMES[2]}</legend>
                     <label class="input-label" for="ap-edu">Education and qualifications (optional)</label>
                     <textarea class="input" id="ap-edu" name="education" rows="3" maxlength="2000" placeholder="Degrees, karate grade, coaching or refereeing licences">{sent.education ?? ''}</textarea>
 
-                    <label class="input-label" for="ap-emp">Current employer (optional)</label>
+                    <label class="input-label" for="ap-emp">{isInternship ? 'Where you study or work (optional)' : 'Current employer (optional)'}</label>
                     <input class="input" id="ap-emp" name="currentEmployer" maxlength="160" autocomplete="organization" value={sent.currentEmployer ?? ''} />
 
-                    <label class="input-label" for="ap-exp">Your experience (optional)</label>
+                    <label class="input-label" for="ap-exp">{isInternship ? 'Anything relevant you have done (optional)' : 'Your experience (optional)'}</label>
                     <textarea class="input" id="ap-exp" name="experienceSummary" rows="4" maxlength="4000">{sent.experienceSummary ?? ''}</textarea>
 
                     <label class="input-label" for="ap-note">Why you are applying</label>
                     <textarea class="input" id="ap-note" name="coverNote" rows="5" maxlength="4000">{sent.coverNote ?? ''}</textarea>
+
+                    {isInternship && (
+                      <>
+                        <label class="input-label" for="ap-hours">Your weekly hours</label>
+                        <textarea class="input" id="ap-hours" name="proposedSchedule" rows="3" maxlength="1000" required aria-describedby="ap-hours-hint" placeholder="For example: Monday to Friday, 9:30 to 17:30">{sent.proposedSchedule ?? ''}</textarea>
+                        <p class="v-hint" id="ap-hours-hint">The internship is {vacancy.hoursPerWeek ?? 40} hours a week, training included. Say which hours you could work; your supervisor agrees the final slots with you.</p>
+                      </>
+                    )}
 
                     <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><button class="btn btn-primary" type="button" data-next>Next: review</button></div>
                   </fieldset>
@@ -553,6 +641,12 @@ const jobPosting = vacancy && intake.open ? (() => {
                       <input id="ap-website" name="website" tabindex="-1" autocomplete="off" />
                     </div>
 
+                    {isUnpaid && (
+                      <label class="v-ack">
+                        <input type="checkbox" name="ackUnpaid" value="yes" required />
+                        <span>{(isInternship ? ACKNOWLEDGEMENTS.unpaid : ACKNOWLEDGEMENTS.unpaid_volunteer).text}</span>
+                      </label>
+                    )}
                     <button class="btn btn-primary v-go" type="submit">Send application</button>
                     <div class="v-nav" hidden><button class="btn" type="button" data-back>Back</button><span></span></div>
 
@@ -575,8 +669,8 @@ const jobPosting = vacancy && intake.open ? (() => {
       {!submitted && intake.open && (
         <div class="v-mbar" data-mbar>
           <div class="v-mbar-txt">
-            <span class="v-mbar-pay">{vacancy.salary}</span>
-            <span class="v-mbar-sub">{Number(vacancy.openings).toLocaleString('en-IN')} {Number(vacancy.openings) === 1 ? 'opening' : 'openings'}{vacancy.closesOn ? ` · closes ${vacancy.closesOn}` : ''}</span>
+            <span class="v-mbar-pay">{isUnpaid ? (isInternship ? 'Unpaid internship' : 'Unpaid') : vacancy.salary}</span>
+            <span class="v-mbar-sub">{seats ? `${seats.available.toLocaleString('en-IN')} of ${seats.total.toLocaleString('en-IN')} ${seats.total === 1 ? 'seat' : 'seats'} free` : ''}</span>
           </div>
           <a class="btn btn-primary" href="#apply">Apply now</a>
         </div>
@@ -618,7 +712,8 @@ const jobPosting = vacancy && intake.open ? (() => {
   if (!form) return;
   const steps = Array.prototype.slice.call(form.querySelectorAll('fieldset[data-step]'));
   const tabs = Array.prototype.slice.call(form.querySelectorAll('[data-step-tab]'));
-  const fieldsOf = (el) => Array.prototype.slice.call(el.querySelectorAll('input, select, textarea')).filter((f) => f.name && f.name !== 'website' && f.type !== 'password');
+  // A box the applicant ticks is never saved in a draft or restored: it is ticked fresh, every time.
+  const fieldsOf = (el) => Array.prototype.slice.call(el.querySelectorAll('input, select, textarea')).filter((f) => f.name && f.name !== 'website' && f.type !== 'password' && f.type !== 'checkbox');
   const all = fieldsOf(form);
   const key = form.getAttribute('data-draft');
 
@@ -883,5 +978,24 @@ const jobPosting = vacancy && intake.open ? (() => {
   }
   @media (prefers-reduced-motion: reduce) { .v-mbar { transition: none; } }
   .v-keep { padding: 0.6rem 0.8rem; background: var(--c-surface-2, #f6f6f6); border-radius: var(--radius, 6px); }
+
+  /* ── Unpaid, said first and agreed to separately ── */
+  .v-unpaid {
+    display: flex; gap: 0.6rem; align-items: flex-start; margin: 0 0 var(--space-4, 1rem);
+    padding: 0.75rem 0.9rem; border: 1px solid var(--gold-dim, rgba(160, 124, 30, 0.45));
+    border-left: 4px solid var(--gold-3, #6b5213); border-radius: var(--radius, 6px);
+    background: #fbf7ec; color: var(--white, #1a1713); line-height: 1.5;
+  }
+  .v-unpaid svg { flex: 0 0 auto; margin-top: 0.15rem; color: var(--gold-3, #6b5213); }
+  .v-ack {
+    display: flex; gap: 0.6rem; align-items: flex-start; margin: 1rem 0 0;
+    padding: 0.7rem 0.8rem; border: 1px solid var(--border-2, #d5d0c3); border-radius: var(--radius-sm, 6px);
+    font-size: 0.92rem; line-height: 1.45; cursor: pointer;
+  }
+  .v-ack input { flex: 0 0 auto; width: 1.2rem; height: 1.2rem; margin-top: 0.1rem; }
+  .v-small { font-size: 0.88rem; color: var(--off-white, #4c463c); }
+  .v-terms { display: grid; gap: 0.55rem; margin: 0; max-width: 68ch; }
+  .v-terms dt { font-weight: 700; }
+  .v-terms dd { margin: 0.1rem 0 0; color: var(--off-white, #4c463c); }
   .v-honest { font-size: 0.85rem; color: var(--c-muted, #595959); }
 </style>

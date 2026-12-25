@@ -21,7 +21,7 @@ import * as w from './workforce.schema';
 import { departments } from './team.schema';
 import { queue } from '@/lib/notifications';
 import { assertCanAnywhere } from '@/lib/rbac';
-import { STAGES, STAGE_NEXT, STAGE_ORDER, defaultStages, parseGrade, salaryText, type Stage } from './recruitment';
+import { STAGES, STAGE_NEXT, STAGE_ORDER, defaultStages, parseGrade, payText, type Stage } from './recruitment';
 import { publicCatalogue, CATEGORY_LABEL, type CatalogueCourse } from './course-catalogue';
 import type { AuditContext } from './federation';
 
@@ -161,7 +161,8 @@ export async function myApplicationsDesk(db: DB, userId: number) {
     requiredGrade: w.vacancies.requiredGrade, minExperienceYears: w.vacancies.minExperienceYears, qualifications: w.vacancies.qualifications,
     departmentCode: departments.code, departmentName: departments.name,
     salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
-    salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+    salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod, payKind: w.vacancies.payKind,
+    pausedAt: w.vacancies.pausedAt, holdReason: w.vacancies.holdReason, termsSnapshot: w.jobApplications.termsSnapshot,
   }).from(w.jobApplications)
     .innerJoin(w.vacancies, eq(w.vacancies.id, w.jobApplications.vacancyId))
     .leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
@@ -180,6 +181,11 @@ export async function myApplicationsDesk(db: DB, userId: number) {
   const KIND: Record<string, string> = {
     ...STAGES, rejected: 'Not taken forward', withdrawn: 'Withdrawn', shortlisted: 'Shortlisted', interviewing: 'Interviewing',
     offered: 'Offer made', accepted: 'Offer accepted', declined: 'Offer declined', interview_scheduled: 'Interview arranged',
+    // The seat lifecycle (25 December 2026), in the applicant's words.
+    offer_lapsed: 'The offer lapsed unanswered; you are still in final selection',
+    waitlisted: 'Selected: waiting for a seat to come free',
+    waitlist_left: 'No longer on the waitlist',
+    joined: 'Started',
   };
   return apps.map((a) => {
     const stages = (((a.stages as string[] | null) ?? defaultStages(a.level, a.departmentCode)).filter((st) => st in STAGES)) as Stage[];
@@ -189,8 +195,11 @@ export async function myApplicationsDesk(db: DB, userId: number) {
       canWithdraw: !CLOSED.includes(a.status),
       canMessage: a.status !== 'withdrawn',
       stageList: stages,
-      pay: salaryText(a),
-      postOpen: a.published && a.vacancyStatus === 'open',
+      // The pay they applied on, when it was recorded; otherwise what the post says now.
+      pay: payText((a.termsSnapshot as any)?.payKind ? (a.termsSnapshot as any) : a),
+      postOpen: a.published && a.vacancyStatus === 'open' && !a.pausedAt && !a.holdReason,
+      // Said to the applicant: their application is untouched while the post is paused.
+      postPaused: a.vacancyStatus === 'open' && !!(a.pausedAt || a.holdReason),
       history: (events as any[]).filter((e) => e.applicationId === a.id).map((e) => ({ at: e.createdAt, label: KIND[e.kind] ?? e.kind })),
       interviews: (interviews as any[]).filter((i) => i.applicationId === a.id),
       messages: (messages as any[]).filter((m) => m.applicationId === a.id),

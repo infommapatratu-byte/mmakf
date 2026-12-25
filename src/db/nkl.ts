@@ -819,7 +819,10 @@ export async function eventDelegations(db: DB, principal: Principal, eventId: nu
   return db.select({
     id: s.delegations.id, code: s.delegations.code, name: s.delegations.name, status: s.delegations.status,
     organisationKind: s.delegations.organisationKind,
-    athletes: sql<number>`(select count(*)::int from delegation_members m where m.delegation_id = ${s.delegations.id} and m.role = 'athlete' and m.removed_at is null)`,
-    entries: sql<number>`(select count(*)::int from event_entries e where e.delegation_id = ${s.delegations.id} and e.status <> 'withdrawn')`,
+    // The outer column written out: in a one-table select Drizzle leaves an
+    // interpolated column unqualified, so "id" bound to the subquery's own table
+    // and every count read 0.
+    athletes: sql<number>`(select count(*)::int from delegation_members m where m.delegation_id = delegations.id and m.role = 'athlete' and m.removed_at is null)`,
+    entries: sql<number>`(select count(*)::int from event_entries e where e.delegation_id = delegations.id and e.status <> 'withdrawn')`,
   }).from(s.delegations).where(eq(s.delegations.eventId, eventId)).orderBy(asc(s.delegations.name));
 }

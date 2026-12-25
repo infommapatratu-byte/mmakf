@@ -84,6 +84,9 @@ import {
   assertCanAnywhere, canAnywhere, ForbiddenError, type Principal,
 } from '@/lib/rbac';
 import { publish } from '@/lib/domain-events';
+import { releaseLapsedOffers, defaultOfferExpiry, afterEmploymentEnded, publicationCheck } from '@/db/hiring-lifecycle';
+import { experienceFloorMonths } from '@/lib/hiring/policy';
+import { isUniqueViolation, raisedBy } from '@/db/pgerror';
 
 type DB = any;
 
@@ -99,6 +102,8 @@ export type WorkforceErrorCode =
   | 'duplicate_application' | 'vacancy_not_open'
   // 0107: one open application per person; outside a post's age limits.
   | 'one_application' | 'not_eligible'
+  // 0149: every seat is joined or reserved; the post is paused or on hold.
+  | 'seats_full' | 'vacancy_paused' | 'not_ready'
   | 'self_decision' | 'unattributable'
   | 'insufficient_balance' | 'not_a_panellist' | 'already_given_feedback';
 
@@ -412,6 +417,17 @@ export interface HireInput {
  */
 export async function createEmployment(db: DB, ctx: AuditContext, input: HireInput) {
   assertCanAnywhere(ctx.principal, 'hr:write');
+  return insertEmployment(db, ctx, input);
+}
+
+/**
+ * The employment itself, for an act already authorised: HR recording a hire
+ * (createEmployment, hr:write) or a candidate accepting an offer the hiring
+ * desk made (acceptOffer, hiring:decide). A hiring approver records an
+ * acceptance without holding the HR register's authority, which is the split
+ * the two permissions exist for.
+ */
+async function insertEmployment(db: DB, ctx: AuditContext, input: HireInput) {
 
   const [person] = await db.select({ id: s.persons.id })
     .from(s.persons).where(eq(s.persons.id, input.personId)).limit(1);
@@ -589,6 +605,8 @@ export async function endEmployment(
     payload: { personId: row.personId, endedOn },
     actor: { userId: ctx.principal.userId, label: ctx.principal.label },
   });
+  // The seat this person held frees; a post filled automatically reopens (src/db/hiring-lifecycle.ts).
+  await afterEmploymentEnded(db, ctx, employmentId);
   return row;
 }
 
@@ -1247,6 +1265,12 @@ export async function publishVacancy(db: DB, ctx: AuditContext, vacancyId: numbe
   if (!v.slug) {
     throw new WorkforceError('bad_input', 'A published vacancy needs a slug — it is the address candidates will share, and one guessed from the title moves when the title is corrected.');
   }
+  // THE SAME GATE AS THE DESK (owner, 25 December 2026): no post is published
+  // until its work, supervision, budget and compliance are confirmed.
+  const check = (await publicationCheck(db, [vacancyId])).get(vacancyId);
+  if (!check?.ready) {
+    throw new WorkforceError('not_ready', `This post cannot be published yet: ${(check?.needs ?? ['its checks are not confirmed.']).join(' ')}`);
+  }
   const [row] = await db.update(w.vacancies)
     .set({ published: true, publishedAt: new Date(), updatedAt: new Date() })
     .where(eq(w.vacancies.id, vacancyId)).returning();
@@ -1294,7 +1318,8 @@ export async function publicVacancies(db: DB) {
   return db.select(PUBLIC_VACANCY_COLUMNS)
     .from(w.vacancies)
     .leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
-    .where(and(eq(w.vacancies.published, true), eq(w.vacancies.status, 'open')))
+    // In distribution only: the condition the careers pages share (src/db/recruitment.ts distributedWhere).
+    .where(and(eq(w.vacancies.published, true), eq(w.vacancies.status, 'open'), eq(w.vacancies.org, 'mmakf'), isNull(w.vacancies.pausedAt), isNull(w.vacancies.holdReason)))
     .orderBy(asc(w.vacancies.title))
     .limit(200);
 }
@@ -1306,7 +1331,10 @@ export async function publicVacancy(db: DB, slug: string) {
     .where(and(
       eq(w.vacancies.slug, String(slug || '').toLowerCase()),
       eq(w.vacancies.published, true),
-      eq(w.vacancies.status, 'open')
+      eq(w.vacancies.status, 'open'),
+      eq(w.vacancies.org, 'mmakf'),
+      isNull(w.vacancies.pausedAt),
+      isNull(w.vacancies.holdReason),
     ))
     .limit(1);
   return row ?? null;
@@ -1335,6 +1363,10 @@ export async function applyForVacancy(
     applicantUserId?: number | null;
     /** The applicant's karate grade, e.g. "2nd Dan". Required for a karate teaching post. */
     karateGrade?: string | null;
+    /** What the applicant confirmed, each with when (0149): an unpaid post needs { unpaid }. */
+    acknowledgements?: Record<string, string> | null;
+    /** An internship's weekly hours as the applicant proposes them, agreed later with the supervisor. */
+    proposedSchedule?: string | null;
   }
 ) {
   const name = input.applicantName?.trim();
@@ -1347,7 +1379,15 @@ export async function applyForVacancy(
     throw new WorkforceError('bad_input', 'Years of experience must be a whole number.');
   }
 
-  const [vacancy] = await db.select({ id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, closesOn: w.vacancies.closesOn, title: w.vacancies.title, minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge, requiredGrade: w.vacancies.requiredGrade })
+  const [vacancy] = await db.select({
+    id: w.vacancies.id, status: w.vacancies.status, published: w.vacancies.published, opensOn: w.vacancies.opensOn, title: w.vacancies.title,
+    minAge: w.vacancies.minAge, maxAge: w.vacancies.maxAge, requiredGrade: w.vacancies.requiredGrade, reference: w.vacancies.reference,
+    pausedAt: w.vacancies.pausedAt, holdReason: w.vacancies.holdReason, level: w.vacancies.level, payKind: w.vacancies.payKind,
+    minExperienceYears: w.vacancies.minExperienceYears, hoursPerWeek: w.vacancies.hoursPerWeek,
+    durationMinMonths: w.vacancies.durationMinMonths, durationMaxMonths: w.vacancies.durationMaxMonths,
+    salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
+    salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+  })
     .from(w.vacancies)
     .where(eq(w.vacancies.slug, String(input.slug || '').toLowerCase()))
     .limit(1);
@@ -1355,8 +1395,19 @@ export async function applyForVacancy(
   if (!vacancy.published || vacancy.status !== 'open') {
     throw new WorkforceError('vacancy_not_open', 'That vacancy is no longer open for applications.');
   }
-  if (vacancy.closesOn && vacancy.closesOn < todayIso()) {
-    throw new WorkforceError('vacancy_not_open', `Applications for that post closed on ${vacancy.closesOn}.`);
+  // A DATE NEVER CLOSES A POST (owner, 25 December 2026): it recruits until
+  // its headcount joins or an approver closes it. A paused post or one on a
+  // compliance hold takes no applications until it is resumed.
+  if (vacancy.pausedAt || vacancy.holdReason) {
+    throw new WorkforceError('vacancy_paused', 'This post is not taking applications at the moment. It may reopen: nothing you have typed is lost if you come back to it.');
+  }
+  // UNPAID IS SAID AND AGREED TO, never small print: an unpaid post takes an application only with that understood.
+  if (vacancy.payKind === 'unpaid' && !String(input.acknowledgements?.unpaid ?? '').trim()) {
+    throw new WorkforceError('bad_input', `Please confirm that you understand this ${vacancy.level === 'internship' ? 'internship' : 'post'} is unpaid.`);
+  }
+  // An internship's hours are agreed, not imposed: the applicant proposes their weekly slots (Hiring.md, schedule collection).
+  if (vacancy.level === 'internship' && !String(input.proposedSchedule ?? '').trim()) {
+    throw new WorkforceError('bad_input', `Please say when in the week you can do the internship's ${vacancy.hoursPerWeek ?? 40} hours: your supervisor agrees the slots with you.`);
   }
   if (vacancy.opensOn && vacancy.opensOn > todayIso()) {
     throw new WorkforceError('vacancy_not_open', `Applications for that post open on ${vacancy.opensOn}.`);
@@ -1456,11 +1507,21 @@ export async function applyForVacancy(
       // The grade checked above is kept with the application it was checked for.
       karateGrade: parseGrade(input.karateGrade)?.label ?? null,
       status: 'received',
+      // What the post said today, so a later change of terms never changes the terms this person applied on.
+      termsSnapshot: {
+        capturedAt: new Date().toISOString(), reference: vacancy.reference, title: vacancy.title, level: vacancy.level,
+        payKind: vacancy.payKind, salaryStatus: vacancy.salaryStatus, salaryMinMinor: vacancy.salaryMinMinor, salaryMaxMinor: vacancy.salaryMaxMinor,
+        salaryCurrency: vacancy.salaryCurrency, salaryPeriod: vacancy.salaryPeriod, hoursPerWeek: vacancy.hoursPerWeek,
+        durationMinMonths: vacancy.durationMinMonths, durationMaxMonths: vacancy.durationMaxMonths,
+        experienceFloorMonths: experienceFloorMonths(vacancy.level), minExperienceYears: vacancy.minExperienceYears,
+        acknowledgements: input.acknowledgements ?? null,
+        proposedSchedule: String(input.proposedSchedule ?? '').trim().slice(0, 1000) || null,
+      },
     }).returning();
   } catch (err: any) {
     // A unique index fired: two submissions raced past the reads above — the
     // same post twice, or two posts at once (the one-open-application index).
-    if (String(err?.code) === '23505') {
+    if (isUniqueViolation(err)) {
       const [other] = await db.select({ reference: w.jobApplications.reference, vacancyId: w.jobApplications.vacancyId })
         .from(w.jobApplications)
         .where(and(sql`lower(${w.jobApplications.applicantEmail}) = ${email}`, inArray(w.jobApplications.status, OPEN_APPLICATION as any)))
@@ -1652,7 +1713,7 @@ export async function interviewFeedbackFor(db: DB, principal: Principal, intervi
 
 export async function makeOffer(
   db: DB, ctx: AuditContext,
-  input: { applicationId: number; positionId?: number | null; employmentType: string; payBandCode?: string | null; proposedStartOn: string; expiresOn?: string | null; note?: string | null }
+  input: { applicationId: number; positionId?: number | null; employmentType: string; payBandCode?: string | null; proposedStartOn: string; expiresOn?: string | null; note?: string | null; cohortLabel?: string | null; replacementForEmploymentId?: number | null }
 ) {
   assertCanAnywhere(ctx.principal, 'hiring:decide');
   const [app] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, input.applicationId)).limit(1);
@@ -1661,21 +1722,61 @@ export async function makeOffer(
     throw new WorkforceError('bad_state', `That application is '${app.status}' and cannot be offered.`);
   }
   if (!isIsoDate(input.proposedStartOn)) throw new WorkforceError('bad_period', 'A start date must be a calendar date.');
+  // An offer is made on a post that is recruiting. A paused post keeps selecting
+  // the people who already applied; a closed one, or one held because its terms
+  // do not comply, makes no offer on those terms.
+  if (app.vacancyId) {
+    const [post] = await db.select({ status: w.vacancies.status, holdReason: w.vacancies.holdReason }).from(w.vacancies).where(eq(w.vacancies.id, app.vacancyId)).limit(1);
+    if (post && post.status !== 'open') {
+      throw new WorkforceError('bad_state', post.status === 'filled' ? 'Every seat on this post has joined. Add seats to it before making another offer.' : 'This post is not recruiting: reopen it before making an offer.');
+    }
+    if (post?.holdReason) throw new WorkforceError('bad_state', 'This post is on a compliance hold: release the hold, once its terms comply, before making an offer on them.');
+  }
+  // A REPLACEMENT names the person whose seat it fills: someone who held a seat on this post and has left it.
+  if (input.replacementForEmploymentId != null) {
+    const [held] = !app.vacancyId ? [] : await db.select({ id: w.jobOffers.id }).from(w.jobOffers)
+      .innerJoin(w.employments, eq(w.employments.id, w.jobOffers.employmentId))
+      .where(and(eq(w.jobOffers.vacancyId, app.vacancyId), eq(w.jobOffers.employmentId, input.replacementForEmploymentId),
+        eq(w.jobOffers.status, 'accepted'), eq(w.employments.status, 'ended')))
+      .limit(1);
+    if (!held) throw new WorkforceError('bad_input', 'A replacement is for someone who held a seat on this post and has left it.');
+  }
+  // AN OFFER RESERVES A SEAT, AND ONLY FOR A WHILE (0149): fourteen days unless
+  // the desk gives another date, after which the seat frees by itself.
+  const expiresOn = input.expiresOn || defaultOfferExpiry();
+  if (!isIsoDate(expiresOn)) throw new WorkforceError('bad_period', 'The answer-by date must be a calendar date.');
+  if (expiresOn < todayIso()) throw new WorkforceError('bad_period', 'The answer-by date cannot be in the past.');
+  await releaseLapsedOffers(db, app.vacancyId);
 
-  const [row] = await db.insert(w.jobOffers).values({
-    applicationId: input.applicationId,
-    positionId: input.positionId ?? null,
-    reference: reference('OFR'),
-    employmentType: input.employmentType as any,
-    payBandCode: input.payBandCode?.trim() || null,
-    proposedStartOn: input.proposedStartOn,
-    expiresOn: input.expiresOn ?? null,
-    note: input.note?.trim() || null,
-    status: 'issued',
-    issuedAt: new Date(),
-  }).returning();
+  let row: any;
+  try {
+    [row] = await db.insert(w.jobOffers).values({
+      applicationId: input.applicationId,
+      vacancyId: app.vacancyId,
+      positionId: input.positionId ?? null,
+      reference: reference('OFR'),
+      employmentType: input.employmentType as any,
+      payBandCode: input.payBandCode?.trim() || null,
+      proposedStartOn: input.proposedStartOn,
+      expiresOn,
+      note: input.note?.trim() || null,
+      cohortLabel: input.cohortLabel?.trim() || null,
+      replacementForEmploymentId: input.replacementForEmploymentId ?? null,
+      status: 'issued',
+      issuedAt: new Date(),
+    }).returning();
+  } catch (err: any) {
+    // THE SEAT GUARD (0149) refused: every seat is joined or held by an offer.
+    // The candidate waits for a seat instead, and is told nothing until one frees.
+    if (raisedBy(err, 'seats_full')) {
+      await db.update(w.jobApplications).set({ waitlistedAt: app.waitlistedAt ?? new Date(), updatedAt: new Date() })
+        .where(eq(w.jobApplications.id, input.applicationId));
+      throw new WorkforceError('seats_full', 'Every seat on this post is joined or held by an offer, so no offer can be made now. The candidate is on the waitlist: make the offer when a seat frees (an offer declined or lapsed, or the post resized).');
+    }
+    throw err;
+  }
 
-  await db.update(w.jobApplications).set({ status: 'offered', updatedAt: new Date() })
+  await db.update(w.jobApplications).set({ status: 'offered', waitlistedAt: null, updatedAt: new Date() })
     .where(eq(w.jobApplications.id, input.applicationId));
   await db.insert(w.jobApplicationEvents).values({
     applicationId: input.applicationId, kind: 'offered',
@@ -1742,7 +1843,7 @@ export async function acceptOffer(db: DB, ctx: AuditContext, offerId: number) {
       .where(eq(w.jobApplications.id, app.id));
   }
 
-  const employment = await createEmployment(db, ctx, {
+  const employment = await insertEmployment(db, ctx, {
     personId: personId!,
     positionId: offer.positionId,
     employmentType: offer.employmentType,
@@ -1773,7 +1874,7 @@ export async function declineOffer(db: DB, ctx: AuditContext, offerId: number, n
   if (!offer) throw new WorkforceError('no_such_offer', `No offer ${offerId}.`);
   if (offer.status !== 'issued') throw new WorkforceError('bad_state', `That offer is '${offer.status}'.`);
 
-  await db.update(w.jobOffers).set({ status: 'declined', respondedAt: new Date(), note: note?.trim() || offer.note, updatedAt: new Date() })
+  await db.update(w.jobOffers).set({ status: 'declined', respondedAt: new Date(), note: note?.trim() || offer.note, releasedAt: new Date(), releaseReason: 'The offer was declined.', updatedAt: new Date() })
     .where(eq(w.jobOffers.id, offerId));
   await db.update(w.jobApplications).set({ status: 'declined', updatedAt: new Date() })
     .where(eq(w.jobApplications.id, offer.applicationId));

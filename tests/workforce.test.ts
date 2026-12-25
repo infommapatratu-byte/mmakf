@@ -37,6 +37,7 @@ import {
 } from '../src/db/workforce';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
+import { makeReady } from './helpers/hiring';
 
 let db: any;
 
@@ -99,7 +100,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   for (const t of [
     'interview_feedback', 'interview_panellists', 'interviews', 'job_offers',
-    'job_application_events', 'job_applications', 'vacancies',
+    'job_application_events', 'job_applications', 'vacancy_readiness', 'vacancies',
     'expense_claim_lines', 'expense_claims', 'work_records',
     'leave_requests', 'leave_entitlements', 'leave_types',
     'employment_events', 'employments', 'positions',
@@ -535,6 +536,7 @@ describe('the public careers page', () => {
       summary: 'Run the national calendar.',
     });
     await openVacancy(db, ctx(), v.id);
+    await makeReady(db, v.id);
     await publishVacancy(db, ctx(), v.id);
     return v;
   }
@@ -545,6 +547,11 @@ describe('the public careers page', () => {
     // A draft cannot be published — advertising it invites applications nobody reads.
     await expect(publishVacancy(db, ctx(), v.id)).rejects.toMatchObject({ code: 'bad_state' });
     await openVacancy(db, ctx(), v.id);
+    // Open is not enough: its work, supervision, budget and compliance are
+    // confirmed first (owner, 25 December 2026), here as on the desk.
+    await expect(publishVacancy(db, ctx(), v.id)).rejects.toMatchObject({ code: 'not_ready' });
+    expect(await publicVacancies(db)).toEqual([]);
+    await makeReady(db, v.id);
     await publishVacancy(db, ctx(), v.id);
     expect(await publicVacancies(db)).toHaveLength(1);
   });
@@ -614,6 +621,7 @@ describe('the hiring chain', () => {
   async function candidate() {
     const v = await createVacancy(db, ctx(), { title: 'Manager', employmentType: 'permanent', slug: 'manager' });
     await openVacancy(db, ctx(), v.id);
+    await makeReady(db, v.id);
     await publishVacancy(db, ctx(), v.id);
     await applyForVacancy(db, { slug: 'manager', applicantName: 'Meera Nair', applicantEmail: 'meera@example.invalid' });
     const [app] = await applicationsFor(db, hr, v.id);
@@ -703,10 +711,15 @@ describe('the hiring chain', () => {
 
   it('an expired offer cannot be accepted', async () => {
     const { app } = await candidate();
+    // An answer-by date in the past is refused when the offer is made, so the
+    // offer is made in time and its date then passes.
+    await expect(makeOffer(db, ctx(), {
+      applicationId: app.id, employmentType: 'permanent', proposedStartOn: '2026-11-01', expiresOn: '2020-01-01',
+    })).rejects.toMatchObject({ code: 'bad_period' });
     const offer = await makeOffer(db, ctx(), {
-      applicationId: app.id, employmentType: 'permanent',
-      proposedStartOn: '2026-11-01', expiresOn: '2020-01-01',
+      applicationId: app.id, employmentType: 'permanent', proposedStartOn: '2099-11-01', expiresOn: '2099-01-01',
     });
+    await db.update(w.jobOffers).set({ expiresOn: '2020-01-01' }).where(eq(w.jobOffers.id, offer.id));
     await expect(acceptOffer(db, ctx(), offer.id)).rejects.toMatchObject({ code: 'bad_state' });
   });
 

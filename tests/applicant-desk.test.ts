@@ -20,6 +20,7 @@ import {
 import { NOTIFIABLE } from '../src/lib/notifications';
 import type { Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
+import { publishReady } from './helpers/hiring';
 
 let db: any;
 const bind = (role: any) => [{ role, scopeType: 'national' as const, scopeId: null }];
@@ -38,7 +39,7 @@ function fields(over: Record<string, string> = {}): Record<string, string> {
 }
 async function post(over: Record<string, string> = {}) {
   const v = await createCatalogueVacancy(db, ctx(), fields(over));
-  for (const a of ['submit', 'approve', 'publish'] as const) await actOnVacancies(db, ctx(), [v.id], a);
+  await publishReady(db, ctx(), [v.id]);
   return v;
 }
 
@@ -58,7 +59,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   for (const t of ['job_application_messages', 'notification_preferences', 'notifications', 'job_application_events', 'job_applications',
-    'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
+    'vacancy_readiness', 'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
     await db.execute(`delete from ${t}`);
   }
 });

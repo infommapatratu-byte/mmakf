@@ -42,7 +42,7 @@ import { publishedDocuments, PRIVACY_NOTICE_CODE, TERMS_CODE } from '@/db/public
 import { statesWithClubs } from '@/db/state-pages';
 import { seriesEditions } from '@/db/nkl';
 import { liveArticleSlugs } from '@/db/knowledge';
-import { careerSlugs } from '@/db/recruitment';
+import { careerSitemap } from '@/db/recruitment';
 import { publicCatalogue } from '@/db/course-catalogue';
 import { LEVELS, SCHOOLS, PATHWAYS } from '@/data/academy-catalogue';
 import {
@@ -174,11 +174,12 @@ async function clubRoutes(): Promise<string[]> {
 /**
  * The open vacancies that have a public page.
  *
- * ONE PREDICATE DECIDES BOTH THIS AND THE PAGE. careerSlugs() filters on
- * `published = true AND status = 'open'`, and careerVacancy() — which
- * /careers/[slug] resolves through — applies the identical pair. It has no
+ * ONE PREDICATE DECIDES BOTH THIS AND THE PAGE. careerSitemap() and
+ * careerVacancy() — which /careers/[slug] resolves through — share
+ * distributedWhere() (src/db/recruitment.ts): published, open, MMAKF's own, not
+ * paused and not on hold. It has no
  * cap: publicVacancies() stopped at 200, which left most posts out. So a post that
- * is filled, withdrawn or closed leaves the sitemap in the same query that
+ * is filled, withdrawn, closed, paused or held leaves the sitemap in the same query that
  * stops it rendering, and the stale listing a job board usually accumulates
  * cannot form here.
  *
@@ -200,10 +201,11 @@ async function courseRoutes(): Promise<string[]> {
   }
 }
 
-async function vacancyRoutes(): Promise<string[]> {
+async function vacancyRoutes(): Promise<Array<{ path: string; lastmod: string | null }>> {
   if (!isConfigured()) return [];
   try {
-    return (await careerSlugs(db())).map((slug) => `/careers/${slug}`);
+    // Each dated by the post's own last change (updated_at), the one page kind here with a recorded date.
+    return (await careerSitemap(db())).map((x) => ({ path: `/careers/${x.slug}`, lastmod: x.lastmod }));
   } catch {
     return [];
   }
@@ -456,7 +458,13 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/knowledge/[slug]')) paths.push(...(await articleRoutes()));
   if (routes.includes('/martial-arts/[slug]')) paths.push(...MARTIAL_ARTS.map((art) => `/martial-arts/${art.slug}`));
   if (routes.includes('/styles/[slug]')) paths.push(...(await styleRoutes()));
-  if (routes.includes('/careers/[slug]')) paths.push(...(await vacancyRoutes()));
+  const lastmod = new Map<string, string>();
+  if (routes.includes('/careers/[slug]')) {
+    for (const v of await vacancyRoutes()) {
+      paths.push(v.path);
+      if (v.lastmod) lastmod.set(v.path, v.lastmod);
+    }
+  }
   if (routes.includes('/courses/[slug]')) paths.push(...(await courseRoutes()));
   // The academy: grades, schools and careers — fixed editorial sets (src/data/academy-catalogue.ts).
   if (routes.includes('/courses/levels/[slug]')) paths.push(...LEVELS.map((l) => `/courses/levels/${l.slug}`));
@@ -478,7 +486,7 @@ export const GET: APIRoute = async ({ site }) => {
   if (routes.includes('/shop/seller/[slug]')) paths.push(...(await storefrontRoutes()));
   if (routes.includes('/shop/category/[...path]')) paths.push(...(await categoryRoutes()));
 
-  const body = renderSitemap(paths, origin);
+  const body = renderSitemap(paths, origin, lastmod);
   return new Response(body, {
     status: 200,
     headers: {

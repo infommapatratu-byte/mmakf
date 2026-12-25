@@ -13,7 +13,7 @@ import { createEvent, transitionEvent, sanctionEvent, addCategory, enterEvent, c
 import { generateDraw, publishDraw } from '../src/db/draws';
 import {
   setSeriesSettings, publicEdition, seriesEditions, draftPolicy, approvePolicy, acceptPolicy, hasAcceptedPolicy,
-  createDelegation, addDelegationMember, submitDelegation, decideDelegation, enterForDelegation, delegationDashboard,
+  createDelegation, addDelegationMember, submitDelegation, decideDelegation, enterForDelegation, delegationDashboard, eventDelegations,
   editionReadiness,
 } from '../src/db/nkl';
 import { requestWithdrawal, reviewWithdrawal, decideWithdrawal, closeWithdrawal, eventWithdrawals } from '../src/db/withdrawals';
@@ -141,6 +141,8 @@ describe('delegations', () => {
     expect(dash.members).toHaveLength(3);
     // A refused entry leaves no row behind, only its reasons.
     expect(dash.entries.map((e: any) => e.status)).toEqual(['confirmed']);
+    // The office's list counts each delegation's own athletes and entries (the subquery once read its own ids, so every count was 0).
+    expect((await eventDelegations(db, national, event.id)).find((x: any) => x.id === d.id)).toMatchObject({ athletes: 2, entries: 1 });
     // An athlete is in one delegation per event.
     const d2 = await createDelegation(db, ctx(national), { eventId: event.id, name: 'Jharkhand State', organisationKind: 'state', stateUnitId: JH });
     await expect(addDelegationMember(db, ctx(national), { delegationId: d2.id, personId: adult.id, role: 'athlete' })).rejects.toThrow(/already an athlete of Ranchi Academy/);

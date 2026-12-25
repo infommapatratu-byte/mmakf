@@ -33,6 +33,7 @@ import { approvalCentre, approveInSection, approveEverything } from '../src/db/a
 import { describeDeciders, setMyTitle } from '../src/db/deciders';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
+import { makeReady, publishReady } from './helpers/hiring';
 
 let db: any;
 const MIGRATIONS = readdirSync('drizzle').filter((f) => f.endsWith('.sql')).sort();
@@ -55,9 +56,7 @@ function fields(over: Record<string, string> = {}): Record<string, string> {
 }
 async function publishedPost(over: Record<string, string> = {}) {
   const v = await createCatalogueVacancy(db, ctx(), fields(over));
-  await actOnVacancies(db, ctx(), [v.id], 'submit');
-  await actOnVacancies(db, ctx(), [v.id], 'approve');
-  await actOnVacancies(db, ctx(), [v.id], 'publish');
+  await publishReady(db, ctx(), [v.id]);
   return v;
 }
 
@@ -77,7 +76,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   for (const t of ['binding_grades', 'role_bindings', 'job_application_events', 'job_applications', 'vacancy_import_rows', 'vacancy_imports',
-    'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
+    'vacancy_readiness', 'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
     await db.execute(`delete from ${t}`);
   }
 });
@@ -94,7 +93,9 @@ describe('eligibility', () => {
   it('is an adult post unless it is an internship or volunteer post, and never under 18 in security', () => {
     expect(validateFields(fields(), []).fields!.minAge).toBe(18);
     expect(validateFields(fields({ min_age: '16' }), []).errors.join(' ')).toMatch(/cannot be below 18/);
-    expect(validateFields(fields({ level: 'Internship', min_age: '16' }), []).fields!.minAge).toBe(16);
+    // An internship is engaged as one, not on a contract (owner's specification, 25 December 2026).
+    expect(validateFields(fields({ level: 'Internship', employment_type: 'intern', experience: '', min_age: '16' }), []).fields!.minAge).toBe(16);
+    expect(validateFields(fields({ level: 'Internship', min_age: '16' }), []).errors.join(' ')).toMatch(/engaged as an internship/);
     const security = validateFields(fields({ department: 'Security, protection and risk', level: 'Volunteer', min_age: '16', state: '', work_arrangement: 'Field-based (travelling)' }), []);
     expect(security.fields).toBeNull();
     expect(security.errors.join(' ')).toMatch(/Private Security Agencies \(Regulation\) Act, 2005/);
@@ -262,16 +263,28 @@ describe('the approval centre', () => {
 
     const one = await approveInSection(db, ctx(chief), 'vacancies', [forChief.sections.find((x) => x.key === 'vacancies')!.items[0].id as number]);
     expect(one.approved).toBe(1);
-    const all = await approveEverything(db, ctx(chief), ['vacancies', 'publish']);
-    expect(all.by.vacancies.approved).toBe(2);
+    const approved = await approveEverything(db, ctx(chief), ['vacancies', 'publish']);
+    expect(approved.by.vacancies.approved).toBe(2);
+    // Approved is not yet publishable: each post's four checks come first (owner, 25 December 2026).
+    expect(approved.by.publish?.approved ?? 0).toBe(0);
+    const waiting = (await approvalCentre(db, chief)).sections.find((x) => x.key === 'publish')!;
+    expect(waiting.count).toBe(3);
+    for (const v of await db.select().from(w.vacancies)) await makeReady(db, v.id);
+    const all = await approveEverything(db, ctx(chief), ['publish']);
     expect(all.by.publish.approved).toBe(3);
     const rows = await db.select().from(w.vacancies);
     expect(rows.every((v: any) => v.status === 'open' && v.published)).toBe(true);
   });
 
-  it('a salary approved from the centre shows on the careers page', async () => {
-    const v = await publishedPost({ salary_min: '30000', salary_max: '45000', salary_period: 'month', state: 'Punjab', city: '' });
+  it('a salary approved from the centre lets the post be published, and shows on the careers page', async () => {
+    const v = await createCatalogueVacancy(db, ctx(), fields({ salary_min: '30000', salary_max: '45000', salary_period: 'month', state: 'Punjab', city: '' }));
+    await actOnVacancies(db, ctx(), [v.id], 'submit');
+    await actOnVacancies(db, ctx(), [v.id], 'approve');
+    await makeReady(db, v.id, { budget: false });
+    expect((await actOnVacancies(db, ctx(chief), [v.id], 'publish')).moved).toBe(0);
     await approveInSection(db, ctx(chief), 'salaries');
+    await makeReady(db, v.id);
+    expect((await actOnVacancies(db, ctx(chief), [v.id], 'publish')).moved).toBe(1);
     expect((await careerVacancy(db, v.slug)).salary).toBe('₹30,000 – ₹45,000 a month');
     await expect(approveSalary(db, ctx(chief), v.id)).resolves.toBeUndefined();
   });
@@ -472,7 +485,8 @@ describe('the management structure, intern to C-suite (migration 0111)', () => {
     expect(audit.filter((a: any) => a.entityType === 'pay_scale')).toHaveLength(10);
     // The careers page: the level chips run intern to C-suite; the sorts order what they say.
     const page = await careersSearch(db, { sort: 'openings' });
-    expect(page.levels.map((l: any) => l.level)).toEqual(['internship', 'entry', 'executive', 'specialist', 'team_lead', 'manager', 'director', 'vp', 'c_suite']);
+    // A post saved as "entry" before the level was renamed is counted as Assistant (owner's decision H-3).
+    expect(page.levels.map((l: any) => l.level)).toEqual(['internship', 'assistant', 'executive', 'specialist', 'team_lead', 'manager', 'director', 'vp', 'c_suite']);
     expect(page.levels.reduce((t: number, l: any) => t + l.openings, 0)).toBe(page.openings);
     expect(page.rows.every((r: any, i: number) => i === 0 || page.rows[i - 1].openings >= r.openings)).toBe(true);
     const newest = await careersSearch(db, { sort: 'newest', level: 'c_suite' });

@@ -11,6 +11,7 @@ import { createCatalogueVacancy, actOnVacancies, deskApplications, latestApplica
 import { applyForVacancy, moveApplication } from '../src/db/workforce';
 import { ADMIN_GROUPS, adminNavFor } from '../src/lib/surface';
 import { canAnywhere, type Principal } from '../src/lib/rbac';
+import { publishReady } from './helpers/hiring';
 
 let db: any;
 const bind = (role: any) => [{ role, scopeType: 'national' as const, scopeId: null }];
@@ -34,7 +35,7 @@ beforeAll(async () => {
   for (const id of [40, 42, 44]) await db.insert(s.users).values({ id, email: `u${id}@example.test`, status: 'active' }).onConflictDoNothing();
   const publish = async (over: Record<string, string>) => {
     const v = await createCatalogueVacancy(db, ctx(), fields(over));
-    for (const a of ['submit', 'approve', 'publish'] as const) await actOnVacancies(db, ctx(), [v.id], a);
+    await publishReady(db, ctx(), [v.id]);
     return v;
   };
   const jam = await publish({});

@@ -37,6 +37,8 @@ import { applyForVacancy, openVacancy } from '../src/db/workforce';
 import { parseCsvRows } from '../src/lib/spreadsheet';
 import { ForbiddenError, canAnywhere, canGrantRole, actionsForRole, type Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
+import { makeReady, publishReady } from './helpers/hiring';
+import { pauseVacancy } from '../src/db/hiring-lifecycle';
 
 let db: any;
 
@@ -101,7 +103,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   for (const t of [
     'interview_feedback', 'interview_panellists', 'interviews', 'job_offers',
-    'job_application_events', 'job_applications', 'vacancy_import_rows', 'vacancy_imports', 'vacancies',
+    'job_application_events', 'job_applications', 'vacancy_import_rows', 'vacancy_imports', 'vacancy_readiness', 'vacancies',
     'domain_events', 'audit_events', 'departments',
   ]) {
     await db.execute(`delete from ${t}`);
@@ -329,13 +331,20 @@ describe('the approval workflow', () => {
     await expect(actOnVacancies(db, ctx(recruiter), [v.id], 'publish')).rejects.toBeInstanceOf(ForbiddenError);
     await expect(openVacancy(db, ctx(recruiter), v.id)).rejects.toBeInstanceOf(ForbiddenError);
     // Publishing a draft moves nothing.
-    expect(await actOnVacancies(db, ctx(approver), [v.id], 'publish')).toEqual({ moved: 0, skipped: 1 });
+    expect(await actOnVacancies(db, ctx(approver), [v.id], 'publish')).toMatchObject({ moved: 0, skipped: 1 });
 
-    expect(await actOnVacancies(db, ctx(recruiter), [v.id], 'submit')).toEqual({ moved: 1, skipped: 0 });
+    expect(await actOnVacancies(db, ctx(recruiter), [v.id], 'submit')).toMatchObject({ moved: 1, skipped: 0 });
     await actOnVacancies(db, ctx(approver), [v.id], 'review');
     await actOnVacancies(db, ctx(approver), [v.id], 'approve');
     let [row] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, v.id));
     expect(row).toMatchObject({ status: 'open', published: false, approvedByUserId: 22 });
+    // Approved is not yet publishable: its work, supervision, budget and
+    // compliance are confirmed first (owner, 25 December 2026).
+    const early = await actOnVacancies(db, ctx(approver), [v.id], 'publish');
+    expect(early).toMatchObject({ moved: 0, skipped: 1 });
+    expect(early.blocked.map((b: any) => b.reference)).toEqual([v.reference]);
+    expect(early.blocked[0].needs.join(' ')).toMatch(/Supervision: confirm it\./);
+    await makeReady(db, v.id);
     await actOnVacancies(db, ctx(approver), [v.id], 'publish');
     [row] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, v.id));
     expect(row.published).toBe(true);
@@ -351,7 +360,7 @@ describe('the approval workflow', () => {
     const a = await draft({ state: 'Bihar' });
     const b = await draft({ state: 'Goa' });
     await actOnVacancies(db, ctx(recruiter), [a.id], 'submit');
-    expect(await actOnVacancies(db, ctx(approver), [a.id, b.id], 'approve')).toEqual({ moved: 1, skipped: 1 });
+    expect(await actOnVacancies(db, ctx(approver), [a.id, b.id], 'approve')).toMatchObject({ moved: 1, skipped: 1 });
     await expect(actOnVacancies(db, ctx(approver), [a.id], 'return')).rejects.toMatchObject({ code: 'note' });
     await expect(actOnVacancies(db, ctx(approver), Array.from({ length: 201 }, (_, i) => i + 1), 'approve')).rejects.toMatchObject({ code: 'too_many' });
   });
@@ -360,6 +369,7 @@ describe('the approval workflow', () => {
     const v = await draft();
     await actOnVacancies(db, ctx(recruiter), [v.id], 'submit');
     await actOnVacancies(db, ctx(approver), [v.id], 'approve');
+    await makeReady(db, v.id);
     await actOnVacancies(db, ctx(approver), [v.id], 'publish');
     await expect(updateDraftVacancy(db, ctx(recruiter), v.id, fields({ openings: '30' }))).rejects.toMatchObject({ code: 'stage' });
     await actOnVacancies(db, ctx(approver), [v.id], 'return', 'Openings are changing');
@@ -385,26 +395,42 @@ describe('the approval workflow', () => {
 // ─── Salary ─────────────────────────────────────────────────────────────────
 
 describe('salary is approved separately', () => {
-  it('shows "To be confirmed" until an approver approves the figure, and a changed figure loses its approval', async () => {
+  it('is not published until an approver approves the figure, and a changed figure loses its approval', async () => {
     const v = await createCatalogueVacancy(db, ctx(recruiter), fields({ salary_min: '30000', salary_max: '45000', salary_period: 'month' }));
     expect(v.salaryStatus).toBe('proposed');
     await actOnVacancies(db, ctx(recruiter), [v.id], 'submit');
     await actOnVacancies(db, ctx(approver), [v.id], 'approve');
-    await actOnVacancies(db, ctx(approver), [v.id], 'publish');
-
-    let page = await careerVacancy(db, v.slug);
-    expect(page.salary).toBe('To be confirmed');
-    expect(page).not.toHaveProperty('salaryMinMinor');
-    expect((await careersSearch(db)).rows[0].salary).toBe('To be confirmed');
+    // Everything confirmed but the budget: the pay is not approved, so the post stays off the careers page.
+    await makeReady(db, v.id, { budget: false });
+    const blocked = await actOnVacancies(db, ctx(approver), [v.id], 'publish');
+    expect(blocked.moved).toBe(0);
+    expect(blocked.blocked[0].needs).toContain('Approve the pay.');
+    expect(await careerVacancy(db, v.slug)).toBeNull();
 
     await expect(approveSalary(db, ctx(recruiter), v.id)).rejects.toBeInstanceOf(ForbiddenError);
     await approveSalary(db, ctx(approver), v.id);
-    page = await careerVacancy(db, v.slug);
+    await makeReady(db, v.id);
+    expect((await actOnVacancies(db, ctx(approver), [v.id], 'publish')).moved).toBe(1);
+    const page = await careerVacancy(db, v.slug);
     expect(page.salary).toBe('₹30,000 – ₹45,000 a month');
+    expect(page).not.toHaveProperty('salaryMinMinor');
+    expect((await careersSearch(db)).rows[0].salary).toBe('₹30,000 – ₹45,000 a month');
 
     await actOnVacancies(db, ctx(approver), [v.id], 'return', 'New pay');
     const changed = await updateDraftVacancy(db, ctx(recruiter), v.id, fields({ salary_min: '35000', salary_max: '45000', salary_period: 'month' }));
     expect(changed).toMatchObject({ salaryStatus: 'proposed', salaryApprovedByUserId: null });
+  });
+
+  it('a post that went live before the gate, with its pay unapproved, says "To be confirmed"', async () => {
+    const v = await createCatalogueVacancy(db, ctx(recruiter), fields({ salary_min: '30000', salary_max: '45000', salary_period: 'month' }));
+    await actOnVacancies(db, ctx(recruiter), [v.id], 'submit');
+    await actOnVacancies(db, ctx(approver), [v.id], 'approve');
+    // Published as the posts loaded before 25 December 2026 were (owner's decision H-2: they stay live).
+    await db.update(w.vacancies).set({ published: true, publishedAt: new Date() }).where(eq(w.vacancies.id, v.id));
+    const page = await careerVacancy(db, v.slug);
+    expect(page.salary).toBe('To be confirmed');
+    expect(page).not.toHaveProperty('salaryMinMinor');
+    expect((await careersSearch(db)).rows[0].salary).toBe('To be confirmed');
   });
 
   it('there is nothing to approve without a figure', async () => {
@@ -418,9 +444,7 @@ describe('salary is approved separately', () => {
 describe('the public careers search', () => {
   async function published(over: Record<string, string>) {
     const v = await createCatalogueVacancy(db, ctx(), fields(over));
-    await actOnVacancies(db, ctx(), [v.id], 'submit');
-    await actOnVacancies(db, ctx(), [v.id], 'approve');
-    await actOnVacancies(db, ctx(), [v.id], 'publish');
+    await publishReady(db, ctx(), [v.id]);
     return v;
   }
 
@@ -428,7 +452,9 @@ describe('the public careers search', () => {
     await published({ state: 'Karnataka', city: 'Bengaluru' });
     await published({ state: 'Tamil Nadu', city: 'Chennai', openings: '5' });
     await published({ title: 'Finance Officer', department: 'Finance and accounts', level: 'Executive', state: 'Delhi', city: '' });
-    await published({ state: 'Kerala', closes_on: '2020-01-31' });
+    // Paused: off the list, the job page and the sitemap until it is resumed.
+    const paused = await published({ state: 'Kerala' });
+    await pauseVacancy(db, ctx(), paused.id, 'Waiting for the new term.');
     await createCatalogueVacancy(db, ctx(), fields({ state: 'Haryana' })); // a draft
 
     const all = await careersSearch(db);
@@ -444,11 +470,13 @@ describe('the public careers search', () => {
     for (const r of all.rows) expect(r).not.toHaveProperty('salaryMinMinor');
   });
 
-  it('a page past its closing date still answers, and takes no application', async () => {
+  it('a first-review date in the past closes nothing: the post answers and takes applications', async () => {
     const v = await published({ state: 'Kerala', closes_on: '2020-01-31' });
     expect(await careerVacancy(db, v.slug)).not.toBeNull();
-    expect(applicationWindow({ closesOn: '2020-01-31' }).open).toBe(false);
+    expect(applicationWindow({ closesOn: '2020-01-31' } as any).open).toBe(true);
     expect(applicationWindow({ opensOn: '2099-01-01' })).toEqual({ open: false, reason: 'Applications open on 2099-01-01.' });
+    await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Late Comer', applicantEmail: 'late@example.test', dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' }))
+      .resolves.toMatchObject({ reference: expect.any(String) });
   });
 
   it('pages twenty at a time', async () => {
@@ -466,9 +494,7 @@ describe('the public careers search', () => {
 describe('the candidate', () => {
   async function openPost() {
     const v = await createCatalogueVacancy(db, ctx(), fields());
-    await actOnVacancies(db, ctx(), [v.id], 'submit');
-    await actOnVacancies(db, ctx(), [v.id], 'approve');
-    await actOnVacancies(db, ctx(), [v.id], 'publish');
+    await publishReady(db, ctx(), [v.id]);
     return v;
   }
 
@@ -515,9 +541,7 @@ describe('the candidate', () => {
 
   it('cannot apply before applications open', async () => {
     const v = await createCatalogueVacancy(db, ctx(), fields({ opens_on: '2099-01-01' }));
-    await actOnVacancies(db, ctx(), [v.id], 'submit');
-    await actOnVacancies(db, ctx(), [v.id], 'approve');
-    await actOnVacancies(db, ctx(), [v.id], 'publish');
+    expect((await publishReady(db, ctx(), [v.id])).moved).toBe(1);
     await expect(applyForVacancy(db, { slug: v.slug, applicantName: 'Early', applicantEmail: 'early@example.test', dateOfBirth: '1990-01-01', karateGrade: '2nd Dan' })).rejects.toMatchObject({ code: 'vacancy_not_open' });
   });
 });
@@ -531,6 +555,7 @@ describe('the desk', () => {
     await createCatalogueVacancy(db, ctx(), fields({ state: 'Assam', openings: '7' }));
     await actOnVacancies(db, ctx(), [a.id, b.id], 'submit');
     await actOnVacancies(db, ctx(), [a.id], 'approve');
+    await makeReady(db, a.id);
     await actOnVacancies(db, ctx(), [a.id], 'publish');
     const d = await hiringDashboard(db, auditor);
     expect(d).toMatchObject({ approvedOpenings: 10, publishedOpenings: 10, pendingVacancies: 1, pendingOpenings: 4, draftVacancies: 1, draftOpenings: 7 });
