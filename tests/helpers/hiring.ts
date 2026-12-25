@@ -47,7 +47,8 @@ export async function makeReady(db: any, vacancyId: number, opts: ReadyOptions =
         salaryMinMinor: (opts.monthlyPay ?? 25_000) * 100, salaryCurrency: 'INR', salaryPeriod: 'month', salaryStatus: 'proposed',
       }).where(eq(w.vacancies.id, vacancyId));
     }
-    await approveSalary(db, keeper(), vacancyId);
+    // A test database holds no accepted market evidence, so the figure is held: approved with the reason, as an approver would.
+    await approveSalary(db, keeper(), vacancyId, 'Test: no market evidence is held in a test database.');
   }
   const done = (await confirmedAspects(db, [vacancyId])).get(vacancyId) ?? new Set();
   for (const aspect of ['work', 'supervision', 'compliance', ...(budget ? ['budget'] : [])]) {

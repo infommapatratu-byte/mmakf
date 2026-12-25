@@ -30,6 +30,7 @@ import {
 } from '../src/db/recruitment';
 import { applyForVacancy } from '../src/db/workforce';
 import { approvalCentre, approveInSection, approveEverything } from '../src/db/approval-centre';
+import { addEvidence, reviewEvidence } from '../src/db/pay-evidence';
 import { describeDeciders, setMyTitle } from '../src/db/deciders';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
 import type { AuditContext } from '../src/db/federation';
@@ -76,7 +77,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   for (const t of ['binding_grades', 'role_bindings', 'job_application_events', 'job_applications', 'vacancy_import_rows', 'vacancy_imports',
-    'vacancy_readiness', 'vacancies', 'recruitment_pay_scales', 'domain_events', 'audit_events', 'departments']) {
+    'vacancy_readiness', 'vacancies', 'recruitment_pay_scales', 'pay_evidence', 'domain_events', 'audit_events', 'departments']) {
     await db.execute(`delete from ${t}`);
   }
 });
@@ -178,14 +179,20 @@ describe('pay scales', () => {
     expect(x.status).toBe('proposed');
     await expect(approvePayScales(db, ctx(hr), [x.id])).rejects.toBeInstanceOf(ForbiddenError);
     await expect(approvePayScales(db, ctx(approver), [x.id])).rejects.toBeInstanceOf(ForbiddenError);
-    expect(await approvePayScales(db, ctx(chief), [x.id])).toEqual({ approved: 1 });
+    // No market evidence is held for directors abroad, so the scale is held until the Chief Executive writes why.
+    const held = await approvePayScales(db, ctx(chief), [x.id]);
+    expect(held).toMatchObject({ approved: 0, held: [{ id: x.id, text: expect.stringMatching(/^Held for review: No accepted market evidence/) }] });
+    expect(await approvePayScales(db, ctx(chief), [x.id], { [x.id]: 'Set by the board for the first international directors.' })).toEqual({ approved: 1, held: [] });
+    const [kept] = await db.select().from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.id, x.id));
+    expect(kept).toMatchObject({ status: 'approved', approvalReason: 'Set by the board for the first international directors.' });
+    expect(kept.reviewBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     await expect(savePayScale(db, ctx(recruiter), { level: 'manager', min: '1' })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(savePayScale(db, ctx(hr), { level: 'director', appliesTo: 'international', currency: 'USD', min: '1', period: 'year' })).rejects.toMatchObject({ code: 'scale_exists' });
   });
 
   it('give blank international pay the scale, refuse pay below it, and leave Indian posts alone', async () => {
     const x = await savePayScale(db, ctx(hr), { level: 'director', appliesTo: 'international', currency: 'USD', min: '120000', max: '180000', period: 'year' });
-    await approvePayScales(db, ctx(chief), [x.id]);
+    await approvePayScales(db, ctx(chief), [x.id], { [x.id]: 'Set by the board for the first international directors.' });
     const scales = await payScales(db);
     expect(scaleFor({ level: 'director', departmentCode: 'ADMIN', international: true }, scales)).toBeTruthy();
     expect(scaleFor({ level: 'director', departmentCode: 'ADMIN', international: false }, scales)).toBeNull();
@@ -204,7 +211,7 @@ describe('pay scales', () => {
     const v = await createCatalogueVacancy(db, ctx(), fields({ level: 'Manager', title: 'Regional Manager', department: 'International relations', country: 'Nepal', state: '', city: 'Kathmandu' }));
     expect(v.salaryMinMinor).toBeNull();
     const x = await savePayScale(db, ctx(hr), { level: 'manager', appliesTo: 'international', currency: 'USD', min: '60000', period: 'year' });
-    await approvePayScales(db, ctx(chief), [x.id]);
+    await approvePayScales(db, ctx(chief), [x.id], { [x.id]: 'Set by the board for the first international managers.' });
     expect(await applyScalesToOpenPosts(db, ctx(hr))).toEqual({ updated: 1 });
     const [row] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, v.id));
     expect(row).toMatchObject({ salaryMinMinor: 6_000_000, salaryStatus: 'approved', salaryApprovedByUserId: 40 });
@@ -282,7 +289,19 @@ describe('the approval centre', () => {
     await actOnVacancies(db, ctx(), [v.id], 'approve');
     await makeReady(db, v.id, { budget: false });
     expect((await actOnVacancies(db, ctx(chief), [v.id], 'publish')).moved).toBe(0);
-    await approveInSection(db, ctx(chief), 'salaries');
+    // With no market evidence the figure is held: one press approves nothing and says where to give the reason.
+    const first = await approveInSection(db, ctx(chief), 'salaries');
+    expect(first.approved).toBe(0);
+    expect(first.failed[0]).toMatch(/held for review, as the market evidence does not back the figure\. Approve it on the post's page, with the reason\./);
+    // Two current sources for the level, accepted after their links were opened: the same press approves it.
+    for (const [src, lo, hi] of [['Source A', '28000', '50000'], ['Source B', '25000', '46000']]) {
+      const e = await addEvidence(db, ctx(hr), {
+        level: 'specialist', roleCompared: 'Karate instructor', location: 'Pune', sourceName: src, url: `https://example.test/${src.replace(' ', '-')}`,
+        sourceDate: new Date().toISOString().slice(0, 7), currency: 'INR', period: 'month', low: lo, high: hi, confidence: 'medium',
+      });
+      await reviewEvidence(db, ctx(chief), [e.id], 'accepted');
+    }
+    expect(await approveInSection(db, ctx(chief), 'salaries')).toEqual({ approved: 1, failed: [] });
     await makeReady(db, v.id);
     expect((await actOnVacancies(db, ctx(chief), [v.id], 'publish')).moved).toBe(1);
     expect((await careerVacancy(db, v.slug)).salary).toBe('₹30,000 – ₹45,000 a month');

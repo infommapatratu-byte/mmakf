@@ -395,6 +395,7 @@ const jobPosting = vacancy && intake.open ? (() => {
               {levelLabel(vacancy.level) && <div><dt>Level</dt><dd>{levelLabel(vacancy.level)}</dd></div>}
               {seats && <div><dt>Seats</dt><dd>{seatLine(seats)}</dd></div>}
               <div><dt>Pay</dt><dd>{isUnpaid ? 'Unpaid: no stipend' : vacancy.salary}</dd></div>
+              {(vacancy.payParts ?? []).map((p: { label: string; text: string }) => <div><dt>{p.label}</dt><dd>{p.text}</dd></div>)}
               {vacancy.length && <div><dt>Length</dt><dd>{vacancy.length}</dd></div>}
               {vacancy.hoursPerWeek && <div><dt>Hours</dt><dd>{vacancy.hoursPerWeek} a week{vacancy.trainingHoursPerWeek ? `, ${vacancy.trainingHoursPerWeek} of them training` : isInternship ? ', training included' : ''}</dd></div>}
               {cohortText && <div><dt>Cohort</dt><dd>{cohortText}</dd></div>}

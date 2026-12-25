@@ -24,7 +24,9 @@
 //
 // SALARY is approved separately (approveSalary). Until it is, the public sees
 // "To be confirmed" — whatever figure HR typed. Changing the figure undoes the
-// approval.
+// approval. A figure the accepted market evidence does not back is HELD
+// (src/db/pay-evidence.ts): approving it needs a written reason, kept with it.
+// Every approval sets the date the figure is next reviewed.
 //
 // COMPUTE. Spreadsheets are parsed in the browser (src/lib/spreadsheet.ts) and
 // arrive in chunks of at most 300 rows; an import turns at most 200 rows into
@@ -46,6 +48,8 @@ import { describeDeciders } from './deciders';
 import { INTERNSHIP, experienceFloorMonths, internshipProblems, PREFERRED_MONTHS, UNPAID_NOTICE } from '@/lib/hiring/policy';
 import { publicationCheck, mergeOnPublish, seatCounts, withdrawOpenOffers } from './hiring-lifecycle';
 import { isUniqueViolation } from './pgerror';
+import { bandEvidence, bandsEvidence, judge, heldText, REASON_MIN } from './pay-evidence';
+import { reviewDateFrom, payPartsProblems, payPartsLines, type PayParts, type Support } from '@/lib/hiring/pay';
 
 type DB = any;
 
@@ -513,6 +517,7 @@ export interface VacancyFields {
   /** Who approved that scale, and when — the salary's approval, since the scale is the approval. */
   scaleApprovedBy?: number | null;
   scaleApprovedAt?: Date | string | null;
+  scaleReviewBy?: string | null;
 }
 
 /** Find a department by code or name: on the desk first (active or not), then in the brief's catalogue. */
@@ -667,6 +672,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   let salaryFromScale = false;
   let scaleApprovedBy: number | null = null;
   let scaleApprovedAt: Date | string | null = null;
+  let scaleReviewBy: string | null = null;
   let payLo = lo;
   let payHi = hi;
   let payCurrency = currency || 'INR';
@@ -692,6 +698,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
         salaryFromScale = true;
         scaleApprovedBy = scale.approvedByUserId ?? null;
         scaleApprovedAt = scale.approvedAt ?? null;
+        scaleReviewBy = scale.reviewBy ?? null;
       } else if (payCurrency === scale.currency && payPeriod === scale.period) {
         const offered = payLo ?? payHi;
         if (offered != null && offered < Number(scale.minMinor)) {
@@ -711,7 +718,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
       salaryCurrency: payCurrency, salaryMinMinor: payLo, salaryMaxMinor: payHi,
       salaryPeriod: payPeriod, opensOn: opensOn as string | null, closesOn: closesOn as string | null,
       authorizationRef: clean(raw.authorization_ref, 160) || null,
-      minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale, scaleApprovedBy, scaleApprovedAt,
+      minAge, maxAge, minExperienceYears, requiredGrade, salaryFromScale, scaleApprovedBy, scaleApprovedAt, scaleReviewBy,
       payKind: String(payKind), durationMinMonths, durationMaxMonths, hoursPerWeek, trainingHoursPerWeek,
       schedule: cleanText(raw.schedule, 1000) || null, acceptanceCriteria: cleanText(raw.acceptance_criteria, 2000) || null,
       learningGoals: cleanText(raw.learning_goals, 3000) || null, supervisorName: clean(raw.supervisor, 160) || null,
@@ -752,6 +759,8 @@ export interface PayScale {
   id: number; level: string; departmentCode: string | null; appliesTo: string; currency: string;
   minMinor: number; maxMinor: number | null; period: string; status: string;
   approvedByUserId?: number | null; approvedAt?: Date | string | null;
+  /** 0153: when the scale is next reviewed, and why it was approved if the evidence did not back it. */
+  reviewBy?: string | null; approvalReason?: string | null;
 }
 
 /** The approved scale that covers a post: one for its department first, then one for its level. */
@@ -792,7 +801,7 @@ export async function savePayScale(db: DB, ctx: AuditContext, input: { id?: numb
     const [d] = await db.select({ code: departments.code }).from(departments).where(eq(departments.code, departmentCode)).limit(1);
     if (!d) throw new RecruitmentError('bad_scale', `There is no department with the code ${departmentCode}.`);
   }
-  const values = { level, departmentCode, appliesTo, currency, minMinor: min, maxMinor: max, period, status: 'proposed', approvedByUserId: null, approvedAt: null, updatedAt: new Date() };
+  const values = { level, departmentCode, appliesTo, currency, minMinor: min, maxMinor: max, period, status: 'proposed', approvedByUserId: null, approvedAt: null, approvalReason: null, reviewBy: null, updatedAt: new Date() };
   let row: any;
   if (input.id) {
     [row] = await db.update(w.recruitmentPayScales).set(values).where(eq(w.recruitmentPayScales.id, Number(input.id))).returning();
@@ -807,15 +816,51 @@ export async function savePayScale(db: DB, ctx: AuditContext, input: { id?: numb
   return row;
 }
 
-/** Approve proposed scales. The Chief Executive's act: only a super administrator. */
-export async function approvePayScales(db: DB, ctx: AuditContext, ids: number[]) {
+/** How the accepted market evidence judges a scale's range today. */
+export function scaleSupport(x: PayScale, evidence: any[], today: string = istToday()): Support {
+  return judge({ currency: x.currency, period: x.period, minMinor: Number(x.minMinor), maxMinor: x.maxMinor == null ? null : Number(x.maxMinor) }, evidence, today, x.reviewBy ?? null);
+}
+
+/** Every scale with the evidence for its band and the verdict on it, for the desk. */
+export async function payScalesJudged(db: DB, today: string = istToday()) {
+  const scales = await payScales(db);
+  const ev = await bandsEvidence(db, scales.map((x) => ({ level: levelKey(x.level) ?? x.level, departmentCode: x.departmentCode })));
+  return scales.map((x) => {
+    const evidence = ev.get(`${levelKey(x.level) ?? x.level}|${String(x.departmentCode ?? '').toUpperCase()}`) ?? [];
+    // A proposed scale is judged as it would stand once approved: its old review date no longer applies.
+    const support = scaleSupport(x.status === 'approved' ? x : { ...x, reviewBy: null }, evidence, today);
+    return { ...x, evidence, support };
+  });
+}
+
+/**
+ * Approve proposed scales. The Chief Executive's act: only a super
+ * administrator. A scale the accepted evidence does not back is held: it is
+ * approved only with a written reason in `reasons` (by scale id), and is
+ * otherwise returned in `held`, with why.
+ */
+export async function approvePayScales(db: DB, ctx: AuditContext, ids: number[], reasons: Record<string | number, unknown> = {}, today: string = istToday()) {
   if (!isSuperAdmin(ctx.principal)) throw new ForbiddenError('hiring:decide');
   const list = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, BULK_LIMIT);
-  if (!list.length) return { approved: 0 };
-  const rows: any[] = await db.update(w.recruitmentPayScales).set({ status: 'approved', approvedByUserId: ctx.principal.userId ?? null, approvedAt: new Date(), updatedAt: new Date() })
-    .where(and(inArray(w.recruitmentPayScales.id, list), eq(w.recruitmentPayScales.status, 'proposed'))).returning({ id: w.recruitmentPayScales.id });
-  for (const r of rows) await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: r.id, action: 'approve', newValue: { status: 'approved' } });
-  return { approved: rows.length };
+  const held: Array<{ id: number; text: string }> = [];
+  if (!list.length) return { approved: 0, held };
+  const proposed: PayScale[] = await db.select().from(w.recruitmentPayScales)
+    .where(and(inArray(w.recruitmentPayScales.id, list), eq(w.recruitmentPayScales.status, 'proposed')));
+  const ev = await bandsEvidence(db, proposed.map((x) => ({ level: levelKey(x.level) ?? x.level, departmentCode: x.departmentCode })));
+  let approved = 0;
+  for (const x of proposed) {
+    const support = scaleSupport({ ...x, reviewBy: null }, ev.get(`${levelKey(x.level) ?? x.level}|${String(x.departmentCode ?? '').toUpperCase()}`) ?? [], today);
+    const why = clean(reasons[x.id] ?? reasons[String(x.id)], 600);
+    if (support.state !== 'supported' && why.length < REASON_MIN) { held.push({ id: x.id, text: heldText(support) }); continue; }
+    const [r] = await db.update(w.recruitmentPayScales).set({
+      status: 'approved', approvedByUserId: ctx.principal.userId ?? null, approvedAt: new Date(),
+      approvalReason: why || null, reviewBy: reviewDateFrom(today), updatedAt: new Date(),
+    }).where(and(eq(w.recruitmentPayScales.id, x.id), eq(w.recruitmentPayScales.status, 'proposed'))).returning({ id: w.recruitmentPayScales.id });
+    if (!r) continue;
+    approved++;
+    await writeAudit(db, why ? { ...ctx, reason: why } : ctx, { entityType: 'pay_scale', entityId: r.id, action: 'approve', newValue: { status: 'approved', backing: support.state, reviewBy: reviewDateFrom(today) } });
+  }
+  return { approved, held };
 }
 
 export async function removePayScale(db: DB, ctx: AuditContext, id: number) {
@@ -845,7 +890,9 @@ export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
       salaryMinMinor: Number(scale.minMinor), salaryMaxMinor: scale.maxMinor != null ? Number(scale.maxMinor) : null,
       salaryCurrency: scale.currency, salaryPeriod: scale.period,
       // The scale was approved, so the salary is: no second approval of the same figure.
+      // Its review date is the scale's; any reason for approving it is on the scale.
       salaryStatus: 'approved', salaryApprovedByUserId: scale.approvedByUserId ?? null, salaryApprovedAt: scale.approvedAt ? new Date(scale.approvedAt as any) : new Date(),
+      salaryReviewBy: scale.reviewBy ?? null, salaryApprovalReason: null,
       updatedAt: new Date(),
     }).where(and(eq(w.vacancies.id, p.id), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)));
     updated++;
@@ -970,9 +1017,9 @@ function vacancyValues(f: VacancyFields, deptId: number, ctx: AuditContext, extr
  */
 function salaryApproval(f: VacancyFields): Record<string, unknown> {
   if (f.salaryFromScale) {
-    return { salaryStatus: 'approved', salaryApprovedByUserId: f.scaleApprovedBy ?? null, salaryApprovedAt: f.scaleApprovedAt ? new Date(f.scaleApprovedAt as any) : new Date() };
+    return { salaryStatus: 'approved', salaryApprovedByUserId: f.scaleApprovedBy ?? null, salaryApprovedAt: f.scaleApprovedAt ? new Date(f.scaleApprovedAt as any) : new Date(), salaryReviewBy: f.scaleReviewBy ?? null, salaryApprovalReason: null };
   }
-  return { salaryStatus: f.salaryMinMinor != null || f.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed', salaryApprovedByUserId: null, salaryApprovedAt: null };
+  return { salaryStatus: f.salaryMinMinor != null || f.salaryMaxMinor != null ? 'proposed' : 'to_be_confirmed', salaryApprovedByUserId: null, salaryApprovedAt: null, salaryReviewBy: null, salaryApprovalReason: null };
 }
 
 async function liveDuplicate(db: DB, keyValue: string, exceptId?: number) {
@@ -1471,16 +1518,113 @@ export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], a
   return { moved: moved.length, skipped: list.length - moved.length, blocked };
 }
 
-/** Approve a vacancy's salary — a separate act from approving the vacancy. */
-export async function approveSalary(db: DB, ctx: AuditContext, vacancyId: number) {
+/** How the accepted market evidence judges a post's figure today, with the evidence for its band. */
+export async function salarySupport(db: DB, vacancyId: number, today: string = istToday()): Promise<{ support: Support; evidence: any[] } | null> {
+  const [v] = await db.select({
+    level: w.vacancies.level, departmentCode: departments.code, salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod,
+    salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor, salaryStatus: w.vacancies.salaryStatus, salaryReviewBy: w.vacancies.salaryReviewBy,
+  }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId)).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!v) return null;
+  const evidence = await bandEvidence(db, { level: levelKey(v.level) ?? String(v.level ?? ''), departmentCode: v.departmentCode });
+  const support = judge({ currency: v.salaryCurrency, period: v.salaryPeriod, minMinor: v.salaryMinMinor == null ? null : Number(v.salaryMinMinor), maxMinor: v.salaryMaxMinor == null ? null : Number(v.salaryMaxMinor) },
+    evidence, today, v.salaryStatus === 'approved' ? v.salaryReviewBy : null);
+  return { support, evidence };
+}
+
+/**
+ * Approve a vacancy's salary — a separate act from approving the vacancy. A
+ * figure the accepted market evidence does not back is held: approving it
+ * needs a written reason, which is kept with it. Either way the figure is
+ * reviewed again in six months.
+ */
+export async function approveSalary(db: DB, ctx: AuditContext, vacancyId: number, reason?: unknown, today: string = istToday()) {
   assertCanAnywhere(ctx.principal, 'hiring:decide');
   const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
   if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
   if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
   if (v.salaryMinMinor == null && v.salaryMaxMinor == null) throw new RecruitmentError('no_salary', 'There is no salary figure to approve: until there is, the careers page says "To be confirmed".');
   if (v.salaryStatus === 'approved') return;
-  await db.update(w.vacancies).set({ salaryStatus: 'approved', salaryApprovedByUserId: ctx.principal.userId ?? null, salaryApprovedAt: new Date(), updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
-  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'approve', newValue: { salaryApproved: true, currency: v.salaryCurrency, minMinor: v.salaryMinMinor, maxMinor: v.salaryMaxMinor, period: v.salaryPeriod } });
+  const { support } = (await salarySupport(db, vacancyId, today))!;
+  const why = clean(reason, 600);
+  if (support.state !== 'supported' && why.length < REASON_MIN) throw new RecruitmentError('pay_held', heldText(support));
+  const reviewBy = reviewDateFrom(today);
+  await db.update(w.vacancies).set({
+    salaryStatus: 'approved', salaryApprovedByUserId: ctx.principal.userId ?? null, salaryApprovedAt: new Date(),
+    salaryApprovalReason: why || null, salaryReviewBy: reviewBy, updatedAt: new Date(),
+  }).where(eq(w.vacancies.id, vacancyId));
+  await writeAudit(db, why ? { ...ctx, reason: why } : ctx, {
+    entityType: 'vacancy', entityId: vacancyId, action: 'approve',
+    newValue: { salaryApproved: true, currency: v.salaryCurrency, minMinor: v.salaryMinMinor, maxMinor: v.salaryMaxMinor, period: v.salaryPeriod, backing: support.state, reviewBy },
+  });
+}
+
+// ─── The parts of a post's pay ──────────────────────────────────────────────
+
+const PART_TEXT_MAX = 400;
+
+/** A post's pay parts as stored (vacancies.pay_components), read defensively: anything malformed is left out. */
+export function payPartsOf(v: { payComponents?: unknown }): PayParts {
+  const p: any = v.payComponents && typeof v.payComponents === 'object' ? v.payComponents : {};
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.round(x) : null);
+  const txt = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, PART_TEXT_MAX) : null);
+  return {
+    variableMaxMinor: num(p.variableMaxMinor), variableBasis: txt(p.variableBasis), commission: txt(p.commission),
+    benefits: txt(p.benefits), targetMinor: num(p.targetMinor), maxAttainableMinor: num(p.maxAttainableMinor),
+  };
+}
+
+const partsEmpty = (p: PayParts) => Object.values(p).every((x) => x == null || x === '');
+
+/** The lines the post's page shows under its pay: only for a paid post whose pay is approved. */
+export function publicPayParts(v: { payKind?: string | null; salaryStatus?: string | null; salaryCurrency?: string | null; salaryPeriod?: string | null; payComponents?: unknown }) {
+  if (v.payKind === 'unpaid' || v.salaryStatus !== 'approved') return [];
+  return payPartsLines(v.salaryCurrency || 'INR', v.salaryPeriod && v.salaryPeriod in PERIOD_WORDS ? v.salaryPeriod : '', payPartsOf(v));
+}
+
+/**
+ * Set the parts of a post's pay beyond its fixed range (owner's specification
+ * of 25 December 2026, Compensation): variable pay from zero and what it is
+ * paid for, commission, benefits, the figure at target and the most the post
+ * can earn, in the post's own currency and period. They are part of the pay:
+ * changing them undoes its approval, as changing the figure does.
+ */
+export async function setPayParts(db: DB, ctx: AuditContext, vacancyId: number, input: {
+  variableMax?: unknown; variableBasis?: unknown; commission?: unknown; benefits?: unknown; target?: unknown; maxAttainable?: unknown;
+}) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+  if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
+  if (v.payKind === 'unpaid') throw new RecruitmentError('bad_pay_parts', 'An unpaid post has no pay to divide into parts.');
+  const amount = (x: unknown, what: string) => {
+    const m = majorToMinor(x);
+    if (m != null && Number.isNaN(m)) throw new RecruitmentError('bad_pay_parts', `The ${what} is not an amount: write digits, such as 5000.`);
+    return m;
+  };
+  const parts: PayParts = {
+    variableMaxMinor: amount(input.variableMax, 'variable pay'),
+    variableBasis: cleanText(input.variableBasis, PART_TEXT_MAX) || null,
+    commission: cleanText(input.commission, PART_TEXT_MAX) || null,
+    benefits: cleanText(input.benefits, PART_TEXT_MAX) || null,
+    targetMinor: amount(input.target, 'pay at target'),
+    maxAttainableMinor: amount(input.maxAttainable, 'most the post can earn'),
+  };
+  const problems = payPartsProblems({ currency: v.salaryCurrency, period: v.salaryPeriod, minMinor: v.salaryMinMinor == null ? null : Number(v.salaryMinMinor), maxMinor: v.salaryMaxMinor == null ? null : Number(v.salaryMaxMinor) }, parts);
+  if ((parts.targetMinor != null || parts.maxAttainableMinor != null || parts.variableMaxMinor != null) && v.salaryMinMinor == null && v.salaryMaxMinor == null) {
+    problems.unshift('Enter the fixed pay first: the other parts are measured against it.');
+  }
+  if (problems.length) throw new RecruitmentError('bad_pay_parts', problems.join(' '));
+  const next = partsEmpty(parts) ? null : parts;
+  const before = v.payComponents ? payPartsOf(v) : null;
+  if (JSON.stringify(before && partsEmpty(before) ? null : before) === JSON.stringify(next)) return { changed: false, approvalUndone: false };
+  const approvalUndone = v.salaryStatus === 'approved';
+  await db.update(w.vacancies).set({
+    payComponents: next,
+    ...(approvalUndone ? { salaryStatus: 'proposed', salaryApprovedByUserId: null, salaryApprovedAt: null, salaryApprovalReason: null, salaryReviewBy: null } : {}),
+    updatedAt: new Date(),
+  }).where(eq(w.vacancies.id, vacancyId));
+  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { payParts: before }, newValue: { payParts: next, salaryReset: approvalUndone } });
+  return { changed: true, approvalUndone };
 }
 
 /** Set a vacancy's own stages (kept in the catalogue's order; the first and last stages always stay). */
@@ -1805,9 +1949,13 @@ export async function careerVacancy(db: DB, slug: string) {
     trainingHoursPerWeek: w.vacancies.trainingHoursPerWeek, schedule: w.vacancies.schedule,
     acceptanceCriteria: w.vacancies.acceptanceCriteria, learningGoals: w.vacancies.learningGoals,
     cohortLabel: w.vacancies.cohortLabel, cohortStartsOn: w.vacancies.cohortStartsOn, updatedAt: w.vacancies.updatedAt,
+    payComponents: w.vacancies.payComponents,
   }).from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
     .where(and(eq(w.vacancies.slug, String(slug || '').toLowerCase()), distributedWhere())).limit(1);
   if (!r) return null;
+  // The parts of the pay, in words, once the pay is approved; the stored parts never leave this function.
+  const payParts = publicPayParts(r);
+  delete (r as any).payComponents;
   const seats = await seatCounts(db, [r.id]);
   // The approved pay as figures, for the page's JobPosting markup (Google for
   // Jobs): the same pay the page states in words, and nothing while unapproved
@@ -1815,7 +1963,7 @@ export async function careerVacancy(db: DB, slug: string) {
   const schemaPay = r.payKind !== 'unpaid' && r.salaryStatus === 'approved' && r.salaryMinMinor != null && r.salaryCurrency && r.salaryPeriod
     ? { currency: String(r.salaryCurrency), min: Number(r.salaryMinMinor) / 100, max: Number(r.salaryMaxMinor ?? r.salaryMinMinor) / 100, period: String(r.salaryPeriod) }
     : null;
-  return { ...publicRow(r, seats.get(r.id)), schemaPay };
+  return { ...publicRow(r, seats.get(r.id)), schemaPay, payParts };
 }
 
 /**

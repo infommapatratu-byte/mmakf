@@ -408,7 +408,10 @@ describe('salary is approved separately', () => {
     expect(await careerVacancy(db, v.slug)).toBeNull();
 
     await expect(approveSalary(db, ctx(recruiter), v.id)).rejects.toBeInstanceOf(ForbiddenError);
-    await approveSalary(db, ctx(approver), v.id);
+    // No market evidence is held, so the figure is held for review until the approver writes why.
+    await expect(approveSalary(db, ctx(approver), v.id)).rejects.toMatchObject({ code: 'pay_held' });
+    await expect(approveSalary(db, ctx(approver), v.id, 'ok')).rejects.toMatchObject({ code: 'pay_held' });
+    await approveSalary(db, ctx(approver), v.id, 'The going rate in Gujarat, by the finance team.');
     await makeReady(db, v.id);
     expect((await actOnVacancies(db, ctx(approver), [v.id], 'publish')).moved).toBe(1);
     const page = await careerVacancy(db, v.slug);

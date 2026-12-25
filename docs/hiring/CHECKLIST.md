@@ -50,11 +50,13 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
 - [x] Tests (boundaries, concurrent offers, close and reopen, migration on seeded data), build, deploy, live check. Deployed 25 Dec 2026 (6e3318e): 0149-0152 applied in production.
 
 ### R2: pay and accountability
-- [ ] Pay components: fixed, variable range including zero, commission, benefits, target, attainable maximum.
-- [ ] Market evidence per pay band:
+- [x] Pay components: fixed, variable range including zero, commission, benefits, target, attainable maximum.
+  - Set on the post's page on the desk; changing them undoes the pay's approval; the job page shows them once the pay is approved.
+- [x] Market evidence per pay band:
   - each source with its link, date, currency, period and confidence;
   - a review date, with stale bands flagged;
   - unsupported figures held.
+  - 178 researched sources wait for a person's review under Recruitment, Pay scales. Until two current sources are accepted for a band, every approval in it needs a written reason.
 - [ ] Incentive plans fixed in advance: task weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.
   - Zero delivery can mean zero incentive.
   - Earned pay is never erased.

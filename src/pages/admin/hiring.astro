@@ -78,7 +78,13 @@ import {
   INDIAN_STATES, KARATE_GRADES, PERIOD_WORDS, money,
   deskApplications, latestApplications, APPLICATION_FILTERS,
   isRecruitmentError, type Action, type ImportShow, type Stage,
+  payScalesJudged, salarySupport, setPayParts, payPartsOf,
 } from '@/db/recruitment';
+import {
+  addEvidence, reviewEvidence, evidenceList, evidenceCounts, isPayEvidenceError, istToday,
+  ENGAGEMENTS, MARKETS, EVIDENCE_PERIODS, EVIDENCE_STATUS_LABEL, REASON_MIN,
+} from '@/db/pay-evidence';
+import { SUPPORT_LABEL, CONFIDENCE, EVIDENCE_MIN_SOURCES, EVIDENCE_MAX_AGE_MONTHS, EVIDENCE_TOLERANCE, REVIEW_AFTER_MONTHS, payPartsLines, perPhrase } from '@/lib/hiring/pay';
 import { sendEmailNow } from '@/lib/notifications';
 import { href as surfaceHref, type Surface } from '@/lib/surface';
 import { readSubmission } from '@/lib/form-intake';
@@ -123,6 +129,9 @@ const search = (qs.get('q') ?? '').slice(0, 80);
 const importFilter = intParam('import');
 const page = intParam('page') ?? 1;
 const showParam = qs.get('show');
+// The evidence list's filters on the pay view: waiting for review by default.
+const evStatus = qs.get('es') === 'all' ? '' : (qs.get('es') ?? 'proposed') in EVIDENCE_STATUS_LABEL ? (qs.get('es') ?? 'proposed') : 'proposed';
+const evLevel = qs.get('el') && (qs.get('el')! in LEVELS) ? qs.get('el')! : '';
 const show: ImportShow = showParam === 'valid' || showParam === 'imported' ? showParam : 'problems';
 
 const DONE: Record<string, string> = {
@@ -151,6 +160,9 @@ const DONE: Record<string, string> = {
   waitlisted: 'The applicant is on the waitlist, after anyone already waiting, for the next seat that comes back.',
   unwaitlisted: 'The applicant is off the waitlist.',
   joined: 'Recorded as joined: the seat is taken, and the post is marked filled once every seat has joined.',
+  parts: 'The parts of the pay are saved.',
+  'parts-reset': 'The parts of the pay are saved. They are part of the pay, so its approval is undone: approve the pay again.',
+  'evidence-added': 'The source is added, waiting for review. It backs no figure until someone with hiring:decide opens the link and accepts it.',
 };
 const ACTED: Record<string, string> = {
   submit: 'submitted for approval', review: 'taken under review', approve: 'approved', return: 'returned to draft',
@@ -171,6 +183,8 @@ const NEEDS: Record<string, 'hiring:write' | 'hiring:decide'> = {
   confirm: 'hiring:decide', unconfirm: 'hiring:decide', 'confirm-bulk': 'hiring:decide',
   pause: 'hiring:decide', resume: 'hiring:decide', hold: 'hiring:decide', release: 'hiring:decide', resize: 'hiring:decide',
   waitlist: 'hiring:decide', unwaitlist: 'hiring:decide', joined: 'hiring:decide',
+  // Pay against the market, and the parts of a post's pay (R2, owner's specification of 25 December 2026).
+  'pay-parts': 'hiring:write', 'evidence-add': 'hiring:write', 'evidence-review': 'hiring:decide',
 };
 /** The terms form's fields, as setPostTerms() reads them. */
 const TERM_FIELDS = ['schedule', 'acceptance_criteria', 'learning_goals', 'supervisor_name', 'hours_per_week', 'training_hours_per_week',
@@ -236,8 +250,26 @@ if (Astro.request.method === 'POST') {
         for (const b of (r.blocked ?? []) as Array<{ code: string }>) by[b.code] = (by[b.code] ?? 0) + 1;
         return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped), blocked: Object.entries(by).map(([k, n]) => `${k}:${n}`).join('.') }), 303);
       } else if (act === 'salary') {
-        await approveSalary(db(), ctx, num('vacancyId')!);
-        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'salary' }), 303);
+        await approveSalary(db(), ctx, num('vacancyId')!, get('reason'));
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'salary' }) + '#pay', 303);
+      } else if (act === 'pay-parts') {
+        const r = await setPayParts(db(), ctx, num('vacancyId')!, {
+          variableMax: get('variableMax'), variableBasis: get('variableBasis'), commission: get('commission'),
+          benefits: get('benefits'), target: get('target'), maxAttainable: get('maxAttainable'),
+        });
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: r.approvalUndone ? 'parts-reset' : r.changed ? 'parts' : 'terms-same' }) + '#pay', 303);
+      } else if (act === 'evidence-add') {
+        await addEvidence(db(), ctx, {
+          level: get('level'), departmentCode: get('departmentCode'), market: get('market'), roleCompared: get('roleCompared'),
+          location: get('location'), engagement: get('engagement'), sourceName: get('sourceName'), url: get('url'), sourceDate: get('sourceDate'),
+          currency: get('currency'), period: get('period'), low: get('low'), high: get('high'), median: get('median'),
+          confidence: get('confidence'), note: get('evidenceNote'),
+        });
+        return Astro.redirect(link({ view: 'pay', done: 'evidence-added' }) + '#evidence', 303);
+      } else if (act === 'evidence-review') {
+        const decision = get('decision') === 'rejected' ? 'rejected' : 'accepted';
+        const r = await reviewEvidence(db(), ctx, form.getAll('evidenceIds').map(String), decision, get('reviewNote'));
+        return Astro.redirect(withDone(back, decision === 'accepted' ? 'evidence-accepted' : 'evidence-rejected', { moved: String(r.changed) }) + '#evidence', 303);
       } else if (act === 'stages') {
         await setStages(db(), ctx, num('vacancyId')!, form.getAll('stages').map(String));
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'stages' }), 303);
@@ -351,8 +383,9 @@ if (Astro.request.method === 'POST') {
         await removePayScale(db(), ctx, num('scaleId')!);
         return Astro.redirect(link({ view: 'pay', done: 'scale-removed' }), 303);
       } else if (act === 'scale-approve') {
-        const r = await approvePayScales(db(), ctx, form.getAll('scaleIds').map(Number));
-        return Astro.redirect(link({ view: 'pay', done: 'scale-approved', moved: r.approved }), 303);
+        const ids = form.getAll('scaleIds').map(Number);
+        const r = await approvePayScales(db(), ctx, ids, Object.fromEntries(ids.map((i) => [i, get(`reason-${i}`)])));
+        return Astro.redirect(link({ view: 'pay', done: 'scale-approved', moved: r.approved, heldN: r.held.length }), 303);
       } else if (act === 'scale-apply') {
         const r = await applyScalesToOpenPosts(db(), ctx);
         return Astro.redirect(link({ view: 'pay', done: 'scale-applied', moved: r.updated }), 303);
@@ -399,7 +432,7 @@ if (Astro.request.method === 'POST') {
       if (err instanceof ForbiddenError) {
         Astro.response.status = 403;
         error = 'Your account does not hold the authority this act requires. Nothing was changed.';
-      } else if (isRecruitmentError(err) || isWorkforceError(err) || isHiringError(err)) {
+      } else if (isRecruitmentError(err) || isWorkforceError(err) || isHiringError(err) || isPayEvidenceError(err)) {
         Astro.response.status = isWorkforceError(err) && err.code === 'seats_full' ? 409 : 400;
         error = err.message;
       } else {
@@ -419,7 +452,13 @@ if (done === 'screened') doneMessage = `${movedN} ${movedN === 1 ? 'application'
 if (done === 'proposed') doneMessage = `${qs.get('created') ?? 0} vacancies (${Number(qs.get('openings') ?? 0).toLocaleString('en-IN')} openings) created and submitted for approval. Nothing is published until they are approved and published — in the Approval centre, in one press.${Number(qs.get('refusedN') ?? 0) ? ` ${qs.get('refusedN')} were not created (already on the desk, or incomplete).` : ''}`;
 if (done === 'scale') doneMessage = 'The pay scale is saved as proposed. It applies once the Chief Executive approves it.';
 if (done === 'scale-removed') doneMessage = 'The pay scale is removed.';
-if (done === 'scale-approved') doneMessage = `${movedN} pay ${movedN === 1 ? 'scale' : 'scales'} approved. New and corrected posts it covers now take it; to give it to posts already on the desk with no pay, use "Apply to posts with no pay".`;
+if (done === 'scale-approved') {
+  const heldN = Number(qs.get('heldN') ?? 0);
+  doneMessage = `${movedN} pay ${movedN === 1 ? 'scale' : 'scales'} approved.${movedN ? ' New and corrected posts it covers now take it; to give it to posts already on the desk with no pay, use "Apply to posts with no pay".' : ''}`
+    + (heldN ? ` ${heldN} ${heldN === 1 ? 'was' : 'were'} held for review: the accepted market evidence does not back ${heldN === 1 ? 'it' : 'them'}. Write the reason beside each, or accept evidence first, then approve again.` : '');
+}
+if (done === 'evidence-accepted') doneMessage = `${movedN} ${movedN === 1 ? 'source' : 'sources'} accepted. Figures in the same band and currency are now judged against ${movedN === 1 ? 'it' : 'them'}.`;
+if (done === 'evidence-rejected') doneMessage = `${movedN} ${movedN === 1 ? 'source' : 'sources'} rejected, with the reason. ${movedN === 1 ? 'It no longer counts' : 'They no longer count'}, and ${movedN === 1 ? 'stays' : 'stay'} on record so ${movedN === 1 ? 'it is' : 'they are'} not gathered again.`;
 if (done === 'scale-applied') doneMessage = `${movedN} posts with no pay now carry the approved scale as proposed pay — approve those salaries in the Approval centre.`;
 if (done === 'acted') {
   const moved = Number(qs.get('moved') ?? 0);
@@ -443,6 +482,8 @@ if (done === 'confirmed-bulk') {
   doneMessage = `${movedN} ${movedN === 1 ? 'check' : 'checks'} confirmed.${refusedN ? ` ${refusedN} could not be: the post is still missing what the check needs — open it to see what.` : ''}`;
 }
 if (done === 'supervisor') doneMessage = `The supervisor is named on ${movedN} internship ${movedN === 1 ? 'listing' : 'listings'}. Supervision still has to be confirmed by an approver.`;
+// A refused form posts back to the address it was on, which may still carry the last success: say only what just happened.
+if (error) doneMessage = null;
 
 let readFailed = false;
 let dash: any = null;
@@ -466,6 +507,10 @@ let seatInfo: any = null;
 let totals: any = null;
 let gaps: any = null;
 let board: any[] = [];
+// Pay against the market (R2): the post's verdict and evidence, the evidence list and its counts.
+let backing: { support: any; evidence: any[] } | null = null;
+let evidence: any = null;
+let evCounts: Record<string, number> = { proposed: 0, accepted: 0, rejected: 0 };
 const appFilter = (qs.get('show') ?? 'open') in APPLICATION_FILTERS ? (qs.get('show') ?? 'open') : 'open';
 
 if (configured && mayRead) {
@@ -479,7 +524,7 @@ if (configured && mayRead) {
     if (view === 'vacancy' && id) {
       vacancy = await deskVacancy(db(), principal!, id);
       if (vacancy) {
-        [ready, seatInfo] = await Promise.all([readinessFor(db(), principal!, id), seatPanel(db(), principal!, id)]);
+        [ready, seatInfo, backing] = await Promise.all([readinessFor(db(), principal!, id), seatPanel(db(), principal!, id), salarySupport(db(), id)]);
         [applicants, history, depts] = await Promise.all([
           deskApplicants(db(), principal!, id),
           db().select({ at: s.auditEvents.at, actorLabel: s.auditEvents.actorLabel, action: s.auditEvents.action, newValue: s.auditEvents.newValue, reason: s.auditEvents.reason })
@@ -490,7 +535,7 @@ if (configured && mayRead) {
       }
     }
     if (view === 'new' || view === 'departments' || view === 'pay') depts = await deskDepartments(db());
-    if (view === 'pay') scales = await payScales(db());
+    if (view === 'pay') [scales, evidence, evCounts] = await Promise.all([payScalesJudged(db()), evidenceList(db(), { status: evStatus, level: evLevel, page }), evidenceCounts(db())]);
     if (view === 'thread' && id) thread = await deskThread(db(), principal!, id).catch(() => null);
     if (view === 'vacancy' && applicants.length) unread = await deskUnread(db(), applicants.map((a: any) => a.id));
     if (view === 'upload') imports = await listImports(db(), principal!);
@@ -556,6 +601,7 @@ const historyText = (e: any) => {
   const nv = (e.newValue as any) ?? {};
   if (nv.action) return ACTED[nv.action] ?? nv.action;
   if (nv.salaryApproved) return 'approved the salary';
+  if (nv.payParts !== undefined) return nv.salaryReset ? 'changed the parts of the pay, which undid its approval' : 'changed the parts of the pay';
   if (nv.confirmed) return `confirmed: ${ASPECT_LABEL[nv.confirmed as keyof typeof ASPECT_LABEL] ?? nv.confirmed}`;
   if (nv.withdrawn) return `withdrew the confirmation: ${ASPECT_LABEL[nv.withdrawn as keyof typeof ASPECT_LABEL] ?? nv.withdrawn}`;
   if (nv.paused === true) return 'paused it';
@@ -862,23 +908,89 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           <div><dt>Approved by</dt><dd>{vacancy.approvedBy ? `${vacancy.approvedBy}, ${dateIn(vacancy.approvedAt)}` : <span class="hi-unset">Not approved</span>}</dd></div>
         </dl>
 
-        <section class="hi-panel">
+        <section class="hi-panel" id="pay">
           <h3>Salary</h3>
           <p>
             Entered: <strong>{salaryFigure(vacancy)}</strong>.
             The public sees: <strong>{payText(vacancy)}</strong>.
             {vacancy.salaryStatus === 'approved' && vacancy.salaryApprovedBy && <> Approved by {vacancy.salaryApprovedBy}, {dateIn(vacancy.salaryApprovedAt)}.</>}
+            {vacancy.salaryStatus === 'approved' && vacancy.salaryReviewBy && <> To be reviewed against the market by {vacancy.salaryReviewBy}.</>}
           </p>
+          {vacancy.salaryStatus === 'approved' && vacancy.salaryApprovalReason && <p class="hi-muted">Approved although the evidence did not back it, because: “{vacancy.salaryApprovalReason}”</p>}
+          {backing && vacancy.payKind !== 'unpaid' && (vacancy.salaryMinMinor != null || vacancy.salaryMaxMinor != null) && (
+            <p class:list={['hi-backing', `hi-backing-${backing.support.state}`]}>
+              <strong>{SUPPORT_LABEL[backing.support.state as keyof typeof SUPPORT_LABEL]}.</strong> {backing.support.text}
+            </p>
+          )}
           {mayDecide && vacancy.salaryStatus !== 'approved' && (vacancy.salaryMinMinor != null || vacancy.salaryMaxMinor != null) && !['closed', 'filled', 'withdrawn'].includes(vacancy.status) && (
-            <form method="post" action={HERE}>
+            <form method="post" action={HERE} class="hi-form-narrow">
               <input type="hidden" name="act" value="salary" />
               <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+              {backing?.support.state !== 'supported' && (
+                <>
+                  <label class="input-label" for="hi-sal-reason">Why approve it all the same</label>
+                  <textarea class="input" id="hi-sal-reason" name="reason" rows="2" minlength={REASON_MIN} maxlength="600" required
+                    placeholder="For example: the post needs a scarce qualification; the market sources are for larger cities."></textarea>
+                  <p class="hi-muted">The figure is held for review because the accepted evidence does not back it. The reason is kept with the approval and shown here.</p>
+                </>
+              )}
               <button class="btn btn-sm btn-primary" type="submit">Approve this salary</button>
             </form>
+          )}
+          {backing && backing.evidence.length > 0 && (
+            <details class="hi-evidence-mini">
+              <summary>Market evidence for this level ({backing.evidence.length})</summary>
+              <ul>
+                {backing.evidence.slice(0, 12).map((e: any) => (
+                  <li>
+                    <a href={e.url} rel="noopener noreferrer nofollow" target="_blank">{e.sourceName}</a>: {e.roleCompared}, {e.location}.
+                    {' '}{e.lowMinor != null ? money(Number(e.lowMinor), e.currency) : '…'}–{e.highMinor != null ? money(Number(e.highMinor), e.currency) : '…'} {perPhrase(e.period)}
+                    {' '}· {e.sourceDate ?? 'undated'} · {e.confidence} confidence · <em>{EVIDENCE_STATUS_LABEL[e.status] ?? e.status}</em>
+                  </li>
+                ))}
+              </ul>
+              <p class="hi-muted">Accept, reject or add sources under <a href={link({ view: 'pay' }) + '#evidence'}>Pay scales</a>.</p>
+            </details>
           )}
           {vacancy.payKind === 'unpaid'
             ? <p class="hi-muted">Unpaid: the careers page says so on the post's card and at the top of its page, and an applicant confirms it in a separate box before applying.</p>
             : vacancy.salaryMinMinor == null && vacancy.salaryMaxMinor == null && <p class="hi-muted">No figure has been entered, so the careers page will say “To be confirmed”.</p>}
+
+          {vacancy.payKind !== 'unpaid' && (
+            <>
+              <h4>The parts of the pay</h4>
+              {payPartsLines(vacancy.salaryCurrency || 'INR', vacancy.salaryPeriod ?? '', payPartsOf(vacancy)).length === 0
+                ? <p class="hi-muted">Fixed pay only: no variable pay, commission, benefits, target or maximum is set.</p>
+                : (
+                  <dl class="hi-dl">
+                    {payPartsLines(vacancy.salaryCurrency || 'INR', vacancy.salaryPeriod ?? '', payPartsOf(vacancy)).map((p) => <div><dt>{p.label}</dt><dd>{p.text}</dd></div>)}
+                  </dl>
+                )}
+              {mayWrite && !['closed', 'filled', 'withdrawn'].includes(vacancy.status) && (
+                <details class="hi-details">
+                  <summary>Set the parts</summary>
+                  <form method="post" action={HERE} class="hi-form-narrow">
+                    <input type="hidden" name="act" value="pay-parts" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <p class="hi-muted">In {vacancy.salaryCurrency || 'INR'}, {perPhrase(vacancy.salaryPeriod) || 'in the period of the fixed pay'}, like the fixed pay. Leave a box empty when the post has no such part. Changing the parts undoes the pay's approval.</p>
+                    <label class="input-label" for="pp-var">Variable pay, from zero up to</label>
+                    <input class="input" id="pp-var" name="variableMax" inputmode="decimal" value={payPartsOf(vacancy).variableMaxMinor != null ? String(payPartsOf(vacancy).variableMaxMinor! / 100) : ''} />
+                    <label class="input-label" for="pp-basis">What the variable pay is paid for, and how delivery is judged</label>
+                    <textarea class="input" id="pp-basis" name="variableBasis" rows="2" maxlength="400">{payPartsOf(vacancy).variableBasis ?? ''}</textarea>
+                    <label class="input-label" for="pp-com">Commission</label>
+                    <input class="input" id="pp-com" name="commission" maxlength="400" value={payPartsOf(vacancy).commission ?? ''} placeholder="For example: 5% of the first year's fees from each new academy signed" />
+                    <label class="input-label" for="pp-ben">Benefits</label>
+                    <input class="input" id="pp-ben" name="benefits" maxlength="400" value={payPartsOf(vacancy).benefits ?? ''} />
+                    <label class="input-label" for="pp-target">Pay at target, fixed and variable together</label>
+                    <input class="input" id="pp-target" name="target" inputmode="decimal" value={payPartsOf(vacancy).targetMinor != null ? String(payPartsOf(vacancy).targetMinor! / 100) : ''} />
+                    <label class="input-label" for="pp-max">The most the post can earn</label>
+                    <input class="input" id="pp-max" name="maxAttainable" inputmode="decimal" value={payPartsOf(vacancy).maxAttainableMinor != null ? String(payPartsOf(vacancy).maxAttainableMinor! / 100) : ''} />
+                    <button class="btn btn-sm" type="submit">Save the parts</button>
+                  </form>
+                </details>
+              )}
+            </>
+          )}
         </section>
 
         {actionsFor(vacancy, principal).length > 0 && (
@@ -1724,12 +1836,16 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
           approved by the Chief Executive; until then nothing uses them. An approved scale gives its range to posts that have no pay,
           and refuses pay below its start. The figures live only in the database.
         </p>
+        <p class="hi-muted">
+          Each scale is judged against the accepted market evidence for its level, in its currency (below). One the evidence does not back is
+          held: approving it needs a written reason, kept with it. Every approval is reviewed again after {REVIEW_AFTER_MONTHS} months.
+        </p>
         {scales.length === 0 ? <p class="hi-muted">No pay scale has been set.</p> : (
           <form method="post" action={HERE}>
             <input type="hidden" name="act" value="scale-approve" />
             <div class="hi-scroll">
               <table class="hi-table">
-                <thead><tr>{isSuperAdmin(principal) && <th scope="col"><span class="sr-only">Approve</span></th>}<th scope="col">Level</th><th scope="col">Covers</th><th scope="col">Range</th><th scope="col">Status</th><th scope="col"></th></tr></thead>
+                <thead><tr>{isSuperAdmin(principal) && <th scope="col"><span class="sr-only">Approve</span></th>}<th scope="col">Level</th><th scope="col">Covers</th><th scope="col">Range</th><th scope="col">Status</th><th scope="col">Against the market</th><th scope="col"></th></tr></thead>
                 <tbody>
                   {scales.map((x: any) => (
                     <tr>
@@ -1737,7 +1853,16 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       <th scope="row">{levelLabel(x.level) || x.level}</th>
                       <td>{x.appliesTo === 'all' ? 'Every post' : 'International posts'}{x.departmentCode ? ` · ${depts.find((d: any) => d.code === x.departmentCode)?.name ?? DEPARTMENT_CATALOGUE.find((d) => d.code === x.departmentCode)?.name ?? x.departmentCode}` : ''}</td>
                       <td>{money(Number(x.minMinor), x.currency)}{x.maxMinor != null ? ` – ${money(Number(x.maxMinor), x.currency)}` : ' and above'} a {x.period}</td>
-                      <td>{x.status === 'approved' ? 'Approved' : 'Proposed'}</td>
+                      <td>{x.status === 'approved' ? 'Approved' : 'Proposed'}{x.status === 'approved' && x.reviewBy && <span class="hi-dept">Review by {x.reviewBy}</span>}</td>
+                      <td>
+                        <span class:list={['hi-backing-label', `hi-backing-${x.support.state}`]}>{SUPPORT_LABEL[x.support.state as keyof typeof SUPPORT_LABEL]}</span>
+                        <span class="hi-dept">{x.support.text}</span>
+                        {x.status === 'approved' && x.approvalReason && <span class="hi-dept">Approved because: “{x.approvalReason}”</span>}
+                        {isSuperAdmin(principal) && x.status === 'proposed' && x.support.state !== 'supported' && (
+                          <input class="input input-sm hi-reason" name={`reason-${x.id}`} minlength={REASON_MIN} maxlength="600"
+                            placeholder="Why approve it all the same" aria-label={`Why approve the ${levelLabel(x.level) || x.level} scale all the same`} />
+                        )}
+                      </td>
                       <td>
                         {mayDecide && (
                           <button class="btn btn-sm" type="submit" form={`rm-${x.id}`}>Remove</button>
@@ -1789,6 +1914,127 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
             <button class="btn" type="submit">Propose</button>
           </form>
           <p class="hi-muted">Changing a level that already has a scale: remove it and propose the new one.</p>
+        </section>
+      )}
+
+      <section class="hi-panel" id="evidence">
+        <h2>Market evidence</h2>
+        <p class="hi-muted">
+          Each source is one page's pay range for a comparable role, with its link, its own date, currency, period and how far it can be trusted.
+          Gathered sources wait for review: open the link, check that the page shows these figures for this kind of role, then accept or reject it.
+          A figure counts as backed by at least {EVIDENCE_MIN_SOURCES} accepted sources from the last {EVIDENCE_MAX_AGE_MONTHS} months in its own
+          currency, when its top is within the sources' range or no more than {Math.round(EVIDENCE_TOLERANCE * 100)}% above it.
+        </p>
+        <nav class="hi-chips" aria-label="Sources by state">
+          {[['proposed', `Waiting for review (${evCounts.proposed})`], ['accepted', `Accepted (${evCounts.accepted})`], ['rejected', `Rejected (${evCounts.rejected})`], ['all', `All (${evCounts.proposed + evCounts.accepted + evCounts.rejected})`]].map(([k, l]) => (
+            <a class:list={['hi-chip', { on: (evStatus || 'all') === k }]} href={link({ view: 'pay', es: k, el: evLevel }) + '#evidence'} aria-current={(evStatus || 'all') === k ? 'true' : undefined}>{l}</a>
+          ))}
+        </nav>
+        <form method="get" action={SELF} class="hi-filter">
+          <input type="hidden" name="view" value="pay" />
+          <input type="hidden" name="es" value={evStatus || 'all'} />
+          <label class="input-label" for="ev-level">Level</label>
+          <select class="input" id="ev-level" name="el">
+            <option value="">Every level</option>
+            {Object.entries(LEVELS).map(([k, l]) => <option value={k} selected={evLevel === k}>{l}</option>)}
+          </select>
+          <button class="btn btn-sm" type="submit">Show</button>
+        </form>
+        {!evidence || evidence.rows.length === 0 ? <p class="hi-muted">No source in this list.</p> : (
+          <form method="post" action={HERE}>
+            <input type="hidden" name="act" value="evidence-review" />
+            <input type="hidden" name="back" value={link({ view: 'pay', es: evStatus || 'all', el: evLevel, page: evidence.page })} />
+            <div class="hi-scroll">
+              <table class="hi-table">
+                <thead><tr>{mayDecide && <th scope="col"><span class="sr-only">Choose</span></th>}<th scope="col">Level</th><th scope="col">Role compared</th><th scope="col">Source</th><th scope="col">Range</th><th scope="col">Confidence</th><th scope="col">State</th></tr></thead>
+                <tbody>
+                  {evidence.rows.map((e: any) => (
+                    <tr>
+                      {mayDecide && <td>{e.status !== 'rejected' && <input type="checkbox" name="evidenceIds" value={String(e.id)} aria-label={`Choose ${e.sourceName}, ${e.roleCompared}`} />}</td>}
+                      <th scope="row">{levelLabel(e.level) || e.level}<span class="hi-dept">{e.departmentCode ? (depts.find((d: any) => d.code === e.departmentCode)?.name ?? e.departmentCode) : 'Any department'} · {MARKETS[e.market as keyof typeof MARKETS] ?? e.market}</span></th>
+                      <td>{e.roleCompared}<span class="hi-dept">{e.location} · {ENGAGEMENTS[e.engagement as keyof typeof ENGAGEMENTS] ?? e.engagement}</span></td>
+                      <td>
+                        <a href={e.url} rel="noopener noreferrer nofollow" target="_blank">{e.sourceName}</a>
+                        <span class="hi-dept">{e.sourceDate ? `Dated ${e.sourceDate}` : 'The source gives no date'}{e.seenOn === 'snippet' ? ' · read from a search result, not the page' : ''}</span>
+                        {e.note && <span class="hi-dept">{e.note}</span>}
+                      </td>
+                      <td>
+                        {e.lowMinor != null ? money(Number(e.lowMinor), e.currency) : '…'} – {e.highMinor != null ? money(Number(e.highMinor), e.currency) : '…'} {perPhrase(e.period)}
+                        {e.medianMinor != null && <span class="hi-dept">Middle {money(Number(e.medianMinor), e.currency)}</span>}
+                      </td>
+                      <td>{e.confidence}</td>
+                      <td>
+                        {EVIDENCE_STATUS_LABEL[e.status] ?? e.status}
+                        <span class="hi-dept">Gathered by {e.gatheredBy}{e.reviewedByLabel ? ` · ${e.status === 'accepted' ? 'accepted' : 'reviewed'} by ${e.reviewedByLabel}` : ''}</span>
+                        {e.reviewNote && <span class="hi-dept">“{e.reviewNote}”</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {mayDecide && (
+              <div class="hi-bulk-bar">
+                <button class="btn btn-sm btn-primary" type="submit" name="decision" value="accepted">Accept the ticked sources</button>
+                <label class="input-label" for="ev-note">Reason, to reject</label>
+                <input class="input input-sm" id="ev-note" name="reviewNote" maxlength="500" placeholder="The link is broken; the figures differ" />
+                <button class="btn btn-sm" type="submit" name="decision" value="rejected">Reject the ticked sources</button>
+              </div>
+            )}
+          </form>
+        )}
+        {evidence && evidence.pages > 1 && (
+          <nav class="hi-pages" aria-label="Pages of sources">
+            {evidence.page > 1 && <a href={link({ view: 'pay', es: evStatus || 'all', el: evLevel, page: evidence.page - 1 }) + '#evidence'}>← Previous</a>}
+            <span>Page {evidence.page} of {evidence.pages}</span>
+            {evidence.page < evidence.pages && <a href={link({ view: 'pay', es: evStatus || 'all', el: evLevel, page: evidence.page + 1 }) + '#evidence'}>Next →</a>}
+          </nav>
+        )}
+      </section>
+
+      {mayWrite && (
+        <section class="hi-panel">
+          <h3>Add a source</h3>
+          <p class="hi-muted">One public page's figures for one comparable role. It waits for review like every other source.</p>
+          <form method="post" action={HERE} class="hi-inline">
+            <input type="hidden" name="act" value="evidence-add" />
+            <label class="input-label" for="ev-a-level">Level</label>
+            <select class="input" id="ev-a-level" name="level" required>{Object.entries(LEVELS).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+            <label class="input-label" for="ev-a-dept">Department</label>
+            <select class="input" id="ev-a-dept" name="departmentCode">
+              <option value="">Any department</option>
+              {depts.map((d: any) => <option value={d.code}>{d.name}</option>)}
+            </select>
+            <label class="input-label" for="ev-a-market">Market</label>
+            <select class="input" id="ev-a-market" name="market">{Object.entries(MARKETS).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+            <label class="input-label" for="ev-a-role">Role on the source</label>
+            <input class="input" id="ev-a-role" name="roleCompared" maxlength="200" required />
+            <label class="input-label" for="ev-a-loc">Where</label>
+            <input class="input" id="ev-a-loc" name="location" maxlength="120" required placeholder="India, or a city" />
+            <label class="input-label" for="ev-a-eng">Engagement</label>
+            <select class="input" id="ev-a-eng" name="engagement">{Object.entries(ENGAGEMENTS).map(([k, l]) => <option value={k}>{l}</option>)}</select>
+            <label class="input-label" for="ev-a-src">Source</label>
+            <input class="input" id="ev-a-src" name="sourceName" maxlength="120" required />
+            <label class="input-label" for="ev-a-url">Link</label>
+            <input class="input" id="ev-a-url" name="url" type="url" maxlength="500" required placeholder="https://" />
+            <label class="input-label" for="ev-a-date">The source's date (optional)</label>
+            <input class="input" id="ev-a-date" name="sourceDate" maxlength="10" placeholder="2026-07" pattern="\d{4}(-\d{2}(-\d{2})?)?" />
+            <label class="input-label" for="ev-a-cur">Currency</label>
+            <input class="input" id="ev-a-cur" name="currency" value="INR" maxlength="3" required />
+            <label class="input-label" for="ev-a-per">Per</label>
+            <select class="input" id="ev-a-per" name="period">{EVIDENCE_PERIODS.map((k) => <option value={k}>{k}</option>)}</select>
+            <label class="input-label" for="ev-a-low">Low end</label>
+            <input class="input" id="ev-a-low" name="low" inputmode="decimal" />
+            <label class="input-label" for="ev-a-high">High end</label>
+            <input class="input" id="ev-a-high" name="high" inputmode="decimal" />
+            <label class="input-label" for="ev-a-mid">Middle (optional)</label>
+            <input class="input" id="ev-a-mid" name="median" inputmode="decimal" />
+            <label class="input-label" for="ev-a-conf">Confidence</label>
+            <select class="input" id="ev-a-conf" name="confidence">{CONFIDENCE.map((k) => <option value={k} selected={k === 'medium'}>{k}</option>)}</select>
+            <label class="input-label" for="ev-a-note">Note (optional)</label>
+            <input class="input" id="ev-a-note" name="evidenceNote" maxlength="500" placeholder="How many salaries the page is based on" />
+            <button class="btn" type="submit">Add, for review</button>
+          </form>
         </section>
       )}
     </>
@@ -2187,6 +2433,26 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .input-sm { font-size: 0.78rem; padding: 0.2rem 0.4rem; max-width: 12rem; }
   .btn-sm { font-size: 0.78rem; padding: 0.2rem 0.6rem; }
+
+  /* ── Pay against the market, and the parts of the pay (R2, 25 December 2026) ── */
+  .hi-backing { padding: 0.5rem 0.75rem; border-left: 3px solid var(--c-border, #ccc); background: var(--c-surface-2, #fafafa); font-size: 0.9rem; max-width: 75ch; }
+  .hi-backing-supported { border-left-color: var(--c-ok, #1b6b3a); }
+  .hi-backing-unsupported, .hi-backing-below, .hi-backing-stale { border-left-color: var(--c-bad, #a33); }
+  .hi-backing-label { font-weight: 600; }
+  .hi-backing-label.hi-backing-supported { color: var(--c-ok, #1b6b3a); }
+  .hi-backing-label.hi-backing-unsupported, .hi-backing-label.hi-backing-below, .hi-backing-label.hi-backing-stale { color: var(--c-bad, #a33); }
+  .hi-form-narrow { display: grid; gap: 0.35rem; max-width: 36rem; margin-top: 0.5rem; }
+  .hi-form-narrow .btn { justify-self: start; }
+  .hi-dl { display: grid; gap: 0.3rem 1rem; grid-template-columns: max-content 1fr; margin: 0.3rem 0 0.6rem; font-size: 0.9rem; }
+  .hi-dl dt { font-weight: 600; }
+  .hi-dl dd { margin: 0; }
+  .hi-dl > div { display: contents; }
+  @media (max-width: 40rem) { .hi-dl { grid-template-columns: 1fr; } }
+  .hi-details, .hi-evidence-mini { margin-top: 0.6rem; }
+  .hi-details summary, .hi-evidence-mini summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; }
+  .hi-evidence-mini ul { margin: 0.3rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
+  .hi-evidence-mini li + li { margin-top: 0.25rem; }
+  .hi-reason { display: block; margin-top: 0.35rem; max-width: 18rem; }
 
   /* ── The publication gate, the terms and the seats (25 December 2026) ── */
   .hi-yes, .hi-no { display: inline-block; margin-left: 0.4rem; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; vertical-align: middle; }

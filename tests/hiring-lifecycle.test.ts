@@ -170,7 +170,7 @@ describe('the publication gate', () => {
     });
     await expect(confirmReadiness(db, ctx(recruiter), v.id, 'supervision')).rejects.toBeInstanceOf(ForbiddenError);
     await expect(confirmReadiness(db, ctx(approver), v.id, 'budget')).rejects.toMatchObject({ code: 'not_ready', message: /Approve the pay/ });
-    await approveSalary(db, ctx(approver), v.id);
+    await approveSalary(db, ctx(approver), v.id, 'Approved before market evidence was gathered for Finance.');
     for (const a of ['work', 'supervision', 'budget', 'compliance']) await confirmReadiness(db, ctx(approver), v.id, a);
 
     const r = await readinessFor(db, approver, v.id);

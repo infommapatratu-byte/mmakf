@@ -385,7 +385,13 @@ export const vacancies = pgTable('vacancies', {
   mergedIntoVacancyId: integer('merged_into_vacancy_id'),
   cohortLabel: text('cohort_label'),
   cohortStartsOn: date('cohort_starts_on'),
+  /** Variable pay from zero, its basis, commission, benefits, target and attainable maximum (src/lib/hiring/pay.ts PayParts). */
   payComponents: jsonb('pay_components'),
+  // ── 0153: pay held against the market (src/db/pay-evidence.ts) ──
+  /** When the approved figure is next looked at against the market. */
+  salaryReviewBy: date('salary_review_by'),
+  /** Why a figure the evidence did not back was approved all the same. */
+  salaryApprovalReason: text('salary_approval_reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -584,9 +590,57 @@ export const recruitmentPayScales = pgTable('recruitment_pay_scales', {
   proposedByUserId: integer('proposed_by_user_id'),
   approvedByUserId: integer('approved_by_user_id'),
   approvedAt: timestamp('approved_at', { withTimezone: true }),
+  /** 0153: when the scale is next looked at against the market. */
+  reviewBy: date('review_by'),
+  /** 0153: why a scale the evidence did not back was approved all the same. */
+  approvalReason: text('approval_reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * 0153: one source's pay range for a comparable role (src/db/pay-evidence.ts).
+ * Gathered evidence is 'proposed' and backs no figure until a person with
+ * hiring:decide accepts it; a rejected row stays, with the reason.
+ */
+export const payEvidence = pgTable('pay_evidence', {
+  id: serial('id').primaryKey(),
+  level: text('level').notNull(),
+  /** Null: evidence for the level in any department. */
+  departmentCode: text('department_code'),
+  /** 'india' | 'international' */
+  market: text('market').notNull().default('india'),
+  roleCompared: text('role_compared').notNull(),
+  location: text('location').notNull(),
+  /** 'full-time' | 'contract' | 'freelance' | 'internship' */
+  engagement: text('engagement').notNull().default('full-time'),
+  sourceName: text('source_name').notNull(),
+  url: text('url').notNull(),
+  /** As the source dates itself: YYYY, YYYY-MM or YYYY-MM-DD; null when it gives none. */
+  sourceDate: text('source_date'),
+  currency: text('currency').notNull(),
+  period: text('period').notNull(),
+  lowMinor: bigint('low_minor', { mode: 'number' }),
+  highMinor: bigint('high_minor', { mode: 'number' }),
+  medianMinor: bigint('median_minor', { mode: 'number' }),
+  /** 'high' | 'medium' | 'low' */
+  confidence: text('confidence').notNull(),
+  /** 'page' (read on the page) | 'snippet' (from a search result) */
+  seenOn: text('seen_on'),
+  note: text('note'),
+  /** 'proposed' | 'accepted' | 'rejected' */
+  status: text('status').notNull().default('proposed'),
+  gatheredBy: text('gathered_by').notNull(),
+  gatheredByUserId: integer('gathered_by_user_id'),
+  reviewedByUserId: integer('reviewed_by_user_id'),
+  reviewedByLabel: text('reviewed_by_label'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewNote: text('review_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  bandIdx: index('pay_evidence_band_idx').on(t.level, t.departmentCode, t.status),
+}));
 
 /** Each row as it arrived, with its errors, and the vacancy it became. */
 export const vacancyImportRows = pgTable('vacancy_import_rows', {

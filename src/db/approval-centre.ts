@@ -175,7 +175,16 @@ function sources(): Source[] {
         href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(SALARY_DUE).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
-      approve: (db, ctx, ids) => each(ids, (id) => approveSalary(db, ctx, id)),
+      // A figure the market evidence does not back is held: approved on the post's page, with the reason (src/db/pay-evidence.ts).
+      approve: (db, ctx, ids) => each(ids, async (id) => {
+        try {
+          await approveSalary(db, ctx, Number(id));
+        } catch (err: any) {
+          if (err?.code !== 'pay_held') throw err;
+          const [v] = await db.select({ reference: w.vacancies.reference }).from(w.vacancies).where(eq(w.vacancies.id, Number(id))).limit(1);
+          throw new Error(`${v?.reference ?? `Post ${id}`}: held for review, as the market evidence does not back the figure. Approve it on the post's page, with the reason.`);
+        }
+      }),
     },
     {
       key: 'pay-scales', group: 'Recruitment', label: 'Pay scales to approve', icon: 'globe', path: '/admin/hiring?view=pay',
@@ -188,7 +197,10 @@ function sources(): Source[] {
         href: link('/admin/hiring?view=pay'),
       })),
       ids: async (db, _p, limit) => (await db.select({ id: w.recruitmentPayScales.id }).from(w.recruitmentPayScales).where(eq(w.recruitmentPayScales.status, 'proposed')).limit(limit)).map((r: any) => r.id),
-      approve: async (db, ctx, ids) => ({ approved: (await approvePayScales(db, ctx, ids.map(Number))).approved, failed: [] }),
+      approve: async (db, ctx, ids) => {
+        const r = await approvePayScales(db, ctx, ids.map(Number));
+        return { approved: r.approved, failed: r.held.map((h) => `Scale ${h.id}: held for review, as the market evidence does not back it. Approve it under Pay scales, with the reason.`) };
+      },
     },
     // ── Money ──
     {
