@@ -303,6 +303,15 @@ describe('wired into karate.net.in, and private', () => {
     }
   });
 
+  it('signing in with no desk role takes a security member to the administration, or says what it waits for', () => {
+    const page = read('src/pages/kin/admin/index.astro');
+    expect(page).toContain("if (gsec?.ok) return Astro.redirect('/security/admin', 303);");
+    expect(page).toContain("const gsecNeedsMfa = !!gsec && !gsec.ok && gsec.reason === 'mfa_required';");
+    expect(page).toContain('Your account is in KIN Global Security, not on this desk.');
+    // Only for someone the desk turns away, and only on a plain visit.
+    expect(page).toContain("if (!canRead && Astro.request.method === 'GET') {");
+  });
+
   it('the audit page counts its entries in words that fit one entry too', () => {
     const page = read('src/pages/kin/security/admin/audit.astro');
     expect(page).toContain("chain.checked === 1 ? 'Its one entry checked; it has not been changed or removed.'");
