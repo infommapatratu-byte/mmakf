@@ -84,6 +84,25 @@ export function learningGoalsFor(role) {
   ].join('\n');
 }
 
+/**
+ * What a listing calls each department, short: "in MMAKF's finance team". The
+ * register's full names ("Programmes for corporates, government and
+ * institutions") are too long for one line on a careers card.
+ */
+const TEAM = {
+  HR: 'HR', ADMIN: 'administration', FINANCE: 'finance', LEGAL: 'legal and compliance', ANALYTICS: 'analytics',
+  IT: 'technology', AI: 'AI and research', EDUCATION: 'education and training', SPORTSCI: 'sports science',
+  INSTRUCTION: 'karate instruction', OFFICIALS: 'officiating', EVENTS: 'events', INTERNATIONAL: 'international relations',
+  COMMS: 'communications', PARTNERSHIPS: 'partnerships', PROCUREMENT: 'procurement', FACILITIES: 'facilities',
+  MEDICAL: 'athlete welfare', REGIONAL: 'regional administration', SECURITY: 'security', SALES: 'sales',
+  PROGRAMMES: 'programmes', GOVT: 'government relations',
+};
+export function teamOf(d) {
+  if (d.code === 'GLOBE') return 'with MMAKF Globe';
+  if (!TEAM[d.code]) throw new Error(`No short team name for department ${d.code}: add it to TEAM in scripts/hiring/internship-listings.mjs.`);
+  return `in MMAKF's ${TEAM[d.code]} team`;
+}
+
 /** How good work is judged: against the work and the task above, by the supervisor. */
 export const LISTING_ACCEPTANCE = 'Your supervisor judges your part in the responsibilities above, and the “Show it” task under What you learn.';
 
@@ -97,7 +116,8 @@ export function listingRows() {
     const title = `${titleCase(r.name)} Intern`;
     const place = d.city || d.state || (d.arrangement === 'remote' ? 'remote' : 'India');
     const location = [d.city, d.state, d.arrangement === 'remote' ? 'Remote' : null, 'India'].filter(Boolean).join(', ');
-    const description = `Learn ${lowerFirst(r.name)} in ${lowerFirst(d.name)} at MMAKF, on real work, with a named supervisor. An unpaid learning post: 3 to 6 months, 40 hours a week including training.`;
+    // One sentence: the card and the page already say unpaid, 3 to 6 months and 40 hours.
+    const description = `Learn ${lowerFirst(r.name)} ${teamOf(d)}, on real work, with a named supervisor.`;
     return {
       code: r.code,
       dept: d.code,

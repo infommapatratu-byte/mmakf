@@ -26,8 +26,11 @@ import * as s from '../src/db/schema';
 import * as w from '../src/db/workforce.schema';
 import {
   createCatalogueVacancy, actOnVacancies, approveSalary, careersSearch, careerVacancy, careerSlugs, validateFields,
+  withdrawApplication, moveStage,
 } from '../src/db/recruitment';
-import { applyForVacancy, makeOffer, acceptOffer, declineOffer, endEmployment } from '../src/db/workforce';
+import {
+  applyForVacancy, makeOffer, acceptOffer, declineOffer, endEmployment, activateEmployment, moveApplication,
+} from '../src/db/workforce';
 import {
   confirmReadiness, withdrawReadiness, confirmInBulk, readinessFor, publicationCheck, setPostTerms, nameListingSupervisor,
   pauseVacancy, resumeVacancy, holdVacancy, releaseHold, resizeVacancy, releaseLapsedOffers, setWaitlisted, markJoined,
@@ -120,7 +123,7 @@ beforeAll(async () => {
     }
   }
   db = drizzle(pg, { schema: s });
-  for (const id of [30, 31, 32, 33]) {
+  for (const id of [30, 31, 32, 33, 40]) {
     await db.insert(s.users).values({ id, email: `u${id}@test.invalid`, status: 'active' }).onConflictDoNothing();
   }
 });
@@ -179,10 +182,13 @@ describe('the publication gate', () => {
 
   it('undoes the confirmation a change touches, and a withdrawal needs a reason', async () => {
     const v = await post();
-    const changed = await setPostTerms(db, ctx(recruiter), v.id, { supervisor_name: 'Arjun Rao' });
+    // Confirmed terms of a live post are not a recruiter's to change alone.
+    await expect(setPostTerms(db, ctx(recruiter), v.id, { supervisor_name: 'Arjun Rao' })).rejects.toMatchObject({ code: 'approver' });
+    expect((await reload(v.id)).supervisorName).not.toBe('Arjun Rao');
+    const changed = await setPostTerms(db, ctx(hr), v.id, { supervisor_name: 'Arjun Rao' });
     expect(changed).toMatchObject({ changed: ['supervisorName'], undone: ['supervision'] });
     expect((await publicationCheck(db, [v.id])).get(v.id)).toEqual({ ready: false, needs: ['Supervision: confirm it.'] });
-    // The same value again changes nothing and undoes nothing.
+    // The same value again changes nothing and undoes nothing, whoever sends it.
     expect((await setPostTerms(db, ctx(recruiter), v.id, { supervisor_name: 'Arjun Rao' })).changed).toEqual([]);
     await expect(withdrawReadiness(db, ctx(approver), v.id, 'work', '  ')).rejects.toMatchObject({ code: 'note' });
     await withdrawReadiness(db, ctx(approver), v.id, 'work', 'The schedule is being rewritten.');
@@ -198,6 +204,22 @@ describe('the publication gate', () => {
     await expect(setPostTerms(db, ctx(), v.id, { training_hours_per_week: '40', hours_per_week: '40' })).rejects.toMatchObject({ code: 'invalid' });
     const job = await post({ state: 'Bihar' });
     await expect(setPostTerms(db, ctx(), job.id, { pay_kind: 'unpaid' })).rejects.toMatchObject({ code: 'invalid', message: /Only an internship or a volunteer post/ });
+  });
+
+  it('lets no edit bring in a breach of the rules, and a change to the schedule is checked again for compliance', async () => {
+    const v = await internship();
+    await expect(setPostTerms(db, ctx(), v.id, { schedule: 'Weekdays. A refundable security deposit is taken on joining.' }))
+      .rejects.toMatchObject({ code: 'invalid', message: /fee, charge or deposit/ });
+    await expect(setPostTerms(db, ctx(), v.id, { learning_goals: 'Learn: receipts. A guaranteed job at the end.' }))
+      .rejects.toMatchObject({ code: 'invalid', message: /never guarantees employment/ });
+    expect((await reload(v.id)).schedule).toBe('40 hours a week, in slots agreed with your supervisor.');
+    const r = await setPostTerms(db, ctx(), v.id, { schedule: 'Weekdays, 10:00 to 18:00, agreed with your supervisor.' });
+    expect(r.undone).toEqual(['work', 'compliance']);
+    // A problem the post already had does not stop the edit that completes it.
+    const old = await internship({ state: 'Bihar' });
+    await db.update(w.vacancies).set({ learningGoals: null }).where(eq(w.vacancies.id, old.id));
+    expect((await setPostTerms(db, ctx(), old.id, { schedule: 'Mornings, Monday to Friday.' })).changed).toEqual(['schedule']);
+    expect((await setPostTerms(db, ctx(), old.id, { learning_goals: 'Learn: receipts and reconciliation.' })).changed).toEqual(['learningGoals']);
   });
 
   it('confirms in bulk what can be confirmed and says why the rest cannot', async () => {
@@ -385,6 +407,106 @@ describe('seats', () => {
   });
 });
 
+describe('offers that can no longer be answered', () => {
+  it('fills the post when HR records the start, and the desk\'s "joined" afterwards finds it done', async () => {
+    const v = await post({ openings: '1' });
+    const a = await applicant(v.slug);
+    const o = await offer(a.id);
+    const { employment } = await acceptOffer(db, ctx(), o.id);
+    await activateEmployment(db, ctx(), employment.id);
+    expect(await reload(v.id)).toMatchObject({ status: 'filled', published: false, closedManually: false });
+    expect(await markJoined(db, ctx(), o.id)).toEqual({ already: true });
+    expect((await reload(v.id)).status).toBe('filled');
+  });
+
+  it('reads the seats again when a start was recorded before the desk could see it', async () => {
+    const v = await post({ openings: '1' });
+    const a = await applicant(v.slug);
+    const o = await offer(a.id);
+    const { employment } = await acceptOffer(db, ctx(), o.id);
+    // As an employment activated before this release: active, and the post still open.
+    await db.update(w.employments).set({ status: 'active' }).where(eq(w.employments.id, employment.id));
+    expect((await reload(v.id)).status).toBe('open');
+    expect(await markJoined(db, ctx(), o.id)).toEqual({ already: true });
+    expect((await reload(v.id)).status).toBe('filled');
+  });
+
+  it('withdraws a waiting offer when the candidate is not taken forward, and frees its seat', async () => {
+    const v = await post({ openings: '1' });
+    const a = await applicant(v.slug);
+    const o = await offer(a.id);
+    await moveApplication(db, ctx(), { applicationId: a.id, status: 'rejected', note: 'Did not come to the final interview.' });
+    const [gone] = await db.select().from(w.jobOffers).where(eq(w.jobOffers.id, o.id));
+    expect(gone).toMatchObject({ status: 'withdrawn', releaseReason: 'The candidate was not taken forward.' });
+    expect(gone.releasedAt).not.toBeNull();
+    await expect(acceptOffer(db, ctx(), o.id)).rejects.toMatchObject({ code: 'bad_state' });
+    expect((await seatPanel(db, hr, v.id)).seats).toMatchObject({ reserved: 0, available: 1 });
+    expect((await offer((await applicant(v.slug)).id)).status).toBe('issued');
+  });
+
+  it('withdraws the offer of an applicant who withdraws, and of one moved back a stage', async () => {
+    const v = await post({ openings: '2' });
+    const mine = await applicant(v.slug, { applicantUserId: 40 });
+    const o = await offer(mine.id);
+    await withdrawApplication(db, mine.reference, { userId: 40 });
+    expect((await db.select().from(w.jobOffers).where(eq(w.jobOffers.id, o.id)))[0]).toMatchObject({ status: 'withdrawn', releaseReason: 'The applicant withdrew.' });
+
+    const back = await applicant(v.slug);
+    const o2 = await offer(back.id);
+    await moveStage(db, ctx(), back.id, 'final', 'The references are not in yet.');
+    expect((await db.select().from(w.jobOffers).where(eq(w.jobOffers.id, o2.id)))[0]).toMatchObject({ status: 'withdrawn' });
+    expect((await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, back.id)))[0]).toMatchObject({ status: 'interviewing', stage: 'final' });
+    // Back in selection, they can be offered again.
+    expect((await offer(back.id)).status).toBe('issued');
+  });
+
+  it('refuses to accept an offer whose application closed before this release withdrew it', async () => {
+    const v = await post();
+    const a = await applicant(v.slug);
+    const o = await offer(a.id);
+    await db.update(w.jobApplications).set({ status: 'withdrawn' }).where(eq(w.jobApplications.id, a.id));
+    await expect(acceptOffer(db, ctx(), o.id)).rejects.toMatchObject({ code: 'bad_state', message: /'withdrawn'/ });
+    expect(await db.select().from(w.employments)).toHaveLength(0);
+  });
+
+  it('makes one offer per candidate: a second press is told about the first, and nobody waits for a seat they hold', async () => {
+    const v = await post({ openings: '1' });
+    const a = await applicant(v.slug);
+    const o = await offer(a.id);
+    await expect(offer(a.id)).rejects.toMatchObject({ code: 'bad_state', message: new RegExp(o.reference) });
+    // Two presses at once, on the last seat and with seats to spare.
+    for (const seats of ['1', '3']) {
+      const p = await post({ openings: seats, state: seats === '1' ? 'Bihar' : 'Kerala' });
+      const c = await applicant(p.slug);
+      const both = await Promise.allSettled([offer(c.id), offer(c.id)]);
+      expect(both.filter((r) => r.status === 'fulfilled'), seats).toHaveLength(1);
+      expect((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason, seats).toMatchObject({ code: 'bad_state' });
+      const [row] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, c.id));
+      expect(row, seats).toMatchObject({ status: 'offered', waitlistedAt: null });
+    }
+  });
+
+  it('lets one offer only fill a leaver\'s seat', async () => {
+    const v = await post({ openings: '2' });
+    const left = await hire(v.slug);
+    await endEmployment(db, ctx(), left.employment.id, { exitReason: 'resigned' });
+    const first = await offer((await applicant(v.slug)).id, { replacementForEmploymentId: left.employment.id });
+    await expect(offer((await applicant(v.slug)).id, { replacementForEmploymentId: left.employment.id }))
+      .rejects.toMatchObject({ code: 'bad_input', message: new RegExp(`${first.reference} already fills`) });
+  });
+
+  it('never lets the headcount drop below the seats taken, even past the desk\'s own count', async () => {
+    const v = await post({ openings: '3' });
+    await offer((await applicant(v.slug)).id);
+    await offer((await applicant(v.slug)).id);
+    // As if an offer was made between the desk's count and its update.
+    await expect(db.update(w.vacancies).set({ openings: 1 }).where(eq(w.vacancies.id, v.id))).rejects.toThrow();
+    expect((await reload(v.id)).openings).toBe(3);
+    await db.update(w.vacancies).set({ openings: 2 }).where(eq(w.vacancies.id, v.id));
+    expect((await reload(v.id)).openings).toBe(2);
+  });
+});
+
 // ─── Distribution: pause and hold ───────────────────────────────────────────
 
 describe('pausing and holding', () => {
@@ -455,6 +577,15 @@ describe('unpaid internships', () => {
     });
   });
 
+  it('asks no karate grade of an internship, whatever its title names', async () => {
+    const v = await internship({ title: 'Instructor Training Coordination Intern' });
+    expect(v.requiredGrade).toBeNull();
+    expect((await careerVacancy(db, v.slug))!.requiredGrade).toBeNull();
+    const ack = { unpaid: acknowledgement('unpaid') };
+    const a = await applicant(v.slug, { acknowledgements: ack, proposedSchedule: 'Weekdays, 10:00 to 18:00.' });
+    expect(a.status).toBe('received');
+  });
+
   it('keeps a post paid once people applied on paid terms', async () => {
     const v = await internship({ pay_kind: 'Paid', salary_min: '10000', salary_period: 'month' });
     expect((await careerVacancy(db, v.slug))!.salary).toMatch(/10,000/);
@@ -520,6 +651,20 @@ describe('merging older internship posts into their listing', () => {
     await actOnVacancies(db, ctx(), [one.id], 'cancel', 'Replaced by a listing in Bihar.');
     await asListing(two.id, 'FINANCE.receivables');
     await db.update(w.vacancies).set({ status: 'closed' }).where(eq(w.vacancies.id, one.id));
-    expect(await actOnVacancies(db, ctx(), [one.id], 'reopen', 'Try to bring it back.')).toMatchObject({ moved: 0 });
+    const r = await actOnVacancies(db, ctx(), [one.id], 'reopen', 'Try to bring it back.');
+    expect(r).toMatchObject({ moved: 0, blocked: [expect.objectContaining({ id: one.id, code: 'listing' })] });
+  });
+
+  it('reopens one of two closed listings of a specialisation chosen together: the newest', async () => {
+    const one = await createCatalogueVacancy(db, ctx(), internFields());
+    const two = await createCatalogueVacancy(db, ctx(), internFields({ state: 'Bihar' }));
+    await asListing(one.id, 'FINANCE.receivables');
+    await db.update(w.vacancies).set({ status: 'closed', closedManually: true }).where(eq(w.vacancies.id, one.id));
+    await asListing(two.id, 'FINANCE.receivables');
+    await db.update(w.vacancies).set({ status: 'closed', closedManually: true }).where(eq(w.vacancies.id, two.id));
+    const r = await actOnVacancies(db, ctx(), [one.id, two.id], 'reopen', 'A new cohort.');
+    expect(r).toMatchObject({ moved: 1, blocked: [expect.objectContaining({ id: one.id, code: 'listing' })] });
+    expect((await reload(two.id)).status).toBe('open');
+    expect((await reload(one.id)).status).toBe('closed');
   });
 });

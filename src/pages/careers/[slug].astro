@@ -59,7 +59,7 @@ import {
   EMPLOYMENT_TYPES, WORK_ARRANGEMENTS, STAGES, STAGE_NEXT, INDIAN_STATES, KARATE_GRADES, defaultStages, type Stage,
 } from '@/db/recruitment';
 import {
-  INTERNSHIP_TERMS, UNPAID_NOTICE, ACKNOWLEDGEMENTS, acknowledgement, WHAT_COUNTS, PREFERRED_MONTHS, seatSummary, seatLine,
+  INTERNSHIP_TERMS, UNPAID_NOTICE, UNPAID_VOLUNTEER_NOTICE, unpaidNotice, ACKNOWLEDGEMENTS, acknowledgement, WHAT_COUNTS, PREFERRED_MONTHS, seatSummary, seatLine,
 } from '@/lib/hiring/policy';
 import { registerAccount, isOnboardingError } from '@/db/onboarding';
 import { turnOnApplicationNotices } from '@/db/applicant-desk';
@@ -71,7 +71,7 @@ import { SITE_ORIGIN, CREST_ABSOLUTE } from '@/lib/brand';
 import { firstFitting } from '@/lib/seo';
 import { readSubmission } from '@/lib/form-intake';
 import NoScriptNotice from '@/components/NoScriptNotice.astro';
-import { teachingMinimum } from '@/lib/karate-grades';
+import { teachingMinimum, isTeachingPost } from '@/lib/karate-grades';
 
 const { slug } = Astro.params;
 const configured = isConfigured();
@@ -91,7 +91,9 @@ if (configured && slug) {
 }
 // A karate teaching post shows, and asks for, at least its floor: 2nd Dan, or
 // the post's own higher grade (owner, 28 November 2026; src/lib/karate-grades.ts).
-if (vacancy) vacancy.requiredGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade)?.label ?? vacancy.requiredGrade;
+if (vacancy) vacancy.requiredGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade, vacancy.level)?.label ?? vacancy.requiredGrade;
+// A teaching post refuses a lower grade when the application is sent; any other post only flags it.
+const gradeAtDoor = !!vacancy && isTeachingPost(vacancy.title, vacancy.level);
 
 let error: string | null = null;
 let submitted: { reference: string; vacancyTitle: string } | null = null;
@@ -249,7 +251,8 @@ const seats = vacancy ? seatSummary(vacancy.openings, vacancy.seatsJoined, vacan
 const lines = (text: string | null | undefined) => String(text ?? '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
 // What the experience floor means for this level, said once (src/lib/hiring/policy.ts).
 const experienceNote = !vacancy || isInternship || vacancy.level === 'volunteer' ? null
-  : vacancy.level === 'assistant' ? `No minimum: ${PREFERRED_MONTHS.assistant} months of relevant experience is preferred, not required. ${WHAT_COUNTS}`
+  // The post's own wording usually says the preference already (0152): then only what counts is added.
+  : vacancy.level === 'assistant' ? (/preferred/i.test(vacancy.experience ?? '') ? WHAT_COUNTS : `No minimum: ${PREFERRED_MONTHS.assistant} months of relevant experience is preferred, not required. ${WHAT_COUNTS}`)
   : WHAT_COUNTS;
 const eligibilityText = vacancy ? [
   `Age ${vacancy.minAge ?? 18}${vacancy.maxAge != null ? `–${vacancy.maxAge}` : ' or over'}`,
@@ -274,7 +277,7 @@ const pageTitle = vacancy
   ? firstFitting([`${titled} — Careers — MMAKF`, `${titled} — MMAKF`, titled, `${vacancy.title} — MMAKF`, vacancy.title])
   : 'Post not found — Careers — MMAKF';
 const pageDescription = vacancy
-  ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. ${vacancy.payKind === 'unpaid' ? 'Unpaid internship' : `Pay: ${vacancy.salary}`}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'seat' : 'seats'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
+  ? `${[vacancy.title, placeLabel].filter(Boolean).join(', ')}. ${vacancy.payKind === 'unpaid' ? (vacancy.level === 'internship' ? 'Unpaid internship' : 'Unpaid') : `Pay: ${vacancy.salary}`}. ${Number(vacancy.openings).toLocaleString('en-IN')} ${Number(vacancy.openings) === 1 ? 'seat' : 'seats'}. ${vacancy.summary ?? ''}`.trim().slice(0, 300)
   : 'A post advertised by the Modern Martial Arts Karate-Do Federation of India.';
 
 // ── Google for Jobs: JobPosting markup, only while the post takes applications ──
@@ -301,7 +304,7 @@ const jobPosting = vacancy && intake.open ? (() => {
     '@type': 'JobPosting',
     title: v.title,
     description: [
-      v.payKind === 'unpaid' ? `<p><strong>${escHtml(UNPAID_NOTICE)}</strong></p>` : '',
+      v.payKind === 'unpaid' ? `<p><strong>${escHtml(unpaidNotice(v.level))}</strong></p>` : '',
       ...String(v.description ?? '').split(/\n\n+/).filter(Boolean).map((p: string) => `<p>${escHtml(p)}</p>`),
       items(v.responsibilities).length ? `<p><strong>Responsibilities</strong></p><ul>${items(v.responsibilities).map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>` : '',
       quals ? `<p><strong>Required qualifications</strong></p><p>${escHtml(String(quals))}</p>` : '',
@@ -383,7 +386,7 @@ const jobPosting = vacancy && intake.open ? (() => {
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2v6Zm0-8h-2V7h2v2Z" /></svg>
                 {isInternship
                   ? <span><strong>Unpaid internship.</strong> {UNPAID_NOTICE.replace(/^Unpaid internship:\s*/, '').replace(/^./, (c) => c.toUpperCase())}</span>
-                  : <span><strong>Unpaid.</strong> This is voluntary work: there is no pay or stipend.</span>}
+                  : <span><strong>Unpaid.</strong> {UNPAID_VOLUNTEER_NOTICE.replace(/^Unpaid:\s*/, '').replace(/^./, (c) => c.toUpperCase())}</span>}
               </p>
             )}
             <dl class="v-facts">
@@ -541,6 +544,7 @@ const jobPosting = vacancy && intake.open ? (() => {
                   data-max-age={vacancy.maxAge ?? ''}
                   data-grade={vacancy.requiredGrade ?? ''}
                   data-grade-rank={requiredRank ?? ''}
+                  data-grade-door={gradeAtDoor ? 'yes' : undefined}
                   data-min-exp={vacancy.minExperienceYears ?? 0}
                 >
                   <ol class="v-steps" hidden aria-label="Steps of your application">
@@ -756,7 +760,12 @@ const jobPosting = vacancy && intake.open ? (() => {
     if (grade && grade.value && rank != null) {
       any = true;
       const opt = grade.options[grade.selectedIndex];
-      if (Number(opt && opt.getAttribute('data-rank')) < rank) { ok = false; out.push('The post asks for ' + gradeName + ' or above. You can still apply; the office will see it.'); }
+      if (Number(opt && opt.getAttribute('data-rank')) < rank) {
+        ok = false;
+        out.push(form.hasAttribute('data-grade-door')
+          ? 'This post needs ' + gradeName + ' or above, so an application at a lower grade cannot be accepted.'
+          : 'The post asks for ' + gradeName + ' or above. You can still apply; the office will see it.');
+      }
     }
     const yrs = form.elements.namedItem('yearsExperience');
     if (yrs && yrs.value !== '' && minExp) {

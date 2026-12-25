@@ -84,7 +84,7 @@ import {
   assertCanAnywhere, canAnywhere, ForbiddenError, type Principal,
 } from '@/lib/rbac';
 import { publish } from '@/lib/domain-events';
-import { releaseLapsedOffers, defaultOfferExpiry, afterEmploymentEnded, publicationCheck } from '@/db/hiring-lifecycle';
+import { releaseLapsedOffers, defaultOfferExpiry, afterEmploymentChanged, withdrawOpenOffers, publicationCheck } from '@/db/hiring-lifecycle';
 import { experienceFloorMonths } from '@/lib/hiring/policy';
 import { isUniqueViolation, raisedBy } from '@/db/pgerror';
 
@@ -507,6 +507,8 @@ export async function activateEmployment(db: DB, ctx: AuditContext, employmentId
     action: before.status === 'suspended' ? 'reinstate' : 'update',
     oldValue: { status: before.status }, newValue: { status: 'active' },
   });
+  // A start may fill the post this person was hired through (src/db/hiring-lifecycle.ts).
+  await afterEmploymentChanged(db, ctx, employmentId);
   return row;
 }
 
@@ -550,6 +552,7 @@ export async function suspendEmployment(db: DB, ctx: AuditContext, employmentId:
     entityType: 'employment', entityId: employmentId, action: 'suspend',
     oldValue: { status: before.status }, newValue: { status: 'suspended' },
   });
+  await afterEmploymentChanged(db, ctx, employmentId);
   return row;
 }
 
@@ -606,7 +609,7 @@ export async function endEmployment(
     actor: { userId: ctx.principal.userId, label: ctx.principal.label },
   });
   // The seat this person held frees; a post filled automatically reopens (src/db/hiring-lifecycle.ts).
-  await afterEmploymentEnded(db, ctx, employmentId);
+  await afterEmploymentChanged(db, ctx, employmentId);
   return row;
 }
 
@@ -1436,7 +1439,7 @@ export async function applyForVacancy(
   // applies to teach, and a post asking for more — 4th Dan for a specialist or
   // more senior teaching post — gets it. The grade is the applicant's own
   // statement; the desk verifies it with the certificate.
-  const minGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade);
+  const minGrade = teachingMinimum(vacancy.title, vacancy.requiredGrade, vacancy.level);
   if (minGrade) {
     const held = parseGrade(input.karateGrade);
     if (!held) throw new WorkforceError('bad_input', `Please give your karate grade: this post needs ${minGrade.label} or above.`);
@@ -1568,6 +1571,14 @@ export async function moveApplication(
   if (input.status === 'accepted') {
     throw new WorkforceError('bad_state', 'An application becomes accepted when the candidate accepts an offer, not by being marked so. Issue an offer instead.');
   }
+  if (input.status === 'offered' && app.status !== 'offered') {
+    throw new WorkforceError('bad_state', 'An application becomes offered when an offer is issued. Issue an offer instead.');
+  }
+
+  // An offer still waiting for an answer is withdrawn when the application
+  // closes or goes back a stage, so its seat frees and it cannot be accepted.
+  const withdrawn = input.status === 'offered' ? [] : await withdrawOpenOffers(db, input.applicationId,
+    input.status === 'rejected' ? 'The candidate was not taken forward.' : input.status === 'withdrawn' ? 'The application was withdrawn.' : 'The application went back a stage.');
 
   const [row] = await db.update(w.jobApplications).set({
     status: input.status as any,
@@ -1584,7 +1595,7 @@ export async function moveApplication(
   });
   await writeAudit(db, ctx, {
     entityType: 'job_application', entityId: input.applicationId, action: 'update',
-    oldValue: { status: app.status }, newValue: { status: input.status },
+    oldValue: { status: app.status }, newValue: { status: input.status, ...(withdrawn.length ? { offersWithdrawn: withdrawn.map((o: any) => o.reference) } : {}) },
   });
   return row;
 }
@@ -1740,6 +1751,10 @@ export async function makeOffer(
         eq(w.jobOffers.status, 'accepted'), eq(w.employments.status, 'ended')))
       .limit(1);
     if (!held) throw new WorkforceError('bad_input', 'A replacement is for someone who held a seat on this post and has left it.');
+    const [taken] = await db.select({ reference: w.jobOffers.reference }).from(w.jobOffers)
+      .where(and(eq(w.jobOffers.replacementForEmploymentId, input.replacementForEmploymentId), inArray(w.jobOffers.status, ['issued', 'accepted'])))
+      .limit(1);
+    if (taken) throw new WorkforceError('bad_input', `Offer ${taken.reference} already fills that person's seat.`);
   }
   // AN OFFER RESERVES A SEAT, AND ONLY FOR A WHILE (0149): fourteen days unless
   // the desk gives another date, after which the seat frees by itself.
@@ -1747,6 +1762,12 @@ export async function makeOffer(
   if (!isIsoDate(expiresOn)) throw new WorkforceError('bad_period', 'The answer-by date must be a calendar date.');
   if (expiresOn < todayIso()) throw new WorkforceError('bad_period', 'The answer-by date cannot be in the past.');
   await releaseLapsedOffers(db, app.vacancyId);
+  // ONE OFFER AT A TIME. Checked before the seat guard, so a second press on
+  // "Issue offer" is told about the first offer, not put on the waitlist.
+  const [live] = await db.select({ reference: w.jobOffers.reference }).from(w.jobOffers)
+    .where(and(eq(w.jobOffers.applicationId, input.applicationId), inArray(w.jobOffers.status, ['draft', 'issued', 'accepted'])))
+    .limit(1);
+  if (live) throw new WorkforceError('bad_state', `This candidate already has offer ${live.reference}.`);
 
   let row: any;
   try {
@@ -1769,10 +1790,18 @@ export async function makeOffer(
     // THE SEAT GUARD (0149) refused: every seat is joined or held by an offer.
     // The candidate waits for a seat instead, and is told nothing until one frees.
     if (raisedBy(err, 'seats_full')) {
+      // A second press at the same moment may be what took the last seat: then
+      // this candidate holds an offer, and waits for nothing.
+      const [mine] = await db.select({ reference: w.jobOffers.reference }).from(w.jobOffers)
+        .where(and(eq(w.jobOffers.applicationId, input.applicationId), inArray(w.jobOffers.status, ['draft', 'issued', 'accepted'])))
+        .limit(1);
+      if (mine) throw new WorkforceError('bad_state', `This candidate already has offer ${mine.reference}.`);
       await db.update(w.jobApplications).set({ waitlistedAt: app.waitlistedAt ?? new Date(), updatedAt: new Date() })
         .where(eq(w.jobApplications.id, input.applicationId));
       throw new WorkforceError('seats_full', 'Every seat on this post is joined or held by an offer, so no offer can be made now. The candidate is on the waitlist: make the offer when a seat frees (an offer declined or lapsed, or the post resized).');
     }
+    // Two presses at once: the other one made the offer (job_offers_one_live_uk).
+    if (isUniqueViolation(err)) throw new WorkforceError('bad_state', 'This candidate already has an offer.');
     throw err;
   }
 
@@ -1824,6 +1853,9 @@ export async function acceptOffer(db: DB, ctx: AuditContext, offerId: number) {
 
   const [app] = await db.select().from(w.jobApplications).where(eq(w.jobApplications.id, offer.applicationId)).limit(1);
   if (!app) throw new WorkforceError('no_such_application', 'The application behind that offer is missing.');
+  if (['rejected', 'withdrawn', 'declined'].includes(app.status)) {
+    throw new WorkforceError('bad_state', `That application is '${app.status}', so its offer cannot be accepted.`);
+  }
 
   // THE ONE CANONICAL PERSON — reuse the existing row where the application was
   // already linked to one (an internal candidate), create one otherwise.

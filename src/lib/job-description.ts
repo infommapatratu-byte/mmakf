@@ -42,10 +42,10 @@ export const DEPARTMENT_ABOUT: Record<string, string> = {
 /** What each level means for the person who holds it. */
 export const LEVEL_SCOPE: Record<string, string> = {
   internship: 'An internship is a learning post: you work on real tasks with a named supervisor, who meets you every week and reviews your learning goals with you.',
-  assistant: 'An assistant post: you carry out defined work, with guidance from your team. No experience is required.',
+  assistant: 'An assistant post: you carry out defined work, with guidance from your team.',
   associate: 'An associate post: you carry out a defined area of work on your own, with at least two years of relevant experience behind you.',
   // A post saved before the level was renamed (owner, 25 December 2026) reads as Assistant.
-  entry: 'An assistant post: you carry out defined work, with guidance from your team. No experience is required.',
+  entry: 'An assistant post: you carry out defined work, with guidance from your team.',
   executive: 'An executive post: you own a defined area of work, deliver it to the agreed standard and report on it.',
   specialist: 'A specialist post: you bring expertise the team relies on and answer for the quality of that work.',
   team_lead: 'A team-lead post: you organise a team’s daily work, keep its standard and are the first person it turns to.',

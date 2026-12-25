@@ -31,6 +31,7 @@ import { departments } from './team.schema';
 import { writeAudit, type AuditContext } from './federation';
 import { assertCanAnywhere, canAnywhere, ForbiddenError, type Principal } from '@/lib/rbac';
 import { publish } from '@/lib/domain-events';
+import { raisedBy } from './pgerror';
 import {
   READINESS_ASPECTS, ASPECT_LABEL, INTERNSHIP, readiness, seatSummary, complianceProblems, isLevel,
   type Aspect, type PostTerms, type Seats,
@@ -217,10 +218,16 @@ export async function confirmInBulk(db: DB, ctx: AuditContext, vacancyIds: numbe
 
 // ─── The terms the gate reads ───────────────────────────────────────────────
 
-/** Which confirmation a change to each field undoes. */
-const FIELD_ASPECT: Record<string, Aspect> = {
-  schedule: 'work', acceptanceCriteria: 'work', learningGoals: 'work', hoursPerWeek: 'work', trainingHoursPerWeek: 'work',
-  supervisorName: 'supervision', payKind: 'budget', durationMinMonths: 'compliance', durationMaxMonths: 'compliance',
+/**
+ * Which confirmations a change to each field undoes. The compliance check
+ * reads the schedule and learning goals (a fee or a job promise can hide in
+ * them), the hours and length (an internship's terms) and the pay kind.
+ */
+const FIELD_ASPECTS: Record<string, Aspect[]> = {
+  schedule: ['work', 'compliance'], acceptanceCriteria: ['work'], learningGoals: ['work', 'compliance'],
+  hoursPerWeek: ['work', 'compliance'], trainingHoursPerWeek: ['work', 'compliance'],
+  supervisorName: ['supervision'], payKind: ['budget', 'compliance'],
+  durationMinMonths: ['compliance'], durationMaxMonths: ['compliance'],
 };
 
 /**
@@ -275,14 +282,25 @@ export async function setPostTerms(db: DB, ctx: AuditContext, vacancyId: number,
     const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId));
     if (Number(n) > 0) errors.push('People have applied to this post on paid terms, so it stays paid. Make a new unpaid listing instead.');
   }
+  // An edit never brings in a breach of the rules. A problem the post already
+  // had (one live before the gate, being completed) stays listed; a new one —
+  // a fee or a job promise in the schedule, say — is refused.
+  if (!errors.length) {
+    const had = new Set(complianceProblems(termsOf(v)).map((p) => p.code));
+    for (const p of complianceProblems(termsOf(after))) if (!had.has(p.code)) errors.push(p.text);
+  }
   if (errors.length) throw new HiringError('invalid', errors.join(' '));
   const changed = Object.keys(next).filter((k) => String((v as any)[k] ?? '') !== String(next[k] ?? ''));
   if (!changed.length) return { changed: [] as string[] };
-  await db.update(w.vacancies).set({ ...next, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
   // A confirmation is of what the post said when it was given.
-  const touched = [...new Set(changed.map((k) => FIELD_ASPECT[k]).filter(Boolean))];
+  const touched = [...new Set(changed.flatMap((k) => FIELD_ASPECTS[k] ?? []))];
   const done = (await confirmedAspects(db, [vacancyId])).get(vacancyId) ?? new Set();
   const undo = touched.filter((a) => done.has(a));
+  // Terms an approver confirmed on a live post are changed by an approver.
+  if (undo.length && v.published && v.status === 'open' && !canAnywhere(ctx.principal, 'hiring:decide')) {
+    throw new HiringError('approver', 'This post is live with these terms confirmed, so they are changed by someone who can confirm them again, such as an HR officer.');
+  }
+  await db.update(w.vacancies).set({ ...next, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
   if (undo.length) {
     await db.insert(w.vacancyReadiness).values(undo.map((aspect) => ({
       vacancyId, aspect, state: 'withdrawn', note: `The post's ${changed.join(', ')} changed: confirm again.`,
@@ -386,7 +404,13 @@ export async function resizeVacancy(db: DB, ctx: AuditContext, vacancyId: number
     throw new HiringError('invalid', `${seats.joined} ${seats.joined === 1 ? 'person has' : 'people have'} joined and ${seats.reserved} ${seats.reserved === 1 ? 'seat is' : 'seats are'} reserved by offers, so the post needs at least ${seats.joined + seats.reserved} seats.`);
   }
   if (n === v.openings) return seats;
-  await db.update(w.vacancies).set({ openings: n, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
+  try {
+    await db.update(w.vacancies).set({ openings: n, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
+  } catch (err) {
+    // THE HEADCOUNT GUARD (0149) refused: an offer took a seat after the count above.
+    if (raisedBy(err, 'seats_taken')) throw new HiringError('invalid', 'An offer has just taken one of those seats, so the post needs more. Look again and choose the number.');
+    throw err;
+  }
   await writeAudit(db, { ...ctx, reason: why }, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { openings: v.openings }, newValue: { openings: n, reference: v.reference } });
   await syncFill(db, ctx, vacancyId);
   return seatSummary(n, seats.joined, seats.reserved);
@@ -474,7 +498,11 @@ export async function markJoined(db: DB, ctx: AuditContext, offerId: number) {
   const [e] = await db.select().from(w.employments).where(eq(w.employments.id, o.employmentId)).limit(1);
   if (!e) throw new HiringError('not_found', 'The employment behind that offer is missing.');
   if (e.status === 'ended') throw new HiringError('stage', 'That employment has ended.');
-  if (JOINED_STATUSES.includes(e.status)) return { already: true };
+  if (JOINED_STATUSES.includes(e.status)) {
+    // HR may have recorded the start first: the post's seats still have to be read.
+    if (o.vacancyId) await syncFill(db, ctx, o.vacancyId);
+    return { already: true };
+  }
   await db.update(w.employments).set({ status: 'active', updatedAt: new Date() }).where(eq(w.employments.id, e.id));
   await db.insert(w.employmentEvents).values({
     employmentId: e.id, kind: 'confirmed', effectiveOn: istToday(), before: { status: e.status }, after: { status: 'active', joinedFromOffer: o.reference },
@@ -487,10 +515,27 @@ export async function markJoined(db: DB, ctx: AuditContext, offerId: number) {
   return { already: false };
 }
 
-/** After an employment ends: the seat it held frees, and a post filled automatically reopens. */
-export async function afterEmploymentEnded(db: DB, ctx: AuditContext | null, employmentId: number) {
+/**
+ * After HR changes an employment (it starts, is suspended or ends): the post
+ * it was hired through counts its seats again. A start may fill the post; an
+ * ending frees the seat, and a post filled automatically reopens.
+ */
+export async function afterEmploymentChanged(db: DB, ctx: AuditContext | null, employmentId: number) {
   const offers: any[] = await db.select({ vacancyId: w.jobOffers.vacancyId }).from(w.jobOffers).where(eq(w.jobOffers.employmentId, employmentId));
   for (const o of offers) if (o.vacancyId) await syncFill(db, ctx, o.vacancyId);
+}
+
+/**
+ * Withdraw an application's offer still waiting for an answer, because the
+ * application closed (the applicant withdrew, or was not taken forward) or
+ * went back a stage. Its seat frees at once; the reason is kept on the offer.
+ */
+export async function withdrawOpenOffers(db: DB, applicationId: number, reason: string, now: Date = new Date()) {
+  const rows: any[] = await db.update(w.jobOffers)
+    .set({ status: 'withdrawn', releasedAt: now, releaseReason: reason, updatedAt: now })
+    .where(and(eq(w.jobOffers.applicationId, applicationId), inArray(w.jobOffers.status, ['draft', 'issued'])))
+    .returning({ id: w.jobOffers.id, reference: w.jobOffers.reference, vacancyId: w.jobOffers.vacancyId });
+  return rows;
 }
 
 // ─── The desk's picture of one post ─────────────────────────────────────────

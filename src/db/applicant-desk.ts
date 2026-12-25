@@ -285,7 +285,7 @@ export function offerLetterEmail(input: {
       `Proposed start: ${input.proposedStartOn}`,
       input.expiresOn ? `Please accept or decline by ${input.expiresOn}.` : '',
       '',
-      'The offer, its terms and your reply are on your applications page: https://www.mmakf.in/my/applications', '',
+      'Send your answer as a message on your applications page: https://www.mmakf.in/my/applications', '',
       'MMAKF Recruitment',
       'Modern Martial Arts Karate-Do Federation of India',
     ].filter((l, i, all) => l !== '' || all[i - 1] !== '').join('\n'),

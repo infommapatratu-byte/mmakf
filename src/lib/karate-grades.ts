@@ -49,18 +49,25 @@ export const SENIOR_INSTRUCTOR_MIN_GRADE = '4th Dan';
 /** Pay for 2nd and 3rd Dan Karate Instructors, in paise a month (owner, 28 November 2026). */
 export const INSTRUCTOR_PAY_MINOR = { min: 900_000, max: 2_500_000, currency: 'INR', period: 'month' } as const;
 
-/** A post whose work is teaching, training, coaching or examining karate. */
+/**
+ * A post whose work is teaching, training, coaching or examining karate. An
+ * internship never is, whatever its title names: "Instructor Training
+ * Coordination Intern" organises training and teaches nobody.
+ */
 const TEACHING_TITLE = /\b(instructors?|trainers?|coach(es)?|technical director|examiners?|sensei)\b/i;
-export function isTeachingPost(title: unknown): boolean {
-  return TEACHING_TITLE.test(String(title ?? ''));
+const INTERN_TITLE = /\b(interns?|internship)\b/i;
+export function isTeachingPost(title: unknown, level?: string | null): boolean {
+  const t = String(title ?? '');
+  if (level === 'internship' || INTERN_TITLE.test(t)) return false;
+  return TEACHING_TITLE.test(t);
 }
 
 /**
  * The grade a teaching post takes at least: its own required grade, but never
  * below 2nd Dan. Null for a post that is not a teaching post.
  */
-export function teachingMinimum(title: unknown, requiredGrade: unknown): { key: string; label: string; rank: number } | null {
-  if (!isTeachingPost(title)) return null;
+export function teachingMinimum(title: unknown, requiredGrade: unknown, level?: string | null): { key: string; label: string; rank: number } | null {
+  if (!isTeachingPost(title, level)) return null;
   const floor = parseGrade(INSTRUCTOR_MIN_GRADE)!;
   const own = parseGrade(requiredGrade);
   return own && own.rank > floor.rank ? own : floor;

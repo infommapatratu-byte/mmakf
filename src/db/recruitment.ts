@@ -44,7 +44,8 @@ import { formatMinor } from '@/lib/inr';
 import { excelSerialToIso, toCsv } from '@/lib/spreadsheet';
 import { describeDeciders } from './deciders';
 import { INTERNSHIP, experienceFloorMonths, internshipProblems, PREFERRED_MONTHS, UNPAID_NOTICE } from '@/lib/hiring/policy';
-import { publicationCheck, mergeOnPublish, seatCounts } from './hiring-lifecycle';
+import { publicationCheck, mergeOnPublish, seatCounts, withdrawOpenOffers } from './hiring-lifecycle';
+import { isUniqueViolation } from './pgerror';
 
 type DB = any;
 
@@ -654,7 +655,7 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   }
   // A KARATE TEACHING POST NEVER TAKES 1st DAN (owner, 28 November 2026): it
   // asks for 2nd Dan at least, and a blank grade is filled with that floor.
-  if (title && isTeachingPost(title)) {
+  if (title && isTeachingPost(title, level)) {
     const floor = parseGrade(INSTRUCTOR_MIN_GRADE)!;
     const own = requiredGrade ? parseGrade(requiredGrade) : null;
     if (own && own.rank < floor.rank) errors.push(`A karate teaching post asks for ${floor.label} or above; ${own.label} is not accepted.`);
@@ -1381,13 +1382,15 @@ export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], a
   // THE PUBLICATION GATE (owner, 25 December 2026): only a post whose work,
   // supervisor, budget and compliance are confirmed is published. The others
   // are left where they are, with what each still needs.
-  const blocked: Array<{ id: number; reference: string; needs: string[] }> = [];
+  // Each refusal carries a code the desk words: 'checks' (the publication gate),
+  // 'seats' (every seat joined) or 'listing' (the specialisation has a live listing).
+  const blocked: Array<{ id: number; reference: string; needs: string[]; code: 'checks' | 'seats' | 'listing' }> = [];
   if (action === 'publish') {
     const candidates: any[] = await db.select({ id: w.vacancies.id, reference: w.vacancies.reference }).from(w.vacancies)
       .where(and(inArray(w.vacancies.id, list), eq(w.vacancies.status, 'open'), eq(w.vacancies.published, false)));
     const check = await publicationCheck(db, candidates.map((c) => c.id));
     const ready = candidates.filter((c) => check.get(c.id)?.ready).map((c) => c.id);
-    for (const c of candidates) if (!check.get(c.id)?.ready) blocked.push({ id: c.id, reference: c.reference, needs: check.get(c.id)?.needs ?? [] });
+    for (const c of candidates) if (!check.get(c.id)?.ready) blocked.push({ id: c.id, reference: c.reference, needs: check.get(c.id)?.needs ?? [], code: 'checks' });
     where[0] = inArray(w.vacancies.id, ready.length ? ready : [0]);
   }
   if (action === 'submit') set.submittedAt = now;
@@ -1405,15 +1408,37 @@ export async function actOnVacancies(db: DB, ctx: AuditContext, ids: number[], a
       .where(and(inArray(w.vacancies.id, list), inArray(w.vacancies.status, ['closed', 'filled'] as any)));
     const seats = await seatCounts(db, closedOnes.map((c) => c.id));
     const full = closedOnes.filter((c) => (seats.get(c.id)?.joined ?? 0) >= Number(c.openings ?? 0));
-    for (const c of full) blocked.push({ id: c.id, reference: c.reference, needs: ['Every seat has joined. Add seats to the post first, then reopen it.'] });
-    if (full.length) where.push(notInArray(w.vacancies.id, full.map((c) => c.id)));
+    for (const c of full) blocked.push({ id: c.id, reference: c.reference, needs: ['Every seat has joined. Add seats to the post first, then reopen it.'], code: 'seats' });
+    // A specialisation has one live internship listing at a time: a listing
+    // whose specialisation has a live one stays closed, and of several chosen
+    // together the newest reopens.
+    const fullIds = new Set(full.map((c) => c.id));
+    const listings: any[] = (await db.select({ id: w.vacancies.id, reference: w.vacancies.reference, code: w.vacancies.specialisationCode }).from(w.vacancies)
+      .where(and(inArray(w.vacancies.id, list), eq(w.vacancies.policyListing, true), inArray(w.vacancies.status, ['closed', 'filled'] as any)))
+      .orderBy(desc(w.vacancies.id))).filter((l: any) => l.code && !fullIds.has(l.id));
+    const liveCodes = new Set((listings.length ? await db.select({ code: w.vacancies.specialisationCode }).from(w.vacancies)
+      .where(and(eq(w.vacancies.policyListing, true), inArray(w.vacancies.specialisationCode, [...new Set(listings.map((l) => l.code))]),
+        notInArray(w.vacancies.status, ['withdrawn', 'closed', 'filled'] as any))) : []).map((r: any) => r.code));
+    for (const l of listings) {
+      if (liveCodes.has(l.code)) blocked.push({ id: l.id, reference: l.reference, needs: ['Its specialisation has a live listing, and has one at a time: close that one first.'], code: 'listing' });
+      else liveCodes.add(l.code);
+    }
+    const kept = blocked.filter((b) => b.code !== 'checks').map((b) => b.id);
+    if (kept.length) where.push(notInArray(w.vacancies.id, kept));
     Object.assign(set, { published: false, closedReason: null, closedAt: null, closedByUserId: null, closedManually: false, mergedIntoVacancyId: null });
-    // A specialisation has one live internship listing at a time.
+    // The same rule in the statement itself, for a listing reopened elsewhere meanwhile.
     where.push(sql`not (${w.vacancies.policyListing} and exists (select 1 from vacancies x where x.policy_listing
       and x.specialisation_code = ${w.vacancies.specialisationCode} and x.id <> ${w.vacancies.id} and x.status not in ('withdrawn', 'closed', 'filled')))`);
   }
-  const moved: any[] = await db.update(w.vacancies).set(set).where(and(...where))
-    .returning({ id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title });
+  let moved: any[];
+  try {
+    moved = await db.update(w.vacancies).set(set).where(and(...where))
+      .returning({ id: w.vacancies.id, reference: w.vacancies.reference, title: w.vacancies.title });
+  } catch (err) {
+    // vacancies_one_listing_uk: another press reopened a listing of the same specialisation.
+    if (action === 'reopen' && isUniqueViolation(err)) throw new RecruitmentError('listing', 'A listing of that specialisation was reopened a moment ago; a specialisation has one at a time. Nothing was changed.');
+    throw err;
+  }
   if (moved.length) {
     const ipHash = hashIp(ctx.ip);
     await db.insert(s.auditEvents).values(moved.map((v) => ({
@@ -2059,7 +2084,7 @@ export function assess(v: any, a: any, today: string = istToday()): Assessment {
     else check(a.yearsExperience >= v.minExperienceYears, `${a.yearsExperience} years of experience (the post asks for ${v.minExperienceYears})`);
   }
   // A teaching post is checked against its floor even if the post itself asks for less (src/lib/karate-grades.ts).
-  const need = teachingMinimum(v.title, v.requiredGrade) ?? (v.requiredGrade ? parseGrade(v.requiredGrade) : null);
+  const need = teachingMinimum(v.title, v.requiredGrade, v.level) ?? (v.requiredGrade ? parseGrade(v.requiredGrade) : null);
   const has = a.karateGrade ? parseGrade(a.karateGrade) : null;
   if (need) check(!!has && has.rank >= need.rank, has ? `Grade ${has.label} (the post asks for ${need.label})` : `No karate grade given (the post asks for ${need.label})`);
   const meets = met === checks;
@@ -2207,6 +2232,8 @@ export async function withdrawApplication(db: DB, ref: unknown, who: { code?: un
   const a = await ownApplication(db, ref, who);
   if (!a) throw new RecruitmentError('not_found', 'No application matches that link.');
   if (CLOSED_APPLICATION.includes(a.status)) throw new RecruitmentError('closed', 'This application is already closed.');
+  // An offer waiting for their answer goes with it, and its seat frees.
+  await withdrawOpenOffers(db, a.id, 'The applicant withdrew.');
   await db.update(w.jobApplications).set({ status: 'withdrawn', updatedAt: new Date() }).where(eq(w.jobApplications.id, a.id));
   await db.insert(w.jobApplicationEvents).values({ applicationId: a.id, kind: 'withdrawn', actorLabel: 'applicant' });
 }
@@ -2223,6 +2250,8 @@ export async function moveStage(db: DB, ctx: AuditContext, applicationId: number
   if (stage === 'offer' || stage === 'acceptance') throw new RecruitmentError('stage', 'An offer is issued, and an acceptance recorded, with their own buttons.');
   if (stage === 'onboarding' && a.status !== 'accepted') throw new RecruitmentError('stage', 'Onboarding follows an accepted offer.');
   if (a.status === 'accepted' && stage !== 'onboarding') throw new RecruitmentError('stage', 'This candidate has accepted an offer.');
+  // Back a stage from an offer: the offer waiting for an answer is withdrawn and its seat frees.
+  if (a.status === 'offered') await withdrawOpenOffers(db, applicationId, `Moved back to ${STAGES[stage as Stage]} on the desk.`);
   const status = stage === 'onboarding' ? 'accepted' : STATUS_OF_STAGE[stage as Stage];
   await db.update(w.jobApplications).set({ stage, status: status as any, updatedAt: new Date() }).where(eq(w.jobApplications.id, applicationId));
   await db.insert(w.jobApplicationEvents).values({ applicationId, kind: stage, note: clean(note, 300) || null, actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label });

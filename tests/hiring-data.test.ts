@@ -10,6 +10,9 @@
 //     makes every internship in India that nobody applied to unpaid — one with
 //     an applicant keeps its pay, and one abroad is not made unpaid here.
 //   · Both are idempotent and audited.
+//   · 0149 counts every post closed or filled before it as closed by a person,
+//     so nothing reopens one by itself; it can run twice. 0152 changes nothing
+//     on a database with no active super administrator, as 0151 does.
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -42,6 +45,13 @@ let auditsAfterFirstRun = 0;
 beforeAll(async () => {
   pg = new PGlite();
   for (const f of FILES) {
+    if (f.startsWith('0149')) {
+      // Closed and filled by a person before this release ("Close", "Mark filled").
+      await pg.exec(`
+        INSERT INTO vacancies (reference, title, slug, employment_type, level, country, status, published, openings)
+        VALUES ('MMAKF-VAC-2026-TESTFILD', 'Filled Before Release', 'filled-before-release-testfild', 'permanent', 'executive', 'India', 'filled', false, 1),
+               ('MMAKF-VAC-2026-TESTCLSD', 'Closed Before Release', 'closed-before-release-testclsd', 'permanent', 'executive', 'India', 'closed', false, 1);`);
+    }
     if (f.startsWith('0152')) {
       // Someone applied to the HR internship before internships became unpaid,
       // and one internship is abroad: neither may be made unpaid.
@@ -164,4 +174,47 @@ describe('0152: levels, floors and internships', () => {
     expect(await rows(`SELECT id, level, title, slug, pay_kind, min_experience_years, experience, specialisation_code, status FROM vacancies ORDER BY id`)).toEqual(snapshot);
     expect(Number((await one(`SELECT count(*)::int AS n FROM audit_events WHERE authority = 'owner-specification-hiring'`)).n)).toBe(auditsAfterFirstRun);
   });
+});
+
+describe('0149: the posts closed before it', () => {
+  const closedBefore = () => rows(`SELECT reference, status, closed_manually FROM vacancies
+    WHERE reference IN ('MMAKF-VAC-2026-TESTFILD', 'MMAKF-VAC-2026-TESTCLSD') ORDER BY reference`);
+
+  it('counts every post closed or filled before this release as closed by a person, and runs twice', async () => {
+    const expected = [
+      { reference: 'MMAKF-VAC-2026-TESTCLSD', status: 'closed', closed_manually: true },
+      { reference: 'MMAKF-VAC-2026-TESTFILD', status: 'filled', closed_manually: true },
+    ];
+    expect(await closedBefore()).toEqual(expected);
+    // A post the desk fills by itself later has a closing time, and is never caught by a second run.
+    await pg.exec(`UPDATE vacancies SET status = 'filled', published = false, closed_at = now(), closed_manually = false WHERE reference = 'MMAKF-VAC-2026-TESTABRD'`);
+    await apply(FILES.find((f) => f.startsWith('0149'))!);
+    expect(await closedBefore()).toEqual(expected);
+    expect(await one(`SELECT closed_manually FROM vacancies WHERE reference = 'MMAKF-VAC-2026-TESTABRD'`)).toEqual({ closed_manually: false });
+  });
+});
+
+describe('0152 on a database with no active super administrator', () => {
+  it('changes nothing there, and records nothing', async () => {
+    const bare = new PGlite();
+    for (const f of FILES) {
+      if (f.startsWith('0152')) {
+        await bare.exec(`
+          INSERT INTO vacancies (reference, title, slug, employment_type, level, country, status, published, pay_kind, openings)
+          VALUES ('MMAKF-VAC-2026-TESTENTR', 'District Operations Associate', 'district-operations-associate-testentr', 'permanent', 'entry', 'India', 'open', true, 'paid', 1),
+                 ('MMAKF-VAC-2026-TESTINTN', 'Finance Intern', 'finance-intern-testintn', 'intern', 'internship', 'India', 'open', true, 'paid', 2);`);
+      }
+      for (const stmt of readFileSync(`drizzle/${f}`, 'utf8').split('--> statement-breakpoint')) {
+        const t = stmt.trim();
+        if (t) await bare.exec(t);
+      }
+    }
+    const left = (await bare.query(`SELECT reference, level, title, pay_kind, hours_per_week FROM vacancies ORDER BY reference`)).rows;
+    expect(left).toEqual([
+      { reference: 'MMAKF-VAC-2026-TESTENTR', level: 'entry', title: 'District Operations Associate', pay_kind: 'paid', hours_per_week: null },
+      { reference: 'MMAKF-VAC-2026-TESTINTN', level: 'internship', title: 'Finance Intern', pay_kind: 'paid', hours_per_week: null },
+    ]);
+    expect((await bare.query(`SELECT count(*)::int AS n FROM audit_events WHERE authority = 'owner-specification-hiring'`)).rows).toEqual([{ n: 0 }]);
+    await bare.close();
+  }, 240_000);
 });

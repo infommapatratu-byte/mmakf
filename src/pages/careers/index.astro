@@ -104,14 +104,14 @@ const SHORT_LEVEL: Record<string, string> = {
   team_lead: 'Team lead', manager: 'Manager', director: 'Director', vp: 'Vice president', c_suite: 'C-suite',
   consultant: 'Consultant', volunteer: 'Volunteer',
 };
-const PAY_FILTER: Record<string, string> = { paid: 'Paid posts', unpaid: 'Unpaid internships', milestone: 'Paid by milestone' };
+const PAY_FILTER: Record<string, string> = { paid: 'Paid posts', unpaid: 'Unpaid', milestone: 'Paid by milestone' };
 /** The card's seat line: what is left to take, never a count nobody can act on. */
 const seatsText = (v: any) => {
   const total = Number(v.openings ?? 0);
   const left = Number(v.seatsAvailable ?? total);
   if (left >= total) return { strong: nf(total), rest: total === 1 ? 'seat' : 'seats' };
   if (left > 0) return { strong: nf(left), rest: `of ${nf(total)} seats left` };
-  return { strong: 'Waitlist', rest: `every seat has an offer out; apply to be next` };
+  return { strong: 'Waitlist', rest: 'every seat is taken or held by an offer' };
 };
 const label = (map: Record<string, string>, k: string) => map[k] ?? k;
 const deptName = (code: string) => result?.depts.find((d: any) => d.code === code.toUpperCase())?.name ?? code;
@@ -232,7 +232,7 @@ const metaDescription = result && result.total > 0
                 <select class="input" id="c-pay" name="pay">
                   <option value="">Paid and unpaid</option>
                   <option value="paid" selected={filters.pay === 'paid'}>Paid posts</option>
-                  {result.unpaid > 0 && <option value="unpaid" selected={filters.pay === 'unpaid'}>Unpaid internships ({nf(result.unpaid)})</option>}
+                  {result.unpaid > 0 && <option value="unpaid" selected={filters.pay === 'unpaid'}>Unpaid ({nf(result.unpaid)})</option>}
                 </select>
               </div>
               <label class="c-check"><input type="checkbox" name="international" value="yes" checked={filters.international === 'yes'} /> International posts only</label>
@@ -329,6 +329,7 @@ const metaDescription = result && result.total > 0
       <h2>Already applied?</h2>
       <p>Your application is on your applications page: sign in with the account you applied with.</p>
       <a class="btn" href="/my/applications">My applications</a>
+      <p class="c-track-old">Applied before 28 November 2026? <a href="/careers/application">Use your reference and access code</a>.</p>
     </aside>
 
     <div class="c-standing">
@@ -346,7 +347,9 @@ const metaDescription = result && result.total > 0
           No date, no number of applications and no shortlist closes a post. It
           takes applications until everyone it needs has joined, or until the
           federation closes it and records why. A seat held by an offer comes
-          back if the offer is declined or lapses.
+          back if the offer is declined or lapses. A post can also be paused, or
+          held while its terms are checked: it then takes no new applications,
+          and those already made keep their place.
         </dd>
         <dt>Internships</dt>
         <dd>
@@ -359,9 +362,8 @@ const metaDescription = result && result.total > 0
         <dd>
           Your applications page shows where your application stands, any
           interview arranged and your messages with the recruiting team, and
-          lets you withdraw it. Applying does not make you a member or enter
-          you in the federation's register of people: that happens only if you
-          accept an offer.
+          lets you withdraw it. Applying does not make you a member. You enter
+          the federation's register of people only if you accept an offer.
         </dd>
         <dt>What happens to your application</dt>
         <dd>

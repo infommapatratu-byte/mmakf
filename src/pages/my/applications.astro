@@ -129,7 +129,7 @@ const place = (a: any) => [a.city, a.state || (a.country !== 'India' ? a.country
             <div class="ma-grid">
               <div>
                 <h3 class="ma-h">Where it stands</h3>
-                {!a.closed && a.postPaused && <p class="ma-next">The post is paused for now and is not taking new applications. Yours stays exactly where it is.</p>}
+                {!a.closed && a.postPaused && <p class="ma-next">The post is paused for now and is not taking new applications. Yours is still in selection.</p>}
                 {!a.closed && STAGE_NEXT[a.stage as Stage] && <p class="ma-next">{STAGE_NEXT[a.stage as Stage]}</p>}
                 <ApplicationTimeline stages={a.stageList} current={a.stage} closed={a.closed && a.status !== 'accepted' ? CLOSED[a.status] : null} />
 

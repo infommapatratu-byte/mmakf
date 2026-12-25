@@ -26,8 +26,9 @@
 --    schedule of its specialisation's listing (0151). An unpaid internship
 --    outside India is not made here: the law there is to be confirmed first.
 --
--- Every change has an audit entry: against the earliest active super
--- administrator where there is one, otherwise against this migration. Each
+-- Every change has an audit entry against the earliest active super
+-- administrator. A database with none (one built empty) has none of the posts
+-- and scales 0109–0124 load, and, as with 0151, nothing here changes it. Each
 -- statement is idempotent: run twice, it changes nothing the second time.
 --
 -- migration-safety: these UPDATEs each carry a WHERE clause; nothing is dropped,
@@ -39,15 +40,16 @@ WITH owner AS (
   ORDER BY rb.id LIMIT 1
 ),
 moved AS (
-  UPDATE "recruitment_pay_scales" SET "level" = 'assistant', "updated_at" = now()
-  WHERE "level" = 'entry'
-  RETURNING "id", "department_code", "applies_to"
+  UPDATE "recruitment_pay_scales" p SET "level" = 'assistant', "updated_at" = now()
+  FROM owner
+  WHERE p."level" = 'entry'
+  RETURNING p."id", p."department_code", p."applies_to"
 )
 INSERT INTO "audit_events" ("actor_user_id", "actor_label", "actor_role", "entity_type", "entity_id", "action", "old_value", "new_value", "reason", "authority")
-SELECT o.id, coalesce(o.email, 'migration 0152'), CASE WHEN o.id IS NOT NULL THEN 'SUPER_ADMIN' END, 'pay_scale', m."id"::text, 'update',
+SELECT o.id, o.email, 'SUPER_ADMIN', 'pay_scale', m."id"::text, 'update',
   jsonb_build_object('level', 'entry'), jsonb_build_object('level', 'assistant', 'departmentCode', m."department_code", 'appliesTo', m."applies_to"),
   'Level Entry becomes Assistant; the scale is unchanged (owner''s decision H-3, 25 December 2026)', 'owner-specification-hiring'
-FROM moved m LEFT JOIN owner o ON true;
+FROM owner o CROSS JOIN moved m;
 --> statement-breakpoint
 WITH owner AS (
   SELECT rb.user_id AS id, u.email AS email FROM role_bindings rb JOIN users u ON u.id = rb.user_id
@@ -72,17 +74,17 @@ moved AS (
       || split_part(v."dedupe_key", '|', 3) || '|' || split_part(v."dedupe_key", '|', 4) || '|' || split_part(v."dedupe_key", '|', 5)
       || '|' || b.new_level || '|' || split_part(v."dedupe_key", '|', 7) END,
     "updated_at" = now()
-  FROM before b
+  FROM before b CROSS JOIN owner ow
   WHERE v."id" = b."id"
   RETURNING v."id", v."reference", b."title" AS old_title, v."title" AS new_title, v."level" AS new_level
 )
 INSERT INTO "audit_events" ("actor_user_id", "actor_label", "actor_role", "entity_type", "entity_id", "action", "old_value", "new_value", "reason", "authority")
-SELECT o.id, coalesce(o.email, 'migration 0152'), CASE WHEN o.id IS NOT NULL THEN 'SUPER_ADMIN' END, 'vacancy', m."id"::text, 'update',
+SELECT o.id, o.email, 'SUPER_ADMIN', 'vacancy', m."id"::text, 'update',
   jsonb_build_object('level', 'entry', 'title', m.old_title),
   jsonb_build_object('reference', m."reference", 'level', m.new_level, 'title', m.new_title),
   'Level Entry becomes Assistant, no experience minimum, 18 months preferred; the title says Assistant; the address is unchanged (owner''s decision H-3, 25 December 2026)',
   'owner-specification-hiring'
-FROM moved m LEFT JOIN owner o ON true;
+FROM owner o CROSS JOIN moved m;
 --> statement-breakpoint
 WITH owner AS (
   SELECT rb.user_id AS id, u.email AS email FROM role_bindings rb JOIN users u ON u.id = rb.user_id
@@ -104,17 +106,17 @@ raised AS (
         THEN 'At least 2 years of relevant experience.'
       ELSE v."experience" END,
     "updated_at" = now()
-  FROM before b
+  FROM before b CROSS JOIN owner ow
   WHERE v."id" = b."id"
   RETURNING v."id", v."reference", b."min_experience_years" AS old_min, b."experience" AS old_text, v."experience" AS new_text
 )
 INSERT INTO "audit_events" ("actor_user_id", "actor_label", "actor_role", "entity_type", "entity_id", "action", "old_value", "new_value", "reason", "authority")
-SELECT o.id, coalesce(o.email, 'migration 0152'), CASE WHEN o.id IS NOT NULL THEN 'SUPER_ADMIN' END, 'vacancy', r."id"::text, 'update',
+SELECT o.id, o.email, 'SUPER_ADMIN', 'vacancy', r."id"::text, 'update',
   jsonb_build_object('minExperienceYears', r.old_min, 'experience', r.old_text),
   jsonb_build_object('reference', r."reference", 'minExperienceYears', 2, 'experience', r.new_text),
   'Associate and above need at least 24 months of relevant experience (owner''s specification of 25 December 2026)',
   'owner-specification-hiring'
-FROM raised r LEFT JOIN owner o ON true;
+FROM owner o CROSS JOIN raised r;
 --> statement-breakpoint
 WITH owner AS (
   SELECT rb.user_id AS id, u.email AS email FROM role_bindings rb JOIN users u ON u.id = rb.user_id
@@ -161,7 +163,7 @@ changed AS (
     "acceptance_criteria" = coalesce(v."acceptance_criteria", l."acceptance_criteria"),
     "schedule" = coalesce(v."schedule", l."schedule"),
     "updated_at" = now()
-  FROM before b
+  FROM before b CROSS JOIN owner ow
   LEFT JOIN "vacancies" l ON l."policy_listing" AND l."specialisation_code" = b.code
     AND l."status" NOT IN ('withdrawn', 'closed', 'filled')
   WHERE v."id" = b."id"
@@ -169,7 +171,7 @@ changed AS (
     v."salary_min_minor", v."salary_max_minor", v."salary_currency", v."salary_period", v."salary_status"
 )
 INSERT INTO "audit_events" ("actor_user_id", "actor_label", "actor_role", "entity_type", "entity_id", "action", "old_value", "new_value", "reason", "authority")
-SELECT o.id, coalesce(o.email, 'migration 0152'), CASE WHEN o.id IS NOT NULL THEN 'SUPER_ADMIN' END, 'vacancy', c."id"::text, 'update',
+SELECT o.id, o.email, 'SUPER_ADMIN', 'vacancy', c."id"::text, 'update',
   jsonb_build_object('payKind', c.old_pay, 'salaryMinMinor', c."salary_min_minor", 'salaryMaxMinor', c."salary_max_minor",
     'salaryCurrency', c."salary_currency", 'salaryPeriod', c."salary_period", 'salaryStatus', c."salary_status"),
   jsonb_build_object('reference', c."reference", 'payKind', c.new_pay, 'specialisation', c.code,
@@ -179,4 +181,4 @@ SELECT o.id, coalesce(o.email, 'migration 0152'), CASE WHEN o.id IS NOT NULL THE
     WHEN c.had_applicants THEN 'Kept paid: this internship had applicants when internships became unpaid, so their terms stand (owner''s decision H-1). 3 to 6 months, 40 hours a week, training included.'
     ELSE 'Internship terms: 3 to 6 months, 40 hours a week, training included (owner''s specification of 25 December 2026).' END,
   'owner-specification-hiring'
-FROM changed c LEFT JOIN owner o ON true;
+FROM owner o CROSS JOIN changed c;

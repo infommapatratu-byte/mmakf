@@ -42,6 +42,11 @@ describe('the teaching floors', () => {
     expect(teachingMinimum('Karate Instructor', null)!.label).toBe('2nd Dan');
     expect(teachingMinimum('Specialist Karate Instructor', '4th Dan')!.label).toBe('4th Dan');
     expect(teachingMinimum('District Manager', '1st Dan')).toBeNull();
+    // An intern teaches nobody, whatever the title names (owner's specification, 25 December 2026).
+    for (const t of ['Instructor Training Coordination Intern', 'Instructor Workforce Management Intern', 'Coach Education Internship'])
+      expect(isTeachingPost(t), t).toBe(false);
+    expect(teachingMinimum('Karate Instructor', null, 'internship')).toBeNull();
+    expect(teachingMinimum('Karate Instructor', null, 'executive')!.label).toBe('2nd Dan');
   });
 
   it('refuses a teaching post asking for 1st Dan, and fills a blank grade with 2nd Dan', () => {

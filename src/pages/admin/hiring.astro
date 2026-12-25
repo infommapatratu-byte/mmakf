@@ -148,7 +148,7 @@ const DONE: Record<string, string> = {
   held: 'The post is on a compliance hold: it is off the careers page and takes no applications until its terms are put right and the hold is released.',
   released: 'The hold is released.',
   resized: 'The number of seats is changed.',
-  waitlisted: 'The applicant is on the waitlist. They are next when a seat comes back.',
+  waitlisted: 'The applicant is on the waitlist, after anyone already waiting, for the next seat that comes back.',
   unwaitlisted: 'The applicant is off the waitlist.',
   joined: 'Recorded as joined: the seat is taken, and the post is marked filled once every seat has joined.',
 };
@@ -231,7 +231,10 @@ if (Astro.request.method === 'POST') {
         const ids = form.getAll('ids').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
         const action = get('action') as Action;
         const r: any = await actOnVacancies(db(), ctx, ids, action, get('note') || null);
-        return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped), blocked: String(r.blocked?.length ?? 0) }), 303);
+        // Why each refused post was left alone, counted by reason: "checks:2.seats:1".
+        const by: Record<string, number> = {};
+        for (const b of (r.blocked ?? []) as Array<{ code: string }>) by[b.code] = (by[b.code] ?? 0) + 1;
+        return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped), blocked: Object.entries(by).map(([k, n]) => `${k}:${n}`).join('.') }), 303);
       } else if (act === 'salary') {
         await approveSalary(db(), ctx, num('vacancyId')!);
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'salary' }), 303);
@@ -421,10 +424,18 @@ if (done === 'scale-applied') doneMessage = `${movedN} posts with no pay now car
 if (done === 'acted') {
   const moved = Number(qs.get('moved') ?? 0);
   const skipped = Number(qs.get('skipped') ?? 0);
-  const blocked = Number(qs.get('blocked') ?? 0);
+  const by: Record<string, number> = {};
+  for (const part of String(qs.get('blocked') ?? '').split('.')) {
+    const m = /^(checks|seats|listing):(\d{1,4})$/.exec(part);
+    if (m) by[m[1]] = Number(m[2]);
+  }
+  const blocked = Object.values(by).reduce((x, y) => x + y, 0);
+  const was = (n: number) => `${n} ${n === 1 ? 'was' : 'were'}`;
   const did = ACTED[qs.get('did') ?? ''] ?? 'changed';
   doneMessage = `${moved} ${moved === 1 ? 'vacancy' : 'vacancies'} ${did}.`
-    + (blocked ? ` ${blocked} ${blocked === 1 ? 'was' : 'were'} not published: ${blocked === 1 ? 'it still needs' : 'each still needs'} its checks confirmed — open the post to see what is missing.` : '')
+    + (by.checks ? ` ${was(by.checks)} not published: ${by.checks === 1 ? 'it still needs' : 'each still needs'} its checks confirmed — open the post to see what is missing.` : '')
+    + (by.seats ? ` ${was(by.seats)} not reopened: every seat has joined, so add seats first.` : '')
+    + (by.listing ? ` ${was(by.listing)} not reopened: a specialisation has one live internship listing at a time.` : '')
     + (skipped - blocked > 0 ? ` ${skipped - blocked} could not be, because of where they stand in the workflow.` : '');
 }
 if (done === 'confirmed-bulk') {
@@ -531,9 +542,15 @@ for (const b of board) boardByDept.set(b.departmentCode ?? '', [...(boardByDept.
 const mapRoles = DEPARTMENT_MAP.reduce((n, d) => n + d.roles.length, 0);
 const mapInternRoles = DEPARTMENT_MAP.filter((d) => d.org === 'mmakf').reduce((n, d) => n + d.roles.filter((r) => r.intern).length, 0);
 // Where each listing stands, once: on the careers page (open, published, neither
-// paused nor held), off it for a while, ended, ready to publish, or still lacking something.
+// paused nor held), off it for a while, ended, ready to publish (approved, every
+// check confirmed), ready to approve (submitted, every check confirmed), or
+// still lacking something.
 const boardStanding = (b: any) => b.status === 'open' && b.published && !b.pausedAt && !b.holdReason ? 'live'
-  : ENDED_STATES.includes(b.status) ? 'ended' : b.published ? 'off' : b.ready ? 'waiting' : 'needs';
+  : ENDED_STATES.includes(b.status) ? 'ended'
+  : b.published || b.pausedAt || b.holdReason ? 'off'
+  : b.ready && b.status === 'open' ? 'waiting'
+  : b.ready && (b.status === 'submitted' || b.status === 'under_review') ? 'approve'
+  : 'needs';
 const boardCount = (k: string) => board.filter((b) => boardStanding(b) === k).length;
 const historyText = (e: any) => {
   const nv = (e.newValue as any) ?? {};
@@ -667,9 +684,9 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         <section class="hi-panel">
           <h2>Live posts: what they still lack</h2>
           <p class="hi-muted">
-            These {nf(gaps.live)} posts were on the careers page before every post had to be confirmed first. They keep taking
-            applications (owner's decision, 25 December 2026); each one's page on this desk lists what to complete. No new post is
-            published until its work, supervision, budget and compliance are confirmed.
+            {nf(gaps.live)} posts are on the careers page. Those live before 25 December 2026, when every post first had to be
+            confirmed, keep taking applications while they are completed (owner's decision); each one's page on this desk lists
+            what to complete. No new post is published until its work, supervision, budget and compliance are confirmed.
           </p>
           <ul class="hi-bars">
             {gaps.unconfirmed > 0 && <li><a href={link({ view: 'vacancies', status: 'published' })}>No check confirmed yet</a><strong>{nf(gaps.unconfirmed)}</strong></li>}
@@ -1019,7 +1036,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
               <div><dt>Available</dt><dd>{nf(seatInfo.seats.available)}</dd></div>
             </dl>
             <p class="hi-muted">
-              An issued offer holds a seat until it is accepted, declined or lapses ({nf(OFFER_DAYS)} days unless another date is set); a seat is joined when the person starts.
+              An offer holds a seat until it is declined or lapses ({nf(OFFER_DAYS)} days unless another date is set). Once accepted, it keeps the seat until the person starts; the seat then counts as joined.
               No more offers can be issued than there are seats: the next candidate waits on the waitlist.
             </p>
 
@@ -1092,7 +1109,9 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                   <input class="input input-sm" id="s-openings" name="openings" inputmode="numeric" maxlength="7" required value={String(vacancy.openings)} />
                   <input class="input input-sm" name="note" required maxlength="300" placeholder="Why (recorded)" aria-label="Why the number of seats changes" />
                   <button class="btn btn-sm" type="submit">Change the seats</button>
-                  <span class="hi-muted">Never fewer than the seats joined or held by an offer.{vacancy.status === 'filled' && ' Adding a seat puts the post back on the careers page.'}</span>
+                  <span class="hi-muted">Never fewer than the seats joined or held by an offer.{(vacancy.status === 'filled' || vacancy.status === 'closed') && (vacancy.status === 'filled' && !vacancy.closedManually
+                    ? ' Adding a seat reopens the post; it goes back on the careers page once its checks are confirmed.'
+                    : ' The post stays closed until it is reopened.')}</span>
                 </form>
                 {vacancy.status === 'open' && (vacancy.pausedAt ? (
                   <form method="post" action={HERE} class="hi-seat-form">
@@ -1343,7 +1362,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                       </form>
                     )}
 
-                    {a.offer && a.offer.status === 'issued' && mayDecide && (
+                    {a.offer && a.offer.status === 'issued' && mayDecide && !closed && (
                       <div class="hi-cand-acts">
                         <span class="hi-muted">Offer {a.offer.reference} · start {a.offer.proposedStartOn}{a.offer.expiresOn && <> · expires {a.offer.expiresOn}</>}</span>
                         <form method="post" action={HERE}>
@@ -1432,6 +1451,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
         <p>
           On the desk: <strong>{nf(board.length)}</strong> internship {board.length === 1 ? 'listing' : 'listings'} ·
           {' '}<strong>{nf(boardCount('live'))}</strong> on the careers page · <strong>{nf(boardCount('waiting'))}</strong> ready to publish ·
+          {boardCount('approve') > 0 && <>{' '}<strong>{nf(boardCount('approve'))}</strong> ready to approve · </>}
           {' '}<strong>{nf(boardCount('needs'))}</strong> still need something{boardCount('off') > 0 && <> · <strong>{nf(boardCount('off'))}</strong> paused or held</>}{boardCount('ended') > 0 && <> · <strong>{nf(boardCount('ended'))}</strong> filled or closed</>}.
         </p>
         <p class="hi-muted">

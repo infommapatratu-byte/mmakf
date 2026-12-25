@@ -100,10 +100,13 @@ export const INTERNSHIP_TERMS: ReadonlyArray<{ key: string; label: string; text:
   { key: 'withdrawal', label: 'Withdrawing', text: 'You can leave at any time by telling your supervisor or HR. Nothing is charged and nothing is held back.' },
   { key: 'grievance', label: 'Raising a concern', text: 'Go to HR, or to your supervisor’s manager if it is about your supervisor. You get an answer in writing, and nobody is penalised for raising a concern.' },
   { key: 'fees', label: 'Fees', text: 'None. Nobody at MMAKF will ask you for an application fee, a deposit or any other payment.' },
-  { key: 'job', label: 'Afterwards', text: 'An internship does not promise a job. You can apply for posts like anyone else, and your completion record goes with you.' },
+  { key: 'job', label: 'Afterwards', text: 'An internship does not promise a job. A later move to a post goes through HR, and your completion record goes with you.' },
 ];
 
 export const UNPAID_NOTICE = 'Unpaid internship: there is no stipend. It is a learning post with a supervisor, training and a completion record — not a substitute for a paid job.';
+/** A volunteer post that is unpaid is not an internship, and is never called one. */
+export const UNPAID_VOLUNTEER_NOTICE = 'Unpaid: this is voluntary work, with no pay or stipend.';
+export const unpaidNotice = (level: string | null | undefined) => (level === 'internship' ? UNPAID_NOTICE : UNPAID_VOLUNTEER_NOTICE);
 
 /**
  * What an applicant confirms, one box each, never ticked for them. Each has a
