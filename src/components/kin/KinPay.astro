@@ -1,0 +1,352 @@
+---
+// Paying for a programme on karate.net.in itself (owner, 25 December 2026:
+// "why can't they directly pay ... the MMAKF Razorpay will work here as well").
+// Any link marked data-kin-pay opens this window instead of leaving the page:
+//   · not signed in: sign in here, or create an account at /register and come
+//     back with the window open (?pay=<code>);
+//   · signed in with no learner record: the record, here, in one short form
+//     (a parent's details and consent for a child), or a member ID to link the
+//     record the register already holds;
+//   · ready: the months, who it is for, the receipt's email and mobile, the
+//     one-time admission when it is owed, the total, then the payment window.
+// POST /api/pay/fee prices the order from the fee register, exactly as MMAKF's
+// /fees does: this page sends a fee code and a number of months, never an
+// amount. The payment is MMAKF's checkout, and the window says so.
+// Rendered only while online payment is switched on; without JavaScript each
+// link goes to the page's enquiry form.
+import type { PayerContext } from '@/lib/payer-context';
+import { KIN_GUARDIAN_CONSENT_WORDING, KIN_RECORD_NOTICE, GUARDIAN_RELATIONS } from '@/db/learner-profile';
+import { KIN } from '@/lib/kin';
+interface Props { ctx: PayerContext; returnTo: string }
+const { ctx, returnTo } = Astro.props;
+const state = !ctx.signedIn ? 'signin' : !ctx.hasRecord ? 'record' : 'pay';
+const step = state === 'pay' ? 'Check, then pay' : state === 'signin' ? 'Sign in to pay' : 'One step first';
+---
+<dialog id="kin-pay" class="kp" aria-labelledby="kp-title" data-state={state} data-return={returnTo} data-admission={String(ctx.admissionDue)} data-office={KIN.email}>
+  <div class="kp-head">
+    <div>
+      <p class="kp-step">{step}</p>
+      <h2 id="kp-title" tabindex="-1" data-kp-label>Pay</h2>
+      <p class="kp-price" data-kp-price></p>
+    </div>
+    <button type="button" class="kp-close" data-kp-close aria-label="Close">×</button>
+  </div>
+  <div class="kp-body">
+    {state === 'pay' && (
+      <form class="k-form" data-kp-pay novalidate>
+        <div class="k-field" data-kp-months hidden>
+          <label for="kp-months">Months</label>
+          <select class="k-input" id="kp-months">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option value={String(m)}>{m} {m === 1 ? 'month' : 'months'}</option>)}
+          </select>
+        </div>
+        {ctx.students.length > 1 && (
+          <div class="k-field">
+            <label for="kp-student">Who is it for?</label>
+            <select class="k-input" id="kp-student">
+              {ctx.students.map((st) => <option value={String(st.id)} data-admission={String(st.admission)}>{st.name}{st.id === ctx.personId ? ' (you)' : ''}</option>)}
+            </select>
+          </div>
+        )}
+        <div class="k-form-2">
+          <div class="k-field">
+            <label for="kp-email">Email for the receipt</label>
+            <input class="k-input" id="kp-email" type="email" autocomplete="email" required maxlength="254" value={ctx.payer?.email ?? ''} />
+          </div>
+          <div class="k-field">
+            <label for="kp-phone">Mobile</label>
+            <input class="k-input" id="kp-phone" type="tel" autocomplete="tel" inputmode="tel" required maxlength="20" value={ctx.payer?.phone ?? ''} />
+          </div>
+        </div>
+        <p class="kp-line" data-kp-admission hidden></p>
+        <p class="kp-total">Total <strong data-kp-total></strong> <span class="kp-total-of" data-kp-total-of></span></p>
+        <p class="k-error" data-kp-err role="alert" hidden></p>
+        <p class="k-success" data-kp-done role="status" hidden></p>
+        <div class="kp-box" data-kp-box></div>
+        <div class="k-actions"><button type="submit" class="k-btn" data-kp-submit>Pay now</button><button type="button" class="k-btn k-btn-line" data-kp-close>Cancel</button></div>
+        <p class="k-small k-muted"><span data-kp-after></span> The amount is the approved fee, and nothing is charged until you complete the payment.</p>
+        <p class="k-small k-muted">Programmes organised by MMAKF: the payment window and the receipt are in its name.</p>
+      </form>
+    )}
+
+    {state === 'signin' && (
+      <form class="k-form" data-kp-signin novalidate>
+        <p class="k-muted">You pay from your own account, so the receipt is kept on the right record.</p>
+        <div class="k-field">
+          <label for="kp-si-email">Email</label>
+          <input class="k-input" id="kp-si-email" type="email" autocomplete="username" required maxlength="254" />
+        </div>
+        <div class="k-field">
+          <label for="kp-si-pw">Password</label>
+          <input class="k-input" id="kp-si-pw" type="password" autocomplete="current-password" required maxlength="200" />
+        </div>
+        <p class="k-error" data-kp-err role="alert" hidden></p>
+        <div class="k-actions"><button type="submit" class="k-btn" data-kp-submit>Sign in and continue</button></div>
+        <p class="k-small"><a href="/recover">Forgotten your password?</a></p>
+        <div class="kp-new">
+          <p><strong>New here?</strong> Create your account in one form, then come straight back to pay.</p>
+          <a class="k-btn k-btn-line" data-kp-register href="/register">Create your account</a>
+        </div>
+      </form>
+    )}
+
+    {state === 'record' && (
+      <form class="k-form" data-kp-record novalidate>
+        <p class="k-muted">Your account has no learner record yet. Payments, receipts and classes are kept on it, so add it once, here.</p>
+        <p class="k-small k-muted">{KIN_RECORD_NOTICE}</p>
+        <div class="k-field">
+          <label for="kp-name">Learner's full name</label>
+          <input class="k-input" id="kp-name" autocomplete="name" required maxlength="120" value={ctx.payer?.name ?? ''} />
+        </div>
+        <div class="k-form-2">
+          <div class="k-field">
+            <label for="kp-dob">Date of birth</label>
+            <input class="k-input" id="kp-dob" type="date" required />
+          </div>
+          <div class="k-field">
+            <label for="kp-mobile">Mobile</label>
+            <input class="k-input" id="kp-mobile" type="tel" autocomplete="tel" inputmode="tel" required maxlength="20" />
+          </div>
+        </div>
+        <div class="k-field">
+          <label for="kp-city">City <span class="k-muted">(optional)</span></label>
+          <input class="k-input" id="kp-city" autocomplete="address-level2" maxlength="80" />
+        </div>
+        <fieldset class="kp-guardian" data-kp-guardian hidden>
+          <legend>Parent or guardian</legend>
+          <p class="k-small k-muted">The learner is under 18, so a parent or guardian adds their details and consent.</p>
+          <div class="k-form-2">
+            <div class="k-field">
+              <label for="kp-g-name">Their full name</label>
+              <input class="k-input" id="kp-g-name" maxlength="120" />
+            </div>
+            <div class="k-field">
+              <label for="kp-g-phone">Their mobile</label>
+              <input class="k-input" id="kp-g-phone" type="tel" inputmode="tel" maxlength="20" />
+            </div>
+          </div>
+          <div class="k-field">
+            <label for="kp-g-rel">They are the learner's</label>
+            <select class="k-input" id="kp-g-rel">
+              <option value="">Choose</option>
+              {GUARDIAN_RELATIONS.map((r) => <option value={r}>{r.toLowerCase()}</option>)}
+            </select>
+          </div>
+          <label class="kp-check"><input type="checkbox" id="kp-g-consent" /><span>{KIN_GUARDIAN_CONSENT_WORDING}</span></label>
+        </fieldset>
+        <p class="k-error" data-kp-err role="alert" hidden></p>
+        <div class="k-actions"><button type="submit" class="k-btn" data-kp-submit>Save and continue</button></div>
+        <details class="kp-claim">
+          <summary>Already a member? Link your record instead</summary>
+          <div class="k-form-2">
+            <div class="k-field">
+              <label for="kp-mid">Member ID</label>
+              <input class="k-input" id="kp-mid" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+            </div>
+            <div class="k-field">
+              <label for="kp-mdob">Date of birth</label>
+              <input class="k-input" id="kp-mdob" type="date" />
+            </div>
+          </div>
+          <p class="k-error" data-kp-claim-err role="alert" hidden></p>
+          <div class="k-actions"><button type="button" class="k-btn k-btn-line" data-kp-claim>Link my record</button></div>
+        </details>
+      </form>
+    )}
+  </div>
+</dialog>
+
+<script>
+  import { paymentSubmitted, paymentWindowClosed } from '@/lib/payment-messages';
+  import { openCheckout } from '@/scripts/pay-checkout';
+  const dialog = document.getElementById('kin-pay') as HTMLDialogElement | null;
+  if (dialog) {
+    const state = dialog.dataset.state || 'signin';
+    const q = <T extends HTMLElement = HTMLElement>(sel: string) => dialog.querySelector(sel) as T | null;
+    const val = (sel: string) => (q<HTMLInputElement>(sel)?.value ?? '').trim();
+    const money = (paise: number) => '₹' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(paise / 100);
+    const say = (sel: string, t: string) => { const e = q(sel); if (e) { e.textContent = t; e.hidden = !t; } };
+    const err = (t: string) => say('[data-kp-err]', t);
+    let cur: { code: string; label: string; paise: number; price: string; monthly: boolean; admits: boolean } | null = null;
+    const studentSel = q<HTMLSelectElement>('#kp-student');
+    const months = () => (cur?.monthly ? Number(q<HTMLSelectElement>('#kp-months')?.value) || 1 : 1);
+    const admission = () => (!cur?.admits ? 0 : studentSel ? Number(studentSel.selectedOptions[0]?.dataset.admission || 0) : Number(dialog.dataset.admission || 0));
+    // This page, again, with the window for this fee open.
+    const back = (code: string) => {
+      const u = new URL(dialog.dataset.return || location.pathname, location.origin);
+      u.searchParams.set('pay', code);
+      return u.pathname + u.search;
+    };
+    function total() {
+      if (!cur || state !== 'pay') return;
+      const n = months(); const adm = admission();
+      const parts = [n > 1 ? `${n} months` : '', adm ? `with ${money(adm)} admission` : ''].filter(Boolean);
+      const t = q('[data-kp-total]'); if (t) t.textContent = money(cur.paise * n + adm);
+      say('[data-kp-total-of]', parts.length ? `for ${parts.join(', ')}` : '');
+      say('[data-kp-admission]', adm ? `+ ${money(adm)} one-time admission, as a new student. It is never charged again.` : '');
+    }
+    function open(b: HTMLElement) {
+      cur = {
+        code: b.dataset.code || '', label: b.dataset.label || '', paise: Number(b.dataset.paise || 0), price: b.dataset.price || '',
+        monthly: b.dataset.monthly === '1', admits: b.dataset.admits === '1',
+      };
+      say('[data-kp-label]', cur.label);
+      say('[data-kp-after]', b.dataset.after || '');
+      say('[data-kp-price]', cur.price);
+      const m = q('[data-kp-months]'); if (m) m.hidden = !cur.monthly;
+      const reg = q<HTMLAnchorElement>('[data-kp-register]'); if (reg) reg.href = `/register?next=${encodeURIComponent(back(cur.code))}`;
+      err('');
+      total();
+      dialog!.showModal();
+      dialog!.scrollTop = 0;
+      q('#kp-title')?.focus({ preventScroll: true });
+    }
+    document.querySelectorAll<HTMLElement>('[data-kin-pay]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); open(b); }));
+    dialog.querySelectorAll('[data-kp-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+    q('#kp-months')?.addEventListener('change', total);
+    studentSel?.addEventListener('change', total);
+
+    async function post(url: string, body: unknown) {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+      return { res, data: (await res.json().catch(() => null)) as any };
+    }
+    async function busy(btn: HTMLButtonElement | null, text: string, work: () => Promise<void>) {
+      if (!btn) return;
+      const idle = btn.textContent || '';
+      btn.disabled = true; btn.textContent = text;
+      try { await work(); } finally { btn.disabled = false; btn.textContent = idle; }
+    }
+
+    // ── Signing in, here ──
+    q<HTMLFormElement>('[data-kp-signin]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!cur) return;
+      const fee = cur;
+      const email = val('#kp-si-email'); const password = q<HTMLInputElement>('#kp-si-pw')?.value ?? '';
+      if (!email || !password) return err('Enter your email and password.');
+      err('');
+      busy(q<HTMLButtonElement>('[data-kp-submit]'), 'Signing in…', async () => {
+        try {
+          const { res, data } = await post('/api/auth/login', { email, password });
+          if (res.ok && data?.ok && data.mustChangePassword) {
+            err('This account must set a new password before it pays. ');
+            const a = document.createElement('a');
+            a.href = `/sign-in?next=${encodeURIComponent(back(fee.code))}`; a.textContent = 'Set it on the sign-in page';
+            q('[data-kp-err]')?.appendChild(a);
+            return;
+          }
+          if (res.ok && data?.ok) { location.assign(back(fee.code)); return; }
+          err(data?.error || 'Sign-in failed.');
+        } catch { err('The sign-in could not be sent. Check your connection and try again.'); }
+      });
+    });
+
+    // ── The learner's record, here ──
+    const dob = q<HTMLInputElement>('#kp-dob');
+    const guardian = q('[data-kp-guardian]');
+    const under18 = (v: string) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if (!m) return false;
+      const now = new Date(); let age = now.getFullYear() - Number(m[1]);
+      if (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3]))) age--;
+      return age < 18;
+    };
+    dob?.addEventListener('change', () => { if (guardian) guardian.hidden = !under18(dob.value); });
+    q<HTMLFormElement>('[data-kp-record]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!cur) return;
+      const fee = cur;
+      err('');
+      busy(q<HTMLButtonElement>('[data-kp-submit]'), 'Saving…', async () => {
+        try {
+          const { res, data } = await post('/api/my/profile', {
+            action: 'create', fullName: val('#kp-name'), dob: val('#kp-dob'), phone: val('#kp-mobile'), city: val('#kp-city'),
+            guardianName: val('#kp-g-name'), guardianPhone: val('#kp-g-phone'), guardianRelation: val('#kp-g-rel'),
+            guardianConsent: !!q<HTMLInputElement>('#kp-g-consent')?.checked,
+          });
+          if (res.ok && data?.ok) { location.assign(back(fee.code)); return; }
+          err(data?.error || 'The record could not be saved. Nothing was changed.');
+        } catch { err('The record could not be sent. Check your connection and try again.'); }
+      });
+    });
+    q<HTMLButtonElement>('[data-kp-claim]')?.addEventListener('click', (e) => {
+      if (!cur) return;
+      const fee = cur;
+      say('[data-kp-claim-err]', '');
+      if (!val('#kp-mid') || !val('#kp-mdob')) return say('[data-kp-claim-err]', 'Enter your member ID and your date of birth.');
+      busy(e.currentTarget as HTMLButtonElement, 'Linking…', async () => {
+        try {
+          const { res, data } = await post('/api/my/profile', { action: 'claim', federationId: val('#kp-mid'), dob: val('#kp-mdob') });
+          if (res.ok && data?.ok) { location.assign(back(fee.code)); return; }
+          say('[data-kp-claim-err]', data?.error || 'The record could not be linked. Nothing was changed.');
+        } catch { say('[data-kp-claim-err]', 'The request could not be sent. Check your connection and try again.'); }
+      });
+    });
+
+    // ── Paying: the order is priced by the fee register, never by this page ──
+    q<HTMLFormElement>('[data-kp-pay]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!cur) return;
+      const fee = cur;
+      const email = val('#kp-email'); const phone = val('#kp-phone');
+      if (!email || !phone) return err('Give an email for the receipt and a mobile number.');
+      const btn = q<HTMLButtonElement>('[data-kp-submit]');
+      err('');
+      busy(btn, 'Preparing payment…', async () => {
+        try {
+          const { res, data } = await post('/api/pay/fee', { feeCode: fee.code, months: months(), email, phone, studentId: studentSel?.value || undefined });
+          if (!res.ok || !data?.checkout) {
+            // Signed out meanwhile, or the record went: this page shows the right step.
+            if (data?.code === 'sign_in_required' || data?.code === 'no_record') { location.assign(back(fee.code)); return; }
+            err(data?.error || 'The payment could not be started. Nothing has been charged.');
+            return;
+          }
+          const r = await openCheckout(data, q('[data-kp-box]')!, {
+            description: data.description || fee.label,
+            office: dialog.dataset.office,
+            onPaid: () => { err(''); say('[data-kp-done]', paymentSubmitted(data.orderNo, `The receipt is emailed to ${email} once the payment provider confirms it.`)); if (btn) btn.hidden = true; },
+            onClosed: () => err(paymentWindowClosed(data.orderNo, 'To pay, press Pay now.')),
+          });
+          if (r.kind === 'unavailable') err('The payment window could not be loaded. Nothing has been charged. Please try again.');
+        } catch { err('The payment could not be started. Check your connection and try again. Nothing has been charged.'); }
+      });
+    });
+
+    // Back from signing in, registering or the record: the same window, open.
+    const want = new URLSearchParams(location.search).get('pay');
+    if (want) {
+      const b = Array.from(document.querySelectorAll<HTMLElement>('[data-kin-pay]')).find((x) => x.dataset.code === want);
+      if (b) { if (document.readyState === 'complete') open(b); else window.addEventListener('load', () => open(b), { once: true }); }
+    }
+  }
+</script>
+
+<style>
+  .kp { margin: auto; border: 0; border-radius: var(--k-radius); padding: 0; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; background: var(--k-paper); color: var(--k-text); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+  .kp::backdrop { background: rgba(21, 19, 15, 0.6); }
+  .kp-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px 20px 16px; background: var(--k-ink); color: var(--k-on-dark); border-bottom: 2px solid var(--k-amber); }
+  .kp-step { margin: 0 0 4px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--k-amber); }
+  .kp-head h2 { margin: 0; font-size: 1.3rem; color: var(--k-on-dark); }
+  /* Focused when the window opens: no ring after a tap or click, the site's ring from the keyboard. */
+  .kp-head h2:focus:not(:focus-visible) { outline: none; }
+  .kp-head h2:focus-visible { outline: 3px solid var(--k-focus); outline-offset: 4px; }
+  .kp-price { margin: 6px 0 0; font-family: var(--k-serif); font-size: 1.15rem; font-weight: 600; color: var(--k-yellow); }
+  .kp-close { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: none; border: 0; color: var(--k-on-dark); font-size: 1.8rem; line-height: 1; cursor: pointer; }
+  .kp-body { padding: 18px 20px 22px; }
+  .kp-body .k-form { gap: 14px; }
+  .kp-body .k-actions { margin-top: 4px; }
+  .kp-body p { margin: 0; }
+  .kp-line { padding: 10px 12px; background: var(--k-white); border-left: 3px solid var(--k-amber); font-size: 0.92rem; }
+  .kp-total { padding-top: 12px; border-top: 1px solid var(--k-line); font-size: 1.05rem; }
+  .kp-total strong { font-family: var(--k-serif); font-size: 1.3rem; }
+  .kp-total-of { color: var(--k-muted); font-size: 0.92rem; }
+  .kp-new { display: grid; gap: 10px; padding: 14px 16px; background: var(--k-white); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+  .kp-guardian { display: grid; gap: 12px; margin: 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius); background: var(--k-white); min-width: 0; }
+  .kp-guardian legend { padding: 0 6px; font-weight: 700; }
+  .kp-check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.92rem; line-height: 1.45; }
+  .kp-check input { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+  .kp-claim { border-top: 1px solid var(--k-line); padding-top: 6px; }
+  .kp-claim summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+  .kp-claim[open] { display: grid; gap: 12px; }
+  .kp-box :global(p) { margin: 0 0 10px; }
+  .kp-box :global(.btn) { display: inline-flex; align-items: center; min-height: 48px; padding: 12px 22px; border-radius: var(--k-radius); background: var(--k-amber); color: var(--k-ink); font-weight: 700; text-decoration: none; }
+</style>

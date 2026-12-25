@@ -507,6 +507,12 @@ export interface FeePaymentInput {
   personId: number | null;
   /** A coupon code the student typed (src/db/offers.ts). Never an amount. */
   coupon?: unknown;
+  /**
+   * Where the payment was made: MMAKF's fee list (the default) or a programme
+   * on karate.net.in, which takes the same fees through the same checkout. Only
+   * the order's note says which, for the office.
+   */
+  site?: 'mmakf' | 'kin';
 }
 
 export interface StartedFeePayment {
@@ -608,7 +614,7 @@ export async function startFeePayment(db: DB, input: FeePaymentInput, now: Date 
   const order = await createOrder(db, null, { personId, buyerName: payer.name, email: payer.email, phone: payer.phone, lines, discountCodes: coupon });
 
   const notes = [
-    'Paid from the public fee list (/fees).',
+    input.site === 'kin' ? 'Paid on karate.net.in, Karate India Network\'s site.' : 'Paid from the public fee list (/fees).',
     prepay ? 'The course is not open yet: the learner is enrolled, without paying again, when it is published.' : null,
   ].filter(Boolean).join(' ');
   await db.update(s.orders).set({ notes }).where(eq(s.orders.id, order.id));

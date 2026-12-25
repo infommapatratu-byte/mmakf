@@ -1,0 +1,141 @@
+---
+// karate.net.in/register — an account and the learner's record in one form:
+// what paying for a programme on this site needs (src/components/kin/KinPay.astro).
+// It posts to the same /api/auth/register as MMAKF's own form, one account for
+// both sites, and that endpoint reads the site from the host, so a parent's
+// consent is recorded in the words shown here. The answer is the same whether
+// or not the address already had an account; the page then signs in with the
+// password just typed, and goes back where the visitor came from (?next=, the
+// payment window open). A sign-in that fails means the address already had an
+// account with its own password, and the page says so.
+import KinLayout from '@/layouts/KinLayout.astro';
+import { KIN_GUARDIAN_CONSENT_WORDING, KIN_RECORD_NOTICE, GUARDIAN_RELATIONS } from '@/db/learner-profile';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store');
+const raw = Astro.url.searchParams.get('next') ?? '';
+// Only a page of this site, and never the office's desk: a learner's account opens nothing there.
+const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) && !/^\/(admin|security)(\/|\?|$)/.test(raw) ? raw : '/fees';
+const signIn = `/sign-in?next=${encodeURIComponent(next)}`;
+---
+<KinLayout title="Create your account" description="Create your Karate India Network account, to pay for a programme." path="/register" noindex>
+  <section class="k-band">
+    <div class="k-wrap" style="max-width:600px">
+      <p class="k-eyebrow">Karate India Network</p>
+      <h1>Create your account</h1>
+      <p class="k-muted">Your account and the learner's record, in one form. Then you go straight back to pay. Already have an account? <a href={signIn}>Sign in</a>.</p>
+      <p class="k-small k-muted">{KIN_RECORD_NOTICE}</p>
+      <form id="kin-register" class="k-form" method="post" data-next={next} data-signin={signIn} novalidate>
+        <p class="k-error" role="alert" hidden></p>
+        <div class="k-field">
+          <label for="rg-name">Learner's full name</label>
+          <input class="k-input" id="rg-name" name="fullName" autocomplete="name" required maxlength="120" />
+        </div>
+        <div class="k-form-2">
+          <div class="k-field">
+            <label for="rg-dob">Date of birth</label>
+            <input class="k-input" id="rg-dob" name="dob" type="date" required />
+          </div>
+          <div class="k-field">
+            <label for="rg-phone">Mobile</label>
+            <input class="k-input" id="rg-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required maxlength="20" />
+          </div>
+        </div>
+        <div class="k-field">
+          <label for="rg-city">City <span class="k-muted">(optional)</span></label>
+          <input class="k-input" id="rg-city" name="city" autocomplete="address-level2" maxlength="80" />
+        </div>
+        <fieldset class="k-desk-form k-form" data-guardian hidden>
+          <legend><strong>Parent or guardian</strong></legend>
+          <p class="k-small k-muted" style="margin:0">The learner is under 18, so a parent or guardian adds their details and consent.</p>
+          <div class="k-form-2">
+            <div class="k-field">
+              <label for="rg-g-name">Their full name</label>
+              <input class="k-input" id="rg-g-name" name="guardianName" maxlength="120" />
+            </div>
+            <div class="k-field">
+              <label for="rg-g-phone">Their mobile</label>
+              <input class="k-input" id="rg-g-phone" name="guardianPhone" type="tel" inputmode="tel" maxlength="20" />
+            </div>
+          </div>
+          <div class="k-field">
+            <label for="rg-g-rel">They are the learner's</label>
+            <select class="k-input" id="rg-g-rel" name="guardianRelation">
+              <option value="">Choose</option>
+              {GUARDIAN_RELATIONS.map((r) => <option value={r}>{r.toLowerCase()}</option>)}
+            </select>
+          </div>
+          <div class="k-checkset"><label><input type="checkbox" id="rg-g-consent" name="guardianConsent" /><span>{KIN_GUARDIAN_CONSENT_WORDING}</span></label></div>
+        </fieldset>
+        <div class="k-field">
+          <label for="rg-email">Email</label>
+          <p class="k-hint">For signing in, and for receipts.</p>
+          <input class="k-input" id="rg-email" name="email" type="email" autocomplete="email" required maxlength="254" />
+        </div>
+        <div class="k-form-2">
+          <div class="k-field">
+            <label for="rg-pw">Password</label>
+            <input class="k-input" id="rg-pw" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="rg-pw-hint" />
+          </div>
+          <div class="k-field">
+            <label for="rg-pw2">Password again</label>
+            <input class="k-input" id="rg-pw2" name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="256" />
+          </div>
+        </div>
+        <p class="k-small k-muted" id="rg-pw-hint" style="margin:-6px 0 0">At least 12 characters. A short sentence is easy to remember.</p>
+        <div><button class="k-btn" type="submit">Create account</button></div>
+      </form>
+      <noscript><p class="k-note">Creating an account needs JavaScript switched on.</p></noscript>
+      <script is:inline>
+        (function () {
+          var f = document.getElementById('kin-register');
+          if (!f) return;
+          var err = f.querySelector('.k-error'), btn = f.querySelector('button[type="submit"]'), g = f.querySelector('[data-guardian]');
+          function say(text) { err.textContent = text; err.hidden = !text; if (text) err.scrollIntoView({ block: 'nearest' }); }
+          function under18(v) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if (!m) return false;
+            var now = new Date(), age = now.getFullYear() - Number(m[1]);
+            if (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3]))) age--;
+            return age < 18;
+          }
+          f.dob.addEventListener('change', function () { g.hidden = !under18(f.dob.value); });
+          function post(url, body) {
+            return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
+              .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); });
+          }
+          f.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var email = f.email.value.trim(), password = f.password.value;
+            if (f.fullName.value.trim().length < 2) { say('Enter the learner\'s full name.'); return; }
+            if (!email) { say('Enter your email address.'); return; }
+            if (password.length < 12) { say('The password must be at least 12 characters.'); return; }
+            if (password !== f.confirm.value) { say('The two passwords do not match.'); return; }
+            say(''); btn.disabled = true; btn.textContent = 'Creating your account…';
+            post('/api/auth/register', {
+              email: email, password: password, confirm: f.confirm.value, displayName: f.fullName.value.trim(),
+              learner: {
+                dob: f.dob.value, phone: f.phone.value.trim(), city: f.city.value.trim(),
+                guardian: { name: f.guardianName.value.trim(), phone: f.guardianPhone.value.trim(), relation: f.guardianRelation.value, consent: f.guardianConsent.checked },
+              },
+            }).then(function (r) {
+              if (!(r.ok && r.j.ok)) {
+                // A fault of the form is said as it is; anything else names this site's office.
+                say(r.status === 400 || r.status === 429 ? (r.j.error || 'Check the form and try again.') : 'The account could not be created just now. Nothing has been recorded. Please try again, or write to connect@karate.net.in.');
+                return null;
+              }
+              btn.textContent = 'Signing in…';
+              return post('/api/auth/login', { email: email, password: password }).then(function (s) {
+                if (s.ok && s.j.ok) { location.assign(s.j.mustChangePassword ? (f.dataset.signin || '/sign-in') : (f.dataset.next || '/fees')); return; }
+                // The address already had an account, with its own password: nothing was changed.
+                say('This email already has an account, and its own password still applies. Sign in with it instead.');
+                var a = document.createElement('a'); a.href = f.dataset.signin || '/sign-in'; a.textContent = ' Sign in';
+                err.appendChild(a);
+              });
+            }).catch(function () { say('Could not reach the server. Check your connection and try again.'); })
+              .finally(function () { btn.disabled = false; btn.textContent = 'Create account'; });
+          });
+        })();
+      </script>
+    </div>
+  </section>
+</KinLayout>

@@ -52,6 +52,32 @@ export const GUARDIAN_CONSENT_WORDING =
 
 export const GUARDIAN_RELATIONS = ['Mother', 'Father', 'Guardian'] as const;
 
+/**
+ * The site a form was filled on. The record is the same register's either way;
+ * what differs is the wording the person was shown, which is what their
+ * consent records, and the office they are told to write to.
+ */
+export type LearnerSite = 'mmakf' | 'kin';
+
+/**
+ * The consent on karate.net.in: the same agreement, naming what the family sees
+ * there and who keeps the record (the data fiduciary), with MMAKF named once,
+ * in the credit Karate India Network's pages allow.
+ */
+export const KIN_GUARDIAN_CONSENT_WORDING =
+  'I am this learner\'s parent or legal guardian. Karate India Network\'s programmes are organised by MMAKF, which keeps this record. I agree to it keeping the details on this form to run the learner\'s training, gradings and payments.';
+
+/** Said to everyone who gives a learner's details on karate.net.in, adult or child: who keeps the account and the record. */
+export const KIN_RECORD_NOTICE =
+  'Karate India Network\'s programmes are organised by MMAKF, which keeps your account and this record to run training, gradings and payments.';
+
+/** The consent sentence shown on a site's form, and recorded with the consent given there. */
+export const guardianConsentWording = (site: LearnerSite = 'mmakf'): string =>
+  site === 'kin' ? KIN_GUARDIAN_CONSENT_WORDING : GUARDIAN_CONSENT_WORDING;
+
+/** Where a person writes about their record, from each site. */
+const OFFICE: Record<LearnerSite, string> = { mmakf: 'admin@mmakf.in', kin: 'connect@karate.net.in' };
+
 type DB = any;
 
 export class LearnerProfileError extends Error {
@@ -65,7 +91,7 @@ export function isLearnerProfileError(err: unknown): err is LearnerProfileError 
   return err instanceof LearnerProfileError;
 }
 
-const NO_MATCH = 'No member record matches that member ID and date of birth. Check both, or write to admin@mmakf.in.';
+const noMatch = (site: LearnerSite) => `No member record matches that member ID and date of birth. Check both, or write to ${OFFICE[site]}.`;
 
 function isoDate(v: unknown): string | null {
   const s = String(v ?? '').trim();
@@ -117,8 +143,9 @@ const systemCtx = (userId: number, what: string): AuditContext => ({
  */
 export async function claimMemberRecord(
   db: DB,
-  input: { userId: number; federationId: string; dob: string },
+  input: { userId: number; federationId: string; dob: string; site?: LearnerSite },
 ): Promise<{ personId: number; federationId: string; fullName: string }> {
+  const office = OFFICE[input.site ?? 'mmakf'];
   const user = await loadAccount(db, input.userId);
   const id = String(input.federationId ?? '').trim().toUpperCase();
   const dob = isoDate(input.dob);
@@ -127,15 +154,15 @@ export async function claimMemberRecord(
   const person = (await db.select().from(s.persons)
     .where(sql`upper(${s.persons.federationId}) = ${id}`).limit(1))[0];
   if (!person || !person.dob || String(person.dob) !== dob) {
-    throw new LearnerProfileError('no_match', NO_MATCH);
+    throw new LearnerProfileError('no_match', noMatch(input.site ?? 'mmakf'));
   }
   if (person.status === 'deceased' || person.status === 'suspended') {
-    throw new LearnerProfileError('not_claimable', 'This member record cannot be linked online. Write to admin@mmakf.in.');
+    throw new LearnerProfileError('not_claimable', `This member record cannot be linked online. Write to ${office}.`);
   }
   const other = (await db.select({ id: s.users.id }).from(s.users)
     .where(eq(s.users.personId, person.id)).limit(1))[0];
   if (other) {
-    throw new LearnerProfileError('linked_elsewhere', 'This member record is already linked to another sign-in. Write to admin@mmakf.in if that is not you.');
+    throw new LearnerProfileError('linked_elsewhere', `This member record is already linked to another sign-in. Write to ${office} if that is not you.`);
   }
 
   await link(db, user.id, person.id);
@@ -227,8 +254,9 @@ export function checkLearnerFields(input: LearnerFields, now: Date = new Date())
  * does: their own (pending) person, an ASSERTED relationship for the office to
  * verify, and the consent as the federation's record of what was ticked.
  */
-async function recordGuardian(db: DB, userId: number, childPersonId: number, g: NonNullable<CheckedLearner['guardian']>) {
+async function recordGuardian(db: DB, userId: number, childPersonId: number, g: NonNullable<CheckedLearner['guardian']>, site: LearnerSite) {
   const ctx = systemCtx(userId, 'Parent or guardian recorded for a learner under 18');
+  const wording = guardianConsentWording(site);
   const guardian = await createPersonForSource(db, ctx, {
     sourceRef: `self-registration:user:${userId}:guardian`,
     fullName: g.name,
@@ -251,7 +279,7 @@ async function recordGuardian(db: DB, userId: number, childPersonId: number, g: 
   await recordConsent(db, ctx, {
     subjectPersonId: childPersonId,
     policyKey: 'guardian.application',
-    policyVersion: `wording:${crypto.createHash('sha256').update(GUARDIAN_CONSENT_WORDING).digest('hex').slice(0, 12)}`,
+    policyVersion: `wording:${crypto.createHash('sha256').update(wording).digest('hex').slice(0, 12)}`,
     decision: 'granted',
     // 'staff', never 'guardian': the relationship is only asserted, so this is
     // the federation's record of a ticked box, with the claim kept beside it.
@@ -260,7 +288,8 @@ async function recordGuardian(db: DB, userId: number, childPersonId: number, g: 
     relationshipId: rel.id,
     channel: 'self-registration',
     evidence: {
-      wording: GUARDIAN_CONSENT_WORDING,
+      wording,
+      site,
       claimedCapacity: 'guardian',
       guardianRelationshipStatus: 'asserted',
       accountUserId: userId,
@@ -272,12 +301,15 @@ async function recordGuardian(db: DB, userId: number, childPersonId: number, g: 
 /**
  * Create a learner record for someone new to MMAKF and link it to their account.
  * Under 18, the parent or guardian's details and consent come in the same call.
+ * `site` is where the form was filled (default MMAKF's): its consent wording is
+ * the one recorded, and its office the one named in a refusal.
  */
 export async function createLearnerProfile(
   db: DB,
-  input: { userId: number; fullName: string; dob: string; phone: string; city?: string | null; guardian?: GuardianInput | null },
+  input: { userId: number; fullName: string; dob: string; phone: string; city?: string | null; guardian?: GuardianInput | null; site?: LearnerSite },
   now: Date = new Date(),
 ): Promise<{ personId: number; federationId: string; created: boolean; guardianRecorded: boolean }> {
+  const site = input.site ?? 'mmakf';
   const user = await loadAccount(db, input.userId);
   const checked = checkLearnerFields(input, now);
   const { fullName, dob, phone } = checked;
@@ -312,8 +344,10 @@ export async function createLearnerProfile(
     throw new LearnerProfileError(
       'possible_duplicate',
       linked
-        ? 'A member record with this name and date of birth is already linked to another sign-in. If that is not you, write to admin@mmakf.in and the office will sort it out.'
-        : 'The federation already holds a member record with this name and date of birth — very likely yours. Link it with the member ID on your card or certificate (the form on the left), or write to admin@mmakf.in if you do not have it.',
+        ? `A member record with this name and date of birth is already linked to another sign-in. If that is not you, write to ${OFFICE[site]} and the office will sort it out.`
+        : site === 'kin'
+          ? 'A member record with this name and date of birth is already on the register, very likely yours. Link it with the member ID on your card or certificate instead, or write to connect@karate.net.in if you do not have it.'
+          : 'The federation already holds a member record with this name and date of birth — very likely yours. Link it with the member ID on your card or certificate (the form on the left), or write to admin@mmakf.in if you do not have it.',
     );
   }
 
@@ -331,7 +365,7 @@ export async function createLearnerProfile(
   // nothing is linked and a retry finds the same record by its source ref.
   let guardianRecorded = false;
   if (checked.guardian) {
-    await recordGuardian(db, user.id, person.id, checked.guardian);
+    await recordGuardian(db, user.id, person.id, checked.guardian, site);
     guardianRecorded = true;
   }
   await link(db, user.id, person.id);

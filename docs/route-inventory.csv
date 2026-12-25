@@ -277,9 +277,13 @@ route,file,kind,methods,site,rendering,robots
 /kin/partnerships/[type],kin/partnerships/[type].astro,page,GET,karate.net.in (served without /kin),server,
 /kin/partnerships,kin/partnerships/index.astro,page,GET,karate.net.in (served without /kin),server,
 /kin/recover,kin/recover.astro,page,GET,karate.net.in (served without /kin),server,noindex
+/kin/register,kin/register.astro,page,GET,karate.net.in (served without /kin),server,noindex
 /kin/robots.txt,kin/robots.txt.ts,endpoint,GET,karate.net.in (served without /kin),server,
 /kin/search,kin/search.astro,page,GET,karate.net.in (served without /kin),server,noindex
 /kin/security,kin/security.astro,page,GET,karate.net.in (served without /kin),server,noindex
+/kin/security/admin/audit,kin/security/admin/audit.astro,page,GET,karate.net.in (served without /kin),server,noindex
+/kin/security/admin,kin/security/admin/index.astro,page,GET,karate.net.in (served without /kin),server,noindex
+/kin/security/admin/people,kin/security/admin/people.astro,page,GET,karate.net.in (served without /kin),server,noindex
 /kin/sign-in,kin/sign-in.astro,page,GET,karate.net.in (served without /kin),server,noindex
 /kin/sitemap.xml,kin/sitemap.xml.ts,endpoint,GET,karate.net.in (served without /kin),server,
 /kin/we/[page],kin/we/[page].astro,page,GET,karate.net.in (served without /kin),server,noindex

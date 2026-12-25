@@ -37,7 +37,7 @@ function json(body: unknown, status: number) {
   });
 }
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   const rl = await rateLimit(request, 'fee-pay', 10, 60);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
 
@@ -78,7 +78,10 @@ export const POST: APIRoute = async ({ request }) => {
     }
   } catch { personId = null; }
   if (signedIn && personId == null) {
-    return json({ error: 'Your account has no member record yet. Finish it on My MMAKF (one short form), then pay.', code: 'no_record', href: '/my' }, 403);
+    // karate.net.in has no /my: its payment window takes the record itself.
+    return (locals as any)?.brand === 'kin'
+      ? json({ error: 'Your account has no member record yet. Add your details first (one short form), then pay.', code: 'no_record' }, 403)
+      : json({ error: 'Your account has no member record yet. Finish it on My MMAKF (one short form), then pay.', code: 'no_record', href: '/my' }, 403);
   }
 
   // PAYING FOR SOMEONE ELSE — a parent for a child. The order, the ledger and
@@ -105,6 +108,8 @@ export const POST: APIRoute = async ({ request }) => {
       phone: typeof body.phone === 'string' && body.phone.trim() ? body.phone : defaults.phone,
       personId: studentId,
       coupon: body.coupon,
+      // The host asked for, as the middleware read it: never the body.
+      site: (locals as any)?.brand === 'kin' ? 'kin' : 'mmakf',
     });
 
     const idempotencyKey = crypto.randomUUID();

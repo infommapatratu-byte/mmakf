@@ -30,7 +30,7 @@ const STATUS: Record<string, number> = {
   already_linked: 409, linked_elsewhere: 409, not_claimable: 409, no_account: 401,
 };
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   const rl = await rateLimit(request, 'my-profile', 8, 3600);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
 
@@ -47,16 +47,19 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Invalid request' }, 400);
   }
 
+  // The site the form was filled on, from the host (set by the middleware), never the body.
+  const site = (locals as any)?.brand === 'kin' ? 'kin' : 'mmakf';
   try {
     switch (String(body?.action ?? '')) {
       case 'claim': {
-        const r = await claimMemberRecord(db(), { userId: identity.userId, federationId: body.federationId, dob: body.dob });
+        const r = await claimMemberRecord(db(), { userId: identity.userId, federationId: body.federationId, dob: body.dob, site });
         return json({ ok: true, linked: 'existing', federationId: r.federationId, fullName: r.fullName }, 200);
       }
       case 'create': {
         const r = await createLearnerProfile(db(), {
           userId: identity.userId, fullName: body.fullName, dob: body.dob, phone: body.phone, city: body.city ?? null,
           guardian: { name: body.guardianName, phone: body.guardianPhone, relation: body.guardianRelation, consent: body.guardianConsent },
+          site,
         });
         return json({ ok: true, linked: 'new', federationId: r.federationId, guardianRecorded: r.guardianRecorded }, 200);
       }

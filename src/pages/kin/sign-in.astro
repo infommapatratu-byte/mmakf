@@ -1,5 +1,7 @@
 ---
-// karate.net.in/sign-in — staff sign-in for the Karate India Network desk.
+// karate.net.in/sign-in — sign-in for the Karate India Network desk, and for a
+// learner on their way back to pay for a programme (?next= a page of the site:
+// the same form, in their words, with the way to an account).
 // Accounts only (no shared password). It posts to the same /api/auth/login,
 // which sets a cookie for karate.net.in alone. An account told to change its
 // password does so here, then signs in again.
@@ -10,14 +12,18 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 const raw = Astro.url.searchParams.get('next') ?? '/admin';
 // Only a path on this site: never "//host" or a full URL.
 const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
+// Staff go on to the desk or its security pages; anyone else is a learner.
+const staff = /^\/(admin|security)(\/|\?|$)/.test(next);
 ---
-<KinLayout title="Sign in" description="Staff sign-in for Karate India Network." path="/sign-in" noindex>
+<KinLayout title="Sign in" description={staff ? 'Staff sign-in for Karate India Network.' : 'Sign in to your Karate India Network account.'} path="/sign-in" noindex>
   <section class="k-band">
     <div class="k-wrap" style="max-width:460px">
-      <p class="k-eyebrow">Karate India Network · Office</p>
+      <p class="k-eyebrow">{staff ? 'Karate India Network · Office' : 'Karate India Network'}</p>
       <h1>Sign in</h1>
-      <p class="k-muted">For Karate India Network staff, with your own account.</p>
-      <form id="kin-signin" class="k-form" data-next={next} novalidate>
+      {staff
+        ? <p class="k-muted">For Karate India Network staff, with your own account.</p>
+        : <p class="k-muted">With your own account. New here? <a href={`/register?next=${encodeURIComponent(next)}`}>Create your account</a>.</p>}
+      <form id="kin-signin" class="k-form" method="post" data-next={next} novalidate>
         <p class="k-error" role="alert" hidden></p>
         <p class="k-success" role="status" hidden></p>
         <div class="k-field">

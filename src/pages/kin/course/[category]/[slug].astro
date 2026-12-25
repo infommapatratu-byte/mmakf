@@ -2,14 +2,18 @@
 // karate.net.in/course/<family>/<programme> — one programme, with every
 // section the specification lists and a real enquiry form. The fee is at the
 // top and in full below, read from the approved register (src/lib/kin-fees.ts).
+// A fee that can be paid online has a Pay button, which opens the payment
+// window on this page (src/components/kin/KinPay.astro).
 // Durations and certification are stated only once approved.
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import KinEnquiry from '@/components/kin/KinEnquiry.astro';
+import KinPay from '@/components/kin/KinPay.astro';
+import { payerContext } from '@/lib/payer-context';
 import { categoryByKey, programmeBy, programmePath, relatedTo } from '@/data/kin/programmes';
 import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
-import { readKinFees, kinProgrammePrice, kinPriceLine, kinAdmission, kinOffer } from '@/lib/kin-fees';
+import { readKinFees, kinProgrammePrice, kinPriceLine, kinAdmission, kinOffer, kinPayData } from '@/lib/kin-fees';
 
 export const prerender = false;
 const c = categoryByKey(String(Astro.params.category ?? ''));
@@ -22,6 +26,11 @@ const related = relatedTo(p);
 const list = await readKinFees();
 const price = kinProgrammePrice(list, p);
 const admission = price.state === 'priced' && price.admissionApplies ? kinAdmission(list) : null;
+// The options paid on this page, while online payment is switched on.
+const payable = price.state === 'priced' ? price.options.filter((o) => o.pay) : [];
+const payer = payable.length ? await payerContext(Astro) : null;
+const payOn = !!payer?.onlinePayment && payable.length > 0;
+const one = payOn && payable.length === 1 ? payable[0] : null;
 const courseLd = {
   '@context': 'https://schema.org',
   '@type': 'Course',
@@ -45,7 +54,9 @@ const sections = [
   breadcrumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]} jsonLd={[courseLd, faqLd]}>
   <KinPageHead eyebrow={c.title} title={p.title} lead={p.summary} crumbs={[{ name: 'Course', url: '/course' }, { name: c.title, url: `/course/${c.key}` }, { name: p.title, url: path }]}>
     <p class="k-price"><strong>{kinPriceLine(price)}</strong>{price.state === 'priced' && price.options.length > 1 && <a href="#fees">All {price.options.length} options</a>}</p>
-    <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire about this programme</a><a class="k-btn k-btn-line" href="/fees">All fees</a></div>
+    {payOn
+      ? <div class="k-actions">{one ? <a class="k-btn" href="#enquiry" {...kinPayData(one.pay!)}>Pay {one.price}</a> : <a class="k-btn" href="#fees">Choose and pay</a>}<a class="k-btn k-btn-line" href="#enquiry">Enquire</a></div>
+      : <div class="k-actions"><a class="k-btn" href="#enquiry">Enquire about this programme</a><a class="k-btn k-btn-line" href="/fees">All fees</a></div>}
   </KinPageHead>
   <div class="k-band">
     <div class="k-wrap k-split k-split-toc">
@@ -57,7 +68,15 @@ const sections = [
           <h2>Fees</h2>
           {price.state === 'priced' && (
             <>
-              <ul class="k-fees">{price.options.map((o) => <li><div><h3>{o.label}</h3></div><p class="k-fees-price">{o.price}</p></li>)}</ul>
+              <ul class="k-fees">{price.options.map((o) => (
+                <li>
+                  <div><h3>{o.label}</h3></div>
+                  {payOn && o.pay
+                    ? <div class="k-fees-buy"><p class="k-fees-price">{o.price}</p><a class="k-btn" href="#enquiry" aria-label={`Pay for ${o.label}, ${o.price}`} {...kinPayData(o.pay)}>Pay</a></div>
+                    : <p class="k-fees-price">{o.price}</p>}
+                </li>
+              ))}</ul>
+              {payOn && payable.length < price.options.length && <p class="k-small k-muted" style="margin-top:14px">An option without a Pay button is arranged with the office: send an enquiry.</p>}
               {price.note && <p class="k-small k-muted" style="margin-top:14px">{price.note}</p>}
               {admission && <p class="k-small k-muted" style="margin-top:14px">A new student also pays a one-time admission of {admission} with the first payment.</p>}
             </>
@@ -95,4 +114,5 @@ const sections = [
       </div>
     </div>
   </div>
+  {payOn && payer && <KinPay ctx={payer} returnTo={path} />}
 </KinLayout>

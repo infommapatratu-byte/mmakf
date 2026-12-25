@@ -16,7 +16,17 @@
 // quoted for the organisation (schools, companies, institutions), or it is
 // given on request, in the office's reply to the enquiry. Nothing here is
 // guessed from a neighbouring programme.
+//
+// PAYING HERE (owner, 25 December 2026: "why can't they directly pay ... the
+// MMAKF Razorpay will work here as well"). A fee MMAKF's own /fees takes
+// payment for is paid on karate.net.in too, through the same checkout
+// (POST /api/pay/fee, src/components/kin/KinPay.astro): kinPayable() says
+// which. A course sold through its course page, an event or seminar entry,
+// and anything not payable today keep the enquiry.
 import { findFee, publicFeeList, rupees, ADMISSION_CODE, type PublicFee, type PublicFeeList } from '@/db/public-fees';
+import { isOfferedTier } from '@/lib/course-tiers';
+import { isExtraClassFee } from '@/lib/extra-classes';
+import { PREMIUM_FEE_PREFIX } from '@/db/womens-premium';
 import { KIN_PROGRAMMES, type KinProgramme } from '@/data/kin/programmes';
 import { isConfigured, db } from '@/db';
 import { schemaPrice } from '@/lib/seo';
@@ -50,6 +60,59 @@ function approved(list: PublicFeeList | null, code: string | null | undefined): 
 /** The approved annual fee for a KIN affiliation category, or null while it is being set. */
 export function kinAffiliationFee(list: PublicFeeList | null, key: string): number | null {
   return approved(list, KIN_AFFILIATION_FEE_CODES[key])?.amountPaise ?? null;
+}
+
+// ─── Paying on karate.net.in ────────────────────────────────────────────────
+
+/** A fee that can be paid on this site now, as its Pay button describes it. */
+export interface KinPayable {
+  code: string;
+  label: string;
+  /** The register's figure, shown in the window. The server prices the order itself: no amount is ever sent. */
+  paise: number;
+  price: string;
+  monthly: boolean;
+  /** A training or course fee: a new student's first one carries the one-time admission. */
+  admits: boolean;
+  /** A course paid before it opens: the office confirms the batch and start. */
+  prepay: boolean;
+  /** What happens once it is paid, as the window says it. */
+  after: string;
+}
+
+/** What the office does once a fee is paid, by what the fee is for. */
+function afterPaying(f: PublicFee): string {
+  if (f.kind === 'training' || f.kind === 'course') return 'After payment the office confirms your batch and start date.';
+  if (f.kind === 'grading') return 'After payment the office confirms the date of your examination.';
+  return 'After payment the office confirms the details with you.';
+}
+
+/**
+ * The fee behind a code when it can be paid on karate.net.in today: approved,
+ * in force, and paid on its own, exactly as MMAKF's /fees takes it (checkout
+ * applies the same rules again: src/db/public-fees.ts checkFeeForPayment).
+ * Null for a course sold through its course page, an event or seminar entry, a
+ * tier no longer sold to new students, the premium batch that needs a
+ * confirmed place, an extra class, or a fee not yet in force.
+ */
+export function kinPayable(list: PublicFeeList | null, code: string): KinPayable | null {
+  if (!list) return null;
+  const f = findFee(list, code);
+  if (!f || f.state !== 'payable' || f.amountPaise == null || f.action?.kind !== 'pay') return null;
+  if (code.startsWith('admission.') || isExtraClassFee(code) || !isOfferedTier(code) || code.startsWith(PREMIUM_FEE_PREFIX)) return null;
+  const unit = unitOf(f as PricedFee);
+  return {
+    code, label: KIN_FEE_LABELS[code] ?? f.label, paise: f.amountPaise, price: `${rupees(f.amountPaise)}${UNIT_TEXT[unit]}`,
+    monthly: f.perMonth, admits: f.kind === 'training' || f.kind === 'course', prepay: f.action.prepay, after: afterPaying(f),
+  };
+}
+
+/** The attributes a Pay link carries for the payment window. Display only: checkout prices the order from the register. */
+export function kinPayData(p: KinPayable): Record<string, string> {
+  return {
+    'data-kin-pay': '', 'data-code': p.code, 'data-label': p.label, 'data-paise': String(p.paise), 'data-price': p.price,
+    'data-monthly': p.monthly ? '1' : '0', 'data-admits': p.admits ? '1' : '0', 'data-prepay': p.prepay ? '1' : '0', 'data-after': p.after,
+  };
 }
 
 // ─── Programmes ─────────────────────────────────────────────────────────────
@@ -140,7 +203,7 @@ export const KIN_PROGRAMME_FEES: Record<string, ProgrammeFees> = {
 /** Families arranged with an organisation, which receives its own quotation. */
 const QUOTED_FAMILIES = new Set(['educational', 'corporate', 'institutional']);
 
-export interface KinFeeOption { code: string; label: string; amountPaise: number; unit: 'month' | 'course' | 'seminar' | 'once'; price: string }
+export interface KinFeeOption { code: string; label: string; amountPaise: number; unit: 'month' | 'course' | 'seminar' | 'once'; price: string; pay: KinPayable | null }
 export type KinProgrammePrice =
   | { state: 'priced'; options: KinFeeOption[]; from: string; note: string | null; admissionApplies: boolean }
   /** Quoted for the organisation that asks. */
@@ -166,7 +229,7 @@ export function kinProgrammePrice(list: PublicFeeList | null, p: Pick<KinProgram
   if (!fees.length) return { state: 'being_set' };
   const options = fees.map((f): KinFeeOption => {
     const unit = unitOf(f);
-    return { code: f.code, label: KIN_FEE_LABELS[f.code], amountPaise: f.amountPaise, unit, price: `${rupees(f.amountPaise)}${UNIT_TEXT[unit]}` };
+    return { code: f.code, label: KIN_FEE_LABELS[f.code], amountPaise: f.amountPaise, unit, price: `${rupees(f.amountPaise)}${UNIT_TEXT[unit]}`, pay: kinPayable(list, f.code) };
   });
   // The headline is a price anyone can take: a women-only class never sets it for everyone.
   const open = options.filter((o) => !o.code.startsWith('womens-'));
@@ -244,7 +307,7 @@ export const KIN_FEE_GROUPS: Array<{ key: string; title: string; intro: string; 
     codes: ['executive.online.month', 'executive.private'] },
 ];
 
-export interface KinFeeRow { code: string; label: string; price: string; amountPaise: number; perMonth: boolean; programmes: KinProgramme[] }
+export interface KinFeeRow { code: string; label: string; price: string; amountPaise: number; perMonth: boolean; programmes: KinProgramme[]; pay: KinPayable | null }
 
 /** The Fees page's rows: only fees with an approved figure, each with the programmes taught under it. */
 export function kinFeeRows(list: PublicFeeList | null): Array<{ key: string; title: string; intro: string; rows: KinFeeRow[] }> {
@@ -257,6 +320,7 @@ export function kinFeeRows(list: PublicFeeList | null): Array<{ key: string; tit
       return [{
         code, label: KIN_FEE_LABELS[code], price: `${rupees(f.amountPaise)}${UNIT_TEXT[unit]}`, amountPaise: f.amountPaise, perMonth: unit === 'month',
         programmes: KIN_PROGRAMMES.filter((p) => KIN_PROGRAMME_FEES[`${p.category}/${p.slug}`]?.codes.includes(code)),
+        pay: kinPayable(list, code),
       }];
     }),
   })).filter((g) => g.rows.length > 0);

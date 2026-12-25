@@ -375,8 +375,12 @@ textarea.k-input { min-height: 120px; resize: vertical; }
 .k-chips a:hover, .k-chips a:focus-visible { border-color: var(--k-ink); }
 .k-fees-price { margin: 0 !important; font-family: var(--k-serif); font-size: 1.3rem; font-weight: 700; color: var(--k-ink); text-align: right; }
 .k-fees-price .k-btn { font-family: var(--k-sans); }
+/* A price with its Pay button (src/components/kin/KinPay.astro opens the window). */
+.k-fees-buy { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; }
+.k-fees-buy .k-btn { min-width: 96px; }
 @media (max-width: 640px) {
   .k-fees li { grid-template-columns: minmax(0, 1fr); }
   .k-fees-price { text-align: left; }
+  .k-fees-buy { justify-content: space-between; }
 }
 .k-tile .k-fee-line { font-size: 0.98rem; }

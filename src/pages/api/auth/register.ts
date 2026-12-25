@@ -79,7 +79,7 @@
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
 import { registerAccount, isOnboardingError } from '@/db/onboarding';
-import { checkLearnerFields, createLearnerProfile, claimMemberRecord, isLearnerProfileError, type GuardianInput } from '@/db/learner-profile';
+import { checkLearnerFields, createLearnerProfile, claimMemberRecord, isLearnerProfileError, type GuardianInput, type LearnerSite } from '@/db/learner-profile';
 import { equalizeTiming, passwordProblem } from '@/lib/password';
 import { rateLimit } from '@/lib/ratelimit';
 import { clientIp } from '@/lib/session';
@@ -142,6 +142,12 @@ export interface RegistrationFields {
     memberId?: string;
     guardian?: GuardianInput;
   } | null;
+  /**
+   * The site the form was filled on (karate.net.in or MMAKF's own), from the
+   * request's host, never the body: the consent wording a parent saw, and the
+   * office the answers name, are that site's. The account is the same either way.
+   */
+  site?: LearnerSite;
 }
 
 /** HTTP status for each outcome, in one place so both callers agree. */
@@ -176,6 +182,9 @@ export async function submitRegistration(
     };
   }
 
+  const site: LearnerSite = fields.site === 'kin' ? 'kin' : 'mmakf';
+  const office = site === 'kin' ? 'connect@karate.net.in' : 'admin@mmakf.in';
+  const officeName = site === 'kin' ? 'office' : 'federation office';
   const email = String(fields.email ?? '').trim();
   const password = String(fields.password ?? '');
   const displayName = String(fields.displayName ?? '').trim().slice(0, MAX_DISPLAY_NAME) || null;
@@ -226,7 +235,7 @@ export async function submitRegistration(
       kind: 'unavailable',
       message:
         'Accounts cannot be created on this deployment: no federation database is configured. ' +
-        'Nothing has been recorded. The federation office can be reached at admin@mmakf.in.',
+        `Nothing has been recorded. The ${officeName} can be reached at ${office}.`,
     };
   }
 
@@ -240,12 +249,12 @@ export async function submitRegistration(
     return {
       kind: 'accepted',
       email,
-      nextHref: '/my',
+      nextHref: site === 'kin' ? '/sign-in' : '/my',
       message:
         // No "check your inbox": nothing is emailed at registration, so the
         // answer never sends anybody to wait for a message.
         `Your account for ${email} is ready. Sign in with the password you just chose. ` +
-        'If this email already had an MMAKF account, nothing was changed and that account\'s own password still applies.',
+        `If this email already had ${site === 'kin' ? 'an' : 'an MMAKF'} account, nothing was changed and that account's own password still applies.`,
     };
   };
 
@@ -276,7 +285,7 @@ export async function submitRegistration(
     if (learner) {
       try {
         if (memberId) {
-          await claimMemberRecord(db(), { userId: result.userId, federationId: memberId, dob: String(learner.dob) });
+          await claimMemberRecord(db(), { userId: result.userId, federationId: memberId, dob: String(learner.dob), site });
         } else {
           await createLearnerProfile(db(), {
             userId: result.userId,
@@ -285,6 +294,7 @@ export async function submitRegistration(
             phone: String(learner.phone ?? ''),
             city: learner.city ?? null,
             guardian: learner.guardian ?? null,
+            site,
           });
         }
       } catch (err: any) {
@@ -312,13 +322,13 @@ export async function submitRegistration(
       kind: 'failed',
       message:
         'Registration could not be completed. Nothing has been created. ' +
-        'The fault has been logged for the federation office; please try again, or write to admin@mmakf.in.',
+        `The fault has been logged for the ${officeName}; please try again, or write to ${office}.`,
     };
   }
 }
 
 /** JSON entry point. The page posts to itself; this serves the enhanced form. */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   let body: any;
   try {
     const raw = await request.text();
@@ -334,6 +344,8 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const outcome = await submitRegistration(request, {
+    // Set by the middleware from the host the visitor asked for.
+    site: (locals as any)?.brand === 'kin' ? 'kin' : 'mmakf',
     email: typeof body.email === 'string' ? body.email : '',
     password: typeof body.password === 'string' ? body.password : '',
     // `undefined` means the caller did not ask for confirmation, which is a

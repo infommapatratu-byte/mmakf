@@ -24,6 +24,7 @@ How money is taken on www.mmakf.in, as of 24 December 2026. Each statement names
 | Flow | Start | Order | Payment window | Confirmed by | After |
 |---|---|---|---|---|---|
 | A fee from the fee list | `/fees` → Pay online (signed in) | `POST /api/pay/fee`, filed against the signed-in account's own member record. The admission line is added once, for a new student's first course or training payment (`src/db/admission.ts`). | Razorpay modal | Razorpay webhook | receipt email, ledger, `/receipt/<no>` |
+| A programme on karate.net.in (since 25 December 2026) | a programme's Fees, or karate.net.in/fees → Pay | the same `POST /api/pay/fee`. The window (`src/components/kin/KinPay.astro`) signs in, makes the account at karate.net.in/register, or takes the learner's record, on the page itself. Only fees `/fees` takes are offered (`kinPayable()` in `src/lib/kin-fees.ts`); the order's note says it was paid on karate.net.in. | Razorpay modal, in MMAKF's name, which the window states | Razorpay webhook | receipt email from MMAKF |
 | The basket (shop goods plus courses and fees) | `/checkout` | `POST /api/payments/checkout` (shop) and fee lines priced from the register (`feeBasketLines`) | Razorpay modal | Razorpay webhook | order status link, receipt |
 | Marketplace order | seller listings | `so.checkout()` reserves stock per seller first, then `POST /api/shop/pay` | Razorpay | Razorpay webhook | seller orders |
 | Payment link | `/pay/<token>` | the order the link names | Razorpay | Razorpay webhook | receipt |

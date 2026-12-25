@@ -32,7 +32,7 @@ export interface OpenResult { kind: 'opened' | 'upi' | 'unavailable' }
 export async function openCheckout(
   data: { checkout: any; orderNo: string; amountPaise: number },
   box: HTMLElement,
-  handlers: { description: string; onPaid: () => void; onClosed: () => void },
+  handlers: { description: string; onPaid: () => void; onClosed: () => void; /** Where a manual-UPI payer sends the reference: the office of the site they are on. */ office?: string },
 ): Promise<OpenResult> {
   const c = data.checkout || {};
   if (c.mode === 'manual_upi') {
@@ -40,7 +40,7 @@ export async function openCheckout(
       `<p><strong>Pay ${esc(formatMinor(data.amountPaise))} by UPI</strong> to <strong>${esc(c.upiId)}</strong>, ` +
       `with the payment note <strong>MMAKF ${esc(c.reference)}</strong>.</p>` +
       (c.deepLink ? `<p><a class="btn btn-primary" href="${esc(c.deepLink)}">Open my UPI app</a></p>` : '') +
-      `<p>Then send the UPI reference (UTR) to admin@mmakf.in quoting order ${esc(data.orderNo)}. Your receipt follows once the office confirms the payment.</p>`;
+      `<p>Then send the UPI reference (UTR) to ${esc(handlers.office || 'admin@mmakf.in')} quoting order ${esc(data.orderNo)}. Your receipt follows once the office confirms the payment.</p>`;
     return { kind: 'upi' };
   }
   if (!c.key || !(await loadRazorpay())) return { kind: 'unavailable' };

@@ -9,7 +9,7 @@ import { and, eq } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import * as idn from '../src/db/identity.schema';
 import { createUser, resolvePrincipal } from '../src/db/users';
-import { claimMemberRecord, createLearnerProfile, ageOn, normalisePhone } from '../src/db/learner-profile';
+import { claimMemberRecord, createLearnerProfile, ageOn, normalisePhone, KIN_GUARDIAN_CONSENT_WORDING, guardianConsentWording, GUARDIAN_CONSENT_WORDING } from '../src/db/learner-profile';
 import { importFeeMaster } from '../src/db/fee-register';
 import { startCoursePayment } from '../src/db/course-payments';
 import { legacyAdminPrincipal } from '../src/lib/rbac';
@@ -168,6 +168,35 @@ describe('the self-service member record, against a real schema', () => {
     const [consent] = await db.select().from(idn.consentRecords).where(eq(idn.consentRecords.subjectPersonId, r.personId));
     expect(consent).toMatchObject({ policyKey: 'guardian.application', decision: 'granted', capacity: 'staff', givenByPersonId: guardian.id, relationshipId: rel.id });
     expect(consent.policyVersion).toMatch(/^wording:[0-9a-f]{12}$/);
+  });
+
+  it('filled on karate.net.in, the consent recorded is the wording shown there, and a refusal names that site\'s office', async () => {
+    expect(guardianConsentWording('kin')).toBe(KIN_GUARDIAN_CONSENT_WORDING);
+    expect(guardianConsentWording()).toBe(GUARDIAN_CONSENT_WORDING);
+    // The KIN wording names MMAKF once, in the credit KIN's pages allow, as the one who keeps the record.
+    expect(KIN_GUARDIAN_CONSENT_WORDING.match(/MMAKF/g)).toHaveLength(1);
+    expect(KIN_GUARDIAN_CONSENT_WORDING).toMatch(/organised by MMAKF, which keeps this record\./);
+    const u = await account('kin-parent@example.com');
+    const r = await createLearnerProfile(db, {
+      userId: u.id, fullName: 'Kavya Rao', dob: '2015-02-02', phone: '9876577777', site: 'kin',
+      guardian: { name: 'Lata Rao', phone: '9876577778', relation: 'Mother', consent: true },
+    }, NOW);
+    const [consent] = await db.select().from(idn.consentRecords).where(eq(idn.consentRecords.subjectPersonId, r.personId));
+    const crypto = await import('node:crypto');
+    expect(consent.policyVersion).toBe(`wording:${crypto.createHash('sha256').update(KIN_GUARDIAN_CONSENT_WORDING).digest('hex').slice(0, 12)}`);
+    expect(consent.evidence).toMatchObject({ wording: KIN_GUARDIAN_CONSENT_WORDING, site: 'kin' });
+    // The same person again, from karate.net.in: told to write to KIN's office, never MMAKF's.
+    const twin = await account('kin-twin@example.com');
+    const dup = await createLearnerProfile(db, {
+      userId: twin.id, fullName: 'Kavya Rao', dob: '2015-02-02', phone: '9876577779', site: 'kin',
+      guardian: { name: 'Lata Rao', phone: '9876577778', relation: 'Mother', consent: true },
+    }, NOW).catch((e) => e);
+    expect(dup).toMatchObject({ code: 'possible_duplicate' });
+    expect(dup.message).toMatch(/connect@karate\.net\.in/);
+    expect(dup.message).not.toMatch(/mmakf\.in|form on the left/);
+    const miss = await claimMemberRecord(db, { userId: twin.id, federationId: 'MMAKF-MEM-1999-999999', dob: '1990-01-01', site: 'kin' }).catch((e) => e);
+    expect(miss).toMatchObject({ code: 'no_match' });
+    expect(miss.message).toMatch(/connect@karate\.net\.in/);
   });
 
   it('an adult needs no guardian, and guardian fields sent anyway are ignored', async () => {

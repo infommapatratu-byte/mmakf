@@ -3,18 +3,24 @@
 // "it doesn't have fees and makes dedicated page make the visibility highest").
 // Figures are read live from the fee register (src/lib/kin-fees.ts); none is
 // written here. Schools, companies and institutions are quoted for their own
-// programme, and a programme whose fee is not approved yet says so.
+// programme, and a programme whose fee is not approved yet says so. A fee that
+// can be paid online has a Pay button (src/components/kin/KinPay.astro).
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
+import KinPay from '@/components/kin/KinPay.astro';
+import { payerContext } from '@/lib/payer-context';
 import { KIN_CATEGORIES, KIN_PROGRAMMES, programmePath } from '@/data/kin/programmes';
 import { KIN_AFFILIATIONS } from '@/data/kin/sections';
-import { readKinFees, kinFeeRows, kinAdmission, kinAffiliationFee, kinProgrammePrice, kinOffer } from '@/lib/kin-fees';
+import { readKinFees, kinFeeRows, kinAdmission, kinAffiliationFee, kinProgrammePrice, kinOffer, kinPayData } from '@/lib/kin-fees';
 import { rupees } from '@/db/public-fees';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
 
 export const prerender = false;
 const list = await readKinFees();
 const groups = kinFeeRows(list);
+// Pay buttons, while online payment is switched on.
+const payer = groups.some((g) => g.rows.some((r) => r.pay)) ? await payerContext(Astro) : null;
+const payOn = !!payer?.onlinePayment;
 const admission = kinAdmission(list);
 const affiliation = KIN_AFFILIATIONS.map((a) => ({ a, fee: kinAffiliationFee(list, a.key) })).filter((x) => x.fee != null);
 const quoted = KIN_CATEGORIES.filter((c) => ['educational', 'corporate', 'institutional'].includes(c.key));
@@ -29,14 +35,16 @@ const catalogLd = groups.length ? {
   })),
 } : null;
 const faq = [
-  { q: 'How do I start?', a: 'Open the programme you want and send its enquiry form. The office replies with the classes, places and times available to you, and nothing is paid before you agree.' },
+  payOn
+    ? { q: 'How do I start?', a: 'Press Pay beside a fee to pay online; the office then confirms your batch and start date. Or open the programme you want and send its enquiry form, and the office replies with the classes, places and times available to you.' }
+    : { q: 'How do I start?', a: 'Open the programme you want and send its enquiry form. The office replies with the classes, places and times available to you, and nothing is paid before you agree.' },
   { q: 'Is there anything to pay besides the course fee?', a: admission ? `A new student pays a one-time admission of ${admission} with the first training or course payment. ${gradingLine}` : gradingLine },
   { q: 'What does a school or a company pay?', a: 'The fee depends on how many people take part, where and for how long, so the office sends a written quotation for your organisation.' },
 ];
 const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) };
 ---
 <KinLayout title="Karate course fees and affiliation fees" description="Karate fees in one place: monthly training, belt courses from white belt to Dan, one-to-one coaching, self-defence, competition training, seminars and affiliation." path="/fees" breadcrumbs={crumbs} jsonLd={[catalogLd, faqLd]}>
-  <KinPageHead eyebrow="Fees" title="Fees" lead="What each programme costs, in one place. Open a programme to see what it covers and to enquire." crumbs={crumbs}>
+  <KinPageHead eyebrow="Fees" title="Fees" lead={payOn ? 'What each programme costs, in one place. Pay online here, or open a programme to see what it covers and to enquire.' : 'What each programme costs, in one place. Open a programme to see what it covers and to enquire.'} crumbs={crumbs}>
     <nav class="k-jump" aria-label="Fees by type">
       {groups.map((g) => <a href={`#${g.key}`}>{g.title}</a>)}
       <a href="#organisations">Schools and companies</a>
@@ -59,7 +67,9 @@ const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity
                   <h3>{r.label}</h3>
                   {r.programmes.length > 0 && <ul class="k-chips" aria-label={`Programmes at ${r.price}`}>{r.programmes.map((p) => <li><a href={programmePath(p)}>{p.title}</a></li>)}</ul>}
                 </div>
-                <p class="k-fees-price">{r.price}</p>
+                {payOn && r.pay
+                  ? <div class="k-fees-buy"><p class="k-fees-price">{r.price}</p><a class="k-btn" href={r.programmes[0] ? `${programmePath(r.programmes[0])}#enquiry` : '/we/contact'} aria-label={`Pay for ${r.label}, ${r.price}`} {...kinPayData(r.pay)}>Pay</a></div>
+                  : <p class="k-fees-price">{r.price}</p>}
               </li>
             ))}
           </ul>
@@ -111,4 +121,5 @@ const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity
       <div class="k-actions"><a class="k-btn" href="/course">Choose a programme</a><a class="k-btn k-btn-line" href="/we/contact">Ask the office</a></div>
     </div>
   </section>
+  {payOn && payer && <KinPay ctx={payer} returnTo="/fees" />}
 </KinLayout>
