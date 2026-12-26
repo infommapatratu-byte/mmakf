@@ -42,6 +42,8 @@ import {
   breadcrumbGraph,
   eventGraph,
   activityLocationGraph,
+  competitorsGroup,
+  offerWindow,
 } from '@/lib/seo';
 
 const read = (p: string) => readFileSync(p, 'utf8');
@@ -345,6 +347,52 @@ describe('events are emitted only where the federation scheduled one', () => {
     const e = eventGraph({ day: '1', mo: 'JAN', year: '2027', t: 'X', loc: 'Y' });
     expect(e).not.toHaveProperty('offers');
     expect(JSON.stringify(e)).not.toContain('price');
+  });
+
+  it('names who performs as the athletes competing, never a named person', () => {
+    // Search Console, 26 December 2026: "Missing field 'performer'".
+    const e = eventGraph({ day: '15', mo: 'JUN', year: '2026', t: 'State Championship', loc: 'Ranchi' });
+    expect(e!.performer).toEqual({ '@type': 'PerformingGroup', name: 'Karate athletes competing in State Championship' });
+    expect(competitorsGroup(' National Karate League 2027 ')).toEqual({ '@type': 'PerformingGroup', name: 'Karate athletes competing in National Karate League 2027' });
+  });
+});
+
+describe("an entry fee's sale window comes from the record, never a guess", () => {
+  // Search Console, 26 December 2026: "Missing field 'validFrom' (in 'offers')".
+  const opens = '2026-11-01T04:30:00.000Z';
+  const closes = '2027-02-28T18:29:59.999Z';
+
+  it('runs from the opening of registration to its close', () => {
+    expect(offerWindow({ opensAt: opens, closesAt: closes })).toEqual({ validFrom: opens, validThrough: closes });
+    expect(offerWindow({ opensAt: new Date(opens), closesAt: new Date(closes) })).toEqual({ validFrom: opens, validThrough: closes });
+  });
+
+  it('starts with a later price period at midnight IST and, when the price rises after it, ends with it', () => {
+    expect(offerWindow({ opensAt: opens, periodStartsOn: '2027-01-01', periodEndsOn: '2027-01-31', rises: true, closesAt: closes }))
+      .toEqual({ validFrom: '2026-12-31T18:30:00.000Z', validThrough: '2027-01-31T18:29:59.999Z' });
+    // A price that does not rise is on sale until registration closes.
+    expect(offerWindow({ opensAt: opens, periodStartsOn: '2027-01-01', periodEndsOn: '2027-01-31', rises: false, closesAt: closes }))
+      .toEqual({ validFrom: '2026-12-31T18:30:00.000Z', validThrough: closes });
+    // A period that began before registration opened starts at the opening.
+    expect(offerWindow({ opensAt: opens, periodStartsOn: '2026-10-01', closesAt: closes }).validFrom).toBe(opens);
+    // Registration that closes before the period ends closes the sale.
+    expect(offerWindow({ opensAt: opens, periodEndsOn: '2027-03-31', rises: true, closesAt: closes }).validThrough).toBe(closes);
+  });
+
+  it('leaves out what is not on the record', () => {
+    expect(offerWindow({})).toEqual({});
+    expect(offerWindow({ opensAt: null, periodStartsOn: null, closesAt: null })).toEqual({});
+    expect(offerWindow({ opensAt: 'not a date', periodStartsOn: '1 January', closesAt: closes })).toEqual({ validThrough: closes });
+    // A close before the opening is not a window.
+    expect(offerWindow({ opensAt: closes, closesAt: opens })).toEqual({ validFrom: closes });
+  });
+
+  it('is what the edition page and the KIN events list emit', () => {
+    const page = read('src/pages/national-karate-league/[code].astro');
+    expect(page).toContain('...(sale.validFrom ? { validFrom: sale.validFrom } : {}),');
+    expect(page).toContain('performer: competitorsGroup(editionName),');
+    expect(page).toContain('rises: f.nextPaise != null');
+    expect(read('src/pages/kin/events/index.astro')).toContain('performer: competitorsGroup(e.title),');
   });
 });
 

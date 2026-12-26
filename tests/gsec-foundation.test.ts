@@ -310,6 +310,11 @@ describe('wired into karate.net.in, and private', () => {
     expect(page).toContain('The enquiries sent to Karate India Network are kept on this desk, which opens only to an account with a KIN role.');
     expect(read('src/pages/kin/sign-in.astro')).toContain("const LANDING = '/admin?from=sign-in';");
     expect(read('src/pages/kin/security/admin/index.astro')).toContain('<a href="https://www.karate.net.in/admin">enquiries desk</a>');
+    // Where the role is given, with this account looked up (owner, 26 December 2026: "where is this admin account").
+    expect(page).toContain("const accountsFor = `${accountsAt}?q=${encodeURIComponent(principal.label ?? '')}`;");
+    expect(page).toContain('<a href={accountsFor}>www.mmakf.in/admin/accounts</a>');
+    expect(page).toContain('<a href={accountsAt}>www.mmakf.in/admin/accounts</a>');
+    expect(read('src/pages/kin/security/admin/index.astro')).toContain('<a href="https://www.mmakf.in/admin/accounts">www.mmakf.in/admin/accounts</a>');
     expect(page).toContain("const gsecNeedsMfa = !!gsec && !gsec.ok && gsec.reason === 'mfa_required';");
     expect(page).toContain('Your account is in KIN Global Security, not on this desk.');
     // Only for someone the desk turns away, and only on a plain visit.

@@ -10,6 +10,7 @@ import { KIN_ORIGIN } from '@/lib/kin';
 import { siteFlagship } from '@/db/campaigns';
 import KinNklBand from '@/components/kin/KinNklBand.astro';
 import type { FlagshipView } from '@/lib/nkl-campaign';
+import { competitorsGroup } from '@/lib/seo';
 
 export const prerender = false;
 const TYPES = [
@@ -33,6 +34,8 @@ const leagueUrl = (code: string) => `https://www.mmakf.in/national-karate-league
 const eventsLd = listed.filter((e) => e.confirmedStart).map((e) => ({
   '@context': 'https://schema.org', '@type': 'SportsEvent', name: e.title, startDate: e.confirmedStart, url: leagueUrl(e.code),
   sport: 'Karate', eventStatus: 'https://schema.org/EventScheduled',
+  organizer: { '@type': 'SportsOrganization', name: 'Modern Martial Arts Karate-Do Federation of India', url: 'https://www.mmakf.in' },
+  performer: competitorsGroup(e.title),
   ...(e.facts.city.confirmed ? { location: { '@type': 'Place', name: e.facts.venue.confirmed ? e.facts.venue.value : e.facts.city.value, address: { '@type': 'PostalAddress', addressLocality: e.facts.city.value, addressCountry: 'IN' } } } : {}),
 }));
 const crumbs = [{ name: 'Events', url: '/events' }];

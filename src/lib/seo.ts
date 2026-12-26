@@ -595,11 +595,55 @@ export function eventGraph(e: any, origin: string = SITE_ORIGIN): Graph | null {
     name,
     startDate,
     location: { '@type': 'Place', name: place },
+    performer: competitorsGroup(name),
     organizer: {
       '@type': 'SportsOrganization',
       name: 'Modern Martial Arts Karate-Do Federation of India',
       url: origin.replace(/\/$/, ''),
     },
+  };
+}
+
+/**
+ * Who performs at a championship, for an Event's `performer`: the athletes who
+ * compete in it, as one group. No athlete is named: entries include minors, and
+ * the draw is not public before the event. (Search Console, 26 December 2026:
+ * "Missing field 'performer'".)
+ */
+export function competitorsGroup(eventName: string): Graph {
+  return { '@type': 'PerformingGroup', name: `Karate athletes competing in ${String(eventName ?? '').trim()}` };
+}
+
+/**
+ * When an entry fee can be paid at the price an Offer shows, for its
+ * `validFrom` and `validThrough`: from the later of the moment registration
+ * opened and the first day of the price period in force (a period starts at
+ * midnight IST, src/db/registration-pricing.ts), to the end of that period if
+ * the price rises after it, or else to the close of registration, whichever
+ * comes first. A time that is not on the record is left out, never guessed.
+ * (Search Console, 26 December 2026: "Missing field 'validFrom' (in 'offers')".)
+ */
+export function offerWindow(input: {
+  opensAt?: Date | string | null;
+  periodStartsOn?: string | null;
+  periodEndsOn?: string | null;
+  rises?: boolean;
+  closesAt?: Date | string | null;
+}): { validFrom?: string; validThrough?: string } {
+  const instant = (x: Date | string | null | undefined): Date | null => {
+    if (x == null || x === '') return null;
+    const d = x instanceof Date ? x : new Date(x);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const istDay = (x: string | null | undefined, time: string): Date | null =>
+    x && /^\d{4}-\d{2}-\d{2}$/.test(x) ? instant(`${x}T${time}+05:30`) : null;
+  const starts = [instant(input.opensAt), istDay(input.periodStartsOn, '00:00:00.000')].filter((d): d is Date => d !== null);
+  const ends = [input.rises ? istDay(input.periodEndsOn, '23:59:59.999') : null, instant(input.closesAt)].filter((d): d is Date => d !== null);
+  const from = starts.length ? new Date(Math.max(...starts.map((d) => d.getTime()))) : null;
+  const through = ends.length ? new Date(Math.min(...ends.map((d) => d.getTime()))) : null;
+  return {
+    ...(from ? { validFrom: from.toISOString() } : {}),
+    ...(through && (!from || through.getTime() > from.getTime()) ? { validThrough: through.toISOString() } : {}),
   };
 }
 

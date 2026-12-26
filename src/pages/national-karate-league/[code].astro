@@ -10,7 +10,7 @@ import { isConfigured, db } from '@/db';
 import { publicEditionByCode, activePolicy, publicAwards, AWARD_KINDS } from '@/db/nkl';
 import { publicFeeList, findFee } from '@/db/public-fees';
 import { editionFaq } from '@/lib/nkl-faq';
-import { faqGraph, firstFitting, schemaPrice, ORG_ID, SITE_ORIGIN } from '@/lib/seo';
+import { faqGraph, firstFitting, schemaPrice, offerWindow, competitorsGroup, ORG_ID, SITE_ORIGIN } from '@/lib/seo';
 import { CREST_ABSOLUTE } from '@/lib/brand';
 import { bigRupees, shortDateRange } from '@/lib/sponsors';
 import { formatMinor } from '@/lib/inr';
@@ -67,7 +67,7 @@ const plan = found ? parsePlan(found.event.registrationPricing) : null;
 const board = plan ? priceBoard(plan) : null;
 
 // The entry fees the categories charge, from the fee register.
-let fees: Array<{ label: string; amountPaise: number }> = [];
+let fees: Array<{ label: string; amountPaise: number; rises?: boolean }> = [];
 if (found) {
   try {
     const list = await publicFeeList(db());
@@ -82,7 +82,7 @@ if (found) {
 }
 if (board) {
   fees = board.fees.filter((f) => (f.group === 'athletes' || f.group === 'teams') && f.nowPaise != null)
-    .map((f) => ({ label: `${f.label}, ${usdText(f.nowCents!)}`, amountPaise: f.nowPaise! }));
+    .map((f) => ({ label: `${f.label}, ${usdText(f.nowCents!)}`, amountPaise: f.nowPaise!, rises: f.nextPaise != null }));
 }
 const ageGroups = found ? [...new Set((found.categories as any[]).map((c) => c.ageGroup).filter(Boolean) as string[])] : [];
 const faq = v && found ? editionFaq({
@@ -127,16 +127,28 @@ const limits = (c: any) => {
 const cityParts = v?.facts.city.confirmed ? String(v.facts.city.value).split(',').map((x) => x.trim()).filter(Boolean) : [];
 const address = cityParts.length ? { '@type': 'PostalAddress', addressLocality: cityParts[0], ...(cityParts[1] ? { addressRegion: cityParts.slice(1).join(', ') } : {}), addressCountry: 'IN' } : null;
 const editionUrl = v ? `${SITE_ORIGIN}/national-karate-league/${encodeURIComponent(v.code)}` : '';
-// Entry fees as offers: approved figures only, each the price of one entry, open while registration is.
-const offers = v ? fees.slice(0, 8).map((f) => ({
-  '@type': 'Offer',
-  name: f.label,
-  price: schemaPrice(f.amountPaise),
-  priceCurrency: 'INR',
-  url: `${SITE_ORIGIN}/enter/${encodeURIComponent(v.code)}`,
-  ...(v.registrationOpen ? { availability: 'https://schema.org/InStock' } : {}),
-  ...(v.registrationOpen && found!.event.registrationClosesAt ? { validThrough: new Date(found!.event.registrationClosesAt).toISOString() } : {}),
-})) : [];
+// Entry fees as offers: approved figures only, each the price of one entry, on
+// sale from when registration opened (or the price period in force began) to
+// the end of that period if the price rises after it, else to the close.
+const offers = v ? fees.slice(0, 8).map((f) => {
+  const sale = offerWindow({
+    opensAt: found!.event.registrationOpensAt,
+    periodStartsOn: board?.current?.startsOn ?? null,
+    periodEndsOn: board?.current?.endsOn ?? null,
+    rises: Boolean(f.rises),
+    closesAt: found!.event.registrationClosesAt,
+  });
+  return {
+    '@type': 'Offer',
+    name: f.label,
+    price: schemaPrice(f.amountPaise),
+    priceCurrency: 'INR',
+    url: `${SITE_ORIGIN}/enter/${encodeURIComponent(v.code)}`,
+    ...(sale.validFrom ? { validFrom: sale.validFrom } : {}),
+    ...(v.registrationOpen ? { availability: 'https://schema.org/InStock' } : {}),
+    ...(v.registrationOpen && sale.validThrough ? { validThrough: sale.validThrough } : {}),
+  };
+}) : [];
 const jsonLd = v && v.confirmedStart ? {
   '@context': 'https://schema.org',
   '@type': 'SportsEvent',
@@ -150,6 +162,7 @@ const jsonLd = v && v.confirmedStart ? {
   image: [CREST_ABSOLUTE],
   url: editionUrl,
   organizer: { '@type': 'SportsOrganization', '@id': ORG_ID, name: 'Modern Martial Arts Karate-Do Federation of India', url: SITE_ORIGIN },
+  performer: competitorsGroup(editionName),
   ...(v.facts.venue.confirmed
     ? { location: { '@type': 'Place', name: v.facts.venue.value, ...(address ? { address } : {}) } }
     : address ? { location: { '@type': 'Place', name: v.facts.city.value, address } } : {}),
