@@ -79,9 +79,9 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
   - Corrections only add pay, and each keeps the day it was made. A payment records which corrections it included. Any other, and any made after the payment day, waits on the office's list until it is paid.
   - Results are recorded once a plan's period has started. The database refuses to withdraw a plan with results recorded, counts each delivery and revision exactly once, and keeps withdrawn plans and cancelled milestones as they were. A restore can still load the tasks of plans already fixed.
   - The office uses Pay records (hr:read to read, hr:write to act). Each person sees Pay terms in the employee area.
-- [ ] Tests, build, deploy, live check.
+- [x] Tests, build, deploy, live check.
   - Part A (pay components, market evidence) deployed 26 Dec 2026 (c9d7249): 0153-0155 applied in production.
-  - Part B (rules, milestones, plans, settlement): 0156-0157, not yet deployed.
+  - Part B (rules, milestones, plans, settlement) deployed 26 Dec 2026 (4c5af5d): 0156-0157 applied in production. Before release: full suite 280 files, 6,628 tests; live-server tests 274; the pay records walked in a browser on a throwaway database. Live: both sites report 4c5af5d; the careers pages answer; signed out, Pay records and Pay terms ask for sign-in and are not indexed.
 
 ### R3: adaptive application
 - [ ] Versioned forms: common profile + engagement + department + role + seniority + conditional questions.
