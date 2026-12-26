@@ -1,5 +1,5 @@
 // The device list's form actions, shared by /my/security and
-// karate.net.in/security (src/db/user-sessions.ts). Signing a device out only
+// karate.net.in/account/security (src/db/user-sessions.ts). Signing a device out only
 // ever reduces access, so it needs no extra code; it does need the person's
 // own signed-in session, and touches only that person's sessions.
 //

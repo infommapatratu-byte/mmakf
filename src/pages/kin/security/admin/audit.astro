@@ -2,7 +2,7 @@
 // karate.net.in/security/admin/audit — the security audit, newest first, and a
 // check of its chain from the first entry: each entry carries the hash of the
 // one before, so a changed or removed entry shows where it happened. Needs
-// 'audit:read' (src/lib/gsec/roles.ts). Entries hold references, not text from
+// 'gsec.audit:read' (src/lib/gsec/roles.ts). Entries hold references, not text from
 // forms: who, what, and the row it touched.
 import KinLayout from '@/layouts/KinLayout.astro';
 import GsecFrame from '@/components/kin/GsecFrame.astro';
@@ -11,6 +11,10 @@ import { identify } from '@/lib/session';
 import { gsecAccess, gsecCan, listGsecAudit, listGsecStaff, verifyGsecAudit, type GsecAccess } from '@/db/gsec';
 import { gsecPath } from '@/lib/gsec/config';
 import { GSEC_ROLE_LABEL, isGsecRole } from '@/lib/gsec/roles';
+import { gsecLogError } from '@/lib/gsec/log';
+import { serviceByCode, STATUS_INFO, type GsecStatus } from '@/lib/gsec/catalogue';
+import { isGsecUnit, unitLabel } from '@/lib/gsec/copy';
+import { countryName } from '@/lib/gsec/places';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
@@ -18,10 +22,10 @@ const here = gsecPath('/admin/audit');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
 if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
 let access: GsecAccess | null = null;
-try { access = await gsecAccess(db(), identity); } catch (err) { console.error('[gsec/audit] gate', err); }
+try { access = await gsecAccess(db(), identity); } catch (err) { gsecLogError('audit', err); }
 if (!access) Astro.response.status = 503;
-else if (!access.ok || !gsecCan(access, 'audit:read')) Astro.response.status = 403;
-const canRead = gsecCan(access, 'audit:read');
+else if (!access.ok || !gsecCan(access, 'gsec.audit:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'gsec.audit:read');
 
 let rows: any[] = [];
 let chain: { ok: boolean; checked: number; brokenAtId: number | null } | null = null;
@@ -30,8 +34,8 @@ let error: string | null = null;
 if (canRead) {
   try {
     [rows, chain] = await Promise.all([listGsecAudit(db(), access!, 200), verifyGsecAudit(db())]);
-    if (gsecCan(access, 'staff:read')) for (const p of await listGsecStaff(db(), access!)) names.set(`gsec:${p.id}`, p.displayName);
-  } catch (err) { console.error('[gsec/audit] read', err); error = 'The audit cannot be read just now.'; }
+    if (gsecCan(access, 'gsec.staff:read')) for (const p of await listGsecStaff(db(), access!)) names.set(`gsec:${p.id}`, p.displayName);
+  } catch (err) { gsecLogError('audit', err); error = 'The audit cannot be read just now.'; }
 }
 const ACTION: Record<string, string> = {
   'director.bootstrap': 'First director enrolled',
@@ -40,9 +44,25 @@ const ACTION: Record<string, string> = {
   'role.grant': 'Role granted',
   'role.revoke': 'Role revoked',
   'staff.offboard': 'Offboarded',
+  'service.status': 'Service status changed',
+  'copy.approve': 'Public page approved',
+  'copy.withdraw': 'Public page taken down',
+  'account.reset': 'Account reset from the command line',
+  'account.recover': 'Password reset by its holder through account recovery',
+};
+const isStatus = (v: unknown): v is GsecStatus => typeof v === 'string' && Object.prototype.hasOwnProperty.call(STATUS_INFO, v);
+// Each detail in words: a role, a service, a place, a status or a page by its name; a hash shortened.
+const word = (k: string, v: unknown): string => {
+  if (k === 'role' && isGsecRole(v)) return `role ${GSEC_ROLE_LABEL[v]}`;
+  if (k === 'service' && typeof v === 'string') return serviceByCode(v)?.name ?? `service ${v}`;
+  if (k === 'country' && typeof v === 'string') return countryName(v);
+  if ((k === 'from' || k === 'to') && isStatus(v)) return `${k} ${STATUS_INFO[v].label}`;
+  if (k === 'unit' && isGsecUnit(v)) return unitLabel(v);
+  if (k === 'hash' && typeof v === 'string') return `text ${v.slice(0, 12)}…`;
+  return `${k} ${v}`;
 };
 const when = (v: string | Date) => new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
-const detail = (d: unknown) => Object.entries((d ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => (k === 'role' && isGsecRole(v) ? `role ${GSEC_ROLE_LABEL[v]}` : `${k} ${v}`)).join(' · ');
+const detail = (d: unknown) => Object.entries((d ?? {}) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => word(k, v)).join(' · ');
 ---
 <KinLayout title="Audit · Security administration" description="KIN Global Security audit." path={here} noindex>
   <GsecFrame access={access} current="audit" heading="Audit">

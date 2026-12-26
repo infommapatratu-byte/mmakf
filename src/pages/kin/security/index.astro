@@ -1,0 +1,28 @@
+---
+// karate.net.in/security — KIN Global Security's homepage (records kept
+// privately: D-001, D-013, D-015). It is public only while the approval in
+// force for it covers its words as they are now (src/lib/gsec/public-page.ts).
+// Until then, and whenever it is taken down, this address shows only Karate
+// India Network's note that the account page moved to /account/security: no
+// word about the security business. It reads no cookie and no query.
+//
+// A form posted here came from the account page's old address: it is sent on
+// to the new one, which says nothing was done (P18).
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecPage from '@/components/kin/GsecPage.astro';
+import GsecMoved from '@/components/kin/GsecMoved.astro';
+import { PUBLIC_PAGE_CACHE, publicAnswer } from '@/lib/gsec/public-page';
+import { layoutOf } from '@/lib/gsec/views';
+import { UNIT_HOME } from '@/lib/gsec/copy';
+import { gsecPath } from '@/lib/gsec/config';
+
+export const prerender = false;
+const ACCOUNT = '/account/security';
+if (Astro.request.method === 'POST') return new Response(null, { status: 303, headers: { Location: `${ACCOUNT}?moved=1`, 'Cache-Control': 'no-store' } });
+const answer = await publicAnswer(UNIT_HOME, 'home');
+Astro.response.headers.set('Cache-Control', answer.kind === 'view' ? PUBLIC_PAGE_CACHE : 'no-store');
+if (answer.kind === 'fault') Astro.response.status = 503;
+---
+{answer.kind === 'view'
+  ? <KinLayout {...layoutOf(answer.view)}><GsecPage view={answer.view} /></KinLayout>
+  : <GsecMoved path={gsecPath('/')} account={ACCOUNT} />}

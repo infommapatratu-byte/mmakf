@@ -39,8 +39,9 @@ export function isKinHost(host: string | null | undefined): boolean {
   return KIN_HOSTS.has(h);
 }
 
-// The dynamic files each institution answers for itself.
-const KIN_FILES = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt']);
+// The dynamic files each institution answers for itself; /security-sitemap.xml is
+// KIN Global Security's own (src/pages/kin/security-sitemap.xml.ts).
+const KIN_FILES = new Set(['/robots.txt', '/sitemap.xml', '/llms.txt', '/security-sitemap.xml']);
 const NEVER_REWRITE = ['/api/', '/_astro/', '/_image', '/_actions/', '/_vercel/', '/_server-islands/'];
 
 /**

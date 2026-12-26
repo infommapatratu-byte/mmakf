@@ -583,6 +583,13 @@ describe('WCAG 2.4.6 — every surface has a top-level heading', () => {
     // KIN Global Security's administration frame (karate.net.in/security/admin):
     // its header prints the page's heading as the h1.
     { tag: 'GsecFrame', file: 'src/components/kin/GsecFrame.astro' },
+    // KIN Global Security's public pages: the page itself prints its title as
+    // the h1 (an h2 when shown inert inside the administration, under the
+    // frame's h1); while a page is not public, the moved note or the
+    // unavailable note prints Karate India Network's own h1 instead.
+    { tag: 'GsecPage', file: 'src/components/kin/GsecPage.astro' },
+    { tag: 'GsecMoved', file: 'src/components/kin/GsecMoved.astro' },
+    { tag: 'GsecUnavailable', file: 'src/components/kin/GsecUnavailable.astro' },
   ];
 
   for (const c of HEADING_COMPONENTS) {

@@ -71,6 +71,7 @@ import postgres from 'postgres';
 import crypto from 'node:crypto';
 import { tlsFor, tlsHint } from './db-tls.mjs';
 import { hashPassword } from '../src/lib/password.ts';
+import { appendGsecAuditRun, gsecMemberRun } from '../src/lib/gsec/audit-chain.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -168,6 +169,13 @@ try {
               ${tx.json({ email: row.email, sessionsInvalidated: true, mustChangePassword: true })},
               'Password reissued by a database operator through scripts/reset-password.ts')
     `;
+
+    // A member of KIN Global Security's directory: this script is the only way
+    // their password is reset (src/db/gsec-guard.ts), and the security audit
+    // chain records it too, by reference.
+    const run = (text: string, params?: unknown[]) => tx.unsafe(text, (params ?? []) as any[]) as unknown as Promise<any[]>;
+    const member = await gsecMemberRun(run, Number(row.id));
+    if (member) await appendGsecAuditRun(run, { actorLabel: 'recovery-cli', action: 'account.reset', entity: 'users', entityRef: String(row.id), detail: { staffId: member.staffId, what: 'password' } });
 
     return row;
   });

@@ -46,14 +46,14 @@ export function describeOutcome(o, { readable = true, target = 'www.mmakf.in' } 
     return [
       `KIN Global Security: first director named${o.account ? ` (${o.account})` : ''}; the account was made now, with no password yet.`,
       `  Next: at https://www.karate.net.in/recover, "Email me a link" for ${o.account ?? 'that address'} and choose the password with it;`,
-      '  then sign in at https://www.karate.net.in/security and set up two-step sign-in,',
+      '  then sign in at https://www.karate.net.in/account/security and set up two-step sign-in,',
       '  then sign in again and open https://www.karate.net.in/security/admin.',
     ].join('\n');
   }
   if (o.named) {
     return [
       `KIN Global Security: first director named${o.account ? ` (${o.account})` : ''}.`,
-      '  Next: sign in at https://www.karate.net.in/security and set up two-step sign-in,',
+      '  Next: sign in at https://www.karate.net.in/account/security and set up two-step sign-in,',
       '  then sign in again and open https://www.karate.net.in/security/admin.',
     ].join('\n');
   }

@@ -1,0 +1,141 @@
+---
+// karate.net.in/security/admin/content — KIN Global Security's public pages and
+// their approvals (D-013, D-015). Reading needs 'gsec.copy:read'. Approving
+// needs 'gsec.copy:publish' and is done on the review page, which shows each
+// page's exact words first (review.astro). Taking a page down needs
+// 'gsec.copy:withdraw' and a reason, and no code: taking down is the safe
+// direction. Every approval and withdrawal is written to the audit chain.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import { gsecAccess, gsecCan, GsecError, type GsecAccess } from '@/db/gsec';
+import { publicSecurityState, withdrawUnit, type PublicState } from '@/db/gsec-public';
+import { unitPublic } from '@/lib/gsec/views';
+import { UNIT_HOME, unitAudience, unitLabel, unitPath, type GsecUnit } from '@/lib/gsec/copy';
+import { gsecPath } from '@/lib/gsec/config';
+import { gsecLogError } from '@/lib/gsec/log';
+import { forgetSecurityMenu } from '@/lib/gsec/menu';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin/content');
+const review = gsecPath('/admin/review');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { gsecLogError('content', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok || !gsecCan(access, 'gsec.copy:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'gsec.copy:read');
+const canPublish = gsecCan(access, 'gsec.copy:publish');
+const canWithdraw = gsecCan(access, 'gsec.copy:withdraw');
+
+// What was just done, by a fixed code: the address never carries words to show (S22).
+const DONE: Record<string, string> = {
+  approved: 'Approved. Each page approved is public now, or as soon as the homepage is, and names who approved it.',
+  withdrawn: 'Taken down. The page answers “not found” now.',
+};
+// Only on the page the redirect lands on: a form posted from it must never show the last success again.
+const doneKey = Astro.request.method === 'GET' ? Astro.url.searchParams.get('done') ?? '' : '';
+const notice = Object.prototype.hasOwnProperty.call(DONE, doneKey) ? DONE[doneKey] : null;
+let error: string | null = null;
+// What the take-down form sent, shown again after a refusal so the same page is not mistaken for another.
+let kept = { unit: '', reason: '' };
+
+if (Astro.request.method === 'POST') {
+  if (!access?.ok || !canWithdraw) { Astro.response.status = access ? 403 : 503; error = 'Your security role does not include taking a page down. Nothing was changed.'; }
+  else {
+    const rl = await rateLimit(Astro.request, 'gsec-admin', 60, 3600);
+    if (!rl.ok) { Astro.response.status = 429; error = 'Too many changes in an hour. Try again shortly.'; }
+    else {
+      const f = await readSubmission(Astro.request);
+      kept = { unit: String(f.get('unit') ?? ''), reason: String(f.get('reason') ?? '').slice(0, 300) };
+      try {
+        await withdrawUnit(db(), access, { unit: f.get('unit'), reason: f.get('reason') });
+        forgetSecurityMenu();
+        return Astro.redirect(`${here}?done=withdrawn`, 303);
+      } catch (err) {
+        if (err instanceof GsecError) { Astro.response.status = err.code === 'forbidden' ? 403 : 400; error = err.message; }
+        else { gsecLogError('content', err); Astro.response.status = 500; error = 'The page could not be taken down. Nothing was changed.'; }
+      }
+    }
+  }
+}
+
+let state: PublicState | null = null;
+if (canRead) {
+  try { state = await publicSecurityState(db()); } catch (err) { gsecLogError('content', err); error = error ?? 'The pages cannot be read just now.'; }
+}
+const rows = state ? [...state.units.values()] : [];
+const day = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const stateText = (unit: GsecUnit, st: string): string => {
+  if (st === 'published') {
+    if (state && !unitPublic(state, unit)) {
+      return unit !== UNIT_HOME && state.units.get(UNIT_HOME)?.state !== 'published' ? 'Approved; public once the homepage is public' : 'Approved; shown once a service it lists is public';
+    }
+    return 'Public';
+  }
+  if (st === 'changed') return 'Changed since approved: not public until approved again';
+  if (st === 'withdrawn') return 'Taken down: not public';
+  return 'Awaiting review: not public';
+};
+const pending = rows.filter((r) => r.state !== 'published').length;
+const live = rows.filter((r) => r.approval);
+---
+<KinLayout title="Public pages · Security administration" description="KIN Global Security public pages and their approvals." path={here} noindex>
+  <GsecFrame access={access} current="content" heading="Public pages">
+    {notice && <p class="k-success" role="status">{notice}</p>}
+    {error && <p class="k-error" role="alert">{error}</p>}
+    {!canRead ? (
+      <p class="k-note">Your security role does not include the public pages.</p>
+    ) : state && (
+      <>
+        <p>Each page is public only while a director’s approval covers its exact words: its own text, the shared frame and notices it shows, the service it describes, and the brand and operating entity configured. If any of these changes, the page leaves public view until it is approved again. Every page but the homepage is public only while the homepage is too, so taking the homepage down takes every page down. Where each service stands is read from Services and shown beside the approved words.</p>
+        <div class="k-note">
+          <p>These pages were drafted with AI assistance, and each published page says so. Before approving, read every word of each page. A review by counsel is recommended before the first approval, since every page is a public statement about a security business; record it in the approval.</p>
+          <p>Approving needs a fresh code from the authenticator app, and the approval names you as you are in the directory. The homepage’s approval also covers the note Karate India Network’s contact form shows while the homepage is public, and the menu’s KIN Global Security entry appears with it.</p>
+        </div>
+        <form method="get" action={review}>
+          <div class="g-scroll">
+            <table class="k-table">
+              <thead><tr>{canPublish && <th scope="col"><span class="k-sr">Choose</span></th>}<th scope="col">Page</th><th scope="col">State</th><th scope="col">Approved</th><th scope="col">Read</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr id={`u-${r.unit.replace(/[^a-z0-9-]/g, '-')}`}>
+                    {canPublish && <td>{r.state !== 'published' && <input type="checkbox" name="unit" value={r.unit} id={`c-${r.unit.replace(/[^a-z0-9-]/g, '-')}`} aria-label={`Choose ${unitLabel(r.unit)}`} />}</td>}
+                    <th scope="row">{unitLabel(r.unit)}<br /><span class="k-small g-mono">{unitPath(r.unit)}</span></th>
+                    <td>{stateText(r.unit, r.state)}{r.unit === UNIT_HOME && r.state !== 'published' ? <><br /><span class="k-small">Until then the address shows only a note that the account page moved.</span></> : unitAudience(r.unit) ? <><br /><span class="k-small">Lists only services whose pages are public.</span></> : null}</td>
+                    <td class="k-small">{r.approval ? `${r.approval.reviewerName}, ${r.approval.reviewerQualification}, ${day(r.approval.approvedAt)}${r.approval.legalReview ? `; reviewed by ${r.approval.legalReview}` : ''}` : r.withdrawn ? `Taken down on ${day(r.withdrawn.at)}: ${r.withdrawn.reason}` : '—'}</td>
+                    <td><a href={`${review}?unit=${encodeURIComponent(r.unit)}`}>Read{r.state === 'published' ? '' : canPublish ? ' and approve' : ''}</a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {canPublish && pending > 0 && (
+            <p class="k-actions"><button class="k-btn" type="submit">Read the chosen pages</button> <a class="k-btn k-btn-line" href={`${review}?pending=1`}>Read every page not yet public ({pending})</a></p>
+          )}
+        </form>
+        {canWithdraw && live.length > 0 && (
+          <section>
+            <h2>Take a page down</h2>
+            <p class="k-small">The page answers “not found” at once, and the pages that link to it drop the link; taking the homepage down takes every page down. Its approval is kept, marked as withdrawn, with your reason.</p>
+            <form method="post" class="k-form" action={here}>
+              <div class="k-field">
+                <label for="wd-unit">Page</label>
+                <select class="k-input" id="wd-unit" name="unit" required>
+                  {live.map((r) => <option value={r.unit} selected={r.unit === kept.unit}>{unitLabel(r.unit)}</option>)}
+                </select>
+              </div>
+              <div class="k-field"><label for="wd-reason">Why</label><input class="k-input" id="wd-reason" name="reason" required minlength="5" maxlength="300" autocomplete="off" value={kept.reason} /></div>
+              <div><button class="k-btn k-btn-line" type="submit">Take it down</button></div>
+            </form>
+          </section>
+        )}
+      </>
+    )}
+  </GsecFrame>
+</KinLayout>

@@ -1,5 +1,7 @@
 // KIN Global Security: its staff directory, their roles and its audit chain
-// (drizzle/0147_gsec_authority.sql; docs kept privately, see src/db/gsec.ts).
+// (drizzle/0147_gsec_authority.sql; docs kept privately, see src/db/gsec.ts),
+// and where each service stands and which public pages are approved
+// (drizzle/0158_gsec_services_and_pages.sql, src/db/gsec-public.ts).
 // Lazy references only.
 import { pgTable, serial, bigserial, text, integer, timestamp, jsonb, uniqueIndex, index } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -48,4 +50,42 @@ export const gsecAudit = pgTable('gsec_audit', {
 }, (t) => ({
   hashUk: uniqueIndex('gsec_audit_hash_uk').on(t.hash),
   prevUk: uniqueIndex('gsec_audit_prev_uk').on(t.prevHash),
+}));
+
+/** A history: rows are only added. The row with the highest id for a service and place is its status. */
+export const gsecServiceAvailability = pgTable('gsec_service_availability', {
+  id: serial('id').primaryKey(),
+  serviceCode: text('service_code').notNull(),
+  country: text('country').notNull().default('IN'),
+  region: text('region'),
+  status: text('status').notNull(),
+  /** Why, for staff: never shown on a public page. */
+  reason: text('reason').notNull(),
+  /** For Awaiting authorisation: the authority applied to, and the application's reference (staff only). */
+  authority: text('authority'),
+  applicationRef: text('application_ref'),
+  setByUserId: integer('set_by_user_id').references(() => users.id),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  svcIdx: index('gsec_service_availability_svc_idx').on(t.serviceCode, t.country, t.region, t.id),
+}));
+
+/** A director's approval of one public page's exact words. At most one in force per page; withdrawn, never removed. */
+export const gsecContentApprovals = pgTable('gsec_content_approvals', {
+  id: serial('id').primaryKey(),
+  unit: text('unit').notNull(),
+  contentHash: text('content_hash').notNull(),
+  reviewerStaffId: integer('reviewer_staff_id').notNull().references(() => gsecStaff.id),
+  reviewerUserId: integer('reviewer_user_id').notNull().references(() => users.id),
+  reviewerName: text('reviewer_name').notNull(),
+  reviewerQualification: text('reviewer_qualification').notNull(),
+  /** Who else reviewed the text, such as counsel, and their reference: kept for staff, never published. */
+  legalReview: text('legal_review'),
+  approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+  withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+  withdrawnByUserId: integer('withdrawn_by_user_id').references(() => users.id),
+  withdrawReason: text('withdraw_reason'),
+}, (t) => ({
+  liveUk: uniqueIndex('gsec_content_approvals_live_uk').on(t.unit).where(sql`withdrawn_at is null`),
+  unitIdx: index('gsec_content_approvals_unit_idx').on(t.unit, t.id),
 }));

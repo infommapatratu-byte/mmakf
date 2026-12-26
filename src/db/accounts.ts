@@ -35,6 +35,7 @@ import { writeAudit, createPerson, type AuditContext } from '@/db/federation';
 import { hashPassword } from '@/lib/password';
 import { assertCanAnywhere, canGrantRole, ROLES, type Role, type ScopeType } from '@/lib/rbac';
 import { isKinAccount, isKinStaffEmail, isKinStaffRole, kinStaffAddress } from '@/lib/kin-staff-email';
+import { GSEC_MEMBER_RESET_REFUSAL, isGsecMember } from '@/db/gsec-guard';
 
 type DB = any;
 
@@ -243,7 +244,7 @@ export function credentialMessage(input: {
         `Namaste${input.fullName ? ` ${input.fullName}` : ''},`,
         '',
         `Your Karate India Network account is ready${input.role && ROLE_LABEL[input.role] ? ` (${ROLE_LABEL[input.role]})` : ''}.`,
-        input.role ? 'Sign in at https://www.karate.net.in/sign-in' : 'Sign in at https://www.karate.net.in/security',
+        input.role ? 'Sign in at https://www.karate.net.in/sign-in' : 'Sign in at https://www.karate.net.in/account/security',
         ...(input.email ? [`Sign in with your email: ${input.email}`] : []),
         `Temporary password: ${input.password}`,
         'You will choose your own password when you first sign in. Forgotten it later? https://www.karate.net.in/recover',
@@ -319,6 +320,12 @@ export async function linkAccountToMember(
   if (!person) throw new AccountError('member_not_found', `No member record has the ID ${memberId}.`);
   const [target] = await db.select({ id: s.users.id, email: s.users.email, personId: s.users.personId }).from(s.users).where(eq(s.users.id, input.userId)).limit(1);
   if (!target) throw new AccountError('not_found', 'That account does not exist.');
+  // A security member's account is never linked (rule S1): recovery mail could
+  // then reach the record's email. A fault in the check counts as a member.
+  let member = true;
+  try { member = await isGsecMember(db, target.id); } catch { member = true; }
+  if (member) throw new AccountError('gsec_member', 'This account is in KIN Global Security: it is never linked to a member record, and only the owner’s scripts change it.');
+  if (isKinStaffEmail(target.email)) throw new AccountError('kin_account', 'Karate India Network staff accounts (name@karate.net.in) have no member record, so this one cannot be linked to one.');
   if (target.personId === person.id) return { linked: person, movedFrom: null };
   if (target.personId != null) throw new AccountError('account_linked', 'This sign-in is already linked to another member record.');
   const holders = await db.select({ id: s.users.id, email: s.users.email }).from(s.users).where(eq(s.users.personId, person.id));
@@ -344,6 +351,10 @@ export async function resetPassword(db: DB, ctx: AuditContext, userId: number) {
   if (userId === ctx.principal.userId) throw new AccountError('own_account', 'Change your own password from your account menu instead.');
   const target = (await db.select().from(s.users).where(eq(s.users.id, userId)).limit(1))[0];
   if (!target) throw new AccountError('no_account', 'No such account.');
+  // A member of KIN Global Security's directory: whatever the role asking, only
+  // the owner's script resets it (src/db/gsec-guard.ts), so no administrator here
+  // can take over a security account.
+  if (await isGsecMember(db, userId)) throw new AccountError('gsec_member', GSEC_MEMBER_RESET_REFUSAL);
   const roles = await db.select({ role: s.roleBindings.role, scopeType: s.roleBindings.scopeType, scopeId: s.roleBindings.scopeId })
     .from(s.roleBindings).where(and(eq(s.roleBindings.userId, userId), eq(s.roleBindings.status, 'active')));
   // Resetting someone's password is acting as them: only over accounts whose

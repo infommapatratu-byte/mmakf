@@ -1,0 +1,18 @@
+---
+// What karate.net.in/security shows while KIN Global Security's homepage is not
+// public: Karate India Network's own note that the account page moved to
+// /account/security (D-001, D-015). Nothing about the security business.
+import KinLayout from '@/layouts/KinLayout.astro';
+
+interface Props { path: string; account: string }
+const { path, account } = Astro.props;
+---
+<KinLayout title="Password and security has moved" description="The password and two-step sign-in of a Karate India Network account are at Password and security." path={path} noindex>
+  <section class="k-band">
+    <div class="k-wrap k-narrow">
+      <p class="k-eyebrow">Karate India Network · Office</p>
+      <h1>Password and security has moved</h1>
+      <p class="k-lead">Looking for your Karate India Network account’s password or two-step sign-in? It is now at <a href={account}>Password and security</a>.</p>
+    </div>
+  </section>
+</KinLayout>

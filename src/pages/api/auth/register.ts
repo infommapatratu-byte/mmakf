@@ -78,7 +78,8 @@
 
 import type { APIRoute } from 'astro';
 import { isConfigured, db } from '@/db';
-import { registerAccount, isOnboardingError } from '@/db/onboarding';
+import { registerAccount, isOnboardingError, KIN_STAFF_REGISTRATION_REFUSAL } from '@/db/onboarding';
+import { isKinStaffEmail } from '@/lib/kin-staff-email';
 import { checkLearnerFields, createLearnerProfile, claimMemberRecord, isLearnerProfileError, type GuardianInput, type LearnerSite } from '@/db/learner-profile';
 import { equalizeTiming, passwordProblem } from '@/lib/password';
 import { rateLimit } from '@/lib/ratelimit';
@@ -203,6 +204,10 @@ export async function submitRegistration(
   // turn away a real person.
   if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email)) {
     return { kind: 'invalid', field: 'email', message: 'That does not look like an email address.' };
+  }
+  // KIN staff addresses are made by the office (by the address alone, so this says nothing about who has an account).
+  if (isKinStaffEmail(email)) {
+    return { kind: 'invalid', field: 'email', message: KIN_STAFF_REGISTRATION_REFUSAL };
   }
 
   const problem = passwordProblem(password);

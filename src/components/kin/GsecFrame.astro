@@ -9,13 +9,15 @@ import { gsecConfig, gsecPath } from '@/lib/gsec/config';
 import { GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
 import { kinStaffAddress } from '@/lib/kin-staff-email';
 
-interface Props { access: GsecAccess | null; current: 'overview' | 'people' | 'audit'; heading: string }
+interface Props { access: GsecAccess | null; current: 'overview' | 'people' | 'services' | 'content' | 'audit'; heading: string }
 const { access, current, heading } = Astro.props;
 const cfg = gsecConfig();
 const nav = [
-  { key: 'overview', href: gsecPath('/admin', cfg), label: 'Overview', show: gsecCan(access, 'overview:read') },
-  { key: 'people', href: gsecPath('/admin/people', cfg), label: 'People and roles', show: gsecCan(access, 'staff:read') },
-  { key: 'audit', href: gsecPath('/admin/audit', cfg), label: 'Audit', show: gsecCan(access, 'audit:read') },
+  { key: 'overview', href: gsecPath('/admin', cfg), label: 'Overview', show: gsecCan(access, 'gsec.overview:read') },
+  { key: 'people', href: gsecPath('/admin/people', cfg), label: 'People and roles', show: gsecCan(access, 'gsec.staff:read') },
+  { key: 'services', href: gsecPath('/admin/services', cfg), label: 'Services', show: gsecCan(access, 'gsec.services:read') },
+  { key: 'content', href: gsecPath('/admin/content', cfg), label: 'Public pages', show: gsecCan(access, 'gsec.copy:read') },
+  { key: 'audit', href: gsecPath('/admin/audit', cfg), label: 'Audit', show: gsecCan(access, 'gsec.audit:read') },
 ].filter((n) => n.show);
 ---
 <section class="g-head">
@@ -36,7 +38,7 @@ const nav = [
       <div class="k-note" role="alert"><p>The security administration cannot be reached just now. Nothing was changed. Try again in a few minutes.</p></div>
     ) : !access.ok ? (
       access.reason === 'mfa_required'
-        ? <div class="k-note" role="alert"><p>This account needs two-step sign-in before the security administration opens. <a href="/security">Set it up</a>, then come back.</p></div>
+        ? <div class="k-note" role="alert"><p>This account needs two-step sign-in before the security administration opens. <a href="/account/security">Set it up</a>, then come back.</p></div>
         : access.reason === 'not_kin_email'
           ? <div class="k-note" role="alert"><p>The security administration is for KIN staff, signed in with their own {kinStaffAddress()} account. Sign out, then sign in with that account.</p></div>
           : <div class="k-note" role="alert"><p>This account has no access to the security administration.</p></div>
@@ -61,8 +63,10 @@ const nav = [
   .g-head h1 { color: #fff; margin: 4px 0 6px; font-size: clamp(1.6rem, 4vw, 2.2rem); }
   .g-eyebrow { margin: 0; font-size: 0.75rem; letter-spacing: 0.14em; text-transform: uppercase; color: #a9b6c8; font-weight: 700; }
   .g-who { margin: 0 0 14px; color: #c9d2de; font-size: 0.92rem; }
-  .g-nav { display: flex; gap: 4px; overflow-x: auto; margin-top: 10px; }
+  /* Wraps rather than scrolls: on a phone every entry, the current one included, stays in sight. */
+  .g-nav { display: flex; flex-wrap: wrap; gap: 0 4px; margin-top: 10px; }
   .g-nav a { color: #dfe5ee; text-decoration: none; padding: 10px 14px; border-bottom: 3px solid transparent; white-space: nowrap; font-weight: 600; }
+  @media (max-width: 480px) { .g-nav a { padding: 10px 10px; } }
   .g-nav a[aria-current='page'] { color: #fff; border-bottom-color: #fff; }
   .g-nav a:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
   .g-body { background: #fff; }

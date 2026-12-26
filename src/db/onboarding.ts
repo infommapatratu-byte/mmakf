@@ -50,6 +50,7 @@ import { allocateFederationId, writeAudit, resolvePlacement, type AuditContext }
 import { createUser, grantRole } from '@/db/users';
 import { transportStatus } from '@/lib/notifications';
 import { isUniqueViolation } from '@/db/pgerror';
+import { isKinStaffEmail } from '@/lib/kin-staff-email';
 import {
   actionsForRole, canAnywhere, canGrantRole, visibleScopes,
   ROLES, type Action, type Principal, type Role, type ScopeType,
@@ -180,8 +181,18 @@ export interface RegistrationResult {
  * edge by the IP rate limiter, exactly as the sign-in path is; what is NOT
  * acceptable is a registration that lies about what it did.
  */
+/**
+ * Why a name@karate.net.in address cannot be registered by its holder. Those
+ * accounts are KIN staff accounts, made by the office: a stranger who
+ * registered an unclaimed one first would hold its password when it later
+ * joined the staff or the security directory. Judged by the address alone, so
+ * it never says whether an account exists.
+ */
+export const KIN_STAFF_REGISTRATION_REFUSAL = 'Karate India Network staff accounts (name@karate.net.in) are made by Karate India Network’s office. If you work for KIN, sign in with the details the office gave you, or use “Forgot password”.';
+
 export async function registerAccount(db: DB, input: RegisterInput): Promise<RegistrationResult> {
   const email = String(input?.email ?? '').trim().toLowerCase();
+  if (isKinStaffEmail(email)) throw new OnboardingError('kin_staff_address', KIN_STAFF_REGISTRATION_REFUSAL);
 
   let created: { id: number; email: string };
   try {

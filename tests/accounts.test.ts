@@ -265,7 +265,7 @@ describe('the office creates and manages accounts', () => {
     // A KIN employee with no role yet starts at their password and two-step sign-in page.
     const e = credentialMessage({ fullName: 'Anil Kapoor', email: 'anil.kapoor@karate.net.in', password: 'x', role: null });
     expect(e.subject).toBe('Your Karate India Network account');
-    expect(e.text).toContain('Sign in at https://www.karate.net.in/security');
+    expect(e.text).toContain('Sign in at https://www.karate.net.in/account/security');
     expect(e.text).not.toMatch(/MMAKF|mmakf/);
     // Anyone else keeps the federation's words.
     expect(credentialMessage({ email: 'asha@example.com', password: 'x', role: null }).subject).toBe('Your MMAKF account');

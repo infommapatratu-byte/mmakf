@@ -1,8 +1,8 @@
 ---
 // karate.net.in/security/admin/people — the security directory: add a person
 // (an existing karate.net.in account), grant or revoke a role, offboard.
-// Reading needs 'staff:read'; adding and offboarding 'staff:write'; roles
-// 'access:grant' (src/lib/gsec/roles.ts). Granting, revoking and offboarding
+// Reading needs 'gsec.staff:read'; adding and offboarding 'gsec.staff:write';
+// roles 'gsec.access:grant' (src/lib/gsec/roles.ts). Granting, revoking and offboarding
 // also need a fresh code from the authenticator app; nobody grants a role to
 // themselves or offboards themselves, and the last director stays. Every
 // change is written to the audit chain with the change itself.
@@ -17,6 +17,7 @@ import {
   type GsecAccess, type GsecStaffView,
 } from '@/db/gsec';
 import { gsecPath } from '@/lib/gsec/config';
+import { gsecLogError } from '@/lib/gsec/log';
 import { GSEC_ROLES, GSEC_ROLE_LABEL } from '@/lib/gsec/roles';
 import { kinStaffAddress, kinStaffDomains } from '@/lib/kin-staff-email';
 
@@ -26,14 +27,22 @@ const here = gsecPath('/admin/people');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
 if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
 let access: GsecAccess | null = null;
-try { access = await gsecAccess(db(), identity); } catch (err) { console.error('[gsec/people] gate', err); }
+try { access = await gsecAccess(db(), identity); } catch (err) { gsecLogError('people', err); }
 if (!access) Astro.response.status = 503;
-else if (!access.ok || !gsecCan(access, 'staff:read')) Astro.response.status = 403;
-const canRead = gsecCan(access, 'staff:read');
-const canWrite = gsecCan(access, 'staff:write');
-const canGrant = gsecCan(access, 'access:grant');
+else if (!access.ok || !gsecCan(access, 'gsec.staff:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'gsec.staff:read');
+const canWrite = gsecCan(access, 'gsec.staff:write');
+const canGrant = gsecCan(access, 'gsec.access:grant');
 
-const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 160) || null;
+// What was just done, by a fixed code: the address never carries words to show (S22).
+const DONE: Record<string, string> = {
+  enrolled: 'The person is in the directory. Grant a role next.',
+  granted: 'Role granted.',
+  revoked: 'Role revoked.',
+  offboarded: 'Offboarded: every role revoked and every session ended.',
+};
+const doneKey = Astro.url.searchParams.get('done') ?? '';
+const notice = Object.prototype.hasOwnProperty.call(DONE, doneKey) ? DONE[doneKey] : null;
 let error: string | null = null;
 // An end date from the form is the end of that day in India.
 const endOfDay = (v: FormDataEntryValue | null) => {
@@ -50,26 +59,26 @@ if (Astro.request.method === 'POST') {
       const f = await readSubmission(Astro.request);
       const op = String(f.get('op') ?? '');
       try {
-        let done: string;
+        let done: keyof typeof DONE;
         if (op === 'enrol') {
-          const r = await enrolGsecStaff(db(), access, { email: f.get('email'), displayName: f.get('displayName') });
-          done = `${r.displayName} is in the directory. Grant a role next.`;
+          await enrolGsecStaff(db(), access, { email: f.get('email'), displayName: f.get('displayName') });
+          done = 'enrolled';
         } else if (op === 'grant') {
           await grantGsecRole(db(), access, { staffId: f.get('staffId'), role: f.get('role'), reason: f.get('reason'), expiresAt: endOfDay(f.get('expiresAt')), code: f.get('code') });
-          done = 'Role granted.';
+          done = 'granted';
         } else if (op === 'revoke') {
           await revokeGsecRole(db(), access, { bindingId: f.get('bindingId'), reason: f.get('reason'), code: f.get('code') });
-          done = 'Role revoked.';
+          done = 'revoked';
         } else if (op === 'offboard') {
           await offboardGsecStaff(db(), access, { staffId: f.get('staffId'), reason: f.get('reason'), code: f.get('code') });
-          done = 'Offboarded: every role revoked and every session ended.';
+          done = 'offboarded';
         } else {
           throw new GsecError('bad_op', 'Choose what to do.');
         }
-        return Astro.redirect(`${here}?done=${encodeURIComponent(done)}`, 303);
+        return Astro.redirect(`${here}?done=${done}`, 303);
       } catch (err) {
         if (err instanceof GsecError) { Astro.response.status = err.code === 'forbidden' ? 403 : 400; error = err.message; }
-        else { console.error('[gsec/people] change', err); Astro.response.status = 500; error = 'That change could not be saved. Nothing was changed.'; }
+        else { gsecLogError('people', err); Astro.response.status = 500; error = 'That change could not be saved. Nothing was changed.'; }
       }
     }
   }
@@ -77,7 +86,7 @@ if (Astro.request.method === 'POST') {
 
 let staff: GsecStaffView[] = [];
 if (canRead) {
-  try { staff = await listGsecStaff(db(), access!); } catch (err) { console.error('[gsec/people] list', err); error = error ?? 'The directory cannot be read just now.'; }
+  try { staff = await listGsecStaff(db(), access!); } catch (err) { gsecLogError('people', err); error = error ?? 'The directory cannot be read just now.'; }
 }
 const active = staff.filter((p) => p.status === 'active');
 const former = staff.filter((p) => p.status !== 'active');

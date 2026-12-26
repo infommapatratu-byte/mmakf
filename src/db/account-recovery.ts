@@ -29,6 +29,13 @@
 // confirmed by email to the account's own address; a reset of a privileged
 // account also alerts the office at once (src/db/security-events.ts), and its
 // two-step sign-in is still asked for afterwards.
+//
+// A member of KIN Global Security (rule S1: no administrator can take over a
+// security member's account) gets recovery mail only at their own
+// name@karate.net.in address, never at a linked member record's email, which
+// an administrator could point at a mailbox they hold; gets no WhatsApp code;
+// counts as privileged; and each reset of their password is written to the
+// security audit chain in the same transaction.
 
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
@@ -40,6 +47,9 @@ import { writeAudit } from './federation';
 import { contactEmail, userBySignIn } from './sign-in-ids';
 import { holdsMfaRole } from './mfa-accounts';
 import { recordSecurityEvent } from './security-events';
+import { gsecMemberStaffId, isGsecMember } from './gsec-guard';
+import { appendGsecAudit } from './gsec';
+import { isKinStaffEmail } from '@/lib/kin-staff-email';
 
 type DB = any;
 
@@ -86,9 +96,41 @@ export function safeNextPath(v: unknown): string {
   return p.length <= 300 && /^\/(?!\/)[^\\\s]*$/.test(p) ? p : '';
 }
 
-/** Is this a privileged account (a role that needs two-step sign-in)? A fault counts as yes: the stricter path. */
+/** Is this a privileged account (a role that needs two-step sign-in, or a member of KIN Global Security)? A fault counts as yes: the stricter path. */
 async function privileged(db: DB, userId: number): Promise<boolean> {
-  try { return await holdsMfaRole(db, userId); } catch { return true; }
+  try { return (await isGsecMember(db, userId)) || (await holdsMfaRole(db, userId)); } catch { return true; }
+}
+
+/**
+ * Where recovery mail for this account goes. For a member of KIN Global
+ * Security, only their own name@karate.net.in address (users.email), or
+ * nowhere: never a linked member record's email, which an administrator could
+ * have linked or changed to a mailbox they hold, and so take the account over.
+ * A fault in the member check counts as a member. Anyone else: their own
+ * email, as contactEmail finds it.
+ */
+async function recoveryEmail(db: DB, user: any): Promise<string | null> {
+  let member = true;
+  try { member = await isGsecMember(db, user.id); } catch { member = true; }
+  if (!member) return contactEmail(db, user);
+  const own = String(user.email ?? '').trim().toLowerCase();
+  return isKinStaffEmail(own) ? own : null;
+}
+
+/**
+ * Make a reset. For a member of KIN Global Security it runs in one transaction
+ * with a row on the security audit chain, so neither happens without the
+ * other; a fault in the member check stops the reset. The row holds the staff
+ * id only: no email, name or password.
+ */
+async function resetRecorded(db: DB, userId: number, now: Date, change: (tx: DB) => Promise<boolean>): Promise<boolean> {
+  const staffId = await gsecMemberStaffId(db, userId);
+  if (staffId == null) return change(db);
+  return db.transaction(async (tx: DB) => {
+    if (!(await change(tx))) return false;
+    await appendGsecAudit(tx, { actorUserId: userId, actorLabel: 'self-recovery', action: 'account.recover', entity: 'users', entityRef: String(userId), detail: { staffId, what: 'password' } }, now);
+    return true;
+  });
 }
 
 /**
@@ -99,7 +141,7 @@ async function privileged(db: DB, userId: number): Promise<boolean> {
 async function afterReset(db: DB, user: any, via: string, site: RecoverySite) {
   const mail = CHANGED_MAIL[site];
   try {
-    const to = await contactEmail(db, user);
+    const to = await recoveryEmail(db, user);
     if (to) {
       await sendEmailNow(to, mail.subject,
         `The password of ${mail.of} was changed just now, with ${via === 'emailed_link' ? 'a reset link sent to this email' : 'a one-time code'}. Every device that was signed in has been signed out.\n\nIf you did this, there is nothing more to do.\n\nIf you did not, get back in at ${mail.page} and tell the office: ${mail.office}.\n\n${mail.signature}`,
@@ -113,7 +155,7 @@ async function afterReset(db: DB, user: any, via: string, site: RecoverySite) {
 
 const CHANGED_MAIL: Record<'mmakf' | 'kin', { subject: string; of: string; page: string; office: string; signature: string }> = {
   mmakf: { subject: 'Your MMAKF password was changed', of: 'your MMAKF account', page: 'https://www.mmakf.in/account/recover', office: 'admin@mmakf.in', signature: 'Modern Martial Arts Karate-Do Federation of India' },
-  kin: { subject: 'Your Karate India Network password was changed', of: 'your Karate India Network account', page: 'https://www.karate.net.in/recover', office: 'https://www.karate.net.in/contact', signature: 'Karate India Network' },
+  kin: { subject: 'Your Karate India Network password was changed', of: 'your Karate India Network account', page: 'https://www.karate.net.in/recover', office: 'https://www.karate.net.in/we/contact', signature: 'Karate India Network' },
 };
 
 async function usable(db: DB, signIn: unknown, now: Date) {
@@ -165,7 +207,7 @@ const linkPurpose = (epoch: unknown) => `${LINK_PURPOSE}:${Number(epoch ?? 0)}`;
 export async function sendResetLink(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf', next: unknown = ''): Promise<SendResult> {
   const user = await usable(db, signIn, now);
   if (!user) return outcome('link', site, 'no-usable-account');
-  const to = await contactEmail(db, user);
+  const to = await recoveryEmail(db, user);
   if (!to) return outcome('link', site, 'no-email-on-account');
   if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return outcome('link', site, 'hourly-limit');
   const token = crypto.randomBytes(32).toString('base64url');
@@ -208,10 +250,14 @@ export async function resetWithLink(db: DB, token: unknown, newPassword: string,
   const found = await linkFor(db, token, now);
   if (!found) { await equalizeTiming(newPassword); return false; }
   // Spent first, and only if still unspent: two tabs sending at once change the password once.
-  const spent = await db.update(s.authCodes).set({ usedAt: now })
-    .where(and(eq(s.authCodes.id, found.row.id), isNull(s.authCodes.usedAt))).returning({ id: s.authCodes.id });
-  if (!spent.length) return false;
-  await setPassword(db, found.user.id, newPassword);
+  const changed = await resetRecorded(db, found.user.id, now, async (tx) => {
+    const spent = await tx.update(s.authCodes).set({ usedAt: now })
+      .where(and(eq(s.authCodes.id, found.row.id), isNull(s.authCodes.usedAt))).returning({ id: s.authCodes.id });
+    if (!spent.length) return false;
+    await setPassword(tx, found.user.id, newPassword);
+    return true;
+  });
+  if (!changed) return false;
   await audit(db, found.user.id, 'emailed_link');
   await afterReset(db, found.user, 'emailed_link', site);
   return true;
@@ -221,7 +267,7 @@ export async function resetWithLink(db: DB, token: unknown, newPassword: string,
 export async function sendResetCode(db: DB, signIn: unknown, now: Date = new Date(), site: RecoverySite = 'mmakf'): Promise<SendResult> {
   const user = await usable(db, signIn, now);
   if (!user) return outcome('code', site, 'no-usable-account');
-  const to = await contactEmail(db, user);
+  const to = await recoveryEmail(db, user);
   if (!to) return outcome('code', site, 'no-email-on-account');
   if ((await sendsInLastHour(db, user.id, now)) >= SENDS_PER_HOUR) return outcome('code', site, 'hourly-limit');
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
@@ -296,8 +342,11 @@ export async function resetWithCode(db: DB, signIn: unknown, code: unknown, newP
     await db.update(s.authCodes).set({ attempts: row.attempts + 1 }).where(eq(s.authCodes.id, row.id));
     return false;
   }
-  await db.update(s.authCodes).set({ usedAt: now }).where(eq(s.authCodes.id, row.id));
-  await setPassword(db, user.id, newPassword);
+  await resetRecorded(db, user.id, now, async (tx) => {
+    await tx.update(s.authCodes).set({ usedAt: now }).where(eq(s.authCodes.id, row.id));
+    await setPassword(tx, user.id, newPassword);
+    return true;
+  });
   await audit(db, user.id, 'emailed_code');
   await afterReset(db, user, 'emailed_code', site);
   return true;

@@ -138,10 +138,12 @@ describe('the payment window stays on karate.net.in', () => {
     expect(renderKinRobots()).not.toContain('Disallow: /register');
     expect(kinSitemapPaths()).not.toContain('/register');
     const signIn = read('src/pages/kin/sign-in.astro');
-    expect(signIn).toContain("const staff = /^\\/(admin|security)(\\/|\\?|$)/.test(next);");
+    // The security administration is staff; KIN Global Security's public pages and the account's own page are not.
+    expect(signIn).toContain("const staff = /^\\/(admin|security\\/admin)(\\/|\\?|$)/.test(next);");
+    expect(signIn).toContain("const next = asked === '/security' ? '/account/security' : asked;");
     expect(signIn).toContain('New here? <a href={`/register?next=${encodeURIComponent(next)}`}>Create your account</a>.');
     const register = read('src/pages/kin/register.astro');
-    expect(register).toContain("&& !/^\\/(admin|security)(\\/|\\?|$)/.test(raw) ? raw : '/fees'");
+    expect(register).toContain("&& !/^\\/(admin|security|account)(\\/|\\?|$)/.test(raw) ? raw : '/fees'");
     expect(register).toContain('noindex');
   });
 

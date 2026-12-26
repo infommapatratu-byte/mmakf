@@ -1,0 +1,202 @@
+---
+// karate.net.in/security/admin/review?unit=… — KIN Global Security's public
+// pages as the public would see them, and the form that approves them (D-013,
+// D-015). Reading needs 'gsec.copy:read'; approving 'gsec.copy:publish' and a
+// fresh code. The form carries the SHA-256 of the words shown, so a page whose
+// words changed after they were shown is refused, not approved
+// (src/db/gsec-public.ts approveUnits).
+//
+// Every word an approval covers is shown here before it is approved: the page
+// itself; above it, the words it publishes outside its body (its title and
+// description for search results and shares, the footer note, and for the
+// homepage the menu entry and the note on KIN's contact form); and below it,
+// the words kept for another status, place or setting (wordsNotShown). A page
+// not yet public is drawn with every page it links to counted as public, the
+// most it can show; a page already public is drawn as it is now. Links here
+// are inert.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import GsecPage from '@/components/kin/GsecPage.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import { gsecAccess, gsecCan, GsecError, type GsecAccess } from '@/db/gsec';
+import { approveUnits, publicSecurityState, type PublicState } from '@/db/gsec-public';
+import { unitPublic, unitView, viewStrings, wordsNotShown, type GsecView } from '@/lib/gsec/views';
+import { KIN_CONTACT_NOTE, UNIT_HOME, gsecUnits, isGsecUnit, unitLabel, unitPath, type GsecUnit } from '@/lib/gsec/copy';
+import { gsecConfig, gsecPath } from '@/lib/gsec/config';
+import { gsecLogError } from '@/lib/gsec/log';
+import { forgetSecurityMenu } from '@/lib/gsec/menu';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin/review');
+const content = gsecPath('/admin/content');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${encodeURIComponent(`${here}${Astro.url.search}`)}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { gsecLogError('review', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok || !gsecCan(access, 'gsec.copy:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'gsec.copy:read');
+const canPublish = gsecCan(access, 'gsec.copy:publish');
+
+let error: string | null = null;
+// The pages asked for, in the content page's order: by name, or every page not yet public.
+let asked: string[] = Astro.url.searchParams.getAll('unit');
+// What the form sent back after a refusal: the same pages, shown again.
+let kept: { qualification: string; legalReview: string } = { qualification: '', legalReview: '' };
+
+if (Astro.request.method === 'POST') {
+  if (!access?.ok || !canPublish) { Astro.response.status = access ? 403 : 503; error = 'Your security role does not include approving pages. Nothing was approved.'; }
+  else {
+    const rl = await rateLimit(Astro.request, 'gsec-admin', 60, 3600);
+    if (!rl.ok) { Astro.response.status = 429; error = 'Too many changes in an hour. Try again shortly.'; }
+    else {
+      const f = await readSubmission(Astro.request);
+      const items = f.getAll('item').map((v) => String(v)).slice(0, 100).map((v) => {
+        const [unit, hash] = v.split(' ');
+        return { unit, hash };
+      });
+      asked = items.map((i) => String(i.unit ?? ''));
+      kept = { qualification: String(f.get('qualification') ?? '').slice(0, 160), legalReview: String(f.get('legalReview') ?? '').slice(0, 300) };
+      try {
+        await approveUnits(db(), access, { items, qualification: f.get('qualification'), legalReview: f.get('legalReview'), confirm: f.get('confirm'), code: f.get('code') });
+        forgetSecurityMenu();
+        return Astro.redirect(`${content}?done=approved`, 303);
+      } catch (err) {
+        if (err instanceof GsecError) { Astro.response.status = err.code === 'forbidden' ? 403 : 400; error = err.message; }
+        else { gsecLogError('review', err); Astro.response.status = 500; error = 'Nothing was approved: the approval could not be saved.'; }
+      }
+    }
+  }
+}
+
+let state: PublicState | null = null;
+if (canRead) {
+  try { state = await publicSecurityState(db()); } catch (err) { gsecLogError('review', err); error = error ?? 'The pages cannot be read just now.'; }
+}
+const cfg = gsecConfig();
+const pendingOnly = Astro.request.method !== 'POST' && Astro.url.searchParams.get('pending') === '1';
+const units: GsecUnit[] = state
+  ? gsecUnits().filter((u) => (pendingOnly ? state!.units.get(u)?.state !== 'published' : asked.includes(u)))
+  : [];
+const unknown = asked.filter((u) => !isGsecUnit(u)).length;
+const toApprove = units.filter((u) => state!.units.get(u)?.state !== 'published');
+const now = new Date();
+// The foot line of a page not yet public names who would approve it: the
+// director reading, who can; for anyone else, no one in particular.
+const preview = access?.ok ? {
+  name: canPublish ? access.displayName : 'the director who approves it',
+  qualification: canPublish ? kept.qualification || 'the capacity you give below' : 'their capacity',
+  date: now,
+} : null;
+const viewOf = (u: GsecUnit): GsecView => (state!.units.get(u)?.state === 'published' ? unitView(state!, u) : unitView(state!, u, { preview }));
+// What the review shows of a page besides its body; the crumbs' landmark name is not drawn inert.
+const shownOf = (u: GsecUnit, v: GsecView) => [...viewStrings(v).filter((t) => t !== v.frame.crumbsLabel), ...(u === UNIT_HOME ? [KIN_CONTACT_NOTE, cfg.brand] : [])];
+const STATE: Record<string, string> = {
+  awaiting_review: 'Awaiting review', published: 'Public', changed: 'Changed since approved', withdrawn: 'Taken down',
+};
+const stateOf = (u: GsecUnit) => {
+  const st = state!.units.get(u)?.state ?? 'awaiting_review';
+  if (st === 'published' && !unitPublic(state!, u)) return u !== UNIT_HOME && state!.units.get(UNIT_HOME)?.state !== 'published' ? 'Approved; public once the homepage is public' : 'Approved; shown once a service it lists is public';
+  return STATE[st] ?? STATE.awaiting_review;
+};
+const idOf = (u: GsecUnit) => `r-${u.replace(/[^a-z0-9-]/g, '-')}`;
+const one = toApprove.length === 1;
+---
+<KinLayout title="Read and approve · Security administration" description="KIN Global Security pages, to read before approving." path={here} noindex>
+  <GsecFrame access={access} current="content" heading={canPublish ? 'Read and approve' : 'Read the pages'}>
+    {error && <p class="k-error" role="alert">{error}</p>}
+    {!canRead ? (
+      <p class="k-note">Your security role does not include the public pages.</p>
+    ) : state && (
+      <>
+        <p><a href={content}>All public pages</a></p>
+        {units.length === 0 ? (
+          <p class="k-note">{unknown ? 'A page asked for is not one of the security pages. ' : ''}Choose pages to read from <a href={content}>Public pages</a>.</p>
+        ) : (
+          <>
+            <p>Each page not yet public is shown as the public would see it once approved, with every page it links to counted as public; a page already public is shown as it is now. Above each page are the words it publishes outside its body, and below it, the words the approval also covers that are shown only when a status, a place or a setting calls for them. Links are inactive here.</p>
+            <ol class="g-toc">
+              {units.map((u) => <li><a href={`#${idOf(u)}`}>{unitLabel(u)}</a> · {stateOf(u)}</li>)}
+            </ol>
+            {units.map((u) => {
+              const v = state!.units.get(u)!;
+              const view = viewOf(u);
+              const extra = wordsNotShown(u, shownOf(u, view), cfg);
+              return (
+                <section class="g-review" id={idOf(u)} aria-labelledby={`${idOf(u)}-h`}>
+                  <h2 id={`${idOf(u)}-h`}>{unitLabel(u)}</h2>
+                  <p class="k-small">Address: {unitPath(u)} · {stateOf(u)} · text <span class="g-mono">{v.hash}</span></p>
+                  <dl class="g-meta">
+                    <dt>Title in the browser tab, search results and shares</dt><dd>{view.meta.title}</dd>
+                    <dt>Description in search results and shares</dt><dd>{view.meta.description}</dd>
+                    <dt>Search engines</dt><dd>{view.meta.indexable ? 'May index this page.' : 'Asked not to index this page.'}</dd>
+                    <dt>Note at the foot of every security page</dt><dd>{view.frame.footer}</dd>
+                    {u === UNIT_HOME && (
+                      <>
+                        <dt>Entry in Karate India Network’s menu while this page is public</dt><dd>{cfg.brand}</dd>
+                        <dt>Note on Karate India Network’s contact form while this page is public</dt><dd>{KIN_CONTACT_NOTE}</dd>
+                      </>
+                    )}
+                  </dl>
+                  <div class="g-preview"><GsecPage view={view} inert /></div>
+                  {extra.length > 0 && (
+                    <details class="g-words">
+                      <summary>Also covered by this approval: {extra.length} more {extra.length === 1 ? 'line' : 'lines'}, shown only when a status, a place or a setting calls for {extra.length === 1 ? 'it' : 'them'}</summary>
+                      <p class="k-small">Words in braces, such as {'{label}'}, are filled in from the records when shown.</p>
+                      <ul>{extra.map((t) => <li>{t}</li>)}</ul>
+                    </details>
+                  )}
+                </section>
+              );
+            })}
+            {canPublish && toApprove.length > 0 && (
+              <section id="approve">
+                <h2>Approve {one ? 'this page' : `these ${toApprove.length} pages`}</h2>
+                <p>Approving makes {one ? 'the page' : 'each page'} public at once, except that every page but the homepage waits until the homepage is public. {one ? 'It shows' : 'Each shows'} its words as above, with your name, the capacity you give and today’s date.</p>
+                <form method="post" class="k-form" action={`${here}#approve`}>
+                  {toApprove.map((u) => <input type="hidden" name="item" value={`${u} ${state!.units.get(u)!.hash}`} />)}
+                  <div class="k-field">
+                    <label for="ap-q">Your capacity</label>
+                    <input class="k-input" id="ap-q" name="qualification" required minlength="3" maxlength="160" autocomplete="off" value={kept.qualification} placeholder="Director, KIN Global Security" />
+                  </div>
+                  <div class="k-field">
+                    <label for="ap-l">Legal review (optional)</label>
+                    <input class="k-input" id="ap-l" name="legalReview" maxlength="300" autocomplete="off" value={kept.legalReview} aria-describedby="ap-l-help" />
+                    <p class="k-small" id="ap-l-help">Who reviewed these words for the law, such as counsel, and their reference. Kept for staff; never published.</p>
+                  </div>
+                  <div class="k-field">
+                    <label><input type="checkbox" name="confirm" value="yes" required /> I have read every word of {one ? 'this page' : 'each of these pages'}, with the lines shown above and below {one ? 'it' : 'each'}, and it is true and lawful to publish.</label>
+                  </div>
+                  <div class="k-field">
+                    <label for="ap-c">Code from your authenticator app</label>
+                    <input class="k-input" id="ap-c" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="24" />
+                  </div>
+                  <div><button class="k-btn" type="submit">Approve and publish</button></div>
+                </form>
+              </section>
+            )}
+          </>
+        )}
+      </>
+    )}
+  </GsecFrame>
+</KinLayout>
+
+<style is:global>
+  .g-toc { padding-left: 20px; }
+  .g-toc li { margin: 4px 0; }
+  .g-review { margin: 36px 0 0; }
+  .g-meta { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: 6px 16px; margin: 12px 0; font-size: 0.95rem; }
+  .g-meta dt { font-weight: 600; color: #0f1b2d; }
+  .g-meta dd { margin: 0; }
+  @media (max-width: 640px) { .g-meta { grid-template-columns: minmax(0, 1fr); } .g-meta dd { margin-bottom: 8px; } }
+  .g-preview { border: 2px solid #0f1b2d; margin: 10px 0 0; }
+  .g-words { margin: 10px 0 0; padding: 10px 14px; border: 1px solid #d5dbe3; background: #f7f9fc; }
+  .g-words summary { cursor: pointer; font-weight: 600; }
+  .g-words ul { margin: 10px 0 0; padding-left: 20px; }
+  .g-words li { margin: 4px 0; }
+</style>

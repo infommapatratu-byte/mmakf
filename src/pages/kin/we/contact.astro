@@ -1,10 +1,15 @@
 ---
 // karate.net.in/we/contact — a general enquiry, recorded on the KIN desk.
+// While KIN Global Security's homepage is public, it says that this form is
+// not for security services (its words are approved with that homepage,
+// src/lib/gsec/copy.ts KIN_CONTACT_NOTE), so no security request reaches the desk.
 import KinLayout from '@/layouts/KinLayout.astro';
 import KinPageHead from '@/components/kin/KinPageHead.astro';
 import KinEnquiry from '@/components/kin/KinEnquiry.astro';
 import { kinEnquiryPost } from '@/lib/kin-enquiry-page';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
+import { KIN_CONTACT_NOTE } from '@/lib/gsec/copy';
+import { securityHomeLive } from '@/lib/gsec/menu';
 
 export const prerender = false;
 const path = '/we/contact';
@@ -16,6 +21,7 @@ const topics = [
   { value: 'education', label: 'Schools, colleges and universities' }, { value: 'events', label: 'Events' }, { value: 'partnerships', label: 'Partnerships' },
   { value: 'media', label: 'Media' }, { value: 'other', label: 'Something else' },
 ];
+const securityLive = await securityHomeLive();
 const contactLd = { '@context': 'https://schema.org', '@type': 'ContactPage', name: 'Contact Karate India Network', url: `${KIN_ORIGIN}${path}`, about: { '@id': `${KIN_ORIGIN}/#organization` } };
 ---
 <KinLayout title="Contact" description="Contact Karate India Network about programmes, affiliation, corporate services, education, events, partnerships or media." path={path} breadcrumbs={crumbs} jsonLd={[contactLd]}>
@@ -23,6 +29,7 @@ const contactLd = { '@context': 'https://schema.org', '@type': 'ContactPage', na
   <div class="k-band">
     <div class="k-wrap k-narrow">
       <p>Email: <a href={`mailto:${KIN.email}`}>{KIN.email}</a></p>
+      {securityLive && <p class="k-note">{KIN_CONTACT_NOTE}</p>}
       <div class="k-section">
         <KinEnquiry kind="contact" state={form} heading="Send a message" topicOptions={topics} topicLabel="About" messageLabel="Your message" />
       </div>

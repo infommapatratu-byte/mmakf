@@ -1,0 +1,211 @@
+---
+// karate.net.in/security/admin/services — where each service KIN Global
+// Security is planning stands, in each place (D-005, D-015). Reading needs
+// 'gsec.services:read'; recording a status 'gsec.services:write' and a fresh
+// code from the authenticator app (src/db/gsec-public.ts setServiceStatus),
+// which allows only the moves the catalogue's STATUS_FLOW allows and refuses
+// Available until the compliance records exist. A status is shown on the
+// service's public page once that page is public; the reasons, authorities
+// and references recorded here are for staff and never shown publicly.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecFrame from '@/components/kin/GsecFrame.astro';
+import { isConfigured, db } from '@/db';
+import { identify } from '@/lib/session';
+import { readSubmission } from '@/lib/form-intake';
+import { rateLimit } from '@/lib/ratelimit';
+import { gsecAccess, gsecCan, GsecError, type GsecAccess } from '@/db/gsec';
+import { availabilityHistory, currentAvailability, setServiceStatus, standingIn, type AvailabilityRecord, type Standing } from '@/db/gsec-public';
+import { GSEC_DIVISIONS, GSEC_SERVICES, GSEC_STATUSES, STATUS_INFO, nextStatuses, serviceByCode, type GsecStatus } from '@/lib/gsec/catalogue';
+import { COUNTRIES, countryName } from '@/lib/gsec/places';
+import { gsecPath } from '@/lib/gsec/config';
+import { gsecLogError } from '@/lib/gsec/log';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+const here = gsecPath('/admin/services');
+const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
+if (!identity || identity.via !== 'user') return new Response(null, { status: 303, headers: { Location: `/sign-in?next=${here}`, 'Cache-Control': 'no-store' } });
+let access: GsecAccess | null = null;
+try { access = await gsecAccess(db(), identity); } catch (err) { gsecLogError('services', err); }
+if (!access) Astro.response.status = 503;
+else if (!access.ok || !gsecCan(access, 'gsec.services:read')) Astro.response.status = 403;
+const canRead = gsecCan(access, 'gsec.services:read');
+const canWrite = gsecCan(access, 'gsec.services:write');
+
+// What was just done, by a fixed code: the address never carries words to show (S22).
+const DONE: Record<string, string> = { status: 'Status recorded. Its service’s public page shows it once that page is public.' };
+const doneKey = Astro.url.searchParams.get('done') ?? '';
+const notice = Object.prototype.hasOwnProperty.call(DONE, doneKey) ? DONE[doneKey] : null;
+let error: string | null = null;
+// After a refusal the form keeps what was entered, except the code.
+let kept: Record<string, string> = {};
+
+if (Astro.request.method === 'POST') {
+  if (!access?.ok || !canWrite) { Astro.response.status = access ? 403 : 503; error = 'Your security role does not include recording a status. Nothing was changed.'; }
+  else {
+    const rl = await rateLimit(Astro.request, 'gsec-admin', 60, 3600);
+    if (!rl.ok) { Astro.response.status = 429; error = 'Too many changes in an hour. Try again shortly.'; }
+    else {
+      const f = await readSubmission(Astro.request);
+      const val = (k: string) => String(f.get(k) ?? '').slice(0, 300);
+      kept = { service: val('service'), country: val('country'), region: val('region'), status: val('status'), reason: val('reason'), authority: val('authority'), applicationRef: val('applicationRef') };
+      try {
+        const row = await setServiceStatus(db(), access, {
+          serviceCode: f.get('service'), country: f.get('country'), region: f.get('region'), status: f.get('status'),
+          reason: f.get('reason'), authority: f.get('authority'), applicationRef: f.get('applicationRef'), code: f.get('code'),
+        });
+        return Astro.redirect(`${here}?done=status&service=${encodeURIComponent(row.serviceCode)}#s-${row.serviceCode}`, 303);
+      } catch (err) {
+        if (err instanceof GsecError) { Astro.response.status = err.code === 'forbidden' ? 403 : 400; error = err.message; }
+        else { gsecLogError('services', err); Astro.response.status = 500; error = 'That change could not be saved. Nothing was changed.'; }
+      }
+    }
+  }
+}
+
+let availability = new Map<string, Standing[]>();
+let history: AvailabilityRecord[] = [];
+// Whether the statuses were read. If not, nothing below says where a service
+// stands: an empty answer would read as every service at Research.
+let readOk = false;
+let readError: string | null = null;
+if (canRead) {
+  try { [availability, history] = await Promise.all([currentAvailability(db()), availabilityHistory(db(), access!, 100)]); readOk = true; }
+  catch (err) { gsecLogError('services', err); readError = 'The statuses cannot be read just now, so none is shown. Try again in a few minutes.'; }
+}
+const chosen = serviceByCode(kept.service || Astro.url.searchParams.get('service') || '');
+const chosenCountry = COUNTRIES.some((c) => c.code === kept.country) ? kept.country : 'IN';
+const chosenRegion = /^[A-Za-z0-9]{1,3}$/.test(kept.region ?? '') ? kept.region.toUpperCase() : null;
+const from = chosen && readOk ? standingIn(availability, chosen.code, chosenCountry, chosenRegion).status : null;
+const moves = chosen && from ? nextStatuses(chosen, from).filter((x) => x !== 'available') : [];
+const where = (country: string, region: string | null) => (region ? `${countryName(country)}, ${region}` : countryName(country));
+const day = (d: Date | null) => (d ? d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
+const when = (d: Date) => d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const label = (st: string) => (Object.prototype.hasOwnProperty.call(STATUS_INFO, st) ? STATUS_INFO[st as GsecStatus].label : st);
+const choosable = GSEC_STATUSES.filter((st) => st !== 'available');
+// A refused change is explained beside its form, where the browser returns to.
+const formError = Astro.request.method === 'POST' && canWrite ? error : null;
+const pageError = formError ? null : error;
+---
+<KinLayout title="Services · Security administration" description="KIN Global Security services and where each stands." path={here} noindex>
+  <GsecFrame access={access} current="services" heading="Services">
+    {notice && <p class="k-success" role="status">{notice}</p>}
+    {pageError && <p class="k-error" role="alert">{pageError}</p>}
+    {readError && <p class="k-error" role="alert">{readError}</p>}
+    {!canRead ? (
+      <p class="k-note">Your security role does not include the services.</p>
+    ) : (
+      <>
+        <p>Every service being planned, by area of work, and where each stands. A service with nothing recorded is at Research. A status is a public claim: its service’s page shows it once that page is public, so record only what is so.</p>
+        <p class="k-small">Available cannot be recorded yet. It needs the licences, insurance, qualified people and delivery partners of that place recorded first, and the compliance records that would hold them are not built. A service that needs a licence stays at Research, Awaiting authorisation or Discontinued until then.</p>
+        {readOk && GSEC_DIVISIONS.map((d) => (
+          <section>
+            <h2>{d.name}</h2>
+            <div class="g-scroll">
+              <table class="k-table">
+                <thead><tr><th scope="col">Service</th><th scope="col">India</th><th scope="col">Elsewhere</th><th scope="col">Notes</th></tr></thead>
+                <tbody>
+                  {GSEC_SERVICES.filter((s) => s.division === d.code).map((s) => {
+                    const india = standingIn(availability, s.code);
+                    const others = (availability.get(s.code) ?? []).filter((x) => !(x.country === 'IN' && x.region === null));
+                    const notes = [s.regulated ? 'Needs a licence' : '', s.sensitive ? 'Sensitive: on no audience page, never indexed' : '', s.public ? '' : 'No public page'].filter(Boolean);
+                    return (
+                      <tr id={`s-${s.code}`}>
+                        <th scope="row">{s.name}<br /><span class="k-small g-mono">{s.code}</span></th>
+                        <td>{STATUS_INFO[india.status].label}{india.setAt && <><br /><span class="k-small">since {day(india.setAt)}</span></>}</td>
+                        <td class="k-small">{others.length ? others.map((x) => `${where(x.country, x.region)}: ${STATUS_INFO[x.status].label}`).join('; ') : '—'}</td>
+                        <td class="k-small">{notes.join('. ')}{canWrite && <>{notes.length ? ' ' : ''}<a href={`${here}?service=${encodeURIComponent(s.code)}#change`}>Record a status</a></>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ))}
+        {canWrite && (
+          <section id="change">
+            <h2>Record a status</h2>
+            {formError && <p class="k-error" role="alert">{formError}</p>}
+            {chosen && from && (
+              <p class="k-note">{chosen.name} is at {STATUS_INFO[from].label} in {where(chosenCountry, chosenRegion)}. From there it can move to {moves.length ? moves.map((x) => STATUS_INFO[x].label).join(', ') : 'nothing that can be recorded yet'}.</p>
+            )}
+            <form method="post" class="k-form" action={`${here}#change`}>
+              <div class="k-field">
+                <label for="sv-service">Service</label>
+                <select class="k-input" id="sv-service" name="service" required>
+                  <option value="">Choose a service</option>
+                  {GSEC_DIVISIONS.map((d) => (
+                    <optgroup label={d.name}>
+                      {GSEC_SERVICES.filter((s) => s.division === d.code).map((s) => <option value={s.code} selected={chosen?.code === s.code}>{s.name}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+              <div class="k-form-2">
+                <div class="k-field">
+                  <label for="sv-country">Country</label>
+                  <select class="k-input" id="sv-country" name="country" required>
+                    {COUNTRIES.map((c) => <option value={c.code} selected={c.code === chosenCountry}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div class="k-field">
+                  <label for="sv-region">State (optional)</label>
+                  <input class="k-input" id="sv-region" name="region" maxlength="3" autocomplete="off" value={chosenRegion ?? ''} aria-describedby="sv-region-help" />
+                  <p class="k-small" id="sv-region-help">Its short code, such as JH. Leave it empty for the whole country.</p>
+                </div>
+              </div>
+              <div class="k-field">
+                <label for="sv-status">New status</label>
+                <select class="k-input" id="sv-status" name="status" required>
+                  {choosable.map((st) => <option value={st} selected={kept.status === st}>{STATUS_INFO[st].label}</option>)}
+                </select>
+              </div>
+              <div class="k-field">
+                <label for="sv-reason">Why (for staff only)</label>
+                <input class="k-input" id="sv-reason" name="reason" required minlength="5" maxlength="300" value={kept.reason ?? ''} autocomplete="off" />
+              </div>
+              <div class="k-form-2">
+                <div class="k-field">
+                  <label for="sv-authority">Authority applied to</label>
+                  <input class="k-input" id="sv-authority" name="authority" maxlength="160" value={kept.authority ?? ''} autocomplete="off" aria-describedby="sv-app-help" />
+                </div>
+                <div class="k-field">
+                  <label for="sv-ref">Application reference</label>
+                  <input class="k-input" id="sv-ref" name="applicationRef" maxlength="120" value={kept.applicationRef ?? ''} autocomplete="off" aria-describedby="sv-app-help" />
+                </div>
+              </div>
+              <p class="k-small" id="sv-app-help">Both are needed for Awaiting authorisation, which says an application has been made. Kept for staff; never shown publicly.</p>
+              <div class="k-field">
+                <label for="sv-code">Code from your authenticator app</label>
+                <input class="k-input" id="sv-code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="24" />
+              </div>
+              <div><button class="k-btn" type="submit">Record the status</button></div>
+            </form>
+          </section>
+        )}
+        {readOk && <h2>Recent changes</h2>}
+        {!readOk ? null : history.length === 0 ? <p class="k-note">No status has been recorded yet: every service is at Research.</p> : (
+          <div class="g-scroll">
+            <table class="k-table">
+              <thead><tr><th scope="col">When</th><th scope="col">Service</th><th scope="col">Where</th><th scope="col">Status</th><th scope="col">Why</th><th scope="col">By</th></tr></thead>
+              <tbody>
+                {history.map((r) => (
+                  <tr>
+                    <td>{when(r.setAt)}</td>
+                    <td>{serviceByCode(r.serviceCode)?.name ?? r.serviceCode}</td>
+                    <td>{where(r.country, r.region)}</td>
+                    <td>{label(r.status)}{r.authority && <><br /><span class="k-small">{r.authority}{r.applicationRef ? `, ${r.applicationRef}` : ''}</span></>}</td>
+                    <td class="k-small">{r.reason}</td>
+                    <td class="k-small">{r.setBy ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {history.length >= 100 && <p class="k-small">The newest 100 changes are shown.</p>}
+      </>
+    )}
+  </GsecFrame>
+</KinLayout>

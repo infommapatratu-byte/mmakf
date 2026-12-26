@@ -1,7 +1,7 @@
 ---
 // Two-step sign-in for the signed-in account: its status, and the set-up
 // (scan the code in an authenticator app, enter a code, keep the recovery
-// codes). Talks to /api/auth/mfa. Used by /my/security and karate.net.in/security.
+// codes). Talks to /api/auth/mfa. Used by /my/security and karate.net.in/account/security.
 interface Props { status: { enrolled: boolean; enrolledAt: string | null; recoveryLeft: number; required: boolean }; signInHref: string }
 const { status, signInHref } = Astro.props;
 const since = status.enrolledAt ? new Date(status.enrolledAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null;

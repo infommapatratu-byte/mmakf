@@ -39,6 +39,13 @@ declare global {
       brand?: 'mmakf' | 'kin';
       /** Set on a KIN request's first middleware pass; rewrites re-run the middleware. */
       kinRouted?: boolean;
+      /**
+       * The address a KIN visitor asked for, from that first pass. A page that
+       * answers with another (Astro.rewrite('/kin/404')) is rendered under the
+       * other's path, so a layout that must know what was asked reads this: no
+       * page-view analytics on a hidden /security address (KinLayout).
+       */
+      kinPath?: string;
     }
   }
 }
@@ -128,6 +135,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (kin && !context.locals.kinRouted && (url.pathname === KIN_PREFIX || url.pathname.startsWith(`${KIN_PREFIX}/`))) {
     return new Response(null, { status: 301, headers: { Location: `${kinPublicPath(url.pathname)}${url.search}`, 'Cache-Control': 'no-store' } });
   }
+  if (kin && !context.locals.kinRouted) context.locals.kinPath = url.pathname;
   if (kin) context.locals.kinRouted = true;
   context.locals.brand = kin ? 'kin' : 'mmakf';
 

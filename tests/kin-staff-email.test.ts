@@ -69,7 +69,7 @@ describe('naming the first director at deploy time says whether it worked', () =
     expect(o).toEqual({ ran: true, named: true, account: 'connect@karate.net.in', made: false, reason: null });
     const text = describeOutcome(o);
     expect(text).toContain('first director named (connect@karate.net.in)');
-    expect(text).toContain('https://www.karate.net.in/security');
+    expect(text).toContain('https://www.karate.net.in/account/security');
   });
 
   it('an account made in the step: its password is chosen first, with a link to that mailbox', () => {

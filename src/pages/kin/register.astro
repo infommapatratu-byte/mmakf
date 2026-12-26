@@ -15,7 +15,7 @@ export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
 const raw = Astro.url.searchParams.get('next') ?? '';
 // Only a page of this site, and never the office's desk: a learner's account opens nothing there.
-const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) && !/^\/(admin|security)(\/|\?|$)/.test(raw) ? raw : '/fees';
+const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) && !/^\/(admin|security|account)(\/|\?|$)/.test(raw) ? raw : '/fees';
 const signIn = `/sign-in?next=${encodeURIComponent(next)}`;
 ---
 <KinLayout title="Create your account" description="Create your Karate India Network account, to pay for a programme." path="/register" noindex>

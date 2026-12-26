@@ -1,0 +1,27 @@
+---
+// karate.net.in/security/services/<slug> — one service KIN Global Security is
+// planning: what it would be, where it stands, what it would need before it
+// could be offered, and what it would never do (D-005, D-015). Only the
+// catalogue's public services have a page (src/lib/gsec/catalogue.ts), and
+// each is public only while its approval covers its words as they are now. It
+// reads no cookie and no query.
+import KinLayout from '@/layouts/KinLayout.astro';
+import GsecPage from '@/components/kin/GsecPage.astro';
+import GsecUnavailable from '@/components/kin/GsecUnavailable.astro';
+import { PUBLIC_PAGE_CACHE, hiddenAnswer, publicAnswer } from '@/lib/gsec/public-page';
+import { layoutOf } from '@/lib/gsec/views';
+import { serviceBySlug } from '@/lib/gsec/catalogue';
+import { serviceUnit, unitPath } from '@/lib/gsec/copy';
+
+export const prerender = false;
+const service = serviceBySlug(String(Astro.params.slug ?? ''));
+if (!service) return hiddenAnswer(() => Astro.rewrite('/kin/404'));
+const unit = serviceUnit(service.slug);
+const answer = await publicAnswer(unit, 'service');
+if (answer.kind === 'hidden') return hiddenAnswer(() => Astro.rewrite('/kin/404'));
+Astro.response.headers.set('Cache-Control', answer.kind === 'view' ? PUBLIC_PAGE_CACHE : 'no-store');
+if (answer.kind === 'fault') Astro.response.status = 503;
+---
+{answer.kind === 'view'
+  ? <KinLayout {...layoutOf(answer.view)}><GsecPage view={answer.view} /></KinLayout>
+  : <GsecUnavailable path={unitPath(unit)} />}

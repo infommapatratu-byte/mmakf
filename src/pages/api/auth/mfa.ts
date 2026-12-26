@@ -1,5 +1,5 @@
 // /api/auth/mfa — set up two-step sign-in for the signed-in account
-// (src/db/mfa-accounts.ts). Used by /my/security and karate.net.in/security.
+// (src/db/mfa-accounts.ts). Used by /my/security and karate.net.in/account/security.
 //   GET                          → { status }
 //   POST { action: 'start' }     → { secret, otpauthUri, qrSvg }   (the app's set-up code)
 //   POST { action: 'confirm', code } → { recoveryCodes }   (shown once; every session ends)

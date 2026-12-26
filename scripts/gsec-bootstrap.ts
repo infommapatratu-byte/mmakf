@@ -57,10 +57,10 @@ try {
   const next = r.accountMade
     ? `Next, at https://www.karate.net.in/recover: "Email me a link" for ${email}, and choose
 the password with it. Then set up two-step sign-in at
-https://www.karate.net.in/security and sign in again; the administration
+https://www.karate.net.in/account/security and sign in again; the administration
 opens at https://www.karate.net.in/security/admin.`
     : `The administration opens at https://www.karate.net.in/security/admin once the
-account has two-step sign-in: set it up at https://www.karate.net.in/security,
+account has two-step sign-in: set it up at https://www.karate.net.in/account/security,
 then sign in again.`;
   console.log(`
 First director enrolled.

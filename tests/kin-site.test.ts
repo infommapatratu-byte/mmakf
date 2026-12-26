@@ -257,7 +257,8 @@ describe('enquiries: recorded, deduplicated, and read only with KIN access', () 
 describe('the pages exist for every menu section', () => {
   it('has a page for each top-level KIN section, a 404, robots, sitemap, llms, search, desk and sign-in', () => {
     const must = [
-      'index.astro', '404.astro', '[...rest].astro', 'robots.txt.ts', 'sitemap.xml.ts', 'llms.txt.ts', 'search.astro', 'sign-in.astro', 'recover.astro', 'security.astro', 'admin/index.astro',
+      'index.astro', '404.astro', '[...rest].astro', 'robots.txt.ts', 'sitemap.xml.ts', 'llms.txt.ts', 'search.astro', 'sign-in.astro', 'recover.astro', 'account/security.astro', 'admin/index.astro',
+      'security/index.astro', 'security/services/index.astro', 'security/services/[slug].astro', 'security/[segment].astro', 'security-sitemap.xml.ts',
       'fees.astro', 'course/index.astro', 'course/[category]/index.astro', 'course/[category]/[slug].astro',
       'corporate/index.astro', 'corporate/[page].astro', 'corporate/enquiry.astro',
       'affiliation/index.astro', 'affiliation/[category].astro',

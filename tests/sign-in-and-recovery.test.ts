@@ -679,7 +679,7 @@ describe('changing the password from the account\'s own page', () => {
     expect(my).toContain('.mfa-page > :global(section) { padding: 0; border-top: 0; }');
     // An action, as a11y.css draws it: the 1.4.1 rule's :not(.link-cta) outranks a page rule for a plain link.
     expect(my).toContain('<p class="mfa-back"><a class="link-cta" href="/my">← Your MMAKF page</a></p>');
-    const kin = readFileSync('src/pages/kin/security.astro', 'utf8');
+    const kin = readFileSync('src/pages/kin/account/security.astro', 'utf8');
     expect(kin).toContain('<PasswordChange recoverHref="/recover"');
     const form = readFileSync('src/components/PasswordChange.astro', 'utf8');
     expect(form).toContain('name="act" value="change-password"');

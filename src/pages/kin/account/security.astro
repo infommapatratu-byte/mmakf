@@ -1,6 +1,9 @@
 ---
-// karate.net.in/security — two-step sign-in for the signed-in Karate India
-// Network account (its own host-only session; src/db/mfa-accounts.ts).
+// karate.net.in/account/security — the password, two-step sign-in and devices
+// of the signed-in Karate India Network account (its own host-only session;
+// src/db/mfa-accounts.ts). Until 26 December 2026 it was karate.net.in/security,
+// which is now KIN Global Security's homepage (D-001): that address sends a
+// form posted to it here (src/pages/kin/security/index.astro), with ?moved=1.
 import KinLayout from '@/layouts/KinLayout.astro';
 import MfaSetup from '@/components/MfaSetup.astro';
 import { identify } from '@/lib/session';
@@ -14,19 +17,22 @@ import PasswordChange from '@/components/PasswordChange.astro';
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
-if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/sign-in?next=/security', 303);
-const posted = await handleSessionPost(Astro, identity, '/security');
+if (!identity || identity.via !== 'user' || !identity.principal?.userId) return Astro.redirect('/sign-in?next=/account/security', 303);
+const posted = await handleSessionPost(Astro, identity, '/account/security');
 if (posted) return posted;
 const status = await mfaStatus(db(), identity.principal.userId);
 const sessions = await listSessions(db(), identity.principal.userId, identity.sid ?? null);
 const notice = (Astro.url.searchParams.get('done') ?? '').slice(0, 120) || null;
 const pwNotice = (Astro.url.searchParams.get('pw') ?? '').slice(0, 20) || null;
+// A form sent to the old address: nothing was done there, so say so.
+const moved = Astro.url.searchParams.get('moved') === '1';
 ---
-<KinLayout title="Password and security" description="Change your Karate India Network password, email yourself a reset link, and protect your account with two-step sign-in." path="/security" noindex>
+<KinLayout title="Password and security" description="Change your Karate India Network password, email yourself a reset link, and protect your account with two-step sign-in." path="/account/security" noindex>
   <section class="k-band">
     <div class="k-wrap k-narrow">
       <p class="k-eyebrow">Karate India Network · Office</p>
       <h1>Password and security</h1>
+      {moved && <p class="k-note" role="status">This page has moved here. Nothing was changed by what you just sent: please do it again on this page.</p>}
       <PasswordChange recoverHref="/recover" notice={pwNotice} />
       <h2 style="margin:40px 0 12px">Two-step sign-in</h2>
       <MfaSetup status={status} signInHref="/sign-in" />

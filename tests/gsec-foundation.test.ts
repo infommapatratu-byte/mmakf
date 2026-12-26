@@ -8,13 +8,14 @@
 process.env.ADMIN_SESSION_SECRET = 'gsec-foundation-secret-0123456789abcdef';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq, sql } from 'drizzle-orm';
 import * as s from '../src/db/schema';
 import { totp } from '../src/lib/mfa';
 import { startMfaEnrolment, confirmMfaEnrolment } from '../src/db/mfa-accounts';
-import { gsecConfig, gsecPath, gsecHref, GsecPathError } from '../src/lib/gsec/config';
+import { gsecConfig, gsecPath, gsecHref, GsecPathError, gsecSeparate } from '../src/lib/gsec/config';
 import { GSEC_ROLES, GSEC_ROLE_ACTIONS } from '../src/lib/gsec/roles';
 import {
   gsecAccess, gsecCan, enrolGsecStaff, grantGsecRole, revokeGsecRole, offboardGsecStaff, bootstrapFirstDirector,
@@ -95,7 +96,7 @@ describe('the separate directory', () => {
     for (const u of [SUPER, KINADM, FEDADM]) {
       const a = await gsecAccess(db, me(u), T0);
       expect(a, String(u)).toEqual({ ok: false, reason: 'not_staff' });
-      expect(gsecCan(a, 'overview:read')).toBe(false);
+      expect(gsecCan(a, 'gsec.overview:read')).toBe(false);
     }
     expect(await gsecAccess(db, null, T0)).toEqual({ ok: false, reason: 'signed_out' });
     expect(await gsecAccess(db, { via: 'shared-admin-password', principal: { userId: SUPER } }, T0)).toEqual({ ok: false, reason: 'signed_out' });
@@ -120,7 +121,7 @@ describe('the separate directory', () => {
     expect(await db.select().from(s.gsecStaff)).toHaveLength(1);
     const a = await gsecAccess(db, me(DIR), T0);
     expect(a.ok && a.roles).toEqual(['GSEC_DIRECTOR']);
-    expect(gsecCan(a, 'access:grant')).toBe(true);
+    expect(gsecCan(a, 'gsec.access:grant')).toBe(true);
   });
 
   it('a member with a role but no two-step sign-in is held at the gate', async () => {
@@ -145,8 +146,8 @@ describe('the separate directory', () => {
     const an = await gsecAccess(db, me(ANALYST), at(190));
     expect(an.ok && an.roles).toEqual(['GSEC_ANALYST']);
     // An analyst sees the overview, not the directory, the audit or the grant form.
-    expect(gsecCan(an, 'overview:read')).toBe(true);
-    for (const x of ['staff:read', 'staff:write', 'access:grant', 'audit:read'] as const) expect(gsecCan(an, x)).toBe(false);
+    expect(gsecCan(an, 'gsec.overview:read')).toBe(true);
+    for (const x of ['gsec.staff:read', 'gsec.staff:write', 'gsec.access:grant', 'gsec.audit:read', 'gsec.copy:publish', 'gsec.services:write'] as const) expect(gsecCan(an, x)).toBe(false);
     await expect(listGsecStaff(db, an, at(190))).rejects.toMatchObject({ code: 'forbidden' });
     await expect(listGsecAudit(db, an)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(enrolGsecStaff(db, an, { email: 'desk@karate.net.in', displayName: 'Sneaky' }, at(190))).rejects.toMatchObject({ code: 'forbidden' });
@@ -306,7 +307,7 @@ describe('wired into karate.net.in, and private', () => {
   it('signing in with no desk role takes a security member to the administration, or says what it waits for', () => {
     const page = read('src/pages/kin/admin/index.astro');
     // Only when signing in asked for no page: the desk opened itself says why its enquiries are not shown.
-    expect(page).toContain("if (gsec?.ok && Astro.url.searchParams.get('from') === 'sign-in') return Astro.redirect('/security/admin', 303);");
+    expect(page).toContain("if (!canRead && Astro.request.method === 'GET' && gsec?.ok && Astro.url.searchParams.get('from') === 'sign-in') return Astro.redirect('/security/admin', 303);");
     expect(page).toContain('The enquiries sent to Karate India Network are kept on this desk, which opens only to an account with a KIN role.');
     expect(read('src/pages/kin/sign-in.astro')).toContain("const LANDING = '/admin?from=sign-in';");
     expect(read('src/pages/kin/security/admin/index.astro')).toContain('<a href="https://www.karate.net.in/admin">enquiries desk</a>');
@@ -317,8 +318,20 @@ describe('wired into karate.net.in, and private', () => {
     expect(read('src/pages/kin/security/admin/index.astro')).toContain('<a href="https://www.mmakf.in/admin/accounts">www.mmakf.in/admin/accounts</a>');
     expect(page).toContain("const gsecNeedsMfa = !!gsec && !gsec.ok && gsec.reason === 'mfa_required';");
     expect(page).toContain('Your account is in KIN Global Security, not on this desk.');
-    // Only for someone the desk turns away, and only on a plain visit.
-    expect(page).toContain("if (!canRead && Astro.request.method === 'GET') {");
+    // One sign-in for now (owner, 26 December 2026): a director who passed the security gate also answers
+    // KIN's enquiries on this desk, as a KIN administrator would, until GSEC_SEPARATE=yes keeps them apart.
+    expect(page).toContain("const viaDirector = !!gsec?.ok && gsec.roles.includes('GSEC_DIRECTOR') && !gsecSeparate();");
+    expect(page).toContain("if (!canAnywhere(signedIn, 'kin:read')) gsec = await gsecAccess(db(), identity, new Date()).catch(() => null);");
+  });
+
+  it('one sign-in for now: only GSEC_SEPARATE=yes keeps the security director off the KIN desk', () => {
+    expect(gsecSeparate({})).toBe(false);
+    expect(gsecSeparate({ GSEC_SEPARATE: 'yes' })).toBe(true);
+    expect(gsecSeparate({ GSEC_SEPARATE: '1' })).toBe(true);
+    expect(gsecSeparate({ GSEC_SEPARATE: 'no' })).toBe(false);
+    // The director's extra access is this desk's alone: no other page or API grants a KIN role from the security directory.
+    const grants = readdirSync('src/pages', { recursive: true } as any).map(String).filter((f) => /\.(astro|ts)$/.test(f)).filter((f) => read(join('src/pages', f)).includes('gsecSeparate'));
+    expect(grants.map((f) => f.replace(/\\/g, '/'))).toEqual(['kin/admin/index.astro']);
   });
 
   it('the audit page counts its entries in words that fit one entry too', () => {

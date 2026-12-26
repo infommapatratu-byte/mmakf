@@ -13,10 +13,18 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 // someone whose work is KIN Global Security lands in its administration instead.
 const LANDING = '/admin?from=sign-in';
 const raw = Astro.url.searchParams.get('next') ?? LANDING;
-// Only a path on this site: never "//host" or a full URL.
-const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : LANDING;
-// Staff go on to the desk or its security pages; anyone else is a learner.
-const staff = /^\/(admin|security)(\/|\?|$)/.test(next);
+// Only a path on this site: never "//host", a backslash or a full URL. Percent
+// signs and colons are allowed after the leading single slash, so a review link
+// such as ?unit=service%3A… survives; they cannot make it leave the site,
+// since the browser reads "/%2F%2Fhost" as a path here. The account's own
+// security page was /security until 26 December 2026 (D-001); an old link
+// asking to come back there means the account page, never the public homepage.
+const asked = /^\/(?!\/)[A-Za-z0-9/_\-?=&.%:]*$/.test(raw) ? raw : LANDING;
+const next = asked === '/security' ? '/account/security' : asked;
+// Staff go on to the desk or the security administration; the account's own
+// page is anyone's, so it is asked for in neutral words; anyone else is a learner.
+const staff = /^\/(admin|security\/admin)(\/|\?|$)/.test(next);
+const account = /^\/account\/security(\?|$)/.test(next);
 ---
 <KinLayout title="Sign in" description={staff ? 'Staff sign-in for Karate India Network.' : 'Sign in to your Karate India Network account.'} path="/sign-in" noindex>
   <section class="k-band">
@@ -25,6 +33,8 @@ const staff = /^\/(admin|security)(\/|\?|$)/.test(next);
       <h1>Sign in</h1>
       {staff
         ? <p class="k-muted">For Karate India Network staff, with your own account.</p>
+        : account
+        ? <p class="k-muted">Sign in to your account to change its password, two-step sign-in or devices.</p>
         : <p class="k-muted">With your own account. New here? <a href={`/register?next=${encodeURIComponent(next)}`}>Create your account</a>.</p>}
       <form id="kin-signin" class="k-form" method="post" data-next={next} novalidate>
         <p class="k-error" role="alert" hidden></p>

@@ -7,10 +7,19 @@
 // Every URL it writes is a public KIN path on the canonical origin
 // https://www.karate.net.in (src/lib/kin.ts). Server-rendered; the only script
 // closes an open menu with Escape, and every menu works without it.
+//
+// KIN Global Security's public pages use it with variant "security" (D-015):
+// their own complete title, canonical address and site name, no KIN share
+// image, no link to KIN's contact form or mailbox (a security enquiry must
+// never reach the KIN desk), and no page-view analytics on any /security
+// address. The menu's "KIN Global Security" entry appears only while the
+// security homepage is public (src/lib/gsec/menu.ts).
 import '@/styles/kin.css';
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
 import { KIN_NAV, KIN_FOOTER } from '@/data/kin/site';
 import MfaPrompt from '@/components/MfaPrompt.astro';
+import { gsecConfig, gsecPath } from '@/lib/gsec/config';
+import { securityHomeLive } from '@/lib/gsec/menu';
 
 export interface Crumb { name: string; url: string }
 interface Props {
@@ -22,12 +31,32 @@ interface Props {
   breadcrumbs?: Crumb[];
   jsonLd?: Array<Record<string, unknown> | null>;
   ogImage?: string;
+  /** "security": a KIN Global Security public page (see above). */
+  variant?: 'kin' | 'security';
+  /** The security variant's own head: its complete title, canonical address, site name and breadcrumb root. */
+  security?: { canonical: string; siteName: string; crumbRoot: string; footer: string };
 }
-const { title, description, path, noindex = false, breadcrumbs = [], jsonLd = [], ogImage } = Astro.props;
-const canonical = `${KIN_ORIGIN}${path === '/' ? '/' : path.replace(/\/$/, '')}`;
-const fullTitle = title.includes(KIN.name) || title.includes(KIN.short) ? title : `${title} — ${KIN.name}`;
-const share = ogImage && /^https:\/\//.test(ogImage) ? ogImage : KIN.shareImage;
+const { title, description, path, noindex = false, breadcrumbs = [], jsonLd = [], ogImage, variant = 'kin', security } = Astro.props;
+const sec = variant === 'security' && security ? security : null;
+const canonical = sec ? sec.canonical : `${KIN_ORIGIN}${path === '/' ? '/' : path.replace(/\/$/, '')}`;
+const fullTitle = sec ? title : title.includes(KIN.name) || title.includes(KIN.short) ? title : `${title} — ${KIN.name}`;
+const share = sec ? null : ogImage && /^https:\/\//.test(ogImage) ? ogImage : KIN.shareImage;
 const section = '/' + (path.split('/')[1] ?? '');
+const gsecCfg = gsecConfig();
+const gsecHome = gsecPath('/', gsecCfg);
+// No page-view analytics anywhere in the security area, its administration
+// included, judged by the address the visitor asked for as well as this page's
+// own: a hidden or unknown /security address is answered by the KIN 404, whose
+// path is /404 (src/middleware.ts kinPath).
+const securityHome = gsecHome.toLowerCase();
+const inSecurity = (p: string) => { const q = p.toLowerCase(); return securityHome !== '/' && (q === securityHome || q.startsWith(`${securityHome}/`)); };
+const untracked = inSecurity(path) || inSecurity(Astro.locals.kinPath ?? '');
+const showSecurity = await securityHomeLive();
+const nav = [
+  ...KIN_NAV.map((i) => (sec && i.links ? { ...i, links: i.links.filter((l) => l.href !== '/we/contact') } : i)),
+  ...(showSecurity ? [{ label: gsecCfg.brand, href: gsecHome, links: undefined }] : []),
+];
+const footerCols = sec ? KIN_FOOTER.map((c) => ({ ...c, links: c.links.filter((l) => l.href !== '/we/contact') })) : KIN_FOOTER;
 // The organisation, the same entity on every page (its own @id, never MMAKF's).
 const orgLd = {
   '@context': 'https://schema.org',
@@ -41,12 +70,14 @@ const orgLd = {
   description: KIN.positioning,
   contactPoint: [{ '@type': 'ContactPoint', contactType: 'enquiries', email: KIN.email, areaServed: 'IN', availableLanguage: ['en', 'hi'] }],
 };
+const crumbOrigin = sec ? gsecCfg.origin : KIN_ORIGIN;
 const crumbLd = breadcrumbs.length ? {
   '@context': 'https://schema.org',
   '@type': 'BreadcrumbList',
-  itemListElement: [{ name: 'Home', url: '/' }, ...breadcrumbs].map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: `${KIN_ORIGIN}${c.url === '/' ? '/' : c.url}` })),
+  itemListElement: [{ name: sec ? sec.crumbRoot : 'Home', url: '/', origin: KIN_ORIGIN }, ...breadcrumbs.map((c) => ({ ...c, origin: crumbOrigin }))]
+    .map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: `${c.origin}${c.url === '/' ? '/' : c.url}` })),
 } : null;
-const graphs = [path === '/' ? orgLd : null, crumbLd, ...jsonLd].filter(Boolean);
+const graphs = [path === '/' && !sec ? orgLd : null, crumbLd, ...jsonLd].filter(Boolean);
 const year = new Date().getFullYear();
 ---
 <!doctype html>
@@ -54,6 +85,7 @@ const year = new Date().getFullYear();
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {untracked && <script is:inline>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); }; window.va('beforeSend', function () { return null; });</script>}
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
@@ -62,17 +94,17 @@ const year = new Date().getFullYear();
     <link rel="icon" type="image/png" sizes="32x32" href={KIN.icon32} />
     <link rel="icon" type="image/png" sizes="192x192" href={KIN.icon192} />
     <link rel="apple-touch-icon" href={KIN.icon192} />
-    <meta property="og:site_name" content={KIN.name} />
+    <meta property="og:site_name" content={sec ? sec.siteName : KIN.name} />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={share} />
+    {share && <meta property="og:image" content={share} />}
     <meta property="og:locale" content="en_IN" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content={share ? 'summary_large_image' : 'summary'} />
     <meta name="twitter:title" content={fullTitle} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={share} />
+    {share && <meta name="twitter:image" content={share} />}
     {graphs.map((g) => <script type="application/ld+json" set:html={JSON.stringify(g).replace(/</g, '\\u003c')} />)}
   </head>
   <body class="kin">
@@ -85,7 +117,7 @@ const year = new Date().getFullYear();
         </a>
         <nav class="k-nav" aria-label="Main">
           <ul>
-            {KIN_NAV.filter((i) => i.href !== '/').map((item) => (
+            {nav.filter((i) => i.href !== '/').map((item) => (
               <li class="k-item">
                 <a class="k-top" href={item.href} aria-current={section === item.href ? 'page' : undefined}>{item.label}</a>
                 {item.links && (
@@ -104,7 +136,7 @@ const year = new Date().getFullYear();
           <summary>Menu</summary>
           <div class="k-mpanel">
             <p><a class="k-btn" href="/search">Search Karate India</a></p>
-            {KIN_NAV.map((item) => (
+            {nav.map((item) => (
               <>
                 <h2><a href={item.href}>{item.label}</a></h2>
                 {item.links && <ul>{item.links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>}
@@ -125,9 +157,9 @@ const year = new Date().getFullYear();
           <div class="k-foot-brand">
             <img src={KIN.logo} alt={KIN.name} width="44" height="52" loading="lazy" />
             <p><strong style="color:var(--k-on-dark)">{KIN.name}</strong><br />{KIN.principle}</p>
-            <p><a href={`mailto:${KIN.email}`}>{KIN.email}</a></p>
+            {sec ? <p>{sec.footer}</p> : <p><a href={`mailto:${KIN.email}`}>{KIN.email}</a></p>}
           </div>
-          {KIN_FOOTER.map((col) => (
+          {footerCols.map((col) => (
             <div>
               <h2>{col.heading}</h2>
               <ul>{col.links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>
@@ -136,7 +168,7 @@ const year = new Date().getFullYear();
         </div>
         <div class="k-foot-base">
           <span>© {year} {KIN.name}</span>
-          <span><a href="/search">Search</a> · <a href="/we/contact">Contact</a> · <a href="/sign-in">Staff sign-in</a></span>
+          <span><a href="/search">Search</a>{!sec && <> · <a href="/we/contact">Contact</a></>} · <a href="/account/security">Password and security</a> · <a href="/sign-in">Staff sign-in</a></span>
         </div>
       </div>
     </footer>

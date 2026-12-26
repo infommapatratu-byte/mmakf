@@ -53,6 +53,15 @@ export function gsecConfig(env: Record<string, string | undefined> = process.env
   };
 }
 
+/**
+ * Whether KIN Global Security is kept apart from Karate India Network's own
+ * office. Not yet (owner, 26 December 2026: one sign-in for now, separate
+ * whenever we want): until GSEC_SEPARATE is set to yes, a security director
+ * also answers KIN's enquiries on its desk (src/pages/kin/admin/index.astro).
+ * Setting it ends that, and nothing else changes.
+ */
+export const gsecSeparate = (env: Record<string, string | undefined> = process.env): boolean => /^(1|yes|true)$/i.test((env.GSEC_SEPARATE ?? '').trim());
+
 export class GsecPathError extends Error {}
 
 /** The address of a security page as the visitor sees it: '/security/admin' today, '/admin' on its own domain. */

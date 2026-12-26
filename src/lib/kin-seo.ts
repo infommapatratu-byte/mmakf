@@ -5,11 +5,22 @@
 // They state only what the site states: no counts or recognitions, and for fees
 // the address of the Fees page, which reads them live, never a copied figure.
 import { KIN, KIN_ORIGIN } from '@/lib/kin';
+import { gsecConfig, gsecPath } from '@/lib/gsec/config';
 import { KIN_ALL_PAGES, KIN_NOINDEX } from '@/data/kin/pages';
 import { KIN_CATEGORIES, programmesIn } from '@/data/kin/programmes';
 import { KIN_CORPORATE, KIN_AFFILIATIONS, KIN_GROWTH, KIN_EDUCATION, KIN_PARTNERSHIPS } from '@/data/kin/sections';
 
 export function renderKinRobots(): string {
+  // KIN Global Security: its administration is kept out (/admin above does not
+  // cover it). The administration's pages are files at /security/admin on this
+  // host whatever the configuration says (src/pages/kin/security/admin), so that
+  // line is always written, with the configured address too if it differs. While
+  // its public pages live on this site (src/lib/gsec/config.ts) they are listed
+  // in a sitemap of their own. Nothing else of it is disallowed: its unpublished
+  // pages answer 404 and its sensitive ones carry noindex (P15).
+  const gsec = gsecConfig();
+  const gsecHere = gsec.origin === KIN_ORIGIN && gsec.basePath !== '';
+  const gsecAdmin = gsecHere ? gsecPath('/admin', gsec) : null;
   return [
     'User-agent: *',
     'Allow: /',
@@ -18,10 +29,11 @@ export function renderKinRobots(): string {
     'Disallow: /recover',
     'Disallow: /search',
     'Disallow: /api/',
-    // KIN Global Security's administration (src/pages/kin/security/admin); /admin above does not cover it.
     'Disallow: /security/admin',
+    ...(gsecAdmin && gsecAdmin !== '/security/admin' ? [`Disallow: ${gsecAdmin}`] : []),
     '',
     `Sitemap: ${KIN_ORIGIN}/sitemap.xml`,
+    ...(gsecHere ? [`Sitemap: ${KIN_ORIGIN}/security-sitemap.xml`] : []),
     '',
   ].join('\n');
 }

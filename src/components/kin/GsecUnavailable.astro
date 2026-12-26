@@ -1,0 +1,17 @@
+---
+// A KIN Global Security public page that could not be read just now (503).
+// Karate India Network's own words only: nothing of the security business is
+// shown unless its approval could be checked.
+import KinLayout from '@/layouts/KinLayout.astro';
+
+interface Props { path: string }
+const { path } = Astro.props;
+---
+<KinLayout title="Page unavailable" description="This page cannot be shown just now." path={path} noindex>
+  <section class="k-band">
+    <div class="k-wrap k-narrow">
+      <h1>This page cannot be shown just now.</h1>
+      <p class="k-lead">Try again in a few minutes.</p>
+    </div>
+  </section>
+</KinLayout>

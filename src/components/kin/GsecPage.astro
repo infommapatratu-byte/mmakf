@@ -1,0 +1,129 @@
+---
+// One KIN Global Security public page, drawn from its view (src/lib/gsec/views.ts).
+// It writes no words of its own: every word comes from the view, so a page
+// shows only what its approval covers (D-013). Used by the public pages and,
+// inert, by the administration's preview and review, so what a director
+// approves is drawn exactly as the public will see it.
+//
+// Inert, in the administration's review, its headings sit two levels lower,
+// under the review's h1 and the h2 naming each page; its links are plain words;
+// and its breadcrumb trail is a plain list, not one more navigation landmark
+// with its own "current page".
+//
+// Navy, graphite and white, inside Karate India Network's frame; server-
+// rendered, no script, no animation. A status is always shown in words; its
+// colour only repeats them.
+import type { GsecView, Part } from '@/lib/gsec/views';
+
+interface Props { view: GsecView; inert?: boolean }
+const { view, inert = false } = Astro.props;
+const link = (p: Part) => (!inert && p.href ? p.href : null);
+---
+<div class="gp" data-inert={inert ? 'true' : undefined}>
+  <header class="gp-head">
+    <div class="k-wrap">
+      {inert ? (
+        <div class="gp-crumbs">
+          <ol>
+            <li><span>{view.frame.root}</span></li>
+            {view.crumbs.map((c, i) => <li><span class={i === view.crumbs.length - 1 ? 'gp-current' : undefined}>{c.name}</span></li>)}
+          </ol>
+        </div>
+      ) : (
+        <nav class="gp-crumbs" aria-label={view.frame.crumbsLabel}>
+          <ol>
+            <li><a href="/">{view.frame.root}</a></li>
+            {view.crumbs.map((c, i) => (
+              <li>{i === view.crumbs.length - 1 ? <span aria-current="page">{c.name}</span> : link({ text: c.name, href: c.href }) ? <a href={c.href!}>{c.name}</a> : <span>{c.name}</span>}</li>
+            ))}
+          </ol>
+        </nav>
+      )}
+      <p class="gp-eyebrow">{view.eyebrow}</p>
+      {inert ? <h3 class="gp-title">{view.title}</h3> : <h1 class="gp-title">{view.title}</h1>}
+      {view.status && <p class="gp-status" data-status={view.status.code}>{view.status.text}</p>}
+      {view.lead && <p class="gp-lead">{view.lead}</p>}
+      <p class="gp-separate">{view.separate.map((p) => (link(p) ? <a href={link(p)!}>{p.text}</a> : <>{p.text}</>))}</p>
+    </div>
+  </header>
+  <div class="gp-body">
+    <div class="k-wrap">
+      {view.blocks.map((b) => (
+        b.kind === 'heading' ? (inert ? <h4 class="gp-h">{b.text}</h4> : <h2 class="gp-h" id={b.id}>{b.text}</h2>)
+        : b.kind === 'para' ? <p class={`gp-p gp-${b.tone ?? 'plain'}`} role={b.tone === 'alert' ? 'note' : undefined}>{b.parts.map((p) => (link(p) ? <a href={link(p)!}>{p.text}</a> : <>{p.text}</>))}</p>
+        : b.kind === 'list' ? <ul class={b.tone === 'never' ? 'gp-never' : 'gp-list'}>{b.items.map((i) => <li>{i}</li>)}</ul>
+        : b.kind === 'cards' ? (
+          <ul class="gp-grid">
+            {b.cards.map((c) => (
+              <li class="gp-card">
+                {inert ? <h5 class="gp-card-h">{c.heading}</h5> : <h3 class="gp-card-h">{c.href ? <a href={c.href}>{c.heading}</a> : c.heading}</h3>}
+                <p>{c.text}</p>
+                {c.status && <p class="gp-status gp-status-sm" data-status={c.status.code}>{c.status.text}</p>}
+                {c.notes.map((n) => <p class="gp-small">{n}</p>)}
+              </li>
+            ))}
+          </ul>
+        )
+        : b.kind === 'legend' ? (
+          <details class="gp-legend">
+            <summary>{b.summary}</summary>
+            <dl>{b.items.map((i) => <><dt data-status={i.code}>{i.label}</dt><dd>{i.meaning}</dd></>)}</dl>
+          </details>
+        )
+        : b.kind === 'table' ? (
+          <table class="gp-table">
+            <caption>{b.caption}</caption>
+            <thead><tr><th scope="col">{b.head[0]}</th><th scope="col">{b.head[1]}</th></tr></thead>
+            <tbody>{b.rows.map((r) => <tr><th scope="row">{r.where}</th><td data-status={r.code}>{r.text}</td></tr>)}</tbody>
+          </table>
+        )
+        : null
+      ))}
+      {view.disclosure && <p class="gp-disclosure">{view.disclosure}</p>}
+    </div>
+  </div>
+</div>
+
+<style is:global>
+  .gp-head { background: #0f1b2d; color: #f5f7fa; padding: 34px 0 36px; }
+  .gp-head .gp-title { color: #fff; margin: 6px 0 12px; font-size: clamp(1.9rem, 5vw, 2.7rem); line-height: 1.15; }
+  .gp-eyebrow { margin: 0; font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; color: #b9c4d3; font-weight: 700; }
+  .gp-lead { max-width: 64ch; margin: 0 0 12px; color: #dde3eb; font-size: 1.08rem; line-height: 1.6; }
+  .gp-separate { max-width: 72ch; margin: 14px 0 0; color: #c9d2de; font-size: 0.92rem; }
+  .gp-head a { color: #fff; }
+  .gp-crumbs ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 18px; padding: 0; font-size: 0.88rem; }
+  .gp-crumbs li + li::before { content: '/'; margin-right: 6px; color: #8d9bb0; }
+  .gp-crumbs a, .gp-crumbs span { color: #dde3eb; }
+  .gp-crumbs [aria-current], .gp-crumbs .gp-current { color: #fff; font-weight: 600; }
+  .gp-head .gp-status { display: inline-block; margin: 0 0 14px; padding: 8px 12px; border-left: 4px solid #b9c4d3; background: #18273d; color: #fff; font-weight: 600; max-width: 72ch; }
+  .gp-head a:focus-visible, .gp-head summary:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .gp-body { background: #fff; color: #1d2633; padding: 36px 0 56px; }
+  .gp-body .gp-h { color: #0f1b2d; margin: 40px 0 12px; font-size: 1.4rem; }
+  .gp-body .gp-h:first-child { margin-top: 0; }
+  .gp-body p, .gp-body li, .gp-body dd { line-height: 1.65; max-width: 72ch; }
+  .gp-body a { color: #1c3f73; }
+  .gp-body a:focus-visible, .gp-body summary:focus-visible { outline: 3px solid #0f1b2d; outline-offset: 2px; }
+  .gp-note { background: #eef1f5; border: 1px solid #d5dbe3; padding: 12px 16px; }
+  .gp-alert { border-left: 4px solid #0f1b2d; padding: 6px 0 6px 14px; font-weight: 600; }
+  .gp-small { font-size: 0.9rem; color: #3a4554; }
+  .gp-list li, .gp-never li { margin: 6px 0; }
+  .gp-never { border-left: 4px solid #0f1b2d; padding: 4px 0 4px 32px; }
+  .gp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; padding: 0; margin: 16px 0 0; list-style: none; }
+  .gp-card { border: 1px solid #c3cbd6; padding: 18px; display: flex; flex-direction: column; gap: 8px; background: #fff; }
+  .gp-card .gp-card-h { margin: 0; font-size: 1.08rem; color: #0f1b2d; }
+  .gp-card .gp-card-h a { color: #0f1b2d; }
+  .gp-card p { margin: 0; color: #3a4554; }
+  .gp-status-sm { font-size: 0.88rem; font-weight: 600; color: #26344a; border-left: 3px solid #8d9bb0; padding-left: 8px; }
+  [data-status='available'].gp-status-sm, .gp-head [data-status='available'] { border-left-color: #2e8b57; }
+  .gp-legend { border: 1px solid #c3cbd6; padding: 10px 14px; margin: 0 0 8px; }
+  .gp-legend summary { cursor: pointer; font-weight: 600; }
+  .gp-legend dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0 0; }
+  .gp-legend dt { font-weight: 700; color: #0f1b2d; }
+  .gp-legend dd { margin: 0; }
+  .gp-table { border-collapse: collapse; width: 100%; max-width: 640px; margin: 0 0 16px; }
+  .gp-table caption { text-align: left; font-weight: 600; padding: 0 0 6px; }
+  .gp-table th, .gp-table td { border-bottom: 1px solid #d5dbe3; padding: 8px; text-align: left; vertical-align: top; }
+  .gp-table thead th { font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: #4a5361; }
+  .gp-disclosure { margin-top: 48px; padding-top: 16px; border-top: 1px solid #d5dbe3; font-size: 0.88rem; color: #4a5361; }
+  @media (max-width: 520px) { .gp-legend dl { grid-template-columns: 1fr; } .gp-legend dd { margin-bottom: 8px; } }
+</style>

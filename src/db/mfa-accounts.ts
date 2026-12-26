@@ -25,6 +25,7 @@ import * as s from '@/db/schema';
 import { beginEnrolment, verifyTotp, totp, hashRecoveryCode, consumeRecoveryCode, mfaRequirement, MfaError } from '@/lib/mfa';
 import { sealValue, openValue } from '@/db/integration-settings';
 import { canAnywhere, type Principal } from '@/lib/rbac';
+import { GSEC_MEMBER_RESET_REFUSAL, isGsecMember } from '@/db/gsec-guard';
 
 /** Roles that always need two-step sign-in, whatever MFA_REQUIRED_SCOPE says. */
 export const MFA_FLOOR_ROLES = [
@@ -167,6 +168,9 @@ export async function resetMfa(db: DB, principal: Principal, targetUserId: numbe
   }
   if (principal.userId === targetUserId) throw new MfaError('own_account', 'Another super administrator must reset your own two-step sign-in.');
   await userRow(db, targetUserId);
+  // A member of KIN Global Security's directory: only the owner's script resets
+  // it (src/db/gsec-guard.ts), so a super administrator cannot take it over.
+  if (await isGsecMember(db, targetUserId)) throw new MfaError('gsec_member', GSEC_MEMBER_RESET_REFUSAL);
   await db.update(s.users).set({
     mfaSecretEncrypted: null, mfaEnrolledAt: null, mfaRecoveryHashes: null, mfaLastUsedAt: null,
     sessionEpoch: sql`${s.users.sessionEpoch} + 1`, updatedAt: new Date(),

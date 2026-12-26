@@ -11,6 +11,7 @@ import { canAnywhere } from '@/lib/rbac';
 import { kinStaffAddress } from '@/lib/kin-staff-email';
 import { SITE_ORIGIN } from '@/lib/brand';
 import { gsecAccess } from '@/db/gsec';
+import { gsecSeparate } from '@/lib/gsec/config';
 import { readSubmission } from '@/lib/form-intake';
 import { rateLimit } from '@/lib/ratelimit';
 import {
@@ -21,21 +22,28 @@ import {
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
 const identity = isConfigured() ? await identify(Astro.request.headers.get('cookie')) : null;
-const principal = identity?.principal ?? null;
-if (!principal) return Astro.redirect('/sign-in?next=/admin', 303);
+const signedIn = identity?.principal ?? null;
+if (!signedIn) return Astro.redirect('/sign-in?next=/admin', 303);
+// One sign-in for now (owner, 26 December 2026: "make the panel of KIN where I
+// log in; whenever we want we can make it separate"). While KIN Global Security
+// is run inside Karate India Network, a security director, who has passed the
+// security gate (their own name@karate.net.in account, two-step sign-in on),
+// also answers KIN's enquiries here, as a KIN administrator would, on this desk
+// only. Every change is still audited under their own account. Setting
+// GSEC_SEPARATE=yes ends it (src/lib/gsec/config.ts).
+let gsec: Awaited<ReturnType<typeof gsecAccess>> | null = null;
+if (!canAnywhere(signedIn, 'kin:read')) gsec = await gsecAccess(db(), identity, new Date()).catch(() => null);
+const viaDirector = !!gsec?.ok && gsec.roles.includes('GSEC_DIRECTOR') && !gsecSeparate();
+const principal = viaDirector ? { ...signedIn, bindings: [...signedIn.bindings, { role: 'KIN_ADMIN' as const, scopeType: 'national' as const, scopeId: null }] } : signedIn;
 const canRead = canAnywhere(principal, 'kin:read');
 const canWrite = canAnywhere(principal, 'kin:write');
 if (!canRead) Astro.response.status = 403;
-// Someone whose work is KIN Global Security, not this desk, who signed in
+// Anyone else whose work is KIN Global Security, not this desk, who signed in
 // with no page asked for (the sign-in page marks that from=sign-in), lands in
 // its administration. Opening the desk itself, from an alert's link say, says
 // why its enquiries are not shown and how they can be. Until their two-step
 // sign-in is on, this page says what to do.
-let gsec: Awaited<ReturnType<typeof gsecAccess>> | null = null;
-if (!canRead && Astro.request.method === 'GET') {
-  gsec = await gsecAccess(db(), identity, new Date()).catch(() => null);
-  if (gsec?.ok && Astro.url.searchParams.get('from') === 'sign-in') return Astro.redirect('/security/admin', 303);
-}
+if (!canRead && Astro.request.method === 'GET' && gsec?.ok && Astro.url.searchParams.get('from') === 'sign-in') return Astro.redirect('/security/admin', 303);
 const gsecNeedsMfa = !!gsec && !gsec.ok && gsec.reason === 'mfa_required';
 const gsecMember = !!gsec?.ok;
 // Where a super administrator gives a KIN role: the office's Accounts page on
@@ -105,15 +113,16 @@ const detailRows = (e: KinEnquiryView) => KIN_DETAIL_FIELDS[e.kind].flatMap((f) 
       {!canRead && (
         <div class="k-note" role="alert">
           {principal.mfaSetupRequired
-            ? <p>Your access to the desk is paused until this account has two-step sign-in. <a href="/security">Set it up now</a>; it takes two minutes.</p>
+            ? <p>Your access to the desk is paused until this account has two-step sign-in. <a href="/account/security">Set it up now</a>; it takes two minutes.</p>
             : gsecNeedsMfa
-              ? <p>Your account is in KIN Global Security, not on this desk. Its administration opens once the account has two-step sign-in: <a href="/security">set it up now</a>, then sign in again.</p>
+              ? <p>Your account is in KIN Global Security, not on this desk. Its administration opens once the account has two-step sign-in: <a href="/account/security">set it up now</a>, then sign in again.</p>
             : gsecMember
               ? <p>This account is in KIN Global Security, so it opens <a href="/security/admin">Security administration</a>. The enquiries sent to Karate India Network are kept on this desk, which opens only to an account with a KIN role. To give it one, sign in at <a href={accountsFor}>www.mmakf.in/admin/accounts</a> with a super administrator’s account, find {principal.label}, open Manage, choose KIN administrator to answer enquiries or KIN staff (read-only) to read them, and press Add role. Or sign out and sign in with an account that has one.</p>
               : <p>Your account has no access to the Karate India Network desk. Access is given by a super administrator at <a href={accountsAt}>www.mmakf.in/admin/accounts</a>, as a KIN administrator or KIN staff role, to the person’s own {kinStaffAddress()} account.</p>}
           <form method="post" action="/api/auth/logout" data-kin-signout style="margin-top:12px"><button class="k-btn-line" type="submit">Sign out</button></form>
         </div>
       )}
+      {viaDirector && <p class="k-note">You are signed in as a director of KIN Global Security, which is run with Karate India Network for now, so this desk is open to you too. <a href="/security/admin">Security administration</a></p>}
       {notice && <p class="k-success" role="status">{notice}</p>}
       {error && <p class="k-error" role="alert">{error}</p>}
       {canRead && (

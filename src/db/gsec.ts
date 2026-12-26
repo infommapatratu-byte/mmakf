@@ -78,6 +78,8 @@ export function gsecCan(access: GsecAccess | null | undefined, action: GsecActio
 function need(actor: GsecAccess, action: GsecAction): asserts actor is Allowed {
   if (!gsecCan(actor, action)) throw new GsecError('forbidden', 'Your security role does not allow this.');
 }
+/** The same check, for the security area's other modules (src/db/gsec-public.ts). */
+export const gsecNeed: (actor: GsecAccess, action: GsecAction) => asserts actor is Allowed = need;
 
 /**
  * A fresh code from the authenticator app (or a recovery code) for a
@@ -91,6 +93,8 @@ async function stepUp(db: DB, actor: Allowed, code: unknown, now: Date) {
   const r = await verifyLoginCode(db, actor.userId, code, now);
   if (!r.ok) throw new GsecError(r.locked ? 'locked' : 'bad_code', r.locked ? 'Too many wrong codes: the account is locked for fifteen minutes.' : 'That code is not right, or has been used. Enter the current code from your authenticator app.');
 }
+/** A fresh code for a sensitive change in another security module. */
+export const gsecStepUp = (db: DB, actor: Allowed, code: unknown, now: Date) => stepUp(db, actor, code, now);
 
 // ─── The audit chain ───────────────────────────────────────────────────────
 
@@ -125,6 +129,8 @@ export async function verifyGsecAudit(db: DB): Promise<{ ok: boolean; checked: n
 
 const audit = (tx: DB, actor: Allowed, action: string, entity: string, entityRef: string | number | null, detail: Record<string, unknown>, now: Date) =>
   appendIn(tx, { actorUserId: actor.userId, actorLabel: `gsec:${actor.staffId}`, action, entity, entityRef: entityRef == null ? null : String(entityRef), detail }, now);
+/** Append a staff action to the chain inside the caller's transaction. References and field names only, never what anyone wrote. */
+export const gsecAuditIn = audit;
 
 // ─── The directory ─────────────────────────────────────────────────────────
 
@@ -165,7 +171,7 @@ async function keepADirector(db: DB, staffId: number, now: Date) {
 
 /** Add a person (an existing account) to the directory, with no role yet. */
 export async function enrolGsecStaff(db: DB, actor: GsecAccess, input: { email: unknown; displayName: unknown }, now = new Date()) {
-  need(actor, 'staff:write');
+  need(actor, 'gsec.staff:write');
   const u = await userByEmail(db, input.email);
   const name = String(input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.length < 2) throw new GsecError('name_required', 'Enter the person’s name as it should appear in the directory.');
@@ -182,7 +188,7 @@ export async function enrolGsecStaff(db: DB, actor: GsecAccess, input: { email: 
 
 /** Grant a role. Needs a fresh code; nobody grants to themselves. */
 export async function grantGsecRole(db: DB, actor: GsecAccess, input: { staffId: unknown; role: unknown; reason: unknown; expiresAt?: unknown; code: unknown }, now = new Date()) {
-  need(actor, 'access:grant');
+  need(actor, 'gsec.access:grant');
   if (!isGsecRole(input.role)) throw new GsecError('bad_role', 'Choose a role from the list.');
   const role = input.role;
   const reason = reasonOf(input.reason);
@@ -205,7 +211,7 @@ export async function grantGsecRole(db: DB, actor: GsecAccess, input: { staffId:
 
 /** Revoke a role. Needs a fresh code; the last director's role cannot be revoked. */
 export async function revokeGsecRole(db: DB, actor: GsecAccess, input: { bindingId: unknown; reason: unknown; code: unknown }, now = new Date()) {
-  need(actor, 'access:grant');
+  need(actor, 'gsec.access:grant');
   const reason = reasonOf(input.reason);
   const id = Number(input.bindingId);
   const [b] = Number.isInteger(id) && id > 0 ? await db.select().from(s.gsecBindings).where(eq(s.gsecBindings.id, id)).limit(1) : [];
@@ -225,7 +231,7 @@ export async function revokeGsecRole(db: DB, actor: GsecAccess, input: { binding
 
 /** Offboard: every role revoked, every session of the account ended. Needs a fresh code; not yourself, not the last director. */
 export async function offboardGsecStaff(db: DB, actor: GsecAccess, input: { staffId: unknown; reason: unknown; code: unknown }, now = new Date()) {
-  need(actor, 'staff:write');
+  need(actor, 'gsec.staff:write');
   const reason = reasonOf(input.reason);
   const target = await staffRow(db, input.staffId);
   if (target.userId === actor.userId) throw new GsecError('self_offboard', 'Another director offboards you, never yourself.');
@@ -250,7 +256,7 @@ export async function offboardGsecStaff(db: DB, actor: GsecAccess, input: { staf
 export interface GsecStaffView { id: number; displayName: string; email: string; status: string; mfa: boolean; roles: Array<{ bindingId: number; role: GsecRole; expiresAt: string | null }> }
 
 export async function listGsecStaff(db: DB, actor: GsecAccess, now = new Date()): Promise<GsecStaffView[]> {
-  need(actor, 'staff:read');
+  need(actor, 'gsec.staff:read');
   const staff = await db.select({ id: s.gsecStaff.id, displayName: s.gsecStaff.displayName, status: s.gsecStaff.status, email: s.users.email, mfaAt: s.users.mfaEnrolledAt })
     .from(s.gsecStaff).innerJoin(s.users, eq(s.users.id, s.gsecStaff.userId)).orderBy(asc(s.gsecStaff.displayName));
   const binds = await db.select().from(s.gsecBindings).where(inForce(now));
@@ -261,13 +267,13 @@ export async function listGsecStaff(db: DB, actor: GsecAccess, now = new Date())
 }
 
 export async function listGsecAudit(db: DB, actor: GsecAccess, limit = 200) {
-  need(actor, 'audit:read');
+  need(actor, 'gsec.audit:read');
   return db.select().from(s.gsecAudit).orderBy(desc(s.gsecAudit.id)).limit(Math.min(Math.max(limit, 1), 500));
 }
 
 /** The executive overview's figures, from the tables as they are: nothing invented, nothing seeded. */
 export async function gsecOverview(db: DB, actor: GsecAccess, now = new Date()) {
-  need(actor, 'overview:read');
+  need(actor, 'gsec.overview:read');
   const [staff] = await db.select({ n: sql<number>`count(*)::int` }).from(s.gsecStaff).where(eq(s.gsecStaff.status, 'active'));
   const [roles] = await db.select({ n: sql<number>`count(*)::int` }).from(s.gsecBindings).where(inForce(now));
   const [auditRows] = await db.select({ n: sql<number>`count(*)::int` }).from(s.gsecAudit);

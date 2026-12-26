@@ -13,8 +13,13 @@
 // reason given. The account must set two-step sign-in up again at its next
 // sign-in before any administrator permission works (src/db/mfa-accounts.ts).
 // Nothing is deleted.
+//
+// It is the only way to reset the two-step sign-in of a member of KIN Global
+// Security's directory (the security centre refuses one, src/db/gsec-guard.ts),
+// and for a member the reset is written to the security audit chain as well.
 import postgres from 'postgres';
 import { tlsFor, tlsHint } from './db-tls.mjs';
+import { appendGsecAuditRun, gsecMemberRun } from '../src/lib/gsec/audit-chain.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -45,7 +50,7 @@ try {
   const [found] = await sql`SELECT id, email, mfa_enrolled_at FROM users WHERE lower(email) = ${email} LIMIT 1`;
   if (!found) { console.error(`\nNo account has the email ${email}.\n`); process.exitCode = 1; }
   else {
-    await sql.begin(async (tx) => {
+    const member = await sql.begin(async (tx) => {
       await tx`
         UPDATE users SET mfa_secret_encrypted = NULL, mfa_enrolled_at = NULL, mfa_recovery_hashes = NULL,
           mfa_last_used_at = NULL, session_epoch = session_epoch + 1, updated_at = now()
@@ -61,13 +66,18 @@ try {
         INSERT INTO security_events (kind, severity, user_id, detail)
         VALUES ('mfa_reset', 'high', ${found.id}, ${tx.json({ by: 'recovery-cli', reason })})
       `;
+      // A member of KIN Global Security: the security audit records it too, by reference.
+      const run = (text: string, params?: unknown[]) => tx.unsafe(text, (params ?? []) as any[]) as unknown as Promise<any[]>;
+      const m = await gsecMemberRun(run, Number(found.id));
+      if (m) await appendGsecAuditRun(run, { actorLabel: 'recovery-cli', action: 'account.reset', entity: 'users', entityRef: String(found.id), detail: { staffId: m.staffId, what: 'two-step sign-in' } });
+      return m;
     });
     console.log(`
 Two-step sign-in reset.
   Email   ${found.email}
 Every session of the account has ended. At its next sign-in the account must
 set two-step sign-in up again (at /my/security) before its administrator
-permissions work. Recorded in the audit trail as recovery-cli.
+permissions work. Recorded in the audit trail as recovery-cli.${member ? '\nThe account is in KIN Global Security: the reset is in its security audit too.' : ''}
 `);
   }
 } catch (err: any) {
