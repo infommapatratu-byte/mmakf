@@ -146,6 +146,14 @@ describe('no menu entry points at a page that does not exist', () => {
         .toContain('EmployeeShell');
     }
   });
+
+  it('keeps the public site\'s 108px section padding off the working screens', () => {
+    // global.css pads every <section> for long marketing pages; on the
+    // workforce pages that opened 200px gaps between short lists.
+    const shell = readFileSync('src/components/EmployeeShell.astro', 'utf8');
+    expect(shell).toContain('.emp-main :global(section) { padding: 0; }');
+    expect(shell).toContain('.emp-main :global(section + section) { border-top: 0; }');
+  });
 });
 
 // ─── PART X, through the navigation ─────────────────────────────────────────

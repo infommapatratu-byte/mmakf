@@ -36,6 +36,12 @@
 //   remain to fill. Time, application volume, shortlists and offers alone
 //   never close a post: it recruits until its headcount joins, or an
 //   authorised person closes it with a reason.
+//
+//   PAY TERMS are said before anyone applies: a post paid by milestone sets
+//   out its milestones, and a post with variable pay sets out how it is earned
+//   (src/lib/hiring/terms.ts). Both are part of the budget check.
+
+import { milestonesOf, milestoneProblems, milestoneTotal, rulesOf, rulesProblems, variableMaxOf } from './terms';
 
 // ─── Levels ─────────────────────────────────────────────────────────────────
 
@@ -151,8 +157,11 @@ export interface PostTerms {
   salaryStatus?: string | null;
   salaryMinMinor?: number | null;
   salaryMaxMinor?: number | null;
+  salaryPeriod?: string | null;
   minAge?: number | null;
   departmentCode?: string | null;
+  /** The pay parts, incentive rules and milestones (vacancies.pay_components; src/lib/hiring/terms.ts). */
+  payComponents?: unknown;
 }
 
 const FEE_WORDS = /\b(?:application|registration|processing|training|joining|security|placement)\s+(?:fees?|charges?|deposits?)\b|\b(?:refundable|security)\s+deposit\b|\bdeposit\s+of\b|\bpay\s+(?:a|the|us|mmakf)\s+(?:fee|deposit|amount)\b/i;
@@ -249,9 +258,19 @@ export function readiness(v: PostTerms, confirmed: Iterable<string>): { ready: b
   if (blank(v.schedule) && v.hoursPerWeek == null) needs.work.push('Give the weekly schedule or hours.');
   if (v.level === 'internship' && blank(v.learningGoals)) needs.work.push('Write the learning goals.');
   if (blank(v.supervisorName) && !v.supervisorUserId) needs.supervision.push('Name the supervisor.');
-  if (v.payKind !== 'unpaid' && v.payKind !== 'milestone') {
+  if (v.payKind === 'milestone') {
+    // An independent contract discloses each milestone's fee, acceptance, revisions and payment; its pay is their total.
+    const ms = milestonesOf(v.payComponents);
+    if (!ms.length || milestoneProblems(ms).length) needs.budget.push('Set out the milestones: each one\'s fee, what makes it accepted, the revisions included and when it is paid.');
+    else if (Number(v.salaryMinMinor ?? v.salaryMaxMinor ?? -1) !== milestoneTotal(ms) || Number(v.salaryMaxMinor ?? v.salaryMinMinor ?? -1) !== milestoneTotal(ms)
+      || (v.salaryPeriod !== undefined && v.salaryPeriod !== 'engagement')) needs.budget.push('The pay is not the milestones\' total: save the milestones again.');
+    else if (v.salaryStatus !== 'approved') needs.budget.push('Approve the pay.');
+  } else if (v.payKind !== 'unpaid') {
     if (v.salaryMinMinor == null && v.salaryMaxMinor == null) needs.budget.push('Enter the pay.');
     else if (v.salaryStatus !== 'approved') needs.budget.push('Approve the pay.');
+    // Variable pay is earned under rules fixed before anyone applies.
+    const rules = rulesOf(v.payComponents);
+    if (variableMaxOf(v.payComponents) && (!rules || rulesProblems(rules).length)) needs.budget.push('Set out how the variable pay is earned: the tasks and their weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.');
   }
   for (const p of complianceProblems(v)) needs.compliance.push(p.text);
   const aspects = READINESS_ASPECTS.map((aspect) => {

@@ -219,6 +219,9 @@ async function restore(path) {
 
   // One transaction: a half-restored federation is worse than none.
   await sql.begin(async (tx) => {
+    // A pay plan already fixed accepts tasks only from a restore, which says so
+    // for this transaction alone (drizzle/0156_hiring_pay_records.sql).
+    await tx`SELECT set_config('mmakf.restoring', 'on', true)`;
     for (const table of envelope.dump.tableOrder) {
       const rows = envelope.dump.tables[table] ?? [];
       if (!rows.length) continue;

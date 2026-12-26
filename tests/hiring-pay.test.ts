@@ -30,7 +30,7 @@ import {
 } from '../src/lib/hiring/pay';
 import { addEvidence, reviewEvidence, evidenceList, evidenceCounts, bandEvidence, minorFrom, heldText, staleApprovals } from '../src/db/pay-evidence';
 import {
-  createCatalogueVacancy, approveSalary, salarySupport, setPayParts, careerVacancy, savePayScale, approvePayScales, payScalesJudged,
+  createCatalogueVacancy, approveSalary, salarySupport, setPayParts, careerVacancy, savePayScale, approvePayScales, payScalesJudged, setIncentiveRules,
 } from '../src/db/recruitment';
 import { publishReady } from './helpers/hiring';
 import { ForbiddenError, type Principal } from '../src/lib/rbac';
@@ -284,15 +284,26 @@ describe('the parts of a post\'s pay', () => {
       .toEqual({ changed: true, approvalUndone: false });
     expect(await setPayParts(db, ctx(recruiter), v.id, { variableMax: '10000', variableBasis: 'Fees collected on time', target: '40000', maxAttainable: '55000', benefits: 'Health cover' }))
       .toEqual({ changed: false, approvalUndone: false });
+    // Variable pay is earned under rules set out before anyone applies (tests/pay-records.test.ts).
+    await setIncentiveRules(db, ctx(recruiter), v.id, {
+      title: ['Fees collected'], weight: ['100'], evidence: ['The fee register'], deadline: ['By the 10th'], credit: ['proportional'],
+      reviewer: 'Head of finance', partlyPercent: '50', latePercent: '80', payout: 'With the salary', payWithinDays: '30', appealDays: '14',
+    });
 
     await publishReady(db, ctx(chief), [v.id]);
     const page = await careerVacancy(db, v.slug);
     expect(page.payParts.map((p: any) => p.label)).toEqual(['Variable pay', 'At target', 'Most you can earn', 'Benefits']);
     expect(page).not.toHaveProperty('payComponents');
 
+    // On the live post, approved pay is changed by someone who can approve it again.
+    await expect(setPayParts(db, ctx(recruiter), v.id, { variableMax: '12000', variableBasis: 'Fees collected on time', target: '40000', maxAttainable: '57000' }))
+      .rejects.toMatchObject({ code: 'approver' });
     // Changing a part undoes the approval: the page says "To be confirmed" and shows no parts until it is approved again.
-    expect(await setPayParts(db, ctx(recruiter), v.id, { variableMax: '12000', variableBasis: 'Fees collected on time', target: '40000', maxAttainable: '57000' }))
+    expect(await setPayParts(db, ctx(chief), v.id, { variableMax: '12000', variableBasis: 'Fees collected on time', target: '40000', maxAttainable: '57000' }))
       .toEqual({ changed: true, approvalUndone: true });
+    // A confirmation is of what the post said when it was given: the budget is confirmed again for the new amounts.
+    const budget = await db.select().from(w.vacancyReadiness).where(eq(w.vacancyReadiness.vacancyId, v.id));
+    expect(budget.filter((r: any) => r.aspect === 'budget').map((r: any) => r.state)).toEqual(['confirmed', 'withdrawn']);
     const after = await careerVacancy(db, v.slug);
     expect(after.salary).toBe('To be confirmed');
     expect(after.payParts).toEqual([]);
@@ -343,7 +354,8 @@ describe('the desk', () => {
   const page = readFileSync('src/pages/admin/hiring.astro', 'utf8');
 
   it('asks for the reason only when a figure is held, and keeps each act behind its permission', () => {
-    expect(page).toContain("await approveSalary(db(), ctx, num('vacancyId')!, get('reason'));");
+    expect(page).toContain("await approveSalary(db(), ctx, num('vacancyId')!, get('reason'), undefined, get('seen'));");
+    expect(page).toContain('<input type="hidden" name="seen" value={payFingerprint(vacancy)} />');
     expect(page).toContain("{backing?.support.state !== 'supported' && (");
     expect(page).toContain("'pay-parts': 'hiring:write', 'evidence-add': 'hiring:write', 'evidence-review': 'hiring:decide',");
     expect(page).toContain('Object.fromEntries(ids.map((i) => [i, get(`reason-${i}`)]))');

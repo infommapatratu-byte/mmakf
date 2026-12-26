@@ -46,10 +46,14 @@ import { formatMinor } from '@/lib/inr';
 import { excelSerialToIso, toCsv } from '@/lib/spreadsheet';
 import { describeDeciders } from './deciders';
 import { INTERNSHIP, experienceFloorMonths, internshipProblems, PREFERRED_MONTHS, UNPAID_NOTICE } from '@/lib/hiring/policy';
-import { publicationCheck, mergeOnPublish, seatCounts, withdrawOpenOffers } from './hiring-lifecycle';
+import { publicationCheck, mergeOnPublish, seatCounts, withdrawOpenOffers, confirmedAspects } from './hiring-lifecycle';
 import { isUniqueViolation } from './pgerror';
 import { bandEvidence, bandsEvidence, judge, heldText, REASON_MIN } from './pay-evidence';
 import { reviewDateFrom, payPartsProblems, payPartsLines, type PayParts, type Support } from '@/lib/hiring/pay';
+import {
+  rulesOf, rulesProblems, rulesLines, milestonesOf, milestoneProblems, milestoneLines, milestoneTotal, variableMaxOf, whole, payTermsKept, hasAmountParts,
+  MAX_TASKS, MAX_MILESTONES, TERM_TEXT_MAX, type IncentiveRules, type MilestoneTerm, type RuleTask,
+} from '@/lib/hiring/terms';
 
 type DB = any;
 
@@ -583,7 +587,9 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
   const lo = minMinor != null && !Number.isNaN(minMinor) ? minMinor : null;
   const hi = maxMinor != null && !Number.isNaN(maxMinor) ? maxMinor : null;
   const anySalary = lo != null || hi != null;
-  if (anySalary && !/^[A-Z]{3}$/.test(currency)) errors.push('Salary currency must be a three-letter code such as INR or USD.');
+  // Checked whenever one is typed, figure or none: a post paid by milestone takes its figure from its milestones, in this currency.
+  const typedCurrency = clean(raw.salary_currency, 12).toUpperCase();
+  if ((anySalary || typedCurrency) && !/^[A-Z]{3}$/.test(typedCurrency || currency)) errors.push('Salary currency must be a three-letter code such as INR or USD.');
   if (lo != null && hi != null && hi < lo) errors.push('Salary to cannot be less than salary from.');
   const period = pick(raw.salary_period, PERIOD_WORDS);
   if (clean(raw.salary_period) && !period) errors.push('Salary period must be month, year, hour, session or engagement.');
@@ -687,7 +693,8 @@ export function validateFields(raw: Record<string, unknown>, onDesk: DepartmentR
     // The wording is refused as it is typed; length and hours are checked above, the rest at publication.
     for (const p of words) if (p.code === 'fees' || p.code === 'guarantee' || p.code === 'experience') errors.push(p.text);
   }
-  if (dept && level && payKind !== 'unpaid') {
+  // A scale is for a paid post's figure: an unpaid post has none, and a post paid by milestone is paid their total.
+  if (dept && level && payKind === 'paid') {
     const scale = scaleFor({ level: String(level), departmentCode: dept.code, international }, scales);
     if (scale) {
       if (!anySalary) {
@@ -871,22 +878,27 @@ export async function removePayScale(db: DB, ctx: AuditContext, id: number) {
 }
 
 /**
- * Give every live post an approved scale covers, and that has no pay yet, the
- * scale's range as its pay — approved, because the scale is.
+ * Give every live paid post an approved scale covers, and that has no pay yet,
+ * the scale's range as its pay — approved, because the scale is. An unpaid post
+ * has no pay, a post paid by milestone is paid their total, and pay with parts,
+ * rules or milestones is approved with them on the post's page: a scale's
+ * approval is of its figure alone, so those are left as they are.
  */
 export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
   assertCanAnywhere(ctx.principal, 'hiring:decide');
   const scales = await approvedScales(db);
   if (!scales.length) return { updated: 0 };
+  const plain = and(notInArray(w.vacancies.status, [...ENDED] as any), eq(w.vacancies.payKind, 'paid'),
+    isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor), isNull(w.vacancies.payComponents));
   const posts: any[] = await db.select({ id: w.vacancies.id, level: w.vacancies.level, international: w.vacancies.international, departmentCode: departments.code })
     .from(w.vacancies).leftJoin(departments, eq(departments.id, w.vacancies.departmentId))
-    .where(and(notInArray(w.vacancies.status, [...ENDED] as any), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)))
+    .where(plain)
     .limit(1000);
   let updated = 0;
   for (const p of posts) {
     const scale = p.level ? scaleFor({ level: p.level, departmentCode: p.departmentCode ?? '', international: !!p.international }, scales) : null;
     if (!scale) continue;
-    await db.update(w.vacancies).set({
+    const done: any[] = await db.update(w.vacancies).set({
       salaryMinMinor: Number(scale.minMinor), salaryMaxMinor: scale.maxMinor != null ? Number(scale.maxMinor) : null,
       salaryCurrency: scale.currency, salaryPeriod: scale.period,
       // The scale was approved, so the salary is: no second approval of the same figure.
@@ -894,8 +906,9 @@ export async function applyScalesToOpenPosts(db: DB, ctx: AuditContext) {
       salaryStatus: 'approved', salaryApprovedByUserId: scale.approvedByUserId ?? null, salaryApprovedAt: scale.approvedAt ? new Date(scale.approvedAt as any) : new Date(),
       salaryReviewBy: scale.reviewBy ?? null, salaryApprovalReason: null,
       updatedAt: new Date(),
-    }).where(and(eq(w.vacancies.id, p.id), isNull(w.vacancies.salaryMinMinor), isNull(w.vacancies.salaryMaxMinor)));
-    updated++;
+    }).where(and(eq(w.vacancies.id, p.id), plain)).returning({ id: w.vacancies.id });
+    // Counted only when it took the figure: a post given pay, parts or another kind a moment ago is left.
+    if (done.length) updated++;
   }
   if (updated) await writeAudit(db, ctx, { entityType: 'pay_scale', entityId: null, action: 'update', newValue: { appliedToPosts: updated } });
   return { updated };
@@ -1045,13 +1058,39 @@ export async function createCatalogueVacancy(db: DB, ctx: AuditContext, raw: Rec
 /** Correct a DRAFT. An approved vacancy is returned to draft first, so a change is never published unapproved. */
 export async function updateDraftVacancy(db: DB, ctx: AuditContext, vacancyId: number, raw: Record<string, unknown>) {
   assertCanAnywhere(ctx.principal, 'hiring:write');
-  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
+  // Locked, as the pay's parts, rules and milestones are when they change
+  // (lockedPost): a correction is checked against the post as it stands.
+  return db.transaction((tx: DB) => correctDraft(tx, ctx, vacancyId, raw));
+}
+
+async function correctDraft(db: DB, ctx: AuditContext, vacancyId: number, raw: Record<string, unknown>) {
+  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).for('update').limit(1);
   if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
   if (v.status !== 'draft') throw new RecruitmentError('stage', 'Only a draft can be corrected. An approver can return this vacancy to draft first.');
   const { fields, errors } = validateFields(raw, await deskDepartments(db), await approvedScales(db));
   if (!fields) throw new RecruitmentError('invalid', errors.join(' '));
   const dupe = await liveDuplicate(db, dedupeKey(fields), vacancyId);
   if (dupe) throw new RecruitmentError('duplicate', `The same post already exists as ${dupe.reference}.`);
+  // The pay's parts, rules and milestones were set for how the post is paid, in
+  // its currency and for its period: a correction keeps them possible, and
+  // meaning what they said.
+  const termsProblem = payTermsKept(v, { payKind: fields.payKind, salaryPeriod: fields.salaryPeriod, salaryCurrency: fields.salaryCurrency });
+  if (termsProblem) throw new RecruitmentError('bad_terms', termsProblem);
+  // A pay scale's approval is of its figure alone: pay that also has parts,
+  // rules or milestones takes the scale's figure as proposed, and is approved
+  // with them on the post's page.
+  if (fields.salaryFromScale && payHasTerms(v)) fields.salaryFromScale = false;
+  const parts = fields.payKind === 'paid' ? storedParts(v) : null;
+  if (parts) {
+    const problems = payPartsProblems({ currency: fields.salaryCurrency, period: fields.salaryPeriod, minMinor: fields.salaryMinMinor, maxMinor: fields.salaryMaxMinor }, parts);
+    if (hasAmountParts(v.payComponents) && fields.salaryMinMinor == null && fields.salaryMaxMinor == null) {
+      problems.unshift('There is no fixed pay to measure them against: enter it.');
+    }
+    if (problems.length) throw new RecruitmentError('bad_pay_parts', `The corrected pay no longer fits its parts: ${problems.join(' ')} Correct the parts first, or the figure.`);
+  }
+  // A post paid by milestone takes its pay from its milestones, whatever the form's salary boxes say.
+  const ms = fields.payKind === 'milestone' ? milestonesOf(v.payComponents) : [];
+  if (ms.length) Object.assign(fields, { salaryMinMinor: milestoneTotal(ms), salaryMaxMinor: milestoneTotal(ms), salaryPeriod: 'engagement', salaryFromScale: false });
   const ids = await departmentIds(db, ctx, [{ code: fields.departmentCode, name: fields.departmentName }]);
   const salaryChanged = Number(v.salaryMinMinor ?? -1) !== Number(fields.salaryMinMinor ?? -1)
     || Number(v.salaryMaxMinor ?? -1) !== Number(fields.salaryMaxMinor ?? -1)
@@ -1537,25 +1576,60 @@ export async function salarySupport(db: DB, vacancyId: number, today: string = i
  * needs a written reason, which is kept with it. Either way the figure is
  * reviewed again in six months.
  */
-export async function approveSalary(db: DB, ctx: AuditContext, vacancyId: number, reason?: unknown, today: string = istToday()) {
+export async function approveSalary(db: DB, ctx: AuditContext, vacancyId: number, reason?: unknown, today: string = istToday(), seen?: unknown) {
   assertCanAnywhere(ctx.principal, 'hiring:decide');
-  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
-  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
-  if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
-  if (v.salaryMinMinor == null && v.salaryMaxMinor == null) throw new RecruitmentError('no_salary', 'There is no salary figure to approve: until there is, the careers page says "To be confirmed".');
-  if (v.salaryStatus === 'approved') return;
-  const { support } = (await salarySupport(db, vacancyId, today))!;
-  const why = clean(reason, 600);
-  if (support.state !== 'supported' && why.length < REASON_MIN) throw new RecruitmentError('pay_held', heldText(support));
-  const reviewBy = reviewDateFrom(today);
-  await db.update(w.vacancies).set({
-    salaryStatus: 'approved', salaryApprovedByUserId: ctx.principal.userId ?? null, salaryApprovedAt: new Date(),
-    salaryApprovalReason: why || null, salaryReviewBy: reviewBy, updatedAt: new Date(),
-  }).where(eq(w.vacancies.id, vacancyId));
-  await writeAudit(db, why ? { ...ctx, reason: why } : ctx, {
-    entityType: 'vacancy', entityId: vacancyId, action: 'approve',
-    newValue: { salaryApproved: true, currency: v.salaryCurrency, minMinor: v.salaryMinMinor, maxMinor: v.salaryMaxMinor, period: v.salaryPeriod, backing: support.state, reviewBy },
+  await db.transaction(async (tx: DB) => {
+    // Locked, so the pay approved is the pay read here; the form's code says it is also the pay the approver read.
+    const [v] = await tx.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).for('update').limit(1);
+    if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+    if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
+    if (v.salaryMinMinor == null && v.salaryMaxMinor == null) throw new RecruitmentError('no_salary', 'There is no salary figure to approve: until there is, the careers page says "To be confirmed".');
+    const saw = clean(seen, 64);
+    if (saw && saw !== payFingerprint(v)) {
+      throw new RecruitmentError('changed', v.salaryStatus === 'approved'
+        ? 'The pay changed after this page was opened, and it has been approved as it reads now. Read it again.'
+        : 'The pay changed after this page was opened. Read it again, then approve it.');
+    }
+    if (v.salaryStatus === 'approved') return;
+    if (v.payKind === 'milestone') {
+      const total = milestoneTotal(milestonesOf(v.payComponents));
+      if (!total) throw new RecruitmentError('out_of_step', 'Set out the milestones first: a post paid by milestone is paid their total.');
+      if (Number(v.salaryMinMinor ?? v.salaryMaxMinor) !== total || Number(v.salaryMaxMinor ?? v.salaryMinMinor) !== total || v.salaryPeriod !== 'engagement') {
+        throw new RecruitmentError('out_of_step', 'The pay is not the milestones\' total: save the milestones again, then approve it.');
+      }
+    }
+    const { support } = (await salarySupport(tx, vacancyId, today))!;
+    const why = clean(reason, 600);
+    if (support.state !== 'supported' && why.length < REASON_MIN) throw new RecruitmentError('pay_held', heldText(support));
+    const reviewBy = reviewDateFrom(today);
+    await tx.update(w.vacancies).set({
+      salaryStatus: 'approved', salaryApprovedByUserId: ctx.principal.userId ?? null, salaryApprovedAt: new Date(),
+      salaryApprovalReason: why || null, salaryReviewBy: reviewBy, updatedAt: new Date(),
+    }).where(eq(w.vacancies.id, vacancyId));
+    await writeAudit(tx, why ? { ...ctx, reason: why } : ctx, {
+      entityType: 'vacancy', entityId: vacancyId, action: 'approve',
+      newValue: { salaryApproved: true, currency: v.salaryCurrency, minMinor: v.salaryMinMinor, maxMinor: v.salaryMaxMinor, period: v.salaryPeriod, backing: support.state, reviewBy },
+    });
   });
+}
+
+/** Keys sorted all the way down, so the same pay always reads the same. */
+const canonical = (x: unknown): unknown => (Array.isArray(x) ? x.map(canonical)
+  : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x as object).sort().map((k) => [k, canonical((x as any)[k])])) : x);
+
+/**
+ * A short code for a post's pay as an approver reads it: how it is paid, the
+ * figure, its currency and period, and its parts, rules and milestones. The
+ * approval form carries it, and approving refuses when the pay no longer matches.
+ */
+export function payFingerprint(v: { payKind?: string | null; salaryMinMinor?: unknown; salaryMaxMinor?: unknown; salaryCurrency?: string | null; salaryPeriod?: string | null; payComponents?: unknown }) {
+  const n = (x: unknown) => (x == null ? null : Number(x));
+  return sha256(JSON.stringify(canonical([v.payKind ?? null, n(v.salaryMinMinor), n(v.salaryMaxMinor), v.salaryCurrency ?? null, v.salaryPeriod ?? null, v.payComponents ?? null]))).slice(0, 24);
+}
+
+/** Whether a post's pay holds parts, rules or milestones as well as its figure. */
+export function payHasTerms(v: { payComponents?: unknown }) {
+  return storedParts(v) != null || rulesOf(v.payComponents) != null || milestonesOf(v.payComponents).length > 0;
 }
 
 // ─── The parts of a post's pay ──────────────────────────────────────────────
@@ -1575,9 +1649,42 @@ export function payPartsOf(v: { payComponents?: unknown }): PayParts {
 
 const partsEmpty = (p: PayParts) => Object.values(p).every((x) => x == null || x === '');
 
+/** The pay periods a plan for variable pay can cover (src/db/pay-records.ts createPlan). */
+const RULE_PERIODS = ['month', 'year'];
+
+/** The post, locked until the transaction ends: its pay's parts, rules and milestones share one column. */
+async function lockedPost(tx: DB, vacancyId: number) {
+  const [v] = await tx.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).for('update').limit(1);
+  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
+  if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
+  return v;
+}
+
+/**
+ * Pay approved or budgeted on a live post is changed by someone who can
+ * approve it again: a change undoes the approval, and the careers page would
+ * say "To be confirmed" while the post still takes applications.
+ */
+async function liveGuard(tx: DB, ctx: AuditContext, v: any) {
+  if (!v.published || v.status !== 'open' || canAnywhere(ctx.principal, 'hiring:decide')) return;
+  const budgeted = (await confirmedAspects(tx, [v.id])).get(v.id)?.has('budget') ?? false;
+  if (v.salaryStatus === 'approved' || budgeted) {
+    throw new RecruitmentError('approver', 'This post is live with its pay approved, so its pay is changed by someone who can approve it again, such as an HR officer.');
+  }
+}
+
+/** A confirmation is of what the post said when it was given: a changed amount withdraws the budget's. */
+async function withdrawBudget(tx: DB, ctx: AuditContext, vacancyId: number, note: string) {
+  if (!(await confirmedAspects(tx, [vacancyId])).get(vacancyId)?.has('budget')) return false;
+  await tx.insert(w.vacancyReadiness).values({
+    vacancyId, aspect: 'budget', state: 'withdrawn', note, actorUserId: ctx.principal.userId ?? null, actorLabel: ctx.principal.label,
+  });
+  return true;
+}
+
 /** The lines the post's page shows under its pay: only for a paid post whose pay is approved. */
 export function publicPayParts(v: { payKind?: string | null; salaryStatus?: string | null; salaryCurrency?: string | null; salaryPeriod?: string | null; payComponents?: unknown }) {
-  if (v.payKind === 'unpaid' || v.salaryStatus !== 'approved') return [];
+  if (v.payKind !== 'paid' || v.salaryStatus !== 'approved') return [];
   return payPartsLines(v.salaryCurrency || 'INR', v.salaryPeriod && v.salaryPeriod in PERIOD_WORDS ? v.salaryPeriod : '', payPartsOf(v));
 }
 
@@ -1586,45 +1693,225 @@ export function publicPayParts(v: { payKind?: string | null; salaryStatus?: stri
  * of 25 December 2026, Compensation): variable pay from zero and what it is
  * paid for, commission, benefits, the figure at target and the most the post
  * can earn, in the post's own currency and period. They are part of the pay:
- * changing them undoes its approval, as changing the figure does.
+ * changing them undoes its approval, as changing the figure does, and on a
+ * live post whose pay is approved only someone who can approve it changes them.
  */
 export async function setPayParts(db: DB, ctx: AuditContext, vacancyId: number, input: {
   variableMax?: unknown; variableBasis?: unknown; commission?: unknown; benefits?: unknown; target?: unknown; maxAttainable?: unknown;
 }) {
   assertCanAnywhere(ctx.principal, 'hiring:write');
-  const [v] = await db.select().from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).limit(1);
-  if (!v) throw new RecruitmentError('not_found', 'No such vacancy.');
-  if ((ENDED as readonly string[]).includes(v.status)) throw new RecruitmentError('stage', 'This vacancy has ended.');
-  if (v.payKind === 'unpaid') throw new RecruitmentError('bad_pay_parts', 'An unpaid post has no pay to divide into parts.');
-  const amount = (x: unknown, what: string) => {
-    const m = majorToMinor(x);
-    if (m != null && Number.isNaN(m)) throw new RecruitmentError('bad_pay_parts', `The ${what} is not an amount: write digits, such as 5000.`);
-    return m;
+  return db.transaction(async (tx: DB) => {
+    const v = await lockedPost(tx, vacancyId);
+    if (v.payKind !== 'paid') {
+      throw new RecruitmentError('bad_pay_parts', v.payKind === 'milestone' ? 'A post paid by milestone is paid its milestones\' fees, so its pay has no other parts.' : 'An unpaid post has no pay to divide into parts.');
+    }
+    const amount = (x: unknown, what: string) => {
+      const m = majorToMinor(x);
+      if (m != null && Number.isNaN(m)) throw new RecruitmentError('bad_pay_parts', `The ${what} is not an amount: write digits, such as 5000.`);
+      return m;
+    };
+    const parts: PayParts = {
+      variableMaxMinor: amount(input.variableMax, 'variable pay'),
+      variableBasis: cleanText(input.variableBasis, PART_TEXT_MAX) || null,
+      commission: cleanText(input.commission, PART_TEXT_MAX) || null,
+      benefits: cleanText(input.benefits, PART_TEXT_MAX) || null,
+      targetMinor: amount(input.target, 'pay at target'),
+      maxAttainableMinor: amount(input.maxAttainable, 'most the post can earn'),
+    };
+    const hasFigure = v.salaryMinMinor != null || v.salaryMaxMinor != null;
+    const problems = payPartsProblems({ currency: v.salaryCurrency, period: v.salaryPeriod, minMinor: v.salaryMinMinor == null ? null : Number(v.salaryMinMinor), maxMinor: v.salaryMaxMinor == null ? null : Number(v.salaryMaxMinor) }, parts);
+    if ((parts.targetMinor != null || parts.maxAttainableMinor != null || parts.variableMaxMinor != null) && !hasFigure) {
+      problems.unshift('Enter the fixed pay first: the other parts are measured against it.');
+    }
+    const variable = (parts.variableMaxMinor ?? 0) > 0;
+    // Variable pay is shared out one pay period at a time, under rules set out with the post.
+    if (variable && hasFigure && !RULE_PERIODS.includes(String(v.salaryPeriod ?? ''))) {
+      problems.push('Variable pay is earned a month or a year at a time, so it needs fixed pay given by the month or the year.');
+    }
+    if (!variable && variableMaxOf(v.payComponents) && rulesOf(v.payComponents)) {
+      problems.push('This post sets out rules for sharing out its variable pay. Remove them first, under “How the variable pay is earned”, then take the variable pay off.');
+    }
+    if (problems.length) throw new RecruitmentError('bad_pay_parts', problems.join(' '));
+    const next = partsEmpty(parts) ? null : parts;
+    const before = storedParts(v);
+    if (JSON.stringify(before) === JSON.stringify(next)) return { changed: false, approvalUndone: false };
+    await liveGuard(tx, ctx, v);
+    const approvalUndone = v.salaryStatus === 'approved';
+    const amounts = (p: PayParts | null) => JSON.stringify([p?.variableMaxMinor ?? null, p?.targetMinor ?? null, p?.maxAttainableMinor ?? null]);
+    const budgetUndone = amounts(before) !== amounts(next)
+      && await withdrawBudget(tx, ctx, vacancyId, 'The variable pay, the pay at target or the most the post can earn changed: confirm the budget again.');
+    await tx.update(w.vacancies).set({
+      payComponents: withTerms(next, v.payComponents),
+      ...(approvalUndone ? UNAPPROVED : {}),
+      updatedAt: new Date(),
+    }).where(eq(w.vacancies.id, vacancyId));
+    await writeAudit(tx, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { payParts: before }, newValue: { payParts: next, salaryReset: approvalUndone, budgetUndone } });
+    return { changed: true, approvalUndone };
+  });
+}
+
+/** What undoing a pay approval sets: the figure stays, proposed again. */
+const UNAPPROVED = { salaryStatus: 'proposed', salaryApprovedByUserId: null, salaryApprovedAt: null, salaryApprovalReason: null, salaryReviewBy: null } as const;
+
+/** The post's stored parts, or null when it has none. */
+const storedParts = (v: { payComponents?: unknown }): PayParts | null => (v.payComponents && !partsEmpty(payPartsOf(v)) ? payPartsOf(v) : null);
+
+/**
+ * vacancies.pay_components as stored: the pay parts, with the post's incentive
+ * rules and milestones kept beside them. A key left out of `terms` keeps its
+ * stored value, so setting one never drops the others.
+ */
+function withTerms(parts: PayParts | null, stored: unknown, terms: { incentive?: IncentiveRules | null; milestones?: MilestoneTerm[] } = {}) {
+  const incentive = 'incentive' in terms ? terms.incentive : rulesOf(stored);
+  const milestones = 'milestones' in terms ? terms.milestones : milestonesOf(stored);
+  const out: Record<string, unknown> = { ...(parts ?? {}) };
+  if (incentive) out.incentive = incentive;
+  if (milestones?.length) out.milestones = milestones;
+  return Object.keys(out).length ? out : null;
+}
+
+type FormColumn = unknown[] | undefined;
+const cell = (a: FormColumn, i: number) => (Array.isArray(a) ? a[i] : undefined);
+const rowsIn = (...cols: FormColumn[]) => Math.max(0, ...cols.map((a) => (Array.isArray(a) ? a.length : 0)));
+
+/**
+ * Set how a post's variable pay is earned (owner's specification of 25
+ * December 2026: "Define task weights, evidence, deadlines, reviewer, partial
+ * credit, quality and payout rules in advance"). The rules are part of the
+ * pay: changing them undoes its approval, and the job page shows them once
+ * the pay is approved. Clearing them takes them off, and the publication
+ * gate asks for them again while the post has variable pay.
+ */
+export async function setIncentiveRules(db: DB, ctx: AuditContext, vacancyId: number, input: {
+  title?: unknown[]; weight?: unknown[]; evidence?: unknown[]; deadline?: unknown[]; credit?: unknown[];
+  reviewer?: unknown; partlyPercent?: unknown; latePercent?: unknown; payout?: unknown; payWithinDays?: unknown; appealDays?: unknown;
+  clear?: boolean;
+}) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  return db.transaction(async (tx: DB) => {
+    const v = await lockedPost(tx, vacancyId);
+    if (v.payKind !== 'paid') throw new RecruitmentError('bad_terms', v.payKind === 'milestone' ? 'A post paid by milestone sets out its milestones instead.' : 'An unpaid post has no variable pay.');
+    let rules: IncentiveRules | null = null;
+    if (!input.clear) {
+      if (!variableMaxOf(v.payComponents)) throw new RecruitmentError('bad_terms', 'Set the variable pay first, under the parts of the pay: these rules share it out.');
+      // Each person's plan covers one of the post's pay periods.
+      if (!RULE_PERIODS.includes(String(v.salaryPeriod ?? ''))) throw new RecruitmentError('bad_terms', 'The rules share out variable pay a month or a year at a time: give the fixed pay by the month or the year first.');
+      const tasks: RuleTask[] = [];
+      for (let i = 0; i < rowsIn(input.title, input.weight, input.evidence, input.deadline); i++) {
+        const title = cleanText(cell(input.title, i), 160);
+        const weight = cleanText(cell(input.weight, i), 12);
+        const evidence = cleanText(cell(input.evidence, i), TERM_TEXT_MAX);
+        const deadline = cleanText(cell(input.deadline, i), 160);
+        if (!title && !weight && !evidence && !deadline) continue;
+        tasks.push({ title, weight: whole(weight), evidence, deadline, credit: cell(input.credit, i) === 'proportional' ? 'proportional' : 'none' });
+      }
+      if (tasks.length > MAX_TASKS) throw new RecruitmentError('bad_terms', `At most ${MAX_TASKS} tasks.`);
+      rules = rulesOf({ incentive: {
+        tasks, reviewer: cleanText(input.reviewer, 160), payout: cleanText(input.payout, TERM_TEXT_MAX),
+        partlyPercent: whole(cleanText(input.partlyPercent, 12)), latePercent: whole(cleanText(input.latePercent, 12)),
+        payWithinDays: whole(cleanText(input.payWithinDays, 12)), appealDays: whole(cleanText(input.appealDays, 12)),
+      } })!;
+      const problems = rulesProblems(rules);
+      if (problems.length) throw new RecruitmentError('bad_terms', problems.join(' '));
+    }
+    const before = rulesOf(v.payComponents);
+    if (JSON.stringify(before) === JSON.stringify(rules)) return { changed: false, approvalUndone: false };
+    // Rules with no variable pay to share out are shown nowhere, so taking them off changes nothing anyone was told.
+    const shown = variableMaxOf(v.payComponents) != null;
+    if (shown) await liveGuard(tx, ctx, v);
+    const approvalUndone = shown && v.salaryStatus === 'approved';
+    await tx.update(w.vacancies).set({
+      payComponents: withTerms(storedParts(v), v.payComponents, { incentive: rules }),
+      ...(approvalUndone ? UNAPPROVED : {}),
+      updatedAt: new Date(),
+    }).where(eq(w.vacancies.id, vacancyId));
+    await writeAudit(tx, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { incentive: before }, newValue: { incentive: rules, salaryReset: approvalUndone } });
+    return { changed: true, approvalUndone };
+  });
+}
+
+/**
+ * Set an independent contract's milestones (owner's specification of 25
+ * December 2026: "For genuine independent contracts disclose milestone fees,
+ * acceptance, revisions and settlement"). Their total becomes the post's pay,
+ * for the engagement and in the post's currency, proposed again for approval.
+ * A contract keeps the milestones its offer was made on (job_offers.pay_terms):
+ * a later change is for later hires.
+ */
+export async function setMilestones(db: DB, ctx: AuditContext, vacancyId: number, input: {
+  title?: unknown[]; fee?: unknown[]; acceptance?: unknown[]; revisions?: unknown[]; reviewDays?: unknown[]; payWithinDays?: unknown[];
+}) {
+  assertCanAnywhere(ctx.principal, 'hiring:write');
+  return db.transaction(async (tx: DB) => {
+    const v = await lockedPost(tx, vacancyId);
+    if (v.payKind !== 'milestone') throw new RecruitmentError('bad_terms', 'Only a post paid by milestone has milestones. Change how it is paid first.');
+    // The fees are paid in the post's currency, and each contract's records carry it.
+    if (!/^[A-Z]{3}$/.test(v.salaryCurrency || 'INR')) {
+      throw new RecruitmentError('bad_terms', `The post's currency, “${v.salaryCurrency}”, is not a three-letter code such as INR or USD. Correct it on the post, then set out the milestones.`);
+    }
+    const rows: any[] = [];
+    const problems: string[] = [];
+    const badFee = new Set<string>();
+    for (let i = 0; i < rowsIn(input.title, input.fee, input.acceptance); i++) {
+      const title = cleanText(cell(input.title, i), 160);
+      const feeText = cleanText(cell(input.fee, i), 30);
+      const acceptance = cleanText(cell(input.acceptance, i), TERM_TEXT_MAX);
+      if (!title && !feeText && !acceptance) continue;
+      const fee = majorToMinor(feeText);
+      if (fee != null && Number.isNaN(fee)) {
+        problems.push(`Milestone ${rows.length + 1}: the fee is not an amount: write digits, such as 40000.`);
+        badFee.add(`Milestone ${rows.length + 1}: enter its fee.`);
+      }
+      rows.push({ title, feeMinor: fee == null || Number.isNaN(fee) ? Number.NaN : fee, acceptance,
+        revisions: whole(cleanText(cell(input.revisions, i), 12)), reviewDays: whole(cleanText(cell(input.reviewDays, i), 12)), payWithinDays: whole(cleanText(cell(input.payWithinDays, i), 12)) });
+    }
+    if (rows.length > MAX_MILESTONES) throw new RecruitmentError('bad_terms', `At most ${MAX_MILESTONES} milestones.`);
+    const milestones = milestonesOf({ milestones: rows });
+    if (milestones.length) problems.push(...milestoneProblems(milestones).filter((p) => !badFee.has(p)));
+    if (problems.length) throw new RecruitmentError('bad_terms', problems.join(' '));
+    const before = milestonesOf(v.payComponents);
+    const total = milestoneTotal(milestones);
+    // The post's pay is its milestones' total, for the engagement: saving them puts it in step, even when they are unchanged.
+    const inStep = total
+      ? Number(v.salaryMinMinor ?? -1) === total && Number(v.salaryMaxMinor ?? -1) === total && v.salaryPeriod === 'engagement'
+      : v.salaryMinMinor == null && v.salaryMaxMinor == null;
+    const termsChanged = JSON.stringify(before) !== JSON.stringify(milestones) || !inStep;
+    // A post paid by milestone is paid their fees and nothing else: pay parts or rules kept from when it was paid otherwise are dropped.
+    const dropped = { payParts: storedParts(v), incentive: rulesOf(v.payComponents) };
+    const dropping = dropped.payParts != null || dropped.incentive != null;
+    if (!termsChanged && !dropping) return { changed: false, approvalUndone: false, totalMinor: total };
+    if (termsChanged) await liveGuard(tx, ctx, v);
+    const approvalUndone = termsChanged && v.salaryStatus === 'approved';
+    const budgetUndone = !inStep && await withdrawBudget(tx, ctx, vacancyId,
+      `The pay changed to the milestones' total, ${total ? `${money(total, v.salaryCurrency || 'INR')} for the engagement` : 'nothing'}: confirm the budget again.`);
+    await tx.update(w.vacancies).set({
+      payComponents: withTerms(null, null, { incentive: null, milestones }),
+      ...(termsChanged ? {
+        salaryMinMinor: total || null, salaryMaxMinor: total || null, salaryPeriod: total ? 'engagement' : v.salaryPeriod,
+        ...UNAPPROVED, salaryStatus: total ? 'proposed' : 'to_be_confirmed',
+      } : {}),
+      updatedAt: new Date(),
+    }).where(eq(w.vacancies.id, vacancyId));
+    await writeAudit(tx, ctx, {
+      entityType: 'vacancy', entityId: vacancyId, action: 'update',
+      oldValue: { milestones: before, ...(dropping ? { dropped } : {}) },
+      newValue: { milestones, totalMinor: total, salaryReset: approvalUndone, budgetUndone },
+    });
+    return { changed: true, approvalUndone, totalMinor: total };
+  });
+}
+
+/** The job page's lines for how the pay is earned: only for a paid post whose pay is approved. */
+export function publicPayTerms(v: { payKind?: string | null; salaryStatus?: string | null; salaryCurrency?: string | null; salaryPeriod?: string | null; payComponents?: unknown }) {
+  const none = { incentive: [] as Array<{ label: string; text: string }>, milestones: [] as Array<{ label: string; text: string }> };
+  if (v.payKind === 'unpaid' || v.salaryStatus !== 'approved') return none;
+  const currency = v.salaryCurrency || 'INR';
+  const rules = rulesOf(v.payComponents);
+  const max = variableMaxOf(v.payComponents);
+  return {
+    incentive: v.payKind === 'paid' && rules && max ? rulesLines(rules, currency, v.salaryPeriod && v.salaryPeriod in PERIOD_WORDS ? v.salaryPeriod : '', max) : [],
+    milestones: v.payKind === 'milestone' ? milestoneLines(milestonesOf(v.payComponents), currency) : [],
   };
-  const parts: PayParts = {
-    variableMaxMinor: amount(input.variableMax, 'variable pay'),
-    variableBasis: cleanText(input.variableBasis, PART_TEXT_MAX) || null,
-    commission: cleanText(input.commission, PART_TEXT_MAX) || null,
-    benefits: cleanText(input.benefits, PART_TEXT_MAX) || null,
-    targetMinor: amount(input.target, 'pay at target'),
-    maxAttainableMinor: amount(input.maxAttainable, 'most the post can earn'),
-  };
-  const problems = payPartsProblems({ currency: v.salaryCurrency, period: v.salaryPeriod, minMinor: v.salaryMinMinor == null ? null : Number(v.salaryMinMinor), maxMinor: v.salaryMaxMinor == null ? null : Number(v.salaryMaxMinor) }, parts);
-  if ((parts.targetMinor != null || parts.maxAttainableMinor != null || parts.variableMaxMinor != null) && v.salaryMinMinor == null && v.salaryMaxMinor == null) {
-    problems.unshift('Enter the fixed pay first: the other parts are measured against it.');
-  }
-  if (problems.length) throw new RecruitmentError('bad_pay_parts', problems.join(' '));
-  const next = partsEmpty(parts) ? null : parts;
-  const before = v.payComponents ? payPartsOf(v) : null;
-  if (JSON.stringify(before && partsEmpty(before) ? null : before) === JSON.stringify(next)) return { changed: false, approvalUndone: false };
-  const approvalUndone = v.salaryStatus === 'approved';
-  await db.update(w.vacancies).set({
-    payComponents: next,
-    ...(approvalUndone ? { salaryStatus: 'proposed', salaryApprovedByUserId: null, salaryApprovedAt: null, salaryApprovalReason: null, salaryReviewBy: null } : {}),
-    updatedAt: new Date(),
-  }).where(eq(w.vacancies.id, vacancyId));
-  await writeAudit(db, ctx, { entityType: 'vacancy', entityId: vacancyId, action: 'update', oldValue: { payParts: before }, newValue: { payParts: next, salaryReset: approvalUndone } });
-  return { changed: true, approvalUndone };
 }
 
 /** Set a vacancy's own stages (kept in the catalogue's order; the first and last stages always stay). */
@@ -1955,6 +2242,7 @@ export async function careerVacancy(db: DB, slug: string) {
   if (!r) return null;
   // The parts of the pay, in words, once the pay is approved; the stored parts never leave this function.
   const payParts = publicPayParts(r);
+  const payTerms = publicPayTerms(r);
   delete (r as any).payComponents;
   const seats = await seatCounts(db, [r.id]);
   // The approved pay as figures, for the page's JobPosting markup (Google for
@@ -1963,7 +2251,7 @@ export async function careerVacancy(db: DB, slug: string) {
   const schemaPay = r.payKind !== 'unpaid' && r.salaryStatus === 'approved' && r.salaryMinMinor != null && r.salaryCurrency && r.salaryPeriod
     ? { currency: String(r.salaryCurrency), min: Number(r.salaryMinMinor) / 100, max: Number(r.salaryMaxMinor ?? r.salaryMinMinor) / 100, period: String(r.salaryPeriod) }
     : null;
-  return { ...publicRow(r, seats.get(r.id)), schemaPay, payParts };
+  return { ...publicRow(r, seats.get(r.id)), schemaPay, payParts, payTerms };
 }
 
 /**

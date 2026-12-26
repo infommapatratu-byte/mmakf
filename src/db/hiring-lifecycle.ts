@@ -32,6 +32,7 @@ import { writeAudit, type AuditContext } from './federation';
 import { assertCanAnywhere, canAnywhere, ForbiddenError, type Principal } from '@/lib/rbac';
 import { publish } from '@/lib/domain-events';
 import { raisedBy } from './pgerror';
+import { milestonesOf, milestoneTotal, payTermsKept } from '@/lib/hiring/terms';
 import {
   READINESS_ASPECTS, ASPECT_LABEL, INTERNSHIP, readiness, seatSummary, complianceProblems, isLevel,
   type Aspect, type PostTerms, type Seats,
@@ -71,8 +72,9 @@ export function termsOf(v: any, departmentCode?: string | null): PostTerms {
     durationMinMonths: v.durationMinMonths, durationMaxMonths: v.durationMaxMonths, hoursPerWeek: v.hoursPerWeek,
     trainingHoursPerWeek: v.trainingHoursPerWeek, learningGoals: v.learningGoals, schedule: v.schedule,
     acceptanceCriteria: v.acceptanceCriteria, supervisorName: v.supervisorName, supervisorUserId: v.supervisorUserId,
-    salaryStatus: v.salaryStatus, salaryMinMinor: v.salaryMinMinor, salaryMaxMinor: v.salaryMaxMinor,
+    salaryStatus: v.salaryStatus, salaryMinMinor: v.salaryMinMinor, salaryMaxMinor: v.salaryMaxMinor, salaryPeriod: v.salaryPeriod,
     minAge: v.minAge, departmentCode: departmentCode ?? v.departmentCode ?? null,
+    payComponents: v.payComponents,
   };
 }
 
@@ -239,6 +241,16 @@ const FIELD_ASPECTS: Record<string, Aspect[]> = {
  */
 export async function setPostTerms(db: DB, ctx: AuditContext, vacancyId: number, raw: Record<string, unknown>) {
   assertCanAnywhere(ctx.principal, 'hiring:write');
+  // Locked, as the pay's parts, rules and milestones are when they change
+  // (src/db/recruitment.ts lockedPost): how the post is paid and what its pay
+  // holds are read and written together. loadPost's join cannot take the lock.
+  return db.transaction(async (tx: DB) => {
+    await tx.select({ id: w.vacancies.id }).from(w.vacancies).where(eq(w.vacancies.id, vacancyId)).for('update');
+    return postTerms(tx, ctx, vacancyId, raw);
+  });
+}
+
+async function postTerms(db: DB, ctx: AuditContext, vacancyId: number, raw: Record<string, unknown>) {
   const v = await loadPost(db, vacancyId);
   if ((ENDED as readonly string[]).includes(v.status)) throw new HiringError('ended', 'This post has ended; reopen it first.');
   const errors: string[] = [];
@@ -278,6 +290,10 @@ export async function setPostTerms(db: DB, ctx: AuditContext, vacancyId: number,
   if (after.durationMinMonths != null && after.durationMaxMonths != null && after.durationMinMonths > after.durationMaxMonths) errors.push('The shortest length cannot be longer than the longest.');
   if (after.trainingHoursPerWeek != null && after.hoursPerWeek != null && after.trainingHoursPerWeek >= after.hoursPerWeek) errors.push('Training is part of the weekly hours, so it must be fewer than them.');
   if (next.payKind === 'unpaid' && after.level !== 'internship' && after.level !== 'volunteer') errors.push('Only an internship or a volunteer post can be unpaid.');
+  if (next.payKind && next.payKind !== v.payKind) {
+    const kept = payTermsKept(v, { payKind: next.payKind as string });
+    if (kept) errors.push(kept);
+  }
   if (next.payKind === 'unpaid' && v.payKind !== 'unpaid') {
     const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(w.jobApplications).where(eq(w.jobApplications.vacancyId, vacancyId));
     if (Number(n) > 0) errors.push('People have applied to this post on paid terms, so it stays paid. Make a new unpaid listing instead.');
@@ -292,15 +308,33 @@ export async function setPostTerms(db: DB, ctx: AuditContext, vacancyId: number,
   if (errors.length) throw new HiringError('invalid', errors.join(' '));
   const changed = Object.keys(next).filter((k) => String((v as any)[k] ?? '') !== String(next[k] ?? ''));
   if (!changed.length) return { changed: [] as string[] };
+  // How a post is paid is part of its pay, and an approval is of the pay as it
+  // was paid then: changing it undoes the approval. A post paid by milestone is
+  // paid their total, for the engagement, and has no figure until they are set
+  // out (as src/db/recruitment.ts setMilestones keeps it); an unpaid post has no
+  // pay at all.
+  const kindChanged = changed.includes('payKind');
+  const unapproved = { salaryStatus: 'proposed', salaryApprovedByUserId: null, salaryApprovedAt: null, salaryApprovalReason: null, salaryReviewBy: null };
+  const hadFigure = v.salaryMinMinor != null || v.salaryMaxMinor != null;
+  const total = kindChanged && next.payKind === 'milestone' ? milestoneTotal(milestonesOf(v.payComponents)) : 0;
+  let pay: Record<string, unknown> | null = null;
+  if (kindChanged && (next.payKind === 'unpaid' || (next.payKind === 'milestone' && !total))) {
+    if (hadFigure || v.salaryStatus !== 'to_be_confirmed') pay = { salaryMinMinor: null, salaryMaxMinor: null, ...unapproved, salaryStatus: 'to_be_confirmed' };
+  } else if (total && (Number(v.salaryMinMinor ?? -1) !== total || Number(v.salaryMaxMinor ?? -1) !== total || v.salaryPeriod !== 'engagement')) {
+    pay = { salaryMinMinor: total, salaryMaxMinor: total, salaryPeriod: 'engagement', ...unapproved };
+  } else if (kindChanged && v.salaryStatus === 'approved') {
+    pay = { ...unapproved };
+  }
+  const payUndone = pay != null && v.salaryStatus === 'approved';
   // A confirmation is of what the post said when it was given.
   const touched = [...new Set(changed.flatMap((k) => FIELD_ASPECTS[k] ?? []))];
   const done = (await confirmedAspects(db, [vacancyId])).get(vacancyId) ?? new Set();
   const undo = touched.filter((a) => done.has(a));
   // Terms an approver confirmed on a live post are changed by an approver.
-  if (undo.length && v.published && v.status === 'open' && !canAnywhere(ctx.principal, 'hiring:decide')) {
+  if ((undo.length || payUndone) && v.published && v.status === 'open' && !canAnywhere(ctx.principal, 'hiring:decide')) {
     throw new HiringError('approver', 'This post is live with these terms confirmed, so they are changed by someone who can confirm them again, such as an HR officer.');
   }
-  await db.update(w.vacancies).set({ ...next, updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
+  await db.update(w.vacancies).set({ ...next, ...(pay ?? {}), updatedAt: new Date() }).where(eq(w.vacancies.id, vacancyId));
   if (undo.length) {
     await db.insert(w.vacancyReadiness).values(undo.map((aspect) => ({
       vacancyId, aspect, state: 'withdrawn', note: `The post's ${changed.join(', ')} changed: confirm again.`,
@@ -309,8 +343,14 @@ export async function setPostTerms(db: DB, ctx: AuditContext, vacancyId: number,
   }
   await writeAudit(db, ctx, {
     entityType: 'vacancy', entityId: vacancyId, action: 'update',
-    oldValue: Object.fromEntries(changed.map((k) => [k, (v as any)[k] ?? null])),
-    newValue: { ...Object.fromEntries(changed.map((k) => [k, next[k] ?? null])), reference: v.reference, confirmationsUndone: undo },
+    oldValue: {
+      ...Object.fromEntries(changed.map((k) => [k, (v as any)[k] ?? null])),
+      ...(pay ? { salary: { minMinor: v.salaryMinMinor ?? null, maxMinor: v.salaryMaxMinor ?? null, period: v.salaryPeriod ?? null, status: v.salaryStatus } } : {}),
+    },
+    newValue: {
+      ...Object.fromEntries(changed.map((k) => [k, next[k] ?? null])), reference: v.reference, confirmationsUndone: undo,
+      ...(pay ? { payFromMilestones: total || null, salaryReset: payUndone, salaryCleared: hadFigure && pay.salaryMinMinor === null } : {}),
+    },
   });
   return { changed, undone: undo };
 }

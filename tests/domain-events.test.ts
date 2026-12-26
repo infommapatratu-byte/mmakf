@@ -649,13 +649,15 @@ describe('public projection', () => {
       payload: {
         competitionId: 32, categoryId: 9, supersedesResultId: 4,
         correctedAt: '2026-03-02T10:00:00.000Z',
-        placings: [{ place: 1, personId: 777, medicalNote: 'withdrew, concussion' }],
+        // An id no timestamp or counter in the feed can contain by chance (a three-digit
+        // id once matched the milliseconds of occurredAt).
+        placings: [{ place: 1, personId: 918_273_645, medicalNote: 'withdrew, concussion' }],
       },
     });
 
     const feed = await publicFeed(db, { sinceId: base });
     const serialised = JSON.stringify(feed);
-    for (const secret of ['medicalNote', 'concussion', 'personId', '777']) {
+    for (const secret of ['medicalNote', 'concussion', 'personId', '918273645']) {
       expect(serialised, secret).not.toContain(secret);
     }
     expect(feed[0].withheld).toEqual(['placings']);

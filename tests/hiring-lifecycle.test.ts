@@ -169,7 +169,7 @@ describe('the publication gate', () => {
       supervisor_name: 'Meera Shah', acceptance_criteria: 'The books reconcile every month.', schedule: 'Monday to Friday, 09:30 to 17:30.',
     });
     await expect(confirmReadiness(db, ctx(recruiter), v.id, 'supervision')).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(confirmReadiness(db, ctx(approver), v.id, 'budget')).rejects.toMatchObject({ code: 'not_ready', message: /Approve the pay/ });
+    await expect(confirmReadiness(db, ctx(approver), v.id, 'budget')).rejects.toMatchObject({ code: 'not_ready', message: expect.stringMatching(/Approve the pay/) });
     await approveSalary(db, ctx(approver), v.id, 'Approved before market evidence was gathered for Finance.');
     for (const a of ['work', 'supervision', 'budget', 'compliance']) await confirmReadiness(db, ctx(approver), v.id, a);
 
@@ -199,19 +199,19 @@ describe('the publication gate', () => {
 
   it('refuses terms an internship cannot have, and an unpaid job', async () => {
     const v = await internship();
-    await expect(setPostTerms(db, ctx(), v.id, { hours_per_week: '30' })).rejects.toMatchObject({ code: 'invalid', message: /exactly 40 hours/ });
-    await expect(setPostTerms(db, ctx(), v.id, { duration_max_months: '9' })).rejects.toMatchObject({ code: 'invalid', message: /3 to 6 months/ });
+    await expect(setPostTerms(db, ctx(), v.id, { hours_per_week: '30' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/exactly 40 hours/) });
+    await expect(setPostTerms(db, ctx(), v.id, { duration_max_months: '9' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/3 to 6 months/) });
     await expect(setPostTerms(db, ctx(), v.id, { training_hours_per_week: '40', hours_per_week: '40' })).rejects.toMatchObject({ code: 'invalid' });
     const job = await post({ state: 'Bihar' });
-    await expect(setPostTerms(db, ctx(), job.id, { pay_kind: 'unpaid' })).rejects.toMatchObject({ code: 'invalid', message: /Only an internship or a volunteer post/ });
+    await expect(setPostTerms(db, ctx(), job.id, { pay_kind: 'unpaid' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/Only an internship or a volunteer post/) });
   });
 
   it('lets no edit bring in a breach of the rules, and a change to the schedule is checked again for compliance', async () => {
     const v = await internship();
     await expect(setPostTerms(db, ctx(), v.id, { schedule: 'Weekdays. A refundable security deposit is taken on joining.' }))
-      .rejects.toMatchObject({ code: 'invalid', message: /fee, charge or deposit/ });
+      .rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/fee, charge or deposit/) });
     await expect(setPostTerms(db, ctx(), v.id, { learning_goals: 'Learn: receipts. A guaranteed job at the end.' }))
-      .rejects.toMatchObject({ code: 'invalid', message: /never guarantees employment/ });
+      .rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/never guarantees employment/) });
     expect((await reload(v.id)).schedule).toBe('40 hours a week, in slots agreed with your supervisor.');
     const r = await setPostTerms(db, ctx(), v.id, { schedule: 'Weekdays, 10:00 to 18:00, agreed with your supervisor.' });
     expect(r.undone).toEqual(['work', 'compliance']);
@@ -349,7 +349,7 @@ describe('seats', () => {
     const next = await applicant(v.slug);
     // Someone still in their seat, or who left another post, is not replaced here.
     for (const id of [stayer.employment.id, elsewhere.employment.id]) {
-      await expect(offer(next.id, { replacementForEmploymentId: id })).rejects.toMatchObject({ code: 'bad_input', message: /held a seat on this post and has left/ });
+      await expect(offer(next.id, { replacementForEmploymentId: id })).rejects.toMatchObject({ code: 'bad_input', message: expect.stringMatching(/held a seat on this post and has left/) });
     }
     const o = await offer(next.id, { replacementForEmploymentId: first.employment.id });
     expect(o.replacementForEmploymentId).toBe(first.employment.id);
@@ -370,14 +370,14 @@ describe('seats', () => {
     await endEmployment(db, ctx(), first.employment.id, { exitReason: 'resigned' });
     expect(await reload(v.id)).toMatchObject({ status: 'closed', closedManually: true, closedReason: 'The budget for the second seat was withdrawn.' });
     // A closed post makes no new offer.
-    await expect(offer(waiting.id)).rejects.toMatchObject({ code: 'bad_state', message: /not recruiting/ });
+    await expect(offer(waiting.id)).rejects.toMatchObject({ code: 'bad_state', message: expect.stringMatching(/not recruiting/) });
   });
 
   it('never shrinks below the seats joined or reserved, and always records why', async () => {
     const v = await post({ openings: '3' });
     await offer((await applicant(v.slug)).id);
     await offer((await applicant(v.slug)).id);
-    await expect(resizeVacancy(db, ctx(), v.id, '1', 'Fewer seats funded.')).rejects.toMatchObject({ code: 'invalid', message: /at least 2 seats/ });
+    await expect(resizeVacancy(db, ctx(), v.id, '1', 'Fewer seats funded.')).rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/at least 2 seats/) });
     await expect(resizeVacancy(db, ctx(), v.id, '2', '')).rejects.toMatchObject({ code: 'note' });
     expect(await resizeVacancy(db, ctx(), v.id, '2', 'Fewer seats funded.')).toMatchObject({ total: 2, reserved: 2, available: 0 });
     expect((await reload(v.id)).openings).toBe(2);
@@ -388,7 +388,7 @@ describe('seats', () => {
     const late = await applicant(v.slug);
     await hire(v.slug);
     expect((await reload(v.id)).status).toBe('filled');
-    await expect(offer(late.id)).rejects.toMatchObject({ code: 'bad_state', message: /Every seat on this post has joined/ });
+    await expect(offer(late.id)).rejects.toMatchObject({ code: 'bad_state', message: expect.stringMatching(/Every seat on this post has joined/) });
     const r = await actOnVacancies(db, ctx(), [v.id], 'reopen', 'More work this term.');
     expect(r.moved).toBe(0);
     expect(r.blocked[0].needs[0]).toMatch(/Every seat has joined/);
@@ -465,7 +465,7 @@ describe('offers that can no longer be answered', () => {
     const a = await applicant(v.slug);
     const o = await offer(a.id);
     await db.update(w.jobApplications).set({ status: 'withdrawn' }).where(eq(w.jobApplications.id, a.id));
-    await expect(acceptOffer(db, ctx(), o.id)).rejects.toMatchObject({ code: 'bad_state', message: /'withdrawn'/ });
+    await expect(acceptOffer(db, ctx(), o.id)).rejects.toMatchObject({ code: 'bad_state', message: expect.stringMatching(/'withdrawn'/) });
     expect(await db.select().from(w.employments)).toHaveLength(0);
   });
 
@@ -532,10 +532,10 @@ describe('pausing and holding', () => {
     const a = await applicant(v.slug);
     await holdVacancy(db, ctx(), v.id, 'The experience asked is below the floor.');
     expect(await careerVacancy(db, v.slug)).toBeNull();
-    await expect(offer(a.id)).rejects.toMatchObject({ code: 'bad_state', message: /compliance hold/ });
+    await expect(offer(a.id)).rejects.toMatchObject({ code: 'bad_state', message: expect.stringMatching(/compliance hold/) });
     // An older post asking for one year at a level that needs two.
     await db.update(w.vacancies).set({ minExperienceYears: 1 }).where(eq(w.vacancies.id, v.id));
-    await expect(releaseHold(db, ctx(), v.id)).rejects.toMatchObject({ code: 'not_ready', message: /at least 24 months/ });
+    await expect(releaseHold(db, ctx(), v.id)).rejects.toMatchObject({ code: 'not_ready', message: expect.stringMatching(/at least 24 months/) });
     await db.update(w.vacancies).set({ minExperienceYears: 2 }).where(eq(w.vacancies.id, v.id));
     await releaseHold(db, ctx(), v.id);
     expect(await careerVacancy(db, v.slug)).not.toBeNull();
@@ -567,9 +567,9 @@ describe('unpaid internships', () => {
 
   it('takes an application only with unpaid understood and the weekly hours proposed, and keeps both', async () => {
     const v = await internship();
-    await expect(applicant(v.slug)).rejects.toMatchObject({ code: 'bad_input', message: /this internship is unpaid/ });
+    await expect(applicant(v.slug)).rejects.toMatchObject({ code: 'bad_input', message: expect.stringMatching(/this internship is unpaid/) });
     const ack = { unpaid: acknowledgement('unpaid', new Date('2026-12-25T09:00:00Z')) };
-    await expect(applicant(v.slug, { acknowledgements: ack })).rejects.toMatchObject({ code: 'bad_input', message: /when in the week/ });
+    await expect(applicant(v.slug, { acknowledgements: ack })).rejects.toMatchObject({ code: 'bad_input', message: expect.stringMatching(/when in the week/) });
     const a = await applicant(v.slug, { acknowledgements: ack, proposedSchedule: 'Weekdays, 10:00 to 18:00.' });
     expect(a.termsSnapshot).toMatchObject({
       level: 'internship', payKind: 'unpaid', hoursPerWeek: 40, durationMinMonths: 3, durationMaxMonths: 6,
@@ -590,7 +590,7 @@ describe('unpaid internships', () => {
     const v = await internship({ pay_kind: 'Paid', salary_min: '10000', salary_period: 'month' });
     expect((await careerVacancy(db, v.slug))!.salary).toMatch(/10,000/);
     await applicant(v.slug, { proposedSchedule: 'Weekday mornings.' });
-    await expect(setPostTerms(db, ctx(), v.id, { pay_kind: 'unpaid' })).rejects.toMatchObject({ code: 'invalid', message: /stays paid/ });
+    await expect(setPostTerms(db, ctx(), v.id, { pay_kind: 'unpaid' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringMatching(/stays paid/) });
   });
 
   it('refuses at entry what the policy forbids', () => {

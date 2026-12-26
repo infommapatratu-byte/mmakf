@@ -27,7 +27,7 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford base32: no I, 
  * CV and eventually a panel's opinion.
  */
 export function reference(
-  type: 'E' | 'R' | 'ORD' | 'GRD' | 'JOB' | 'OFR' | 'LV' | 'EXP' | 'VAC'
+  type: 'E' | 'R' | 'ORD' | 'GRD' | 'JOB' | 'OFR' | 'LV' | 'EXP' | 'VAC' | 'INC'
 ): string {
   const bytes = crypto.randomBytes(8);
   let out = '';

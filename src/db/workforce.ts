@@ -86,6 +86,7 @@ import {
 import { publish } from '@/lib/domain-events';
 import { releaseLapsedOffers, defaultOfferExpiry, afterEmploymentChanged, withdrawOpenOffers, publicationCheck } from '@/db/hiring-lifecycle';
 import { experienceFloorMonths } from '@/lib/hiring/policy';
+import { rulesOf, rulesProblems, milestonesOf, milestoneProblems, variableMaxOf } from '@/lib/hiring/terms';
 import { isUniqueViolation, raisedBy } from '@/db/pgerror';
 
 type DB = any;
@@ -1736,12 +1737,51 @@ export async function makeOffer(
   // An offer is made on a post that is recruiting. A paused post keeps selecting
   // the people who already applied; a closed one, or one held because its terms
   // do not comply, makes no offer on those terms.
+  // THE PAY IT IS MADE ON is kept with the offer (0156): the figure, its parts,
+  // the incentive rules and the milestones, as the post states them now. The
+  // person's plans and milestones are copied from this copy, so a later change
+  // to the post is for later hires only.
+  let payTerms: Record<string, unknown> | null = null;
   if (app.vacancyId) {
-    const [post] = await db.select({ status: w.vacancies.status, holdReason: w.vacancies.holdReason }).from(w.vacancies).where(eq(w.vacancies.id, app.vacancyId)).limit(1);
+    const [post] = await db.select({
+      status: w.vacancies.status, holdReason: w.vacancies.holdReason,
+      payKind: w.vacancies.payKind, salaryStatus: w.vacancies.salaryStatus, salaryMinMinor: w.vacancies.salaryMinMinor, salaryMaxMinor: w.vacancies.salaryMaxMinor,
+      salaryCurrency: w.vacancies.salaryCurrency, salaryPeriod: w.vacancies.salaryPeriod, payComponents: w.vacancies.payComponents,
+    }).from(w.vacancies).where(eq(w.vacancies.id, app.vacancyId)).limit(1);
     if (post && post.status !== 'open') {
       throw new WorkforceError('bad_state', post.status === 'filled' ? 'Every seat on this post has joined. Add seats to it before making another offer.' : 'This post is not recruiting: reopen it before making an offer.');
     }
     if (post?.holdReason) throw new WorkforceError('bad_state', 'This post is on a compliance hold: release the hold, once its terms comply, before making an offer on them.');
+    if (post) {
+      // The offer's copy is what the person's plans and milestones are kept by, for good: an offer is
+      // made only on terms they can be kept by. Variable pay comes with its rules, shared out a month
+      // or a year at a time; a post paid by milestone sets its milestones out; either way, approved.
+      const pc = post.payComponents;
+      const variable = post.payKind === 'paid' && Number(variableMaxOf(pc) ?? 0) > 0;
+      const rules = post.payKind === 'paid' ? rulesOf(pc) : null;
+      const ms = post.payKind === 'milestone' ? milestonesOf(pc) : [];
+      if (post.payKind === 'milestone' && (!ms.length || milestoneProblems(ms).length)) {
+        throw new WorkforceError('bad_state', 'This post is paid by milestone and does not yet set its milestones out in full. Set them out on the post and approve its pay, then make the offer: the contract is started on the milestones the offer is made on.');
+      }
+      if (variable && (!rules || rulesProblems(rules).length)) {
+        throw new WorkforceError('bad_state', 'This post\'s pay includes variable pay with no complete rules for earning it. Set the rules out on the post and approve its pay, then make the offer: the person\'s plans are kept by the rules the offer is made on.');
+      }
+      if (variable && !['month', 'year'].includes(String(post.salaryPeriod ?? ''))) {
+        throw new WorkforceError('bad_state', 'This post\'s variable pay is shared out a month or a year at a time, and its pay is not given by either. Give the fixed pay by the month or the year, approve it, then make the offer.');
+      }
+      const hasTerms = (post.payKind === 'paid' && (variable || rules)) || post.payKind === 'milestone';
+      if (hasTerms && post.salaryStatus !== 'approved') {
+        throw new WorkforceError('bad_state', `This post's pay, with its ${post.payKind === 'milestone' ? 'milestones' : 'rules for variable pay'}, is waiting for approval. Approve it, then make the offer, so the offer is made on approved terms.`);
+      }
+      if (hasTerms && !/^[A-Z]{3}$/.test(String(post.salaryCurrency || 'INR'))) {
+        throw new WorkforceError('bad_state', `This post's pay is in "${post.salaryCurrency}", which is not a three-letter currency code such as INR. Correct it on the post, then make the offer.`);
+      }
+      payTerms = {
+        keptAt: new Date().toISOString(), payKind: post.payKind, salaryStatus: post.salaryStatus,
+        salaryMinMinor: post.salaryMinMinor, salaryMaxMinor: post.salaryMaxMinor, salaryCurrency: post.salaryCurrency, salaryPeriod: post.salaryPeriod,
+        payComponents: post.payComponents ?? null,
+      };
+    }
   }
   // A REPLACEMENT names the person whose seat it fills: someone who held a seat on this post and has left it.
   if (input.replacementForEmploymentId != null) {
@@ -1783,6 +1823,7 @@ export async function makeOffer(
       note: input.note?.trim() || null,
       cohortLabel: input.cohortLabel?.trim() || null,
       replacementForEmploymentId: input.replacementForEmploymentId ?? null,
+      payTerms,
       status: 'issued',
       issuedAt: new Date(),
     }).returning();

@@ -57,12 +57,31 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
   - a review date, with stale bands flagged;
   - unsupported figures held.
   - 178 researched sources wait for a person's review under Recruitment, Pay scales. Until two current sources are accepted for a band, every approval in it needs a written reason.
-- [ ] Incentive plans fixed in advance: task weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.
+- [x] Incentive plans fixed in advance: task weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.
   - Zero delivery can mean zero incentive.
   - Earned pay is never erased.
   - External delays carry no penalty.
-- [ ] Independent contracts: milestone fees, acceptance, revisions, settlement.
-- [ ] Settlement records: blockers, approved time, controllable work, review, appeal, corrections.
+  - The rules are set on the post on the desk and checked (the weights add up to 100). The job page shows them once the pay is approved. A post with variable pay is held at the publication gate until they are set.
+  - An offer keeps the pay terms it was made on, and no offer is made on pay still waiting for approval. A later change to the post is for later hires.
+  - No offer is made on terms no plan or milestone could be kept by: variable pay without complete rules, pay that is not by the month or the year, or a milestone post without its milestones. Correcting a draft, or changing how a post is paid, cannot leave parts, rules or milestones that no longer fit it, nor change the currency of their amounts or the period they are for.
+  - An approved pay scale approves a figure alone. A post with parts, rules or milestones takes the scale's figure as proposed, and its pay is approved on its own page. A scale is given only to paid posts: never to an unpaid post or one paid by milestone. The one-press salary list in the Approval centre leaves out pay with parts, rules or milestones.
+  - Changing how a post is paid undoes its pay approval. A post paid by milestone has no figure until its milestones are set out.
+  - On a live post, approved pay is changed only by someone who can approve it again. A changed amount withdraws the budget confirmation, and the approval form refuses pay that changed after the page was opened.
+  - Each person's plan is copied from the terms kept with their offer (for an offer made before offers kept them, from the post), dated, and fixed on or before the first day of its period, by someone with hr:write who is not the person it pays. The database refuses any change to a fixed plan's terms.
+  - A plan covers one pay period at most, a month or a year from its first day, and only days of the person's employment. A shorter plan's ceiling is shared by its days, and full delivery pays exactly the ceiling.
+  - A shortfall outside the person's control earns full credit, and days lost to a blocker move the deadline: the review waits until a moved deadline has passed, unless the task is delivered in full. A reply outside approved hours never counts against anyone.
+- [x] Independent contracts: milestone fees, acceptance, revisions, settlement.
+  - Set on the post, where their total becomes its pay, and shown on the job page. The publication gate checks that the approved pay is their total. Copied from the offer's terms when the contract starts, and never changed after.
+  - The contractor records a delivery. The office accepts it, asks for one of the included revisions, or, once those are used, declines it with reasons. Accepted is earned, and is paid within the disclosed days.
+- [x] Settlement records: blockers, approved time, controllable work, review, appeal, corrections.
+  - The review is by someone other than the person it pays. It settles every task at once, records the approved time from the timesheet and the work queue's warnings, and says why when it pays less than the maximum.
+  - One appeal per decision, decided by someone other than the person appealing and the person who decided. The person's page names who reviewed it, and only someone who may decide it sees the decision form. While an appeal on a milestone is open, nothing else is recorded on it, and a delivery and an appeal sent together settle one way.
+  - Corrections only add pay, and each keeps the day it was made. A payment records which corrections it included. Any other, and any made after the payment day, waits on the office's list until it is paid.
+  - Results are recorded once a plan's period has started. The database refuses to withdraw a plan with results recorded, counts each delivery and revision exactly once, and keeps withdrawn plans and cancelled milestones as they were. A restore can still load the tasks of plans already fixed.
+  - The office uses Pay records (hr:read to read, hr:write to act). Each person sees Pay terms in the employee area.
+- [ ] Tests, build, deploy, live check.
+  - Part A (pay components, market evidence) deployed 26 Dec 2026 (c9d7249): 0153-0155 applied in production.
+  - Part B (rules, milestones, plans, settlement): 0156-0157, not yet deployed.
 
 ### R3: adaptive application
 - [ ] Versioned forms: common profile + engagement + department + role + seniority + conditional questions.
@@ -104,6 +123,7 @@ Resume from the first unticked line. Pay figures never go in this file; they liv
   - unsuccessful candidates' data is purged on schedule;
   - bulk changes run a dry run first.
 - [ ] Reversible migrations: a down script for every migration in this work, tested up, down and up again.
+- [ ] Restore: scripts/backup.mjs restoring into a migrated database stops on the tables migrations seed, and on the pay records' guards (0156). Make it load past both, and test a restore end to end.
 
 ## Counts (filled in from the live site after each release)
 

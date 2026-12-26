@@ -36,7 +36,7 @@ import * as w from './workforce.schema';
 import { certificateClaims } from './claims.schema';
 import type { AuditContext } from './federation';
 import { canAnywhere, isSuperAdmin, type Principal } from '@/lib/rbac';
-import { actOnVacancies, approveSalary, approvePayScales, salaryFigure, money, LEVELS, BULK_LIMIT, levelLabel, payText } from './recruitment';
+import { actOnVacancies, approveSalary, approvePayScales, salaryFigure, money, LEVELS, BULK_LIMIT, levelLabel, payText, payHasTerms } from './recruitment';
 import { publicationCheck } from './hiring-lifecycle';
 import { decideLeave, decideClaim, approveWork } from './workforce';
 import { feeRegister, approveFee } from './fee-register';
@@ -171,12 +171,18 @@ function sources(): Source[] {
       visible: (p) => canAnywhere(p, 'hiring:read'), canApprove: (p) => canAnywhere(p, 'hiring:decide'), approveLabel: 'Approve',
       count: (db) => n(db.select({ n: COUNT }).from(w.vacancies).where(SALARY_DUE)),
       items: async (db, _p, limit, link) => (await db.select().from(w.vacancies).where(SALARY_DUE).orderBy(asc(w.vacancies.id)).limit(limit)).map((v: any) => ({
-        id: v.id, title: v.title, at: iso(v.updatedAt), detail: `${salaryFigure(v)} · ${place(v)}${v.international ? ' · international' : ''}`,
+        id: v.id, title: v.title, at: iso(v.updatedAt),
+        detail: `${salaryFigure(v)} · ${place(v)}${v.international ? ' · international' : ''}${payHasTerms(v) ? ' · with parts, rules or milestones: approve it on its page' : ''}`,
         href: link(`/admin/hiring?view=vacancy&id=${v.id}`),
       })),
-      ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id }).from(w.vacancies).where(SALARY_DUE).orderBy(asc(w.vacancies.id)).limit(limit)).map((r: any) => r.id),
+      // One press approves a figure alone: pay with parts, rules or milestones is approved on the post's page, where they are.
+      ids: async (db, _p, limit) => (await db.select({ id: w.vacancies.id, payComponents: w.vacancies.payComponents }).from(w.vacancies).where(SALARY_DUE).orderBy(asc(w.vacancies.id)).limit(2000))
+        .filter((r: any) => !payHasTerms(r)).map((r: any) => r.id).slice(0, limit),
       // A figure the market evidence does not back is held: approved on the post's page, with the reason (src/db/pay-evidence.ts).
       approve: (db, ctx, ids) => each(ids, async (id) => {
+        // This list shows the figure only: pay with parts, rules or milestones is approved where they are shown.
+        const [p] = await db.select({ reference: w.vacancies.reference, payComponents: w.vacancies.payComponents }).from(w.vacancies).where(eq(w.vacancies.id, Number(id))).limit(1);
+        if (p && payHasTerms(p)) throw new Error(`${p.reference}: its pay has parts, rules or milestones, which this list does not show. Approve it on the post's page, where they are.`);
         try {
           await approveSalary(db, ctx, Number(id));
         } catch (err: any) {
@@ -540,8 +546,9 @@ export async function approvalCounts(db: DB, principal: Principal): Promise<{ re
         continue;
       }
       const c = await src.count(db, principal);
-      // A post still missing a confirmation is not a plain yes either (the publication gate).
-      if (src.key === 'publish' && src.canApprove?.(principal) && src.ids && c) {
+      // A post still missing a confirmation is not a plain yes either (the publication
+      // gate), nor is pay with parts, rules or milestones, approved on its own page.
+      if ((src.key === 'publish' || src.key === 'salaries') && src.canApprove?.(principal) && src.ids && c) {
         const yes = (await src.ids(db, principal, BULK_LIMIT)).length;
         ready += yes;
         look += Math.max(0, c - yes);

@@ -203,6 +203,12 @@ const active = (p: string) => here === h(p) || here === p;
   .emp-name { color: var(--c-muted, #666); }
 
   .emp-main { padding-block: var(--space-6, 1.5rem) var(--space-12, 3rem); }
+  /* The public site gives every <section> 108px of padding and a line between
+     sections: right for long marketing pages, wrong on these working screens,
+     where it opened gaps of 200px between short lists. Each workforce page
+     spaces its own sections (a 2rem margin below each). */
+  .emp-main :global(section) { padding: 0; }
+  .emp-main :global(section + section) { border-top: 0; }
   .emp-h1 { font-size: clamp(1.4rem, 3vw, 2rem); margin: 0 0 0.4rem; }
   .emp-intro { color: var(--c-muted, #666); margin: 0 0 1.5rem; max-width: 60ch; }
 

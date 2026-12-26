@@ -1,0 +1,362 @@
+---
+// employee.mmakf.in/pay — the terms your variable pay or milestones are paid
+// by, what has been recorded against them, what was earned, and your appeals
+// (src/db/pay-records.ts; owner's specification of 25 December 2026,
+// Hiring.md, Compensation).
+//
+// You read your own record here; the office records results, reviews and
+// payments on /admin/pay-records. Two things you do yourself: tell the office
+// a milestone is delivered, and appeal a review or a milestone decision within
+// its window. Someone other than the person who decided reads the appeal.
+// The amounts are gross: tax and statutory deductions are payroll's, and this
+// page computes neither.
+
+export const prerender = false;
+
+import EmployeeShell from '@/components/EmployeeShell.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { ForbiddenError } from '@/lib/rbac';
+import type { AuditContext } from '@/db/federation';
+import { myPayRecords, submitMilestone, raiseAppeal, isPayRecordError, PLAN_STATUS, MILESTONE_STATUS, APPEAL_STATUS, EVENT_LABEL, NOTE_MIN } from '@/db/pay-records';
+import { istToday } from '@/db/pay-evidence';
+import { rulesLines, rulesFromPlan, milestoneLines, exactMoney, QUALITY } from '@/lib/hiring/terms';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { readSubmission } from '@/lib/form-intake';
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'employee';
+const h = (p: string) => surfaceHref(surface, p);
+const SELF = h('/employee/pay');
+
+const configured = isConfigured();
+const identity = await identify(Astro.request.headers.get('cookie'));
+
+// Your pay. Never a shared-cache document.
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const DONE: Record<string, string> = {
+  delivered: 'The office is told the milestone is delivered. It is decided within the review time shown.',
+  appealed: 'Your appeal is recorded. Someone other than the person who made the decision decides it, and you see their reasons here.',
+};
+
+let error: string | null = null;
+
+if (Astro.request.method === 'POST') {
+  const form = await readSubmission(Astro.request);
+  const get = (k: string) => String(form.get(k) ?? '').trim();
+  const id = (k: string) => {
+    const n = Number(get(k));
+    return get(k) !== '' && Number.isInteger(n) && n > 0 ? n : 0;
+  };
+  const act = get('act');
+  const rl = await rateLimit(Astro.request, 'employee-pay', 20, 60);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many changes in a short time. Nothing was changed. Try again in ${rl.retryAfterSeconds} seconds.`;
+  } else if (!identity) {
+    Astro.response.status = 401;
+    error = 'Your session has ended. Sign in again: nothing was changed.';
+  } else if (!configured) {
+    Astro.response.status = 503;
+    error = 'The database is not configured on this deployment.';
+  } else {
+    const ctx: AuditContext = { principal: identity.principal, ip: clientIp(Astro.request), authority: identity.shared ? `shared:${identity.via}` : 'user' };
+    try {
+      // Only your own record is acted on from this page, whatever else the account may do elsewhere.
+      const mine = await myPayRecords(db(), identity.principal);
+      const subjectId = id('subjectId') || id('milestoneId');
+      const ownsIt = !!mine && (get('subject') === 'incentive_plan' && act === 'appeal'
+        ? mine.plans.some((p: any) => p.id === subjectId)
+        : mine.milestones.some((m: any) => m.id === subjectId));
+      if (!ownsIt) {
+        Astro.response.status = 403;
+        error = 'That record is not yours.';
+      } else if (act === 'deliver') {
+        await submitMilestone(db(), ctx, subjectId, { note: get('note') });
+        return Astro.redirect(`${SELF}?done=delivered#ms-${subjectId}`, 303);
+      } else if (act === 'appeal') {
+        await raiseAppeal(db(), ctx, { subject: get('subject'), subjectId, grounds: get('grounds') });
+        return Astro.redirect(`${SELF}?done=appealed#${get('subject') === 'milestone' ? 'ms' : 'plan'}-${subjectId}`, 303);
+      } else {
+        Astro.response.status = 400;
+        error = 'Unknown action.';
+      }
+    } catch (err: any) {
+      if (err instanceof ForbiddenError) {
+        Astro.response.status = 403;
+        error = 'That record is not yours.';
+      } else if (isPayRecordError(err)) {
+        Astro.response.status = 400;
+        error = err.message;
+      } else {
+        console.error('[employee/pay] failed', err);
+        Astro.response.status = 500;
+        error = 'Nothing was changed.';
+      }
+    }
+  }
+}
+
+const done = Astro.url.searchParams.get('done');
+const doneMessage = !error && done && DONE[done] ? DONE[done] : null;
+const today = istToday();
+
+let records: Awaited<ReturnType<typeof myPayRecords>> = null;
+let readFailed = false;
+if (configured && identity) {
+  try {
+    records = await myPayRecords(db(), identity.principal);
+  } catch (err) {
+    console.error('[employee/pay] read failed', err);
+    readFailed = true;
+  }
+}
+
+const money = (minor: number | null | undefined, currency = 'INR') => (minor == null ? '—' : exactMoney(Number(minor), currency));
+/** A moment as the day it was in India. */
+const at = (x: unknown) => (x ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(new Date(x as any)) : '');
+/** The plan or milestone a history entry is about, whose currency its amount is in. */
+const recordOf = (e: any) => (e.subject === 'milestone' ? records?.milestones.find((m: any) => m.id === e.subjectId) : records?.plans.find((p: any) => p.id === e.subjectId));
+const about = (e: any) => recordOf(e)?.title ?? '';
+const currencyOf = (e: any) => recordOf(e)?.currency ?? records?.source?.salaryCurrency ?? 'INR';
+const owing = (c: any, recordPaid: boolean, record: string) => (Number(c.amountMinor) === 0 ? 'It corrects the record and adds no pay.'
+  : c.paidOn ? `Paid ${String(c.paidOn)}, reference ${c.paidReference}.`
+  : recordPaid ? 'Owed to you, to be paid on its own.' : `Owed to you: paid with the ${record} if that payment includes it, or on its own after.`);
+/** The terms you were hired on: kept with your offer, or for an older offer the post as it reads now. */
+const source = records?.source ?? null;
+const fromOffer = records?.termsFrom === 'offer';
+const rules = records?.terms.approved ? records.terms.rules : null;
+const showRules = rules && source ? rulesLines(rules, source.salaryCurrency || 'INR', source.salaryPeriod ?? '', records!.terms.variableMaxMinor) : [];
+/** Before your milestones start, the terms they start on; after, each card is its milestone's terms. */
+const showMilestones = records && source && records.terms.approved && records.terms.milestones.length && !records.milestones.length
+  ? milestoneLines(records.terms.milestones, source.salaryCurrency || 'INR') : [];
+/** Plans are yours to see once fixed. */
+const shownPlans = records?.plans.filter((p: any) => p.status !== 'draft') ?? [];
+/** A plan's own terms, copied when it was started: what governs it, whatever the post says now. */
+const planRules = (p: any) => rulesLines(rulesFromPlan(p, p.tasks), p.currency, '', Number(p.variableMaxMinor));
+const nothing = !!records && !showRules.length && !showMilestones.length && !shownPlans.length && !records.milestones.length;
+/** Plans can be kept by your terms: approved rules, variable pay, and pay given by the month or the year. */
+const canPlan = !!rules && !!records?.terms.variableMaxMinor && ['month', 'year'].includes(String(source?.salaryPeriod ?? ''));
+const yours = fromOffer ? 'your offer set out' : 'your post sets out';
+/** Why there is nothing here, from what your terms say. */
+const nothingText = !records?.post ? 'Your employment did not come from an offer on a post, so no plan or milestone is kept for you here.'
+  : source?.payKind === 'milestone' ? (records.terms.approved && records.terms.milestones.length
+    ? `Your milestones have not started yet. The office starts them on the milestones ${yours}, and you see them here from then.`
+    : fromOffer ? 'Your offer is paid by milestone but set out no complete milestones, so none can be started on it. Ask the office about your contract\'s terms.'
+    : 'Your post is paid by milestone and its milestones are not set out and approved yet. You see them here once they start.')
+  : records.terms.variableMaxMinor ? (canPlan
+    ? 'Your terms include variable pay, and no plan has been fixed for you yet. Each plan is fixed before its period starts, and you see it here from then.'
+    : fromOffer ? 'Your offer includes variable pay, but no approved rules for earning it a month or a year at a time, so no plan can be kept on it. Ask the office about your terms.'
+    : 'Your post\'s variable pay has no approved rules for earning it yet. Once they are set out and approved, your plans are fixed from them and you see them here.')
+  : `Your terms have no variable pay and no milestones, so no plan or milestone is kept for you here. Your fixed pay is as ${yours}.`;
+---
+
+<EmployeeShell
+  title="Pay terms"
+  intro="The terms your variable pay or milestones are paid by, what has been recorded against them, and what you earned. The office records; you can say a milestone is delivered, and appeal a decision."
+>
+  {doneMessage && <p class="ok" role="status">{doneMessage}</p>}
+  {error && <p class="bad" role="alert">{error}</p>}
+
+  {readFailed ? (
+    <p class="bad" role="alert">Your pay records could not be read just now. Nothing has changed; try again shortly.</p>
+  ) : !records ? null : nothing ? (
+    <section class="p-sec">
+      <h2>Nothing to record</h2>
+      <p>{nothingText}</p>
+      <p><a href={h('/employee/timesheet')}>Your timesheet</a> · <a href={h('/employee/leave')}>Your leave</a></p>
+    </section>
+  ) : (
+    <>
+      <p class="p-note">Every amount here is before tax and statutory deductions, which payroll applies. Pay once earned or settled is never taken back: a mistake is put right by a correction added beside it.</p>
+
+      {(showRules.length > 0 || shownPlans.length > 0) && (
+        <section class="p-sec" id="plans">
+          <h2>Variable pay</h2>
+          {showRules.length > 0 && (
+            <details class="p-details">
+              <summary>{fromOffer ? 'The rules your offer set out' : 'The rules your post sets out now'}</summary>
+              <dl class="p-dl">{showRules.map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+              {!fromOffer && <p class="p-muted">Your offer was made before offers kept their pay terms, so these are your post's rules as they read now. Each plan keeps its own copy once fixed.</p>}
+            </details>
+          )}
+          {shownPlans.length === 0 && <p class="p-muted">{canPlan ? 'No plan has been fixed for you yet. Each one is fixed before its period starts, and you see it here from then.' : 'These rules share out variable pay a month or a year at a time, and your pay is not given by either, so no plan can be kept on them. Ask the office about your terms.'}</p>}
+          {shownPlans.map((p: any) => (
+            <article class="p-card" id={`plan-${p.id}`}>
+              <h3>{p.title}</h3>
+              <p class="p-meta">{p.reference} · {String(p.periodStart)} to {String(p.periodEnd)} · up to {money(p.variableMaxMinor, p.currency)} · reviewed by {p.reviewerLabel} · <strong>{PLAN_STATUS[p.status] ?? p.status}</strong></p>
+              {p.withdrawnReason && <p class="p-muted">Withdrawn before it started: {p.withdrawnReason}</p>}
+              <details class="p-details">
+                <summary>This plan's terms</summary>
+                <dl class="p-dl">{planRules(p).map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+              </details>
+              <div class="p-scroll">
+                <table class="p-table">
+                  <thead><tr><th scope="col">Task</th><th scope="col">Weight</th><th scope="col">Deadline</th><th scope="col">Evidence</th><th scope="col">Recorded</th><th scope="col">{p.status === 'fixed' ? 'So far' : 'Earned'}</th></tr></thead>
+                  <tbody>
+                    {p.tasks.map((t: any, i: number) => (
+                      <tr>
+                        <th scope="row">{t.title}</th>
+                        <td>{t.weight}%</td>
+                        <td>{String(t.deadline)}{t.blockedDays > 0 && <span class="p-muted">, moved {t.blockedDays} days for blockers</span>}</td>
+                        <td>{t.evidence}</td>
+                        <td>
+                          {t.deliveredPercent == null ? <span class="p-muted">Not recorded yet</span> : <>{t.deliveredPercent}% delivered{t.deliveredOn && ` on ${t.deliveredOn}`}{t.quality && `, ${QUALITY[t.quality as keyof typeof QUALITY].toLowerCase()}`}</>}
+                          {t.blockerNote && <span class="p-muted"> · blocker: {t.blockerNote}</span>}
+                          {t.controllable === false && <span class="p-muted"> · shortfall outside your control: credited in full</span>}
+                        </td>
+                        <td>
+                          {t.earnedMinor != null ? <>{money(t.earnedMinor, p.currency)}<span class="p-muted"> · {t.creditReason}</span></>
+                            : p.preview && !p.preview.lines[i].needs.length ? <>{money(p.preview.lines[i].earnedMinor, p.currency)}<span class="p-muted"> as recorded so far</span></>
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {p.status === 'fixed' && <p class="p-muted">If something outside your control holds a task up, tell your manager when it happens, so the blocker and its days are recorded before the review. A reply outside your approved hours never counts against you.</p>}
+              {p.warnings?.length > 0 && (
+                <div class="p-warn">
+                  <h4>What the reviewer weighs from the work queue</h4>
+                  <ul>{p.warnings.map((x: any) => <li>{x.task} ({x.ref}): {x.text}</li>)}</ul>
+                  <p class="p-muted">A warning moves no pay by itself. The reviewer decides, and says, whether any shortfall was within your control.</p>
+                </div>
+              )}
+              {['reviewed', 'paid'].includes(p.status) && (
+                <dl class="p-dl">
+                  <div><dt>Earned</dt><dd><strong>{money(p.earnedMinor, p.currency)}</strong> of {money(p.variableMaxMinor, p.currency)}{p.correctedMinor > 0 && <>, plus {money(p.correctedMinor, p.currency)} in corrections</>}</dd></div>
+                  <div><dt>Reviewed by</dt><dd>{p.reviewedByLabel}</dd></div>
+                  {p.reviewNote && <div><dt>The reviewer's note</dt><dd>{p.reviewNote}</dd></div>}
+                  <div><dt>{p.status === 'paid' ? 'Paid' : 'To be paid by'}</dt><dd>{p.status === 'paid' ? `${p.paidOn}, reference ${p.paidReference}` : String(p.payBy)}</dd></div>
+                  <div><dt>Appeal by</dt><dd>{String(p.appealBy)}</dd></div>
+                </dl>
+              )}
+              {p.corrections.length > 0 && <ul class="p-list">{p.corrections.map((c: any) => <li>Correction of {at(c.createdAt)}{Number(c.amountMinor) > 0 && `: ${money(c.amountMinor, c.currency)} added`}. {c.reason} <span class="p-muted">{owing(c, p.status === 'paid', 'plan')}</span></li>)}</ul>}
+              {p.appeals.map((a: any) => (
+                <div class="p-appeal">
+                  <p><strong>Your appeal, {APPEAL_STATUS[a.status]?.toLowerCase()}</strong>, raised {String(a.raisedOn)}: “{a.grounds}”</p>
+                  {a.status !== 'open' && <p class="p-muted">Decided by {a.decidedByLabel}: {a.decisionNote}</p>}
+                </div>
+              ))}
+              {['reviewed', 'paid'].includes(p.status) && today <= String(p.appealBy) && !p.appealed && (
+                <details class="p-details">
+                  <summary>Appeal this review</summary>
+                  <form method="post" action={SELF} class="p-form">
+                    <input type="hidden" name="act" value="appeal" />
+                    <input type="hidden" name="subject" value="incentive_plan" />
+                    <input type="hidden" name="subjectId" value={String(p.id)} />
+                    <label class="input-label" for={`ap-${p.id}`}>What was wrong, and what you ask for</label>
+                    <textarea class="input" id={`ap-${p.id}`} name="grounds" rows="3" minlength={NOTE_MIN} maxlength="2000" required></textarea>
+                    <p class="p-muted">Until {String(p.appealBy)}. Someone other than {p.reviewedByLabel}, who reviewed it, and other than you decides it.</p>
+                    <button class="btn btn-sm btn-primary" type="submit">Send the appeal</button>
+                  </form>
+                </details>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
+      {(showMilestones.length > 0 || records.milestones.length > 0) && (
+        <section class="p-sec" id="milestones">
+          <h2>Milestones</h2>
+          {showMilestones.length > 0 && (
+            <details class="p-details">
+              <summary>{fromOffer ? 'The milestones your offer set out' : 'The milestones your post sets out now'}</summary>
+              <dl class="p-dl">{showMilestones.map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+            </details>
+          )}
+          {records.milestones.length === 0 && <p class="p-muted">The office has not started your milestones yet. They start on the terms above, which do not change afterwards.</p>}
+          {records.milestones.map((m: any) => (
+            <article class="p-card" id={`ms-${m.id}`}>
+              <h3>{m.title}</h3>
+              <p class="p-meta">{money(m.feeMinor, m.currency)} · <strong>{MILESTONE_STATUS[m.status] ?? m.status}</strong> · revisions used {m.revisionsUsed} of {m.revisionsIncluded}</p>
+              <p class="p-muted">Accepted when: {m.acceptance}. Decided within {m.reviewDays} days of delivery, and paid within {m.payWithinDays} days of acceptance.</p>
+              {m.appealOpen && <p class="p-muted">Your appeal on this milestone is open. It waits for the decision on the appeal, which you see here.</p>}
+              {m.status === 'submitted' && <p>Delivered {String(m.submittedOn)}; to be decided by {String(m.reviewBy)}.</p>}
+              {m.decisionNote && <p>The last decision, by {m.decidedByLabel}: {m.decisionNote}</p>}
+              {m.status === 'accepted' && <p>Accepted {String(m.acceptedOn)}: the fee is earned and is to be paid by {String(m.payBy)}.</p>}
+              {m.status === 'settled' && <p>Paid {String(m.settledOn)}, reference {m.settledReference}.</p>}
+              {m.status === 'cancelled' && <p class="p-muted">Cancelled: {m.cancelledReason}</p>}
+              {m.corrections.length > 0 && <ul class="p-list">{m.corrections.map((c: any) => <li>Correction of {at(c.createdAt)}{Number(c.amountMinor) > 0 && `: ${money(c.amountMinor, c.currency)} added`}. {c.reason} <span class="p-muted">{owing(c, m.status === 'settled', 'milestone')}</span></li>)}</ul>}
+              {m.appeals.map((a: any) => (
+                <div class="p-appeal">
+                  <p><strong>Your appeal, {APPEAL_STATUS[a.status]?.toLowerCase()}</strong>, raised {String(a.raisedOn)}: “{a.grounds}”</p>
+                  {a.status !== 'open' && <p class="p-muted">Decided by {a.decidedByLabel}: {a.decisionNote}</p>}
+                </div>
+              ))}
+              {['open', 'revision'].includes(m.status) && !m.appealOpen && (
+                <details class="p-details" open={m.status === 'revision'}>
+                  <summary>{m.status === 'revision' ? 'Deliver the revision' : 'Tell the office it is delivered'}</summary>
+                  <form method="post" action={SELF} class="p-form">
+                    <input type="hidden" name="act" value="deliver" />
+                    <input type="hidden" name="milestoneId" value={String(m.id)} />
+                    <label class="input-label" for={`dv-${m.id}`}>What you delivered, and where it can be seen</label>
+                    <textarea class="input" id={`dv-${m.id}`} name="note" rows="3" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                    <p class="p-muted">Links, not passwords. It is decided within {m.reviewDays} days.</p>
+                    <button class="btn btn-sm btn-primary" type="submit">Send</button>
+                  </form>
+                </details>
+              )}
+              {['revision', 'declined'].includes(m.status) && !m.appealedThisRound && !m.appealOpen && (
+                <details class="p-details">
+                  <summary>Appeal this decision</summary>
+                  <form method="post" action={SELF} class="p-form">
+                    <input type="hidden" name="act" value="appeal" />
+                    <input type="hidden" name="subject" value="milestone" />
+                    <input type="hidden" name="subjectId" value={String(m.id)} />
+                    <label class="input-label" for={`ma-${m.id}`}>Why the delivery meets what makes it accepted</label>
+                    <textarea class="input" id={`ma-${m.id}`} name="grounds" rows="3" minlength={NOTE_MIN} maxlength="2000" required></textarea>
+                    <p class="p-muted">Someone other than {m.decidedByLabel || 'the person who decided'} decides it. Upheld, the milestone is accepted and its fee earned.</p>
+                    <button class="btn btn-sm" type="submit">Send the appeal</button>
+                  </form>
+                </details>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
+      {records.events.length > 0 && (
+        <section class="p-sec">
+          <h2>History</h2>
+          <ul class="p-list">
+            {records.events.map((e: any) => <li><time datetime={at(e.at)}>{at(e.at)}</time> · <strong>{EVENT_LABEL[e.kind] ?? e.kind.replace(/_/g, ' ')}</strong>{about(e) && `, ${about(e)}`}{e.amountMinor != null && ` (${money(e.amountMinor, currencyOf(e))})`} · {e.actorLabel}{e.note && `: ${e.note}`}</li>)}
+          </ul>
+        </section>
+      )}
+    </>
+  )}
+</EmployeeShell>
+
+<style>
+  .ok, .bad { padding: 0.7rem 1rem; border-radius: var(--radius, 6px); border: 1px solid var(--c-border, #ddd); margin-bottom: 1rem; max-width: 70ch; }
+  .bad { border-color: var(--c-bad-border, #c66); }
+  .p-note { max-width: 72ch; margin: 0 0 var(--space-6, 1.5rem); padding: 0.6rem 0.9rem; border-left: 3px solid var(--c-border-strong, #999); background: var(--c-surface-2, #fafafa); }
+  .p-sec { margin-bottom: var(--space-8, 2rem); }
+  .p-sec > h2 { font-size: 1.05rem; border-bottom: 1px solid var(--c-border, #ddd); padding-bottom: 0.4rem; margin-bottom: 0.8rem; }
+  .p-muted { color: var(--c-muted, #595959); font-size: 0.88rem; }
+  .p-scroll { overflow-x: auto; }
+  .p-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  .p-table th, .p-table td { text-align: left; vertical-align: top; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--c-border, #eee); }
+  .p-table thead th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .p-card { border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); padding: 0.9rem 1rem; margin: 0.8rem 0; }
+  .p-card h3 { margin: 0 0 0.3rem; font-size: 1rem; }
+  .p-meta { margin: 0 0 0.4rem; font-size: 0.9rem; }
+  .p-dl { display: grid; gap: 0.4rem; margin: 0.6rem 0; }
+  .p-dl dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .p-dl dd { margin: 0.1rem 0 0; }
+  .p-details { margin-top: 0.6rem; }
+  .p-details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; gap: 0.4rem; }
+  .p-details > summary::before { content: '›'; display: inline-block; width: 0.8rem; color: var(--c-muted, #595959); transition: transform 0.15s; }
+  .p-details[open] > summary::before { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) { .p-details > summary::before { transition: none; } }
+  .p-form { display: grid; gap: 0.35rem; max-width: 36rem; margin: 0.5rem 0; }
+  .p-warn { border-left: 3px solid var(--c-warn, #a15c00); padding: 0.4rem 0.8rem; margin: 0.6rem 0; background: var(--c-surface-2, #fafafa); }
+  .p-warn h4 { margin: 0 0 0.3rem; font-size: 0.9rem; }
+  .p-appeal { border-top: 1px solid var(--c-border, #eee); margin-top: 0.6rem; padding-top: 0.5rem; }
+  .p-list { padding-left: 1.2rem; font-size: 0.9rem; }
+  .p-list li { margin: 0.25rem 0; }
+</style>

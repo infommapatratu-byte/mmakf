@@ -452,6 +452,24 @@ const jobPosting = vacancy && intake.open ? (() => {
                 {lines(vacancy.schedule).map((x) => <p>{x}</p>)}
               </section>
             )}
+            {(vacancy.payTerms?.incentive ?? []).length > 0 && (
+              <section class="v-prose" id="variable-pay">
+                <h2>How the variable pay is earned</h2>
+                <p class="v-small">Set before anyone applies, and fixed for each period before it starts.</p>
+                <dl class="v-terms">
+                  {vacancy.payTerms.incentive.map((t: { label: string; text: string }) => <div><dt>{t.label}</dt><dd>{t.text}</dd></div>)}
+                </dl>
+              </section>
+            )}
+            {(vacancy.payTerms?.milestones ?? []).length > 0 && (
+              <section class="v-prose" id="milestones">
+                <h2>Milestones and payment</h2>
+                <p class="v-small">An independent contract: you are paid by milestone, on these terms, which do not change once the contract starts.</p>
+                <dl class="v-terms">
+                  {vacancy.payTerms.milestones.map((t: { label: string; text: string }) => <div><dt>{t.label}</dt><dd>{t.text}</dd></div>)}
+                </dl>
+              </section>
+            )}
             {isInternship && (
               <section class="v-prose">
                 <h2>The internship’s terms</h2>

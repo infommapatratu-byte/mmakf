@@ -41,8 +41,9 @@ export async function makeReady(db: any, vacancyId: number, opts: ReadyOptions =
   if (!v.supervisorName && !v.supervisorUserId) terms.supervisor_name = 'Test Supervisor';
   if (v.level === 'internship' && !v.learningGoals) terms.learning_goals = 'Learn: the work.\nShow it: a piece of the work.';
   if (Object.keys(terms).length) await setPostTerms(db, keeper(), vacancyId, terms);
-  if (budget && v.payKind !== 'unpaid' && v.payKind !== 'milestone' && v.salaryStatus !== 'approved') {
-    if (v.salaryMinMinor == null && v.salaryMaxMinor == null) {
+  // A post paid by milestone has its pay from its milestones (src/db/recruitment.ts setMilestones), never a monthly figure.
+  if (budget && v.payKind !== 'unpaid' && v.salaryStatus !== 'approved' && (v.payKind !== 'milestone' || v.salaryMinMinor != null)) {
+    if (v.payKind !== 'milestone' && v.salaryMinMinor == null && v.salaryMaxMinor == null) {
       await db.update(w.vacancies).set({
         salaryMinMinor: (opts.monthlyPay ?? 25_000) * 100, salaryCurrency: 'INR', salaryPeriod: 'month', salaryStatus: 'proposed',
       }).where(eq(w.vacancies.id, vacancyId));

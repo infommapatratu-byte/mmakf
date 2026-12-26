@@ -446,6 +446,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { href: '/employee/leave', label: 'Leave', primary: true, note: 'Request time off and see your balance' },
   { href: '/employee/timesheet', label: 'Timesheet', primary: true, note: 'Record and submit your working time' },
   { href: '/employee/expenses', label: 'Expenses', primary: true, note: 'Claim what you spent on federation business' },
+  { href: '/employee/pay', label: 'Pay terms', primary: true, note: 'Your variable pay, milestones and appeals' },
   { href: '/employee/team', label: 'My team', primary: true, note: 'Approvals waiting on you' },
 ];
 
@@ -636,6 +637,7 @@ export const ADMIN_GROUPS: AdminGroup[] = [
       // vacancy and sits on a panel, and must not thereby be able to read the
       // leave history and exit reason of everybody already employed.
       { href: '/admin/hr', label: 'Human resources', action: 'hr:read', note: 'Establishment, employment, leave policy' },
+      { href: '/admin/pay-records', label: 'Pay records', action: 'hr:read', note: 'Incentive plans, milestones, reviews and appeals' },
       // Recruitment and role applications moved to their own card, "Hiring and recruitment" (29 November 2026).
       // Two records that may be one person. Gated on its own action rather than
       // on 'person:write': every dojo administrator holds that so they can

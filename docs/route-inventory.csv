@@ -65,6 +65,7 @@ route,file,kind,methods,site,rendering,robots
 /admin/offers,admin/offers.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
 /admin/onboarding,admin/onboarding.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
 /admin/password,admin/password.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
+/admin/pay-records,admin/pay-records.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
 /admin/pipeline,admin/pipeline.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
 /admin/policy,admin/policy.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
 /admin/profile-changes,admin/profile-changes.astro,page,GET,"admin (mmakf.in/admin, admin.mmakf.in)",server,
@@ -230,6 +231,7 @@ route,file,kind,methods,site,rendering,robots
 /employee/expenses,employee/expenses.astro,page,GET,employee portal,server,
 /employee,employee/index.astro,page,GET,employee portal,server,
 /employee/leave,employee/leave.astro,page,GET,employee portal,server,
+/employee/pay,employee/pay.astro,page,GET,employee portal,server,
 /employee/team,employee/team.astro,page,GET,employee portal,server,
 /employee/timesheet,employee/timesheet.astro,page,GET,employee portal,server,
 /encyclopaedia,encyclopaedia.astro,page,GET,mmakf.in,server,noindex

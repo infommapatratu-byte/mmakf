@@ -78,8 +78,9 @@ import {
   INDIAN_STATES, KARATE_GRADES, PERIOD_WORDS, money,
   deskApplications, latestApplications, APPLICATION_FILTERS,
   isRecruitmentError, type Action, type ImportShow, type Stage,
-  payScalesJudged, salarySupport, setPayParts, payPartsOf,
+  payScalesJudged, salarySupport, setPayParts, payPartsOf, setIncentiveRules, setMilestones, payFingerprint,
 } from '@/db/recruitment';
+import { rulesOf, rulesLines, milestonesOf, milestoneLines, variableMaxOf, CREDIT_RULES, MAX_TASKS, MAX_MILESTONES, APPEAL_DAYS, PAY_WITHIN_DAYS, REVIEW_DAYS, REVISIONS_MAX } from '@/lib/hiring/terms';
 import {
   addEvidence, reviewEvidence, evidenceList, evidenceCounts, isPayEvidenceError, istToday,
   ENGAGEMENTS, MARKETS, EVIDENCE_PERIODS, EVIDENCE_STATUS_LABEL, REASON_MIN,
@@ -163,7 +164,15 @@ const DONE: Record<string, string> = {
   parts: 'The parts of the pay are saved.',
   'parts-reset': 'The parts of the pay are saved. They are part of the pay, so its approval is undone: approve the pay again.',
   'evidence-added': 'The source is added, waiting for review. It backs no figure until someone with hiring:decide opens the link and accepts it.',
+  rules: 'The rules for the variable pay are saved. The job page shows them once the pay is approved.',
+  'rules-reset': 'The rules for the variable pay are saved. They are part of the pay, so its approval is undone: approve the pay again.',
+  milestones: 'The milestones are saved. Their total is now the post\'s pay, proposed for approval.',
+  'milestones-reset': 'The milestones are saved. Their total is now the post\'s pay; as the pay changed, its approval is undone: approve it again.',
 };
+/** Empty rows for adding tasks and milestones, after the ones already set. */
+const BLANK_TASK = { title: '', weight: Number.NaN, evidence: '', deadline: '', credit: 'none' as const };
+const BLANK_MILESTONE = { title: '', feeMinor: Number.NaN, acceptance: '', revisions: Number.NaN, reviewDays: Number.NaN, payWithinDays: Number.NaN };
+const shown = (n: number) => (Number.isFinite(n) ? String(n) : '');
 const ACTED: Record<string, string> = {
   submit: 'submitted for approval', review: 'taken under review', approve: 'approved', return: 'returned to draft',
   publish: 'published on the careers page', unpublish: 'taken off the careers page', close: 'closed', fill: 'marked filled', cancel: 'cancelled',
@@ -185,6 +194,8 @@ const NEEDS: Record<string, 'hiring:write' | 'hiring:decide'> = {
   waitlist: 'hiring:decide', unwaitlist: 'hiring:decide', joined: 'hiring:decide',
   // Pay against the market, and the parts of a post's pay (R2, owner's specification of 25 December 2026).
   'pay-parts': 'hiring:write', 'evidence-add': 'hiring:write', 'evidence-review': 'hiring:decide',
+  // How the pay is earned, said before anyone applies: incentive rules and an independent contract's milestones.
+  'incentive-rules': 'hiring:write', milestones: 'hiring:write',
 };
 /** The terms form's fields, as setPostTerms() reads them. */
 const TERM_FIELDS = ['schedule', 'acceptance_criteria', 'learning_goals', 'supervisor_name', 'hours_per_week', 'training_hours_per_week',
@@ -250,7 +261,7 @@ if (Astro.request.method === 'POST') {
         for (const b of (r.blocked ?? []) as Array<{ code: string }>) by[b.code] = (by[b.code] ?? 0) + 1;
         return Astro.redirect(withDone(back, 'acted', { did: action, moved: String(r.moved), skipped: String(r.skipped), blocked: Object.entries(by).map(([k, n]) => `${k}:${n}`).join('.') }), 303);
       } else if (act === 'salary') {
-        await approveSalary(db(), ctx, num('vacancyId')!, get('reason'));
+        await approveSalary(db(), ctx, num('vacancyId')!, get('reason'), undefined, get('seen'));
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: 'salary' }) + '#pay', 303);
       } else if (act === 'pay-parts') {
         const r = await setPayParts(db(), ctx, num('vacancyId')!, {
@@ -258,6 +269,20 @@ if (Astro.request.method === 'POST') {
           benefits: get('benefits'), target: get('target'), maxAttainable: get('maxAttainable'),
         });
         return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: r.approvalUndone ? 'parts-reset' : r.changed ? 'parts' : 'terms-same' }) + '#pay', 303);
+      } else if (act === 'incentive-rules') {
+        const all = (k: string) => form.getAll(k).map(String);
+        const r = await setIncentiveRules(db(), ctx, num('vacancyId')!, {
+          title: all('t_title'), weight: all('t_weight'), evidence: all('t_evidence'), deadline: all('t_deadline'), credit: all('t_credit'),
+          reviewer: get('reviewer'), partlyPercent: get('partlyPercent'), latePercent: get('latePercent'), payout: get('payout'),
+          payWithinDays: get('payWithinDays'), appealDays: get('appealDays'), clear: get('clear') === '1',
+        });
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: r.approvalUndone ? 'rules-reset' : r.changed ? 'rules' : 'terms-same' }) + '#incentive', 303);
+      } else if (act === 'milestones') {
+        const all = (k: string) => form.getAll(k).map(String);
+        const r = await setMilestones(db(), ctx, num('vacancyId')!, {
+          title: all('m_title'), fee: all('m_fee'), acceptance: all('m_acceptance'), revisions: all('m_revisions'), reviewDays: all('m_review'), payWithinDays: all('m_paywithin'),
+        });
+        return Astro.redirect(link({ view: 'vacancy', id: num('vacancyId'), done: r.approvalUndone ? 'milestones-reset' : r.changed ? 'milestones' : 'terms-same' }) + '#milestones', 303);
       } else if (act === 'evidence-add') {
         await addEvidence(db(), ctx, {
           level: get('level'), departmentCode: get('departmentCode'), market: get('market'), roleCompared: get('roleCompared'),
@@ -459,7 +484,12 @@ if (done === 'scale-approved') {
 }
 if (done === 'evidence-accepted') doneMessage = `${movedN} ${movedN === 1 ? 'source' : 'sources'} accepted. Figures in the same band and currency are now judged against ${movedN === 1 ? 'it' : 'them'}.`;
 if (done === 'evidence-rejected') doneMessage = `${movedN} ${movedN === 1 ? 'source' : 'sources'} rejected, with the reason. ${movedN === 1 ? 'It no longer counts' : 'They no longer count'}, and ${movedN === 1 ? 'stays' : 'stay'} on record so ${movedN === 1 ? 'it is' : 'they are'} not gathered again.`;
-if (done === 'scale-applied') doneMessage = `${movedN} posts with no pay now carry the approved scale as proposed pay — approve those salaries in the Approval centre.`;
+if (done === 'scale-applied') {
+  doneMessage = movedN
+    ? `${movedN} paid ${movedN === 1 ? 'post' : 'posts'} with no pay now ${movedN === 1 ? 'carries' : 'carry'} the scale's range as ${movedN === 1 ? 'its' : 'their'} pay, approved as the scale is.`
+    : 'No post took a scale: every paid post a scale covers already has pay.';
+  doneMessage += ' Unpaid posts, posts paid by milestone and pay with parts or rules are left as they are: their pay is approved on each post\'s page.';
+}
 if (done === 'acted') {
   const moved = Number(qs.get('moved') ?? 0);
   const skipped = Number(qs.get('skipped') ?? 0);
@@ -602,6 +632,8 @@ const historyText = (e: any) => {
   if (nv.action) return ACTED[nv.action] ?? nv.action;
   if (nv.salaryApproved) return 'approved the salary';
   if (nv.payParts !== undefined) return nv.salaryReset ? 'changed the parts of the pay, which undid its approval' : 'changed the parts of the pay';
+  if (nv.incentive !== undefined) return `${nv.incentive ? 'set out how the variable pay is earned' : 'removed the rules for the variable pay'}${nv.salaryReset ? ', which undid the pay\'s approval' : ''}`;
+  if (nv.milestones !== undefined) return `set out the milestones${nv.salaryReset ? ', which undid the pay\'s approval' : ''}`;
   if (nv.confirmed) return `confirmed: ${ASPECT_LABEL[nv.confirmed as keyof typeof ASPECT_LABEL] ?? nv.confirmed}`;
   if (nv.withdrawn) return `withdrew the confirmation: ${ASPECT_LABEL[nv.withdrawn as keyof typeof ASPECT_LABEL] ?? nv.withdrawn}`;
   if (nv.paused === true) return 'paused it';
@@ -926,6 +958,8 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
             <form method="post" action={HERE} class="hi-form-narrow">
               <input type="hidden" name="act" value="salary" />
               <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+              {/* The pay as read on this page: approving refuses if it has changed since. */}
+              <input type="hidden" name="seen" value={payFingerprint(vacancy)} />
               {backing?.support.state !== 'supported' && (
                 <>
                   <label class="input-label" for="hi-sal-reason">Why approve it all the same</label>
@@ -956,7 +990,7 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
             ? <p class="hi-muted">Unpaid: the careers page says so on the post's card and at the top of its page, and an applicant confirms it in a separate box before applying.</p>
             : vacancy.salaryMinMinor == null && vacancy.salaryMaxMinor == null && <p class="hi-muted">No figure has been entered, so the careers page will say “To be confirmed”.</p>}
 
-          {vacancy.payKind !== 'unpaid' && (
+          {vacancy.payKind === 'paid' && (
             <>
               <h4>The parts of the pay</h4>
               {payPartsLines(vacancy.salaryCurrency || 'INR', vacancy.salaryPeriod ?? '', payPartsOf(vacancy)).length === 0
@@ -990,6 +1024,104 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
                 </details>
               )}
             </>
+          )}
+
+          {vacancy.payKind === 'paid' && (variableMaxOf(vacancy.payComponents) || rulesOf(vacancy.payComponents)) && (
+            <>
+              <h4 id="incentive">How the variable pay is earned</h4>
+              {!variableMaxOf(vacancy.payComponents) && <p class="hi-held">The variable pay was taken off, so these rules share out nothing and are shown nowhere. Remove them, or set the variable pay again under the parts of the pay.</p>}
+              {rulesOf(vacancy.payComponents)
+                ? (
+                  <dl class="hi-dl">
+                    {rulesLines(rulesOf(vacancy.payComponents)!, vacancy.salaryCurrency || 'INR', vacancy.salaryPeriod ?? '', variableMaxOf(vacancy.payComponents)).map((p) => <div><dt>{p.label}</dt><dd>{p.text}</dd></div>)}
+                  </dl>
+                )
+                : <p class="hi-held">Not set out yet. The post is not published until it says how its variable pay is earned: the tasks and their weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.</p>}
+              {mayWrite && !['closed', 'filled', 'withdrawn'].includes(vacancy.status) && (
+                <details class="hi-details" open={!rulesOf(vacancy.payComponents)}>
+                  <summary>{rulesOf(vacancy.payComponents) ? 'Change the rules' : 'Set out the rules'}</summary>
+                  <form method="post" action={HERE} class="hi-form-narrow">
+                    <input type="hidden" name="act" value="incentive-rules" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <p class="hi-muted">The weights add up to 100. Write each deadline in words, such as “by the 25th of each month”: each person's plan turns it into a date before their period starts. Leave a task's boxes empty to drop it. Changing the rules undoes the pay's approval; anyone already offered the post keeps the rules their offer was made on.</p>
+                    {[...(rulesOf(vacancy.payComponents)?.tasks ?? []), BLANK_TASK, BLANK_TASK, ...(rulesOf(vacancy.payComponents) ? [] : [BLANK_TASK])].slice(0, MAX_TASKS).map((t, i) => (
+                      <fieldset class="hi-rule">
+                        <legend>{t.title ? `Task ${i + 1}` : 'Another task'}</legend>
+                        <label class="input-label" for={`rt-title-${i}`}>Task</label>
+                        <input class="input" id={`rt-title-${i}`} name="t_title" maxlength="160" value={t.title} />
+                        <label class="input-label" for={`rt-weight-${i}`}>Weight, per cent of the variable pay</label>
+                        <input class="input hi-narrow" id={`rt-weight-${i}`} name="t_weight" inputmode="numeric" maxlength="3" value={shown(t.weight)} />
+                        <label class="input-label" for={`rt-evidence-${i}`}>The evidence that shows it was delivered</label>
+                        <input class="input" id={`rt-evidence-${i}`} name="t_evidence" maxlength="400" value={t.evidence} />
+                        <label class="input-label" for={`rt-deadline-${i}`}>Deadline</label>
+                        <input class="input" id={`rt-deadline-${i}`} name="t_deadline" maxlength="160" value={t.deadline} />
+                        <label class="input-label" for={`rt-credit-${i}`}>Part delivery</label>
+                        <select class="input" id={`rt-credit-${i}`} name="t_credit">
+                          {Object.entries(CREDIT_RULES).map(([k, label]) => <option value={k} selected={t.credit === k}>{label}</option>)}
+                        </select>
+                      </fieldset>
+                    ))}
+                    <label class="input-label" for="rr-reviewer">Who reviews the work</label>
+                    <input class="input" id="rr-reviewer" name="reviewer" maxlength="160" value={rulesOf(vacancy.payComponents)?.reviewer ?? vacancy.reportsTo ?? ''} />
+                    <label class="input-label" for="rr-partly">Share of its credit kept by work that partly meets the standard, per cent</label>
+                    <input class="input hi-narrow" id="rr-partly" name="partlyPercent" inputmode="numeric" maxlength="3" value={shown(rulesOf(vacancy.payComponents)?.partlyPercent ?? Number.NaN)} />
+                    <label class="input-label" for="rr-late">Share kept by late work, when the delay was within the person's control, per cent</label>
+                    <input class="input hi-narrow" id="rr-late" name="latePercent" inputmode="numeric" maxlength="3" value={shown(rulesOf(vacancy.payComponents)?.latePercent ?? Number.NaN)} />
+                    <label class="input-label" for="rr-payout">How it is paid</label>
+                    <input class="input" id="rr-payout" name="payout" maxlength="400" value={rulesOf(vacancy.payComponents)?.payout ?? ''} placeholder="For example: with the next month's salary" />
+                    <label class="input-label" for="rr-within">Paid within this many days of the review ({PAY_WITHIN_DAYS.min} to {PAY_WITHIN_DAYS.max})</label>
+                    <input class="input hi-narrow" id="rr-within" name="payWithinDays" inputmode="numeric" maxlength="2" value={shown(rulesOf(vacancy.payComponents)?.payWithinDays ?? Number.NaN)} />
+                    <label class="input-label" for="rr-appeal">Days allowed to appeal after the review ({APPEAL_DAYS.min} to {APPEAL_DAYS.max})</label>
+                    <input class="input hi-narrow" id="rr-appeal" name="appealDays" inputmode="numeric" maxlength="2" value={shown(rulesOf(vacancy.payComponents)?.appealDays ?? Number.NaN)} />
+                    <p class="hi-muted">Always part of the rules, and shown with them: nothing delivered earns nothing; work that does not meet the standard earns nothing for that task; a blocker moves a deadline by the days it lasted; a shortfall outside the person's control is credited in full; a reply outside approved hours never counts against them; pay once earned is never taken back.</p>
+                    <div class="hi-acts-row">
+                      <button class="btn btn-sm" type="submit">Save the rules</button>
+                      {rulesOf(vacancy.payComponents) && <button class="btn btn-sm btn-ghost" type="submit" name="clear" value="1">Remove the rules</button>}
+                    </div>
+                  </form>
+                </details>
+              )}
+            </>
+          )}
+
+          {vacancy.payKind === 'milestone' && (
+            <>
+              <h4 id="milestones">Milestones</h4>
+              {milestonesOf(vacancy.payComponents).length
+                ? <dl class="hi-dl">{milestoneLines(milestonesOf(vacancy.payComponents), vacancy.salaryCurrency || 'INR').map((p) => <div><dt>{p.label}</dt><dd>{p.text}</dd></div>)}</dl>
+                : <p class="hi-held">None set out yet. A post paid by milestone is not published until each milestone's fee, what makes it accepted, the revisions included and when it is paid are set out.</p>}
+              {mayWrite && !['closed', 'filled', 'withdrawn'].includes(vacancy.status) && (
+                <details class="hi-details" open={!milestonesOf(vacancy.payComponents).length}>
+                  <summary>{milestonesOf(vacancy.payComponents).length ? 'Change the milestones' : 'Set out the milestones'}</summary>
+                  <form method="post" action={HERE} class="hi-form-narrow">
+                    <input type="hidden" name="act" value="milestones" />
+                    <input type="hidden" name="vacancyId" value={String(vacancy.id)} />
+                    <p class="hi-muted">Fees in {vacancy.salaryCurrency || 'INR'}. Their total becomes the post's pay, for the engagement, and is proposed for approval again. Anyone already offered the post keeps the milestones their offer was made on. Leave a milestone's boxes empty to drop it.</p>
+                    {[...milestonesOf(vacancy.payComponents), BLANK_MILESTONE, ...(milestonesOf(vacancy.payComponents).length ? [] : [BLANK_MILESTONE])].slice(0, MAX_MILESTONES).map((m, i) => (
+                      <fieldset class="hi-rule">
+                        <legend>{m.title ? `Milestone ${i + 1}` : 'Another milestone'}</legend>
+                        <label class="input-label" for={`ms-title-${i}`}>What is delivered</label>
+                        <input class="input" id={`ms-title-${i}`} name="m_title" maxlength="160" value={m.title} />
+                        <label class="input-label" for={`ms-fee-${i}`}>Fee</label>
+                        <input class="input hi-narrow" id={`ms-fee-${i}`} name="m_fee" inputmode="decimal" value={Number.isFinite(m.feeMinor) ? String(m.feeMinor / 100) : ''} />
+                        <label class="input-label" for={`ms-acc-${i}`}>Accepted when</label>
+                        <textarea class="input" id={`ms-acc-${i}`} name="m_acceptance" rows="2" maxlength="400">{m.acceptance}</textarea>
+                        <label class="input-label" for={`ms-rev-${i}`}>Revisions included (0 to {REVISIONS_MAX})</label>
+                        <input class="input hi-narrow" id={`ms-rev-${i}`} name="m_revisions" inputmode="numeric" maxlength="2" value={shown(m.revisions)} />
+                        <label class="input-label" for={`ms-review-${i}`}>Reviewed within this many days of delivery ({REVIEW_DAYS.min} to {REVIEW_DAYS.max})</label>
+                        <input class="input hi-narrow" id={`ms-review-${i}`} name="m_review" inputmode="numeric" maxlength="2" value={shown(m.reviewDays)} />
+                        <label class="input-label" for={`ms-pay-${i}`}>Paid within this many days of acceptance ({PAY_WITHIN_DAYS.min} to {PAY_WITHIN_DAYS.max})</label>
+                        <input class="input hi-narrow" id={`ms-pay-${i}`} name="m_paywithin" inputmode="numeric" maxlength="2" value={shown(m.payWithinDays)} />
+                      </fieldset>
+                    ))}
+                    <button class="btn btn-sm" type="submit">Save the milestones</button>
+                  </form>
+                </details>
+              )}
+            </>
+          )}
+          {(vacancy.payKind === 'milestone' || variableMaxOf(vacancy.payComponents)) && (
+            <p class="hi-muted">Each person's plans, milestones, reviews and appeals are kept under <a href={h('/admin/pay-records')}>Pay records</a>.</p>
           )}
         </section>
 
@@ -2449,6 +2581,10 @@ const CLOSED_LABEL: Record<string, string> = { rejected: 'Not taken forward', wi
   .hi-dl > div { display: contents; }
   @media (max-width: 40rem) { .hi-dl { grid-template-columns: 1fr; } }
   .hi-details, .hi-evidence-mini { margin-top: 0.6rem; }
+  .hi-held { border-left: 3px solid var(--c-warn, #a15c00); padding: 0.4rem 0.7rem; background: var(--c-surface-2, #fafafa); max-width: 70ch; }
+  .hi-rule { border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); padding: 0.6rem 0.8rem 0.8rem; margin: 0.6rem 0; display: grid; gap: 0.3rem; min-width: 0; }
+  .hi-rule legend { font-weight: 600; font-size: 0.9rem; padding: 0 0.3rem; }
+  .hi-narrow { max-width: 9rem; }
   .hi-details summary, .hi-evidence-mini summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; }
   .hi-evidence-mini ul { margin: 0.3rem 0; padding-left: 1.1rem; font-size: 0.85rem; }
   .hi-evidence-mini li + li { margin-top: 0.25rem; }

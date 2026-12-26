@@ -101,7 +101,7 @@ export function perPhrase(period: string | null | undefined): string {
   return `${/^[aeiouh]/.test(p) && p !== 'year' ? 'an' : 'a'} ${p}`;
 }
 
-const money = (minor: number, currency: string) => {
+export const money = (minor: number, currency: string) => {
   const major = minor / 100;
   try {
     return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(major);

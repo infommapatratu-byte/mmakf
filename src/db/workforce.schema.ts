@@ -37,6 +37,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { persons, stateUnits, scopeType } from './schema';
 import { departments, orgLevel } from './team.schema';
+import { tasks as workTasks } from './operations.schema';
 
 export const employmentType = pgEnum('employment_type', [
   'permanent', 'fixed_term', 'contract', 'consultant',
@@ -543,6 +544,8 @@ export const jobOffers = pgTable('job_offers', {
   replacementForEmploymentId: integer('replacement_for_employment_id'),
   releasedAt: timestamp('released_at', { withTimezone: true }),
   releaseReason: text('release_reason'),
+  // ── 0156: the pay this offer was made on, kept as issued (a trigger refuses a change) ──
+  payTerms: jsonb('pay_terms'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -676,4 +679,200 @@ export const vacancyReadiness = pgTable('vacancy_readiness', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   vacIdx: index('vacancy_readiness_vacancy_idx').on(t.vacancyId, t.aspect, t.id),
+}));
+
+// ── 0156: one person's pay under the terms their post disclosed (src/db/pay-records.ts) ──
+//
+// The database holds these to their rules as well as the code does: a fixed
+// plan's terms and a review's findings never change, an accepted milestone
+// stays earned, appeals are kept as raised and decided, and corrections and
+// events are only ever added. See drizzle/0156_hiring_pay_records.sql.
+
+/** One person's incentive plan for one period, copied from their post's rules and fixed before it starts. */
+export const incentivePlans = pgTable('incentive_plans', {
+  id: serial('id').primaryKey(),
+  reference: text('reference').notNull(),
+  employmentId: integer('employment_id').notNull().references(() => employments.id),
+  vacancyId: integer('vacancy_id').references(() => vacancies.id),
+  title: text('title').notNull(),
+  periodStart: date('period_start').notNull(),
+  periodEnd: date('period_end').notNull(),
+  currency: text('currency').notNull(),
+  variableMaxMinor: bigint('variable_max_minor', { mode: 'number' }).notNull(),
+  reviewerLabel: text('reviewer_label').notNull(),
+  partlyPercent: integer('partly_percent').notNull(),
+  latePercent: integer('late_percent').notNull(),
+  payoutRule: text('payout_rule').notNull(),
+  payWithinDays: integer('pay_within_days').notNull(),
+  appealDays: integer('appeal_days').notNull(),
+  /** 'draft' | 'fixed' | 'reviewed' | 'paid' | 'withdrawn' */
+  status: text('status').notNull().default('draft'),
+  fixedAt: timestamp('fixed_at', { withTimezone: true }),
+  fixedByUserId: integer('fixed_by_user_id'),
+  fixedByLabel: text('fixed_by_label'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedByUserId: integer('reviewed_by_user_id'),
+  reviewedByLabel: text('reviewed_by_label'),
+  reviewNote: text('review_note'),
+  /** The variable pay the review settled: never above the plan's maximum, never changed after. */
+  earnedMinor: bigint('earned_minor', { mode: 'number' }),
+  /** Approved working time in the period, from the timesheet, when the review was made. */
+  approvedMinutes: integer('approved_minutes'),
+  /** The work queue's warnings the reviewer was shown. */
+  warnings: jsonb('warnings'),
+  appealBy: date('appeal_by'),
+  payBy: date('pay_by'),
+  paidOn: date('paid_on'),
+  paidReference: text('paid_reference'),
+  paidByUserId: integer('paid_by_user_id'),
+  withdrawnReason: text('withdrawn_reason'),
+  createdByUserId: integer('created_by_user_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  refUk: uniqueIndex('incentive_plans_reference_uk').on(t.reference),
+  empIdx: index('incentive_plans_employment_idx').on(t.employmentId, t.periodStart),
+  statusIdx: index('incentive_plans_status_idx').on(t.status, t.periodEnd),
+}));
+
+/** A plan's task: its terms, then what happened and what it earned. */
+export const incentiveTasks = pgTable('incentive_tasks', {
+  id: serial('id').primaryKey(),
+  planId: integer('plan_id').notNull().references(() => incentivePlans.id),
+  position: integer('position').notNull().default(0),
+  title: text('title').notNull(),
+  weight: integer('weight').notNull(),
+  evidence: text('evidence').notNull(),
+  /** 'none' | 'proportional' (src/lib/hiring/terms.ts CREDIT_RULES) */
+  creditRule: text('credit_rule').notNull(),
+  deadline: date('deadline').notNull(),
+  /** The post's deadline in words, which the date was set from. */
+  deadlineWords: text('deadline_words'),
+  /** A task in the work queue (operations: tasks) whose warnings the reviewer reads. */
+  taskId: integer('task_id').references(() => workTasks.id),
+  deliveredPercent: integer('delivered_percent'),
+  deliveredOn: date('delivered_on'),
+  /** 'meets' | 'partly' | 'fails' */
+  quality: text('quality'),
+  blockedDays: integer('blocked_days').notNull().default(0),
+  blockerNote: text('blocker_note'),
+  controllable: boolean('controllable'),
+  evidenceNote: text('evidence_note'),
+  resultNote: text('result_note'),
+  recordedByUserId: integer('recorded_by_user_id'),
+  recordedByLabel: text('recorded_by_label'),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }),
+  creditBp: integer('credit_bp'),
+  earnedMinor: bigint('earned_minor', { mode: 'number' }),
+  creditReason: text('credit_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  planIdx: index('incentive_tasks_plan_idx').on(t.planId, t.position),
+}));
+
+/** An independent contractor's milestone, on the terms the post disclosed. */
+export const milestoneRecords = pgTable('milestone_records', {
+  id: serial('id').primaryKey(),
+  employmentId: integer('employment_id').notNull().references(() => employments.id),
+  vacancyId: integer('vacancy_id').references(() => vacancies.id),
+  position: integer('position').notNull().default(0),
+  title: text('title').notNull(),
+  feeMinor: bigint('fee_minor', { mode: 'number' }).notNull(),
+  currency: text('currency').notNull(),
+  acceptance: text('acceptance').notNull(),
+  revisionsIncluded: integer('revisions_included').notNull(),
+  reviewDays: integer('review_days').notNull(),
+  payWithinDays: integer('pay_within_days').notNull(),
+  /** 'open' | 'submitted' | 'revision' | 'declined' | 'accepted' | 'settled' | 'cancelled' */
+  status: text('status').notNull().default('open'),
+  submissions: integer('submissions').notNull().default(0),
+  revisionsUsed: integer('revisions_used').notNull().default(0),
+  submittedOn: date('submitted_on'),
+  reviewBy: date('review_by'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decidedByUserId: integer('decided_by_user_id'),
+  decidedByLabel: text('decided_by_label'),
+  decisionNote: text('decision_note'),
+  acceptedOn: date('accepted_on'),
+  payBy: date('pay_by'),
+  settledOn: date('settled_on'),
+  settledReference: text('settled_reference'),
+  settledByUserId: integer('settled_by_user_id'),
+  cancelledReason: text('cancelled_reason'),
+  createdByUserId: integer('created_by_user_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  empUk: uniqueIndex('milestone_records_employment_position_uk').on(t.employmentId, t.position),
+  statusIdx: index('milestone_records_status_idx').on(t.status),
+}));
+
+/** An appeal against a review or a milestone decision, decided by someone else. */
+export const payAppeals = pgTable('pay_appeals', {
+  id: serial('id').primaryKey(),
+  /** 'incentive_plan' | 'milestone' */
+  subject: text('subject').notNull(),
+  subjectId: integer('subject_id').notNull(),
+  employmentId: integer('employment_id').notNull().references(() => employments.id),
+  grounds: text('grounds').notNull(),
+  raisedOn: date('raised_on').notNull(),
+  raisedByUserId: integer('raised_by_user_id'),
+  raisedByLabel: text('raised_by_label').notNull(),
+  /** Which decision is appealed: 1 for a plan's review; a milestone's delivery number for its decision. One appeal each. */
+  decisionRound: integer('decision_round').notNull().default(1),
+  /** Who made the decision appealed, as it stood when the appeal was raised. */
+  againstUserId: integer('against_user_id'),
+  againstLabel: text('against_label'),
+  /** 'open' | 'upheld' | 'dismissed' */
+  status: text('status').notNull().default('open'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decidedByUserId: integer('decided_by_user_id'),
+  decidedByLabel: text('decided_by_label'),
+  decisionNote: text('decision_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  openUk: uniqueIndex('pay_appeals_open_uk').on(t.subject, t.subjectId).where(sql`status = 'open'`),
+  decisionUk: uniqueIndex('pay_appeals_decision_uk').on(t.subject, t.subjectId, t.decisionRound),
+  empIdx: index('pay_appeals_employment_idx').on(t.employmentId, t.status),
+}));
+
+/** Pay added to a settled record. Never negative, never edited, never removed; its payment is recorded on it once. */
+export const payCorrections = pgTable('pay_corrections', {
+  id: serial('id').primaryKey(),
+  subject: text('subject').notNull(),
+  subjectId: integer('subject_id').notNull(),
+  employmentId: integer('employment_id').notNull().references(() => employments.id),
+  amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+  currency: text('currency').notNull(),
+  reason: text('reason').notNull(),
+  appealId: integer('appeal_id').references(() => payAppeals.id),
+  madeByUserId: integer('made_by_user_id'),
+  madeByLabel: text('made_by_label').notNull(),
+  /** The day it was made, in India: a payment on an earlier day cannot have included it. */
+  madeOn: date('made_on').notNull().default(sql`((now() AT TIME ZONE 'UTC') + interval '5 hours 30 minutes')::date`),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  paidOn: date('paid_on'),
+  paidReference: text('paid_reference'),
+  paidByUserId: integer('paid_by_user_id'),
+}, (t) => ({
+  subjectIdx: index('pay_corrections_subject_idx').on(t.subject, t.subjectId),
+  appealUk: uniqueIndex('pay_corrections_appeal_uk').on(t.appealId).where(sql`appeal_id is not null`),
+}));
+
+/** What happened to a pay record, in order. Append-only. */
+export const payRecordEvents = pgTable('pay_record_events', {
+  id: serial('id').primaryKey(),
+  employmentId: integer('employment_id').notNull().references(() => employments.id),
+  subject: text('subject').notNull(),
+  subjectId: integer('subject_id').notNull(),
+  kind: text('kind').notNull(),
+  note: text('note'),
+  amountMinor: bigint('amount_minor', { mode: 'number' }),
+  actorUserId: integer('actor_user_id'),
+  actorLabel: text('actor_label').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  subjectIdx: index('pay_record_events_subject_idx').on(t.subject, t.subjectId, t.id),
+  empIdx: index('pay_record_events_employment_idx').on(t.employmentId, t.id),
 }));

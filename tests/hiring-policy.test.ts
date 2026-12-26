@@ -163,8 +163,22 @@ describe('the publication gate', () => {
     expect(readiness(job, all).needs).toEqual(['Enter the pay.']);
     expect(readiness({ ...job, salaryMinMinor: 2_500_000, salaryStatus: 'proposed' }, all).needs).toEqual(['Approve the pay.']);
     expect(readiness({ ...job, salaryMinMinor: 2_500_000, salaryStatus: 'approved' }, all).ready).toBe(true);
-    // Paid by milestone has no monthly figure to approve.
-    expect(readiness({ ...job, payKind: 'milestone' }, all).ready).toBe(true);
+    // Paid by milestone: the milestones are set out first, and their total is the pay to approve.
+    expect(readiness({ ...job, payKind: 'milestone' }, all).needs).toEqual(["Set out the milestones: each one's fee, what makes it accepted, the revisions included and when it is paid."]);
+    const milestones = [{ title: 'Syllabus', feeMinor: 4_000_000, acceptance: 'The head coach signs it off', revisions: 2, reviewDays: 7, payWithinDays: 15 }];
+    expect(readiness({ ...job, payKind: 'milestone', payComponents: { milestones }, salaryMinMinor: 4_000_000, salaryStatus: 'proposed' }, all).needs).toEqual(['Approve the pay.']);
+    expect(readiness({ ...job, payKind: 'milestone', payComponents: { milestones }, salaryMinMinor: 4_000_000, salaryStatus: 'approved' }, all).ready).toBe(true);
+    // Approved pay that is not the milestones' total, for the engagement, is not what the contract pays.
+    expect(readiness({ ...job, payKind: 'milestone', payComponents: { milestones }, salaryMinMinor: 3_000_000, salaryPeriod: 'month', salaryStatus: 'approved' }, all).needs)
+      .toEqual(["The pay is not the milestones' total: save the milestones again."]);
+    expect(readiness({ ...job, payKind: 'milestone', payComponents: { milestones }, salaryMinMinor: 4_000_000, salaryMaxMinor: 4_000_000, salaryPeriod: 'month', salaryStatus: 'approved' }, all).needs)
+      .toEqual(["The pay is not the milestones' total: save the milestones again."]);
+    expect(readiness({ ...job, payKind: 'milestone', payComponents: { milestones }, salaryMinMinor: 4_000_000, salaryMaxMinor: 4_000_000, salaryPeriod: 'engagement', salaryStatus: 'approved' }, all).ready).toBe(true);
+    // Variable pay needs its rules set out before anyone applies.
+    const paid = { ...job, salaryMinMinor: 2_500_000, salaryStatus: 'approved', payComponents: { variableMaxMinor: 500_000, variableBasis: 'Monthly reports' } };
+    expect(readiness(paid, all).needs).toEqual(['Set out how the variable pay is earned: the tasks and their weights, evidence, deadlines, reviewer, partial credit, quality and payout rules.']);
+    const incentive = { tasks: [{ title: 'Report', weight: 100, evidence: 'The filed report', deadline: 'By the 5th', credit: 'none' }], reviewer: 'Head of finance', partlyPercent: 50, latePercent: 80, payout: 'With the next salary', payWithinDays: 30, appealDays: 14 };
+    expect(readiness({ ...paid, payComponents: { ...paid.payComponents, incentive } }, all).ready).toBe(true);
   });
 });
 

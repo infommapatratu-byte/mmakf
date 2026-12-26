@@ -1,0 +1,823 @@
+---
+// /admin/pay-records — each person's pay under the terms they were hired
+// on (the copy kept with their offer): incentive plans fixed before their period starts, reviews,
+// independent contracts' milestones, appeals and corrections
+// (src/db/pay-records.ts; owner's specification of 25 December 2026,
+// Hiring.md, Compensation).
+//
+// Employment data, so it sits behind hr:read and every change behind
+// hr:write, re-checked on each act. Nobody acts on their own pay here: the
+// module refuses it. What a review settles is final; a correction adds pay
+// beside it and nothing takes pay away. Nothing on this page pays anyone:
+// payroll pays, and the payment is recorded here as payroll reports it.
+
+export const prerender = false;
+
+import AdminShell from '@/components/AdminShell.astro';
+import EmptyState from '@/components/states/EmptyState.astro';
+import ErrorState from '@/components/states/ErrorState.astro';
+import { isConfigured, db } from '@/db';
+import { identify, clientIp } from '@/lib/session';
+import { rateLimit } from '@/lib/ratelimit';
+import { canAnywhere, ForbiddenError } from '@/lib/rbac';
+import type { AuditContext } from '@/db/federation';
+import {
+  payRecordsDesk, personPayRecords, createPlan, setPlanTask, fixPlan, withdrawPlan, recordResult, reviewPlan, markPlanPaid,
+  startMilestones, submitMilestone, decideMilestone, settleMilestone, cancelMilestone, raiseAppeal, decideAppeal, addCorrection, markCorrectionPaid,
+  isPayRecordError, PLAN_STATUS, MILESTONE_STATUS, APPEAL_STATUS, EVENT_LABEL, NOTE_MIN,
+} from '@/db/pay-records';
+import { istToday } from '@/db/pay-evidence';
+import { rulesLines, rulesFromPlan, milestoneLines, exactMoney, QUALITY, addDays } from '@/lib/hiring/terms';
+import { href as surfaceHref, type Surface } from '@/lib/surface';
+import { readSubmission } from '@/lib/form-intake';
+
+const surface: Surface = (Astro.locals as any)?.surface ?? 'admin';
+const h = (p: string) => surfaceHref(surface, p);
+const SELF = h('/admin/pay-records');
+
+const configured = isConfigured();
+const identity = await identify(Astro.request.headers.get('cookie'));
+const principal = identity?.principal ?? null;
+const mayRead = !!principal && canAnywhere(principal, 'hr:read');
+const mayWrite = !!principal && canAnywhere(principal, 'hr:write');
+
+// Pay, appeals and the reasons for them. Never a shared-cache document.
+Astro.response.headers.set('Cache-Control', 'no-store, max-age=0');
+
+const DONE: Record<string, string> = {
+  'plan-created': 'The plan is started as a draft. Give each task its date, then fix it before the period starts.',
+  'plan-task': 'The task is saved.',
+  'plan-fixed': 'The plan is fixed. Its terms no longer change; record what happens against them.',
+  'plan-withdrawn': 'The plan is withdrawn, with your reason.',
+  result: 'The result is recorded. It can be corrected until the plan is reviewed.',
+  'plan-reviewed': 'The plan is reviewed and its pay settled. The person can appeal within the window shown.',
+  'plan-paid': 'The payment is recorded.',
+  'ms-started': 'The milestones are started on the terms the person was hired on.',
+  'ms-submitted': 'The delivery is recorded. It waits for a decision within the review time.',
+  'ms-decided': 'The decision is recorded, and the contractor sees it with your note.',
+  'ms-settled': 'The payment is recorded.',
+  'ms-cancelled': 'The milestone is cancelled, with your reason.',
+  'appeal-raised': 'The appeal is recorded. Someone other than the person who made the decision decides it.',
+  'appeal-decided': 'The appeal is decided, and the person sees your reasons.',
+  correction: 'The correction is added beside the record. Nothing already settled has changed.',
+  'correction-paid': 'The correction\'s payment is recorded.',
+};
+
+let error: string | null = null;
+const personParam = Number(Astro.url.searchParams.get('person'));
+let person = Number.isInteger(personParam) && personParam > 0 ? personParam : null;
+
+if (Astro.request.method === 'POST') {
+  const form = await readSubmission(Astro.request);
+  const get = (k: string) => String(form.get(k) ?? '').trim();
+  const num = (k: string) => {
+    const n = Number(get(k));
+    return get(k) !== '' && Number.isInteger(n) && n > 0 ? n : 0;
+  };
+  const act = get('act');
+  if (num('person')) person = num('person');
+  const rl = await rateLimit(Astro.request, 'admin-pay-records', 40, 60);
+  if (!rl.ok) {
+    Astro.response.status = 429;
+    error = `Too many changes in a short time. Nothing was changed. Try again in ${rl.retryAfterSeconds} seconds.`;
+  } else if (!identity) {
+    Astro.response.status = 401;
+    error = 'Your session has ended. Sign in again: nothing was changed.';
+  } else if (!configured) {
+    Astro.response.status = 503;
+    error = 'The database is not configured on this deployment.';
+  } else if (!mayWrite) {
+    Astro.response.status = 403;
+    error = 'Changing pay records needs hr:write, which this account does not hold.';
+  } else {
+    const ctx: AuditContext = { principal: identity.principal, ip: clientIp(Astro.request), authority: identity.shared ? `shared:${identity.via}` : 'user' };
+    const today = istToday();
+    // The anchor comes back from the form, so only the page's own shapes are kept.
+    const back = (done: string, anchor = '') => Astro.redirect(`${SELF}?person=${person}&done=${done}${/^(?:plan|ms)-\d{1,9}$|^milestones$/.test(anchor) ? `#${anchor}` : ''}`, 303);
+    try {
+      if (act === 'plan-create') {
+        const p = await createPlan(db(), ctx, { employmentId: num('person'), periodStart: get('periodStart'), periodEnd: get('periodEnd'), title: get('title') }, today);
+        return back('plan-created', `plan-${p.id}`);
+      } else if (act === 'plan-task') {
+        await setPlanTask(db(), ctx, num('taskId'), { deadline: get('deadline'), workTask: get('workTask') });
+        return back('plan-task', `plan-${num('planId')}`);
+      } else if (act === 'plan-fix') {
+        await fixPlan(db(), ctx, num('planId'), today);
+        return back('plan-fixed', `plan-${num('planId')}`);
+      } else if (act === 'plan-withdraw') {
+        await withdrawPlan(db(), ctx, num('planId'), get('reason'), today);
+        return back('plan-withdrawn', `plan-${num('planId')}`);
+      } else if (act === 'result') {
+        await recordResult(db(), ctx, num('taskId'), {
+          deliveredPercent: get('deliveredPercent'), deliveredOn: get('deliveredOn'), quality: get('quality'), blockedDays: get('blockedDays'),
+          blockerNote: get('blockerNote'), controllable: get('controllable'), evidenceNote: get('evidenceNote'), note: get('note'),
+        }, today);
+        return back('result', `plan-${num('planId')}`);
+      } else if (act === 'plan-review') {
+        await reviewPlan(db(), ctx, num('planId'), get('reviewNote'), today);
+        return back('plan-reviewed', `plan-${num('planId')}`);
+      } else if (act === 'plan-paid') {
+        await markPlanPaid(db(), ctx, num('planId'), { paidOn: get('paidOn'), reference: get('reference'), corrections: form.getAll('corrections').map(String) }, today);
+        return back('plan-paid', `plan-${num('planId')}`);
+      } else if (act === 'ms-start') {
+        await startMilestones(db(), ctx, num('person'));
+        return back('ms-started', 'milestones');
+      } else if (act === 'ms-submit') {
+        await submitMilestone(db(), ctx, num('milestoneId'), { note: get('note') }, today);
+        return back('ms-submitted', `ms-${num('milestoneId')}`);
+      } else if (act === 'ms-decide') {
+        await decideMilestone(db(), ctx, num('milestoneId'), get('decision'), get('note'), today);
+        return back('ms-decided', `ms-${num('milestoneId')}`);
+      } else if (act === 'ms-settle') {
+        await settleMilestone(db(), ctx, num('milestoneId'), { paidOn: get('paidOn'), reference: get('reference'), corrections: form.getAll('corrections').map(String) }, today);
+        return back('ms-settled', `ms-${num('milestoneId')}`);
+      } else if (act === 'ms-cancel') {
+        await cancelMilestone(db(), ctx, num('milestoneId'), get('reason'));
+        return back('ms-cancelled', `ms-${num('milestoneId')}`);
+      } else if (act === 'appeal-raise') {
+        await raiseAppeal(db(), ctx, { subject: get('subject'), subjectId: num('subjectId'), grounds: get('grounds') }, today);
+        return back('appeal-raised', get('anchor'));
+      } else if (act === 'appeal-decide') {
+        await decideAppeal(db(), ctx, num('appealId'), { decision: get('decision'), note: get('note'), amount: get('amount') }, today);
+        return back('appeal-decided', get('anchor'));
+      } else if (act === 'correction') {
+        await addCorrection(db(), ctx, { subject: get('subject'), subjectId: num('subjectId'), amount: get('amount'), reason: get('reason') });
+        return back('correction', get('anchor'));
+      } else if (act === 'correction-paid') {
+        await markCorrectionPaid(db(), ctx, num('correctionId'), { paidOn: get('paidOn'), reference: get('reference') }, today);
+        return back('correction-paid', get('anchor'));
+      } else {
+        Astro.response.status = 400;
+        error = 'Unknown action.';
+      }
+    } catch (err: any) {
+      if (err instanceof ForbiddenError) {
+        Astro.response.status = 403;
+        error = 'This account does not hold the authority that act needs.';
+      } else if (isPayRecordError(err)) {
+        Astro.response.status = 400;
+        error = err.message;
+      } else {
+        console.error('[admin/pay-records] act failed', err);
+        Astro.response.status = 500;
+        error = 'Nothing was changed.';
+      }
+    }
+  }
+}
+
+const done = Astro.url.searchParams.get('done');
+const doneMessage = !error && done && DONE[done] ? DONE[done] : null;
+const today = istToday();
+
+let desk: Awaited<ReturnType<typeof payRecordsDesk>> | null = null;
+let records: Awaited<ReturnType<typeof personPayRecords>> | null = null;
+let readFailed = false;
+let notFound = false;
+if (configured && mayRead) {
+  try {
+    if (person) records = await personPayRecords(db(), principal!, person).catch((e) => { if (isPayRecordError(e)) { notFound = true; return null; } throw e; });
+    else desk = await payRecordsDesk(db(), principal!, today);
+  } catch (err) {
+    console.error('[admin/pay-records] read failed', err);
+    readFailed = true;
+  }
+}
+
+const money = (minor: number | null | undefined, currency = 'INR') => (minor == null ? '—' : exactMoney(Number(minor), currency));
+const hours = (m: number | null | undefined) => (m == null ? '—' : `${(Number(m) / 60).toLocaleString('en-IN', { maximumFractionDigits: 2 })} hours`);
+/** A moment as the day it was in India. */
+const at = (x: unknown) => (x ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(new Date(x as any)) : '');
+/** The plan or milestone a history entry is about. */
+const recordOf = (e: any) => (e.subject === 'milestone' ? records?.milestones.find((m: any) => m.id === e.subjectId) : records?.plans.find((p: any) => p.id === e.subjectId));
+const about = (e: any) => recordOf(e)?.title ?? '';
+/** An entry's amount is in its record's currency. */
+const currencyOf = (e: any) => recordOf(e)?.currency ?? records?.source?.salaryCurrency ?? 'INR';
+/** A correction's pay: none, paid (with its record or on its own), or owed. */
+const owing = (c: any, recordPaid: boolean, record: string) => (Number(c.amountMinor) === 0 ? 'Corrects the record; adds no pay.'
+  : c.paidOn ? `Paid ${String(c.paidOn)}, reference ${c.paidReference}.`
+  : recordPaid ? 'Owed: to be paid on its own.' : `Owed: paid with the ${record} if its payment includes it, or on its own after.`);
+/** Corrections a payment of their record can include: owed, and adding pay. */
+const owed = (cs: any[]) => cs.filter((c) => Number(c.amountMinor) > 0 && !c.paidOn);
+const personLink = (id: number) => `${SELF}?person=${id}`;
+const post = records?.post ?? null;
+/** The terms the person was hired on: kept with their offer, or for an older offer the post as it reads now. */
+const source = records?.source ?? null;
+const fromOffer = records?.termsFrom === 'offer';
+const rules = records?.terms.approved ? records.terms.rules : null;
+const showRules = rules && source ? rulesLines(rules, source.salaryCurrency || 'INR', source.salaryPeriod ?? '', records!.terms.variableMaxMinor) : [];
+/** Before the milestones start, the terms they will start on; after, each card is its milestone's terms. */
+const showMilestones = records && source && records.terms.approved && records.terms.milestones.length && !records.milestones.length
+  ? milestoneLines(records.terms.milestones, source.salaryCurrency || 'INR') : [];
+/** A plan covers one pay period of the terms: a month or a year. */
+const PLAN_PERIOD: Record<string, string> = { month: 'month', year: 'year' };
+const planPeriod = PLAN_PERIOD[String(source?.salaryPeriod ?? '')] ?? null;
+const mayStartPlan = !!rules && !!records?.terms.variableMaxMinor && !!planPeriod;
+/** Terms that pay variable pay with no approved rules for it, or by milestone with no milestones: nothing can be kept by them. */
+const termsMissing = !!source && !!records?.terms.approved && ((source.payKind === 'paid' && !!records.terms.variableMaxMinor && !records.terms.rules) || (source.payKind === 'milestone' && !records.terms.milestones.length));
+/** Whether the viewer may decide an appeal: not one they raised, nor one about their own decision. */
+const myId = principal?.userId ?? null;
+const mayDecideAppeal = (a: any) => myId != null && myId !== a.raisedByUserId && myId !== a.againstUserId;
+/** What the desk says of a person's terms, and whether they can be kept by. */
+const termsText = (p: any) => (p.terms.approved && (p.terms.rules || p.terms.milestones.length) ? (p.termsFrom === 'offer' ? 'As the offer set out' : 'As the post reads now')
+  : !p.terms.approved ? 'Not approved yet' : p.payKind === 'milestone' ? 'No milestones set out' : 'No rules for the variable pay');
+/** A plan's own terms, copied when it was started: what governs it, whatever the post says now. */
+const planRules = (p: any) => rulesLines(rulesFromPlan(p, p.tasks), p.currency, '', Number(p.variableMaxMinor));
+const reviewedOn = (p: any) => (p.appealBy ? addDays(String(p.appealBy), -Number(p.appealDays)) : null);
+---
+
+<AdminShell
+  title="Pay records"
+  requires="hr:read"
+  intro="Each person's variable pay and milestones, under the terms they were hired on: plans fixed before each period, reviews by someone else, appeals and corrections. Pay once earned is never taken back."
+>
+  {doneMessage && <p class="pr-ok" role="status">{doneMessage}</p>}
+  {error && <p class="pr-bad" role="alert">{error}</p>}
+
+  {!configured ? (
+    <ErrorState title="The database is not configured on this deployment." safe="Nothing was read and nothing can be changed here." retryHref={null} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
+  ) : !mayRead ? (
+    <EmptyState title="Pay records need hr:read." body="They are employment records. Ask the super administrator for the HR officer role if you need them." action={{ label: 'Back to the dashboard', href: h('/admin') }} />
+  ) : readFailed ? (
+    <ErrorState title="The pay records could not be read." safe="No change has been made. Reading writes nothing." retryHref={person ? personLink(person) : SELF} secondary={{ label: 'Back to the dashboard', href: h('/admin') }} />
+  ) : notFound ? (
+    <EmptyState title="No such employment." body="It may have been typed by hand. Pick the person from the list." action={{ label: 'All pay records', href: SELF }} />
+  ) : desk ? (
+    <>
+      <section class="pr-sec">
+        <h2>Waiting on the office</h2>
+        {desk.due.length === 0 ? <p class="pr-muted">Nothing is waiting: no plan to fix, review or pay, no delivery to decide, no milestone to pay and no appeal open.</p> : (
+          <ul class="pr-due">
+            {desk.due.map((d) => (
+              <li class:list={[{ 'pr-late': d.overdue }]}>
+                <a href={personLink(d.employmentId)}>{d.fullName}</a>: {d.what}{d.dueOn && <> · {d.overdue ? 'was due' : 'due'} <time datetime={d.dueOn}>{d.dueOn}</time></>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section class="pr-sec">
+        <h2>People paid by these terms</h2>
+        {desk.people.length === 0 ? (
+          <EmptyState title="Nobody yet." body="People appear here once they accept an offer on a post with variable pay or one paid by milestone. Set a post's rules or milestones on the recruitment desk." action={{ label: 'Recruitment desk', href: h('/admin/hiring') }} />
+        ) : (
+          <div class="pr-scroll">
+            <table class="pr-table">
+              <thead><tr><th scope="col">Person</th><th scope="col">Employee no.</th><th scope="col">Post</th><th scope="col">Paid by</th><th scope="col">Terms</th></tr></thead>
+              <tbody>
+                {desk.people.map((p: any) => (
+                  <tr>
+                    <th scope="row"><a href={personLink(p.employmentId)}>{p.fullName}</a></th>
+                    <td>{p.employeeNo}</td>
+                    <td>{p.postTitle}</td>
+                    <td>{p.payKind === 'milestone' ? 'Milestones' : 'Fixed and variable pay'}</td>
+                    <td>{p.terms.approved && (p.terms.rules || p.terms.milestones.length) ? termsText(p) : <span class="pr-muted">{termsText(p)}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  ) : records ? (
+    <>
+      <p><a href={SELF}>All pay records</a></p>
+      <section class="pr-sec">
+        <h2>{records.employment.fullName}</h2>
+        <p>Employee {records.employment.employeeNo} · {records.employment.status}{post && <> · hired to <a href={h(`/admin/hiring?view=vacancy&id=${post.id}`)}>{post.title}</a> ({post.reference})</>}</p>
+        {records.own && <p class="pr-held">This is your own record: you can read it here, and someone else makes every decision on it.</p>}
+        {!post && <p class="pr-muted">This employment did not come from an offer on a post, so no disclosed terms apply to it.</p>}
+        {post && fromOffer && <p class="pr-muted">Plans and milestones follow the pay terms kept with offer {records.offerRef}. A later change to the post is for later hires and does not reach this person.</p>}
+        {post && !fromOffer && <p class="pr-muted">Offer {records.offerRef} was made before offers kept their pay terms, so plans and milestones follow the post as it reads now. Each keeps its own copy once started.</p>}
+        {post && !records.terms.approved && (records.terms.rules || records.terms.milestones.length > 0) && <p class="pr-held">{fromOffer ? 'The pay in this person\'s offer was not approved' : 'The post\'s pay is not approved'}, so no plan or milestone can start on it.</p>}
+        {post && termsMissing && (source?.payKind === 'milestone'
+          ? <p class="pr-held">{fromOffer ? `Offer ${records.offerRef} is paid by milestone and set out no complete milestones, so none can be started on it. Any change to this contract's terms is agreed with the contractor in writing.` : 'The post is paid by milestone and sets out no complete milestones yet: set them out on the post and approve its pay, and the milestones can start.'}</p>
+          : <p class="pr-held">{fromOffer ? `Offer ${records.offerRef} included variable pay with no complete rules for earning it, so no plan can be kept on it. Any change to this person's terms is agreed with them in writing.` : 'The post\'s variable pay has no complete rules for earning it yet: set them out on the post and approve its pay, and plans can start.'}</p>)}
+      </section>
+
+      {(showRules.length > 0 || records.plans.length > 0) && (
+        <section class="pr-sec" id="plans">
+          <h2>Variable pay</h2>
+          {showRules.length > 0 && (
+            <details class="pr-details">
+              <summary>{fromOffer ? 'The rules the offer set out' : 'The rules the post sets out now'}</summary>
+              <dl class="pr-dl">{showRules.map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+            </details>
+          )}
+          {rules && !records.terms.variableMaxMinor && <p class="pr-held">These terms have no variable pay to share out, so no new plan can start on them.</p>}
+          {rules && records.terms.variableMaxMinor && !planPeriod && <p class="pr-held">A plan covers one pay period, a month or a year, and this pay is not given by either, so no plan can start on it.</p>}
+          {mayWrite && !records.own && mayStartPlan && records.employment.status !== 'ended' && (
+            <details class="pr-details">
+              <summary>Start a plan for a period</summary>
+              <form method="post" action={SELF} class="pr-form">
+                <input type="hidden" name="act" value="plan-create" />
+                <input type="hidden" name="person" value={String(records.employment.id)} />
+                <p class="pr-muted">Starting today or later, for at most one {planPeriod} from its first day. A shorter plan's most is the {planPeriod}'s variable pay in proportion to its days. The plan is fixed before the period starts; after that its terms do not change.</p>
+                <label class="input-label" for="pc-start">First day</label>
+                <input class="input" id="pc-start" name="periodStart" type="date" min={today} required />
+                <label class="input-label" for="pc-end">Last day</label>
+                <input class="input" id="pc-end" name="periodEnd" type="date" min={today} required />
+                <label class="input-label" for="pc-title">Title (optional)</label>
+                <input class="input" id="pc-title" name="title" maxlength="160" />
+                <button class="btn btn-sm btn-primary" type="submit">Start the plan</button>
+              </form>
+            </details>
+          )}
+          {records.plans.length === 0 && <p class="pr-muted">No plan yet.</p>}
+          {records.plans.map((p: any) => (
+            <article class="pr-card" id={`plan-${p.id}`}>
+              <h3>{p.title}</h3>
+              <p class="pr-meta">
+                {p.reference} · {String(p.periodStart)} to {String(p.periodEnd)} · up to {money(p.variableMaxMinor, p.currency)} · reviewed by {p.reviewerLabel}
+                · <strong>{PLAN_STATUS[p.status] ?? p.status}</strong>
+              </p>
+              {p.fixedAt && <p class="pr-muted">Fixed by {p.fixedByLabel} on {at(p.fixedAt)}.</p>}
+              {p.withdrawnReason && <p class="pr-muted">Withdrawn: {p.withdrawnReason}</p>}
+              <details class="pr-details">
+                <summary>This plan's terms</summary>
+                <dl class="pr-dl">{planRules(p).map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+              </details>
+              <div class="pr-scroll">
+                <table class="pr-table">
+                  <thead><tr><th scope="col">Task</th><th scope="col">Weight</th><th scope="col">Deadline</th><th scope="col">Evidence</th><th scope="col">What happened</th><th scope="col">Earned</th></tr></thead>
+                  <tbody>
+                    {p.tasks.map((t: any, i: number) => (
+                      <tr>
+                        <th scope="row">{t.title}</th>
+                        <td>{t.weight}%</td>
+                        <td>{String(t.deadline)}{t.deadlineWords && <span class="pr-muted"> ({t.deadlineWords})</span>}{t.blockedDays > 0 && <span class="pr-muted">, moved {t.blockedDays} days for blockers</span>}</td>
+                        <td>{t.evidence}{t.evidenceNote && <span class="pr-muted"> · checked: {t.evidenceNote}</span>}{t.workRef && <span class="pr-muted"> · follows {t.workRef}</span>}</td>
+                        <td>
+                          {t.deliveredPercent == null ? <span class="pr-muted">Not recorded</span> : <>{t.deliveredPercent}% delivered{t.deliveredOn && ` on ${t.deliveredOn}`}{t.quality && `, ${QUALITY[t.quality as keyof typeof QUALITY].toLowerCase()}`}</>}
+                          {t.blockerNote && <span class="pr-muted"> · blocker: {t.blockerNote}</span>}
+                          {t.controllable === false && <span class="pr-muted"> · outside their control</span>}
+                          {t.controllable === true && <span class="pr-muted"> · within their control</span>}
+                        </td>
+                        <td>
+                          {t.earnedMinor != null ? <>{money(t.earnedMinor, p.currency)}<span class="pr-muted"> · {t.creditReason}</span></>
+                            : p.preview ? (p.preview.lines[i].needs.length ? <span class="pr-muted">{p.preview.lines[i].needs.join(' ')}</span> : <>{money(p.preview.lines[i].earnedMinor, p.currency)}<span class="pr-muted"> if reviewed now · {p.preview.lines[i].why}</span></>)
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {p.warnings?.length > 0 && (
+                <div class="pr-warn">
+                  <h4>Warnings from the work queue</h4>
+                  <ul>{p.warnings.map((x: any) => <li>{x.task} ({x.ref}): {x.text}</li>)}</ul>
+                  <p class="pr-muted">A warning moves no pay. Weigh it, and record whether any shortfall was within the person's control. A reply outside their approved hours never counts against them.</p>
+                </div>
+              )}
+
+              {['reviewed', 'paid'].includes(p.status) && (
+                <dl class="pr-dl">
+                  <div><dt>Settled</dt><dd>{money(p.earnedMinor, p.currency)} of {money(p.variableMaxMinor, p.currency)}{p.correctedMinor > 0 && <>, plus {money(p.correctedMinor, p.currency)} in corrections</>}. Before tax and statutory deductions, which payroll applies.</dd></div>
+                  <div><dt>Reviewed</dt><dd>By {p.reviewedByLabel} on {reviewedOn(p)}{p.reviewNote && <>: “{p.reviewNote}”</>}</dd></div>
+                  <div><dt>Approved time in the period</dt><dd>{hours(p.approvedMinutes)}, from the timesheet</dd></div>
+                  <div><dt>Appeal by</dt><dd>{String(p.appealBy)}</dd></div>
+                  <div><dt>{p.status === 'paid' ? 'Paid' : 'To be paid by'}</dt><dd>{p.status === 'paid' ? `${p.paidOn}, reference ${p.paidReference}` : <span class:list={[{ 'pr-late': today > String(p.payBy) }]}>{String(p.payBy)}{today > String(p.payBy) && ' (overdue)'}</span>}</dd></div>
+                </dl>
+              )}
+
+              {mayWrite && !records.own && p.status === 'draft' && (
+                <details class="pr-details" open>
+                  <summary>Set the dates, then fix the plan</summary>
+                  {p.tasks.map((t: any) => (
+                    <form method="post" action={SELF} class="pr-form pr-inline">
+                      <input type="hidden" name="act" value="plan-task" />
+                      <input type="hidden" name="person" value={String(records.employment.id)} />
+                      <input type="hidden" name="planId" value={String(p.id)} />
+                      <input type="hidden" name="taskId" value={String(t.id)} />
+                      <label class="input-label" for={`dl-${t.id}`}>{t.title}: deadline{t.deadlineWords && ` (${t.deadlineWords})`}</label>
+                      <input class="input" id={`dl-${t.id}`} name="deadline" type="date" min={String(p.periodStart)} max={String(p.periodEnd)} value={String(t.deadline)} />
+                      <label class="input-label" for={`wt-${t.id}`}>Task in the work queue it follows (reference, optional; leave blank for none)</label>
+                      <input class="input" id={`wt-${t.id}`} name="workTask" maxlength="40" placeholder="MMAKF-TSK-…" value={t.workRef ?? ''} />
+                      <button class="btn btn-sm" type="submit">Save</button>
+                    </form>
+                  ))}
+                  <form method="post" action={SELF} class="pr-form">
+                    <input type="hidden" name="act" value="plan-fix" />
+                    <input type="hidden" name="person" value={String(records.employment.id)} />
+                    <input type="hidden" name="planId" value={String(p.id)} />
+                    <p class="pr-muted">Fix it on or before {String(p.periodStart)}. From then its terms are the person's and do not change.</p>
+                    <button class="btn btn-sm btn-primary" type="submit">Fix the plan</button>
+                  </form>
+                </details>
+              )}
+
+              {mayWrite && !records.own && p.status === 'fixed' && (
+                <>
+                  {p.tasks.map((t: any) => (
+                    <details class="pr-details">
+                      <summary>Record what happened: {t.title}</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="result" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="planId" value={String(p.id)} />
+                        <input type="hidden" name="taskId" value={String(t.id)} />
+                        <label class="input-label" for={`rp-${t.id}`}>Delivered, per cent</label>
+                        <input class="input pr-narrow" id={`rp-${t.id}`} name="deliveredPercent" inputmode="numeric" maxlength="3" required value={t.deliveredPercent ?? ''} />
+                        <label class="input-label" for={`ro-${t.id}`}>Delivered on</label>
+                        <input class="input" id={`ro-${t.id}`} name="deliveredOn" type="date" max={today} value={t.deliveredOn ?? ''} />
+                        <label class="input-label" for={`rq-${t.id}`}>Quality</label>
+                        <select class="input" id={`rq-${t.id}`} name="quality">
+                          <option value="">Not graded (nothing delivered)</option>
+                          {Object.entries(QUALITY).map(([k, label]) => <option value={k} selected={t.quality === k}>{label}</option>)}
+                        </select>
+                        <label class="input-label" for={`re-${t.id}`}>Evidence checked</label>
+                        <input class="input" id={`re-${t.id}`} name="evidenceNote" maxlength="600" value={t.evidenceNote ?? ''} placeholder={t.evidence} />
+                        <label class="input-label" for={`rb-${t.id}`}>Days an external blocker held it up</label>
+                        <input class="input pr-narrow" id={`rb-${t.id}`} name="blockedDays" inputmode="numeric" maxlength="3" value={String(t.blockedDays ?? 0)} />
+                        <label class="input-label" for={`rn-${t.id}`}>The blocker</label>
+                        <input class="input" id={`rn-${t.id}`} name="blockerNote" maxlength="600" value={t.blockerNote ?? ''} placeholder="What held the work up, and from when" />
+                        <label class="input-label" for={`rc-${t.id}`}>Was any shortfall within the person's control?</label>
+                        <select class="input" id={`rc-${t.id}`} name="controllable">
+                          <option value="">No shortfall, or not decided yet</option>
+                          <option value="yes" selected={t.controllable === true}>Yes, it was within their control</option>
+                          <option value="no" selected={t.controllable === false}>No: credit it in full</option>
+                        </select>
+                        <label class="input-label" for={`rx-${t.id}`}>Note (optional)</label>
+                        <input class="input" id={`rx-${t.id}`} name="note" maxlength="600" value={t.resultNote ?? ''} />
+                        <button class="btn btn-sm" type="submit">Record</button>
+                      </form>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="plan-task" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="planId" value={String(p.id)} />
+                        <input type="hidden" name="taskId" value={String(t.id)} />
+                        <label class="input-label" for={`wf-${t.id}`}>Task in the work queue it follows (reference), so its warnings show here; blank for none</label>
+                        <input class="input" id={`wf-${t.id}`} name="workTask" maxlength="40" placeholder="MMAKF-TSK-…" value={t.workRef ?? ''} />
+                        <button class="btn btn-sm btn-ghost" type="submit">Link the task</button>
+                      </form>
+                    </details>
+                  ))}
+                  <details class="pr-details" open={!!p.preview?.ready}>
+                    <summary>Review and settle</summary>
+                    <form method="post" action={SELF} class="pr-form">
+                      <input type="hidden" name="act" value="plan-review" />
+                      <input type="hidden" name="person" value={String(records.employment.id)} />
+                      <input type="hidden" name="planId" value={String(p.id)} />
+                      {p.preview?.ready
+                        ? <p>Reviewed now, it settles at <strong>{money(p.preview.earnedMinor, p.currency)}</strong> of {money(p.variableMaxMinor, p.currency)}.</p>
+                        : <p class="pr-muted">Still to record: {p.preview?.needs.join(' ')}</p>}
+                      <label class="input-label" for={`rv-${p.id}`}>Review note: why, if it pays less than the maximum (the person reads it)</label>
+                      <textarea class="input" id={`rv-${p.id}`} name="reviewNote" rows="3" maxlength="1200"></textarea>
+                      <p class="pr-muted">After {String(p.periodEnd)}, or sooner once every task is delivered in full. A review is final: what it settles never changes, and a later correction can only add pay.</p>
+                      <button class="btn btn-sm btn-primary" type="submit">Review and settle</button>
+                    </form>
+                  </details>
+                </>
+              )}
+
+              {mayWrite && !records.own && ['draft', 'fixed'].includes(p.status) && (p.status === 'draft' || today < String(p.periodStart)) && (
+                <details class="pr-details">
+                  <summary>Withdraw the plan</summary>
+                  <form method="post" action={SELF} class="pr-form">
+                    <input type="hidden" name="act" value="plan-withdraw" />
+                    <input type="hidden" name="person" value={String(records.employment.id)} />
+                    <input type="hidden" name="planId" value={String(p.id)} />
+                    <label class="input-label" for={`wd-${p.id}`}>Why</label>
+                    <input class="input" id={`wd-${p.id}`} name="reason" minlength={NOTE_MIN} maxlength="600" required />
+                    <button class="btn btn-sm btn-ghost" type="submit">Withdraw</button>
+                  </form>
+                </details>
+              )}
+
+              {mayWrite && !records.own && p.status === 'reviewed' && (
+                <details class="pr-details">
+                  <summary>Record the payment</summary>
+                  <form method="post" action={SELF} class="pr-form">
+                    <input type="hidden" name="act" value="plan-paid" />
+                    <input type="hidden" name="person" value={String(records.employment.id)} />
+                    <input type="hidden" name="planId" value={String(p.id)} />
+                    <label class="input-label" for={`pd-${p.id}`}>Paid on</label>
+                    <input class="input" id={`pd-${p.id}`} name="paidOn" type="date" max={today} required />
+                    <label class="input-label" for={`pf-${p.id}`}>Payroll or bank reference</label>
+                    <input class="input" id={`pf-${p.id}`} name="reference" maxlength="120" required />
+                    {owed(p.corrections).length > 0 && (
+                      <fieldset class="pr-ticks">
+                        <legend>Corrections this payment included</legend>
+                        {owed(p.corrections).map((c: any) => (
+                          <label class="pr-tick"><input type="checkbox" name="corrections" value={String(c.id)} /> {money(c.amountMinor, c.currency)}, added {at(c.createdAt)}: {c.reason}</label>
+                        ))}
+                        <p class="pr-muted">Tick only what payroll paid with it. A correction left unticked stays owed and is paid on its own.</p>
+                      </fieldset>
+                    )}
+                    <button class="btn btn-sm" type="submit">Record the payment</button>
+                  </form>
+                </details>
+              )}
+
+              {['reviewed', 'paid'].includes(p.status) && (
+                <>
+                  {p.corrections.length > 0 && (
+                    <ul class="pr-list">{p.corrections.map((c: any) => (
+                      <li>
+                        Correction of {at(c.createdAt)} by {c.madeByLabel}: {money(c.amountMinor, c.currency)}. {c.reason} <span class="pr-muted">{owing(c, p.status === 'paid', 'plan')}</span>
+                        {mayWrite && !records.own && p.status === 'paid' && Number(c.amountMinor) > 0 && !c.paidOn && (
+                          <form method="post" action={SELF} class="pr-form pr-inline">
+                            <input type="hidden" name="act" value="correction-paid" />
+                            <input type="hidden" name="person" value={String(records.employment.id)} />
+                            <input type="hidden" name="correctionId" value={String(c.id)} />
+                            <input type="hidden" name="anchor" value={`plan-${p.id}`} />
+                            <label class="input-label" for={`cp-${c.id}`}>Paid on</label>
+                            <input class="input" id={`cp-${c.id}`} name="paidOn" type="date" max={today} required />
+                            <label class="input-label" for={`cq-${c.id}`}>Payroll or bank reference</label>
+                            <input class="input" id={`cq-${c.id}`} name="reference" maxlength="120" required />
+                            <button class="btn btn-sm" type="submit">Record the payment</button>
+                          </form>
+                        )}
+                      </li>
+                    ))}</ul>
+                  )}
+                  {p.appeals.map((a: any) => (
+                    <div class="pr-appeal">
+                      <p><strong>Appeal, {APPEAL_STATUS[a.status]?.toLowerCase()}</strong>, raised {String(a.raisedOn)} by {a.raisedByLabel}: “{a.grounds}”</p>
+                      {a.status !== 'open' && <p class="pr-muted">Decided by {a.decidedByLabel}: {a.decisionNote}</p>}
+                      {a.status === 'open' && mayWrite && !records.own && !mayDecideAppeal(a) && <p class="pr-muted">{myId === a.raisedByUserId ? 'You recorded this appeal' : 'The decision appealed is yours'}, so someone else with HR access decides it.</p>}
+                      {a.status === 'open' && mayWrite && !records.own && mayDecideAppeal(a) && (
+                        <form method="post" action={SELF} class="pr-form">
+                          <input type="hidden" name="act" value="appeal-decide" />
+                          <input type="hidden" name="person" value={String(records.employment.id)} />
+                          <input type="hidden" name="appealId" value={String(a.id)} />
+                          <input type="hidden" name="anchor" value={`plan-${p.id}`} />
+                          <label class="input-label" for={`ad-${a.id}`}>Decision</label>
+                          <select class="input" id={`ad-${a.id}`} name="decision"><option value="upheld">Uphold it</option><option value="dismissed">Dismiss it</option></select>
+                          <label class="input-label" for={`aa-${a.id}`}>Pay to add if upheld (optional)</label>
+                          <input class="input pr-narrow" id={`aa-${a.id}`} name="amount" inputmode="decimal" />
+                          <label class="input-label" for={`an-${a.id}`}>Reasons (the person reads them)</label>
+                          <textarea class="input" id={`an-${a.id}`} name="note" rows="2" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                          <p class="pr-muted">Decided by someone other than {a.againstLabel || 'the reviewer'}, who reviewed it, and the person appealing.</p>
+                          <button class="btn btn-sm" type="submit">Decide</button>
+                        </form>
+                      )}
+                    </div>
+                  ))}
+                  {mayWrite && !records.own && (
+                    <details class="pr-details">
+                      <summary>Add a correction, or record an appeal received</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="correction" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="subject" value="incentive_plan" />
+                        <input type="hidden" name="subjectId" value={String(p.id)} />
+                        <input type="hidden" name="anchor" value={`plan-${p.id}`} />
+                        <label class="input-label" for={`ca-${p.id}`}>Pay to add (0 to correct the record alone)</label>
+                        <input class="input pr-narrow" id={`ca-${p.id}`} name="amount" inputmode="decimal" required />
+                        <label class="input-label" for={`cr-${p.id}`}>What was wrong, and what this corrects</label>
+                        <textarea class="input" id={`cr-${p.id}`} name="reason" rows="2" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                        <button class="btn btn-sm" type="submit">Add the correction</button>
+                      </form>
+                      {today <= String(p.appealBy) && !p.appealed && (
+                        <form method="post" action={SELF} class="pr-form">
+                          <input type="hidden" name="act" value="appeal-raise" />
+                          <input type="hidden" name="person" value={String(records.employment.id)} />
+                          <input type="hidden" name="subject" value="incentive_plan" />
+                          <input type="hidden" name="subjectId" value={String(p.id)} />
+                          <input type="hidden" name="anchor" value={`plan-${p.id}`} />
+                          <label class="input-label" for={`ag-${p.id}`}>An appeal the person gave the office, in their words</label>
+                          <textarea class="input" id={`ag-${p.id}`} name="grounds" rows="2" minlength={NOTE_MIN} maxlength="2000" required></textarea>
+                          <button class="btn btn-sm btn-ghost" type="submit">Record the appeal</button>
+                        </form>
+                      )}
+                    </details>
+                  )}
+                </>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
+      {(showMilestones.length > 0 || records.milestones.length > 0) && (
+        <section class="pr-sec" id="milestones">
+          <h2>Milestones</h2>
+          {showMilestones.length > 0 && (
+            <details class="pr-details">
+              <summary>{fromOffer ? 'The milestones the offer set out' : 'The milestones the post sets out now'}</summary>
+              <dl class="pr-dl">{showMilestones.map((l) => <div><dt>{l.label}</dt><dd>{l.text}</dd></div>)}</dl>
+            </details>
+          )}
+          {records.milestones.length === 0 && mayWrite && !records.own && showMilestones.length > 0 && records.employment.status !== 'ended' && (
+            <form method="post" action={SELF} class="pr-form">
+              <input type="hidden" name="act" value="ms-start" />
+              <input type="hidden" name="person" value={String(records.employment.id)} />
+              <p class="pr-muted">Copies each milestone's fee, acceptance, revisions and review and payment times from the terms above. They do not change afterwards.</p>
+              <button class="btn btn-sm btn-primary" type="submit">Start the milestones</button>
+            </form>
+          )}
+          {records.milestones.map((m: any) => (
+            <article class="pr-card" id={`ms-${m.id}`}>
+              <h3>{m.title}</h3>
+              <p class="pr-meta">{money(m.feeMinor, m.currency)} · <strong>{MILESTONE_STATUS[m.status] ?? m.status}</strong> · revisions used {m.revisionsUsed} of {m.revisionsIncluded} · delivered {m.submissions} {m.submissions === 1 ? 'time' : 'times'}</p>
+              <p class="pr-muted">Accepted when: {m.acceptance}. Decided within {m.reviewDays} days of delivery, and paid within {m.payWithinDays} days of acceptance.</p>
+              {m.appealOpen && <p class="pr-held">An appeal on this milestone is open. Nothing else is recorded on it until the appeal is decided.</p>}
+              {m.status === 'submitted' && <p class:list={[{ 'pr-late': today > String(m.reviewBy) }]}>Delivered {String(m.submittedOn)}; to be decided by {String(m.reviewBy)}{today > String(m.reviewBy) && ' (overdue)'}.</p>}
+              {m.decisionNote && <p class="pr-muted">Last decision, by {m.decidedByLabel}: {m.decisionNote}</p>}
+              {m.status === 'accepted' && <p class:list={[{ 'pr-late': today > String(m.payBy) }]}>Accepted {String(m.acceptedOn)}; to be paid by {String(m.payBy)}{today > String(m.payBy) && ' (overdue)'}.</p>}
+              {m.status === 'settled' && <p>Paid {String(m.settledOn)}, reference {m.settledReference}.</p>}
+              {m.status === 'cancelled' && <p class="pr-muted">Cancelled: {m.cancelledReason}</p>}
+              {m.corrections.length > 0 && (
+                <ul class="pr-list">{m.corrections.map((c: any) => (
+                  <li>
+                    Correction of {at(c.createdAt)} by {c.madeByLabel}: {money(c.amountMinor, c.currency)}. {c.reason} <span class="pr-muted">{owing(c, m.status === 'settled', 'milestone')}</span>
+                    {mayWrite && !records.own && m.status === 'settled' && Number(c.amountMinor) > 0 && !c.paidOn && (
+                      <form method="post" action={SELF} class="pr-form pr-inline">
+                        <input type="hidden" name="act" value="correction-paid" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="correctionId" value={String(c.id)} />
+                        <input type="hidden" name="anchor" value={`ms-${m.id}`} />
+                        <label class="input-label" for={`cp-${c.id}`}>Paid on</label>
+                        <input class="input" id={`cp-${c.id}`} name="paidOn" type="date" max={today} required />
+                        <label class="input-label" for={`cq-${c.id}`}>Payment reference</label>
+                        <input class="input" id={`cq-${c.id}`} name="reference" maxlength="120" required />
+                        <button class="btn btn-sm" type="submit">Record the payment</button>
+                      </form>
+                    )}
+                  </li>
+                ))}</ul>
+              )}
+              {m.appeals.map((a: any) => (
+                <div class="pr-appeal">
+                  <p><strong>Appeal, {APPEAL_STATUS[a.status]?.toLowerCase()}</strong>, raised {String(a.raisedOn)} by {a.raisedByLabel}: “{a.grounds}”</p>
+                  {a.status !== 'open' && <p class="pr-muted">Decided by {a.decidedByLabel}: {a.decisionNote}</p>}
+                  {a.status === 'open' && mayWrite && !records.own && !mayDecideAppeal(a) && <p class="pr-muted">{myId === a.raisedByUserId ? 'You recorded this appeal' : 'The decision appealed is yours'}, so someone else with HR access decides it.</p>}
+                  {a.status === 'open' && mayWrite && !records.own && mayDecideAppeal(a) && (
+                    <form method="post" action={SELF} class="pr-form">
+                      <input type="hidden" name="act" value="appeal-decide" />
+                      <input type="hidden" name="person" value={String(records.employment.id)} />
+                      <input type="hidden" name="appealId" value={String(a.id)} />
+                      <input type="hidden" name="anchor" value={`ms-${m.id}`} />
+                      <label class="input-label" for={`md-${a.id}`}>Decision</label>
+                      <select class="input" id={`md-${a.id}`} name="decision"><option value="upheld">Uphold it: the milestone is accepted</option><option value="dismissed">Dismiss it</option></select>
+                      <label class="input-label" for={`mn-${a.id}`}>Reasons (the contractor reads them)</label>
+                      <textarea class="input" id={`mn-${a.id}`} name="note" rows="2" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                      <button class="btn btn-sm" type="submit">Decide</button>
+                    </form>
+                  )}
+                </div>
+              ))}
+              {mayWrite && !records.own && (
+                <>
+                  {['open', 'revision'].includes(m.status) && !m.appealOpen && (
+                    <details class="pr-details">
+                      <summary>Record a delivery made to the office</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="ms-submit" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="milestoneId" value={String(m.id)} />
+                        <label class="input-label" for={`sn-${m.id}`}>What was delivered, and where it can be seen</label>
+                        <textarea class="input" id={`sn-${m.id}`} name="note" rows="2" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                        <button class="btn btn-sm" type="submit">Record the delivery</button>
+                      </form>
+                    </details>
+                  )}
+                  {m.status === 'submitted' && !m.appealOpen && (
+                    <details class="pr-details" open>
+                      <summary>Decide the delivery</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="ms-decide" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="milestoneId" value={String(m.id)} />
+                        <label class="input-label" for={`dd-${m.id}`}>Decision</label>
+                        <select class="input" id={`dd-${m.id}`} name="decision">
+                          <option value="accepted">Accept it: the fee is earned</option>
+                          {m.revisionsUsed < m.revisionsIncluded && <option value="revision">Ask for a revision ({m.revisionsIncluded - m.revisionsUsed} of {m.revisionsIncluded} left)</option>}
+                          {m.revisionsUsed >= m.revisionsIncluded && <option value="declined">Decline it, with reasons</option>}
+                        </select>
+                        <label class="input-label" for={`dn-${m.id}`}>Note: what must change, or why it is declined (the contractor reads it)</label>
+                        <textarea class="input" id={`dn-${m.id}`} name="note" rows="2" maxlength="1200"></textarea>
+                        <button class="btn btn-sm btn-primary" type="submit">Decide</button>
+                      </form>
+                    </details>
+                  )}
+                  {m.status === 'accepted' && (
+                    <details class="pr-details">
+                      <summary>Record the payment</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="ms-settle" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="milestoneId" value={String(m.id)} />
+                        <label class="input-label" for={`sp-${m.id}`}>Paid on</label>
+                        <input class="input" id={`sp-${m.id}`} name="paidOn" type="date" max={today} required />
+                        <label class="input-label" for={`sr-${m.id}`}>Payment reference</label>
+                        <input class="input" id={`sr-${m.id}`} name="reference" maxlength="120" required />
+                        {owed(m.corrections).length > 0 && (
+                          <fieldset class="pr-ticks">
+                            <legend>Corrections this payment included</legend>
+                            {owed(m.corrections).map((c: any) => (
+                              <label class="pr-tick"><input type="checkbox" name="corrections" value={String(c.id)} /> {money(c.amountMinor, c.currency)}, added {at(c.createdAt)}: {c.reason}</label>
+                            ))}
+                            <p class="pr-muted">Tick only what was paid with it. A correction left unticked stays owed and is paid on its own.</p>
+                          </fieldset>
+                        )}
+                        <button class="btn btn-sm" type="submit">Record the payment</button>
+                      </form>
+                    </details>
+                  )}
+                  {m.status === 'open' && !m.appealOpen && (
+                    <details class="pr-details">
+                      <summary>Cancel this milestone</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="ms-cancel" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="milestoneId" value={String(m.id)} />
+                        <label class="input-label" for={`mc-${m.id}`}>Why</label>
+                        <input class="input" id={`mc-${m.id}`} name="reason" minlength={NOTE_MIN} maxlength="600" required />
+                        <button class="btn btn-sm btn-ghost" type="submit">Cancel the milestone</button>
+                      </form>
+                    </details>
+                  )}
+                  {['accepted', 'settled'].includes(m.status) && (
+                    <details class="pr-details">
+                      <summary>Add a correction</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="correction" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="subject" value="milestone" />
+                        <input type="hidden" name="subjectId" value={String(m.id)} />
+                        <input type="hidden" name="anchor" value={`ms-${m.id}`} />
+                        <label class="input-label" for={`ma-${m.id}`}>Pay to add (0 to correct the record alone)</label>
+                        <input class="input pr-narrow" id={`ma-${m.id}`} name="amount" inputmode="decimal" required />
+                        <label class="input-label" for={`mr-${m.id}`}>What was wrong, and what this corrects</label>
+                        <textarea class="input" id={`mr-${m.id}`} name="reason" rows="2" minlength={NOTE_MIN} maxlength="1200" required></textarea>
+                        <button class="btn btn-sm" type="submit">Add the correction</button>
+                      </form>
+                    </details>
+                  )}
+                  {['revision', 'declined'].includes(m.status) && !m.appealedThisRound && !m.appealOpen && (
+                    <details class="pr-details">
+                      <summary>Record an appeal the contractor gave the office</summary>
+                      <form method="post" action={SELF} class="pr-form">
+                        <input type="hidden" name="act" value="appeal-raise" />
+                        <input type="hidden" name="person" value={String(records.employment.id)} />
+                        <input type="hidden" name="subject" value="milestone" />
+                        <input type="hidden" name="subjectId" value={String(m.id)} />
+                        <input type="hidden" name="anchor" value={`ms-${m.id}`} />
+                        <label class="input-label" for={`mg-${m.id}`}>Their grounds, in their words</label>
+                        <textarea class="input" id={`mg-${m.id}`} name="grounds" rows="2" minlength={NOTE_MIN} maxlength="2000" required></textarea>
+                        <button class="btn btn-sm btn-ghost" type="submit">Record the appeal</button>
+                      </form>
+                    </details>
+                  )}
+                </>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
+      {records.events.length > 0 && (
+        <section class="pr-sec">
+          <h2>History</h2>
+          <ul class="pr-list">
+            {records.events.map((e: any) => <li><time datetime={at(e.at)}>{at(e.at)}</time> · <strong>{EVENT_LABEL[e.kind] ?? e.kind.replace(/_/g, ' ')}</strong>{about(e) && `, ${about(e)}`}{e.amountMinor != null && ` (${money(e.amountMinor, currencyOf(e))})`} · {e.actorLabel}{e.note && `: ${e.note}`}</li>)}
+          </ul>
+        </section>
+      )}
+    </>
+  ) : null}
+</AdminShell>
+
+<style>
+  .pr-ok, .pr-bad, .pr-held { padding: 0.7rem 1rem; border-radius: var(--radius, 6px); border: 1px solid var(--c-border, #ddd); margin-bottom: 1rem; max-width: 72ch; }
+  .pr-bad { border-color: var(--c-bad-border, #c66); }
+  .pr-held { border-left: 3px solid var(--c-warn, #a15c00); background: var(--c-surface-2, #fafafa); }
+  .pr-sec { margin-bottom: var(--space-8, 2rem); }
+  .pr-sec > h2 { font-size: 1.1rem; border-bottom: 1px solid var(--c-border, #ddd); padding-bottom: 0.4rem; margin-bottom: 0.8rem; }
+  .pr-muted { color: var(--c-muted, #595959); font-size: 0.88rem; }
+  .pr-late { color: var(--c-bad, #a33); font-weight: 600; }
+  .pr-due { padding-left: 1.2rem; }
+  .pr-due li { margin: 0.3rem 0; }
+  .pr-scroll { overflow-x: auto; }
+  .pr-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  .pr-table th, .pr-table td { text-align: left; vertical-align: top; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--c-border, #eee); }
+  .pr-table thead th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .pr-card { border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); padding: 0.9rem 1rem; margin: 0.8rem 0; }
+  .pr-card h3 { margin: 0 0 0.3rem; font-size: 1rem; }
+  .pr-meta { margin: 0 0 0.4rem; font-size: 0.9rem; }
+  .pr-dl { display: grid; gap: 0.4rem; margin: 0.6rem 0; }
+  .pr-dl dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-muted, #595959); }
+  .pr-dl dd { margin: 0.1rem 0 0; }
+  .pr-details { margin-top: 0.6rem; }
+  .pr-details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 2.25rem; display: flex; align-items: center; gap: 0.4rem; }
+  .pr-details > summary::before { content: '›'; display: inline-block; width: 0.8rem; color: var(--c-muted, #595959); transition: transform 0.15s; }
+  .pr-details[open] > summary::before { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) { .pr-details > summary::before { transition: none; } }
+  .pr-form { display: grid; gap: 0.35rem; max-width: 36rem; margin: 0.5rem 0; }
+  .pr-inline { padding-bottom: 0.6rem; border-bottom: 1px dashed var(--c-border, #ddd); }
+  .pr-narrow { max-width: 9rem; }
+  .pr-warn { border-left: 3px solid var(--c-warn, #a15c00); padding: 0.4rem 0.8rem; margin: 0.6rem 0; background: var(--c-surface-2, #fafafa); }
+  .pr-warn h4 { margin: 0 0 0.3rem; font-size: 0.9rem; }
+  .pr-appeal { border-top: 1px solid var(--c-border, #eee); margin-top: 0.6rem; padding-top: 0.5rem; }
+  .pr-list { padding-left: 1.2rem; font-size: 0.9rem; }
+  .pr-list li { margin: 0.25rem 0; }
+  .pr-ticks { border: 1px solid var(--c-border, #ddd); border-radius: var(--radius, 6px); padding: 0.5rem 0.8rem; margin: 0.3rem 0; display: grid; gap: 0.3rem; }
+  .pr-ticks legend { font-size: 0.85rem; font-weight: 600; padding: 0 0.3rem; }
+  .pr-tick { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.9rem; }
+  .pr-tick input { margin-top: 0.25rem; }
+</style>
