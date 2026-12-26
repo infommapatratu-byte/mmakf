@@ -9,9 +9,12 @@ import KinLayout from '@/layouts/KinLayout.astro';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
-const raw = Astro.url.searchParams.get('next') ?? '/admin';
+// With no page asked for, signing in goes on to the desk, marked so that
+// someone whose work is KIN Global Security lands in its administration instead.
+const LANDING = '/admin?from=sign-in';
+const raw = Astro.url.searchParams.get('next') ?? LANDING;
 // Only a path on this site: never "//host" or a full URL.
-const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : '/admin';
+const next = /^\/(?!\/)[A-Za-z0-9/_\-?=&.]*$/.test(raw) ? raw : LANDING;
 // Staff go on to the desk or its security pages; anyone else is a learner.
 const staff = /^\/(admin|security)(\/|\?|$)/.test(next);
 ---

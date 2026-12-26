@@ -305,7 +305,11 @@ describe('wired into karate.net.in, and private', () => {
 
   it('signing in with no desk role takes a security member to the administration, or says what it waits for', () => {
     const page = read('src/pages/kin/admin/index.astro');
-    expect(page).toContain("if (gsec?.ok) return Astro.redirect('/security/admin', 303);");
+    // Only when signing in asked for no page: the desk opened itself says why its enquiries are not shown.
+    expect(page).toContain("if (gsec?.ok && Astro.url.searchParams.get('from') === 'sign-in') return Astro.redirect('/security/admin', 303);");
+    expect(page).toContain('The enquiries sent to Karate India Network are kept on this desk, which opens only to an account with a KIN role.');
+    expect(read('src/pages/kin/sign-in.astro')).toContain("const LANDING = '/admin?from=sign-in';");
+    expect(read('src/pages/kin/security/admin/index.astro')).toContain('<a href="https://www.karate.net.in/admin">enquiries desk</a>');
     expect(page).toContain("const gsecNeedsMfa = !!gsec && !gsec.ok && gsec.reason === 'mfa_required';");
     expect(page).toContain('Your account is in KIN Global Security, not on this desk.');
     // Only for someone the desk turns away, and only on a plain visit.
